@@ -7,7 +7,7 @@ import pytest
 from test_encoding import ISA, VARIANTS, random_instr
 
 from sim import asm
-from sim.asm import AsmError, C, Kernel, parse
+from sim.asm import AsmError, C, Kernel, bitcast, parse
 from sim.disasm import disasm
 
 
@@ -45,6 +45,8 @@ EQUIVALENT = [
     ("CMP.u32.ge p1, v0, v1", "CMP.u32.le p1, v1, v0"),
     (".a: BRA.none .a", "BRA.z sr_exec, -1"),
     ("BRA .b\n.b:\nEXIT", "BRA 0\nEXIT"),
+    ("ADD.f16 v0.h,v1.h:f16,v2", "ADD.f16 v0.h, v1.h, v2"),
+    ("CMP.f16.gt p1, v0.h, v1", "CMP.f16.lt p1, v1, v0.h"),
 ]
 
 
@@ -76,6 +78,12 @@ REJECTED = {
     ".a:\n.a: EXIT": "already defined",
     "NOP\n@~p0 ADD.u32 v0, v1, v2": "line 2.*~p0 is illegal",
     "ADD.u32 s0, v1, s2": "must be uniform",
+    "ADD.i32 v0, v1.h, v2": "rs1 is not f16",
+    "ADD.f16x2 v0.h, v1, v2": "rd is not f16",
+    "LD.b32.glob v0.h, [s0 + s0 + 0]": "rd is not f16",
+    "FMA.f16 v0, v1, v2, v3, 0": "must look like",
+    "FMA.f16.rnd v0, v1, v2, v3": "illegal type f16 for rnd",
+    "ADD.f16 v0.l, v1, v2": "not a register",
 }
 
 
@@ -121,6 +129,21 @@ def test_dsl_matches_text():
         BRA.nz s1, .loop
         EXIT
     """)
+
+
+def test_dsl_halves():
+    k = Kernel()
+    x, y = k.vreg("f16x2"), k.vreg()
+    k.MOVI(x, 0x3C003800)
+    k.ADD.f16(x.h, x, x.h)
+    k.MOVI(y, 1)
+    k.CVT.f16.i32(y.h, y)
+    k.FMA.f16(x, bitcast(y, "f16").h, x, x.h)
+    program = k.program()
+    program.check()
+    lines = program.text().splitlines()
+    assert lines[1] == "ADD.f16 v0.h, v0, v0.h"
+    assert lines[3:] == ["CVT.f16.i32 v1.h, v1", "FMA.f16 v0, v1.h, v0, v0.h"]
 
 
 def test_dsl_conversion():

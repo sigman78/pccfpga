@@ -1,7 +1,8 @@
 # Proposal: Stage 3 (`f16`, `SFU`, `SHFL`, `TEX`)
 
 Issue: ISS-032
-Status: awaiting approval. Nothing here is encoded.
+Status: approved as DEC-058 to DEC-061. The specification is ISA-070 to ISA-076, ISA-088 and ISA-089 in
+`docs/isa.md`; this draft is kept as a record.
 
 Every result below is defined bit for bit, because the RTL will be compared with the simulator after each
 instruction. The measured numbers come from `uv run python -m tools.study_f16`. Each part ends with its

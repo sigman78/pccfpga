@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 0.7
+Rev: 0.8
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -19,7 +19,7 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 - **`op` `[63:57]` (7 bits):** Primary opcode (128 slots).
 - **`pred` `[56:53]` (4 bits):** `[56]` = invert predicate; `[55:53]` = predicate register `p0`–`p7` (`p0` is hardwired true / all-1s).
 - **`type` `[52:50]` (3 bits):** Operand data format or memory element format.
-- **`space` `[49:48]` (2 bits):** Sub-op: address space on memory instructions, comparison on `CMP`, condition on `BRA`, function on `PLOG`, `VOTE` and `SFU`, round/saturate on `FMA` and `CVT`.
+- **`space` `[49:48]` (2 bits):** Sub-op: address space on memory instructions, comparison on `CMP`, condition on `BRA`, function on `PLOG`, `VOTE` and `SFU`, lane pattern on `SHFL`, round/saturate on `FMA` and `CVT`.
 - **`rd`, `rs1`, `rs2`, `rs3` `[47:16]` (4 $\times$ 8 bits):** Unified register IDs (`0`–`255`), or predicate operands.
 - **`imm16` `[15:0]` (16 bits):** Signed address or branch offset, fixed-point shift `S`, `CVT` source format, or `f16` half selectors.
 
@@ -143,11 +143,11 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 
 ### 3.3 Conversion: `CVT`
 **ISA-062** `CVT.dst.src[.rnd][.sat] rd, rs1` converts between `u32`, `i32`, `q16.16` and `q8.24`, such as `CVT.i32.q16_16.rnd.sat v1, v0`. (DEC-046)
-- `type` is the destination format and `imm16[2:0]` holds the `type` code of the source. The two must differ. The other bits of `imm16` must be 0.
+- `type` is the destination format and `imm16[2:0]` holds the `type` code of the source. The two must differ. Without `f16`, the other bits of `imm16` must be 0.
 - `space[0]` enables rounding and `space[1]` enables saturation, as on `FMA`.
 - A `u32` source is zero-extended and every other source is sign-extended. The value is then shifted left by $f_{dst} - f_{src}$, or right when that is negative. Rounding adds half of the last kept bit before a right shift.
 - With saturation, a `u32` result clamps to $[0, 2^{32} - 1]$ and any other result to $[-2^{31}, 2^{31} - 1]$. Without it, the result is the low 32 bits.
-- Conversions to and from `f16` need Stage 3. There, `imm16[3]` will select the high half of an `f16` source and `imm16[4]` that of an `f16` destination. Until ISS-032 is decided, both must be 0. (DEC-055)
+- Conversions to and from `f16` need Stage 3. See ISA-073.
 
 ### 3.4 Packing: `PACK` and `UNPACK`
 Both are Stage 2 instructions and need no multiplier. Both follow the scalar rule: an `sGPR` as `rd` is legal when the sources are uniform and `pred = 0` (ARCH-021). (DEC-050)
@@ -182,10 +182,90 @@ PACK.i32.rgb8.sat v7, v4, v5, v6, 255
 - `space`, `rs2`, `rs3` and `imm16[15:2]` must be 0.
 - Static types: the source is not checked. The result is `u32` for `u8` and `u16`, and `i32` for `i8` and `i16`, as for `LD`.
 
-### 3.5 Scalar `f16` (Stage 3)
-**ISA-070** On `type = f16`, `imm16[3:0]` selects the high half of each operand: bit 0 = `rd`, bit 1 = `rs1`, bit 2 = `rs2`, bit 3 = `rs3`. Bits for unused operands and `imm16[15:4]` must be 0. This applies to `ADD`, `SUB`, `FMA`, `MIN`, `MAX`, `CMP` and `SFU`. (DEC-025)
+### 3.5 `f16` Arithmetic (Stage 3)
+**ISA-070** On `type = f16`, `imm16[3:0]` selects the high half of each operand: bit 0 = `rd`, bit 1 = `rs1`, bit 2 = `rs2`, bit 3 = `rs3`. Bits for unused operands and `imm16[15:4]` must be 0. This applies to `ADD`, `SUB`, `FMA`, `MIN`, `MAX`, `CMP` and `SFU`. A scalar `f16` write leaves the other half of `rd` unchanged. (DEC-025, DEC-055)
 
-A scalar `f16` write leaves the other half of `rd` unchanged. `MIN` and `MAX` also accept `f16x2`, but `CMP` does not, because it would give two results per lane. (DEC-055, DEC-056)
+**ISA-071** These number rules apply to every instruction that computes on `f16` or `f16x2`. (DEC-058)
+- **Rounding:** to nearest, ties to even. There is no other mode.
+- **Denormals:** a denormal input counts as a zero of the same sign. A result is rounded to 11 significant bits first. If it is then smaller than $2^{-14}$, it becomes a zero of the same sign.
+- **Overflow:** a result that rounds beyond 65504 becomes infinity.
+- **NaN:** any NaN result is `0x7E00`. $\infty - \infty$ and $0 \times \infty$ give NaN. There are no exceptions or flags.
+- **Zero sign:** an exact sum of 0 is `+0`, unless both terms are `-0`.
+
+**ISA-072** The arithmetic instructions are the following. All but `CMP` follow the scalar rule (ARCH-021). (DEC-056, DEC-058)
+
+| Instruction | `type` | Result |
+| :--- | :--- | :--- |
+| `ADD`, `SUB` | `f16`, `f16x2` | `rs1 + rs2`, `rs1 - rs2` |
+| `FMA` | `f16`, `f16x2` | `rs1 * rs2 + rs3`, rounded once |
+| `MIN`, `MAX` | `f16`, `f16x2` | If one input is NaN, the other one. `-0` is below `+0` |
+| `CMP` | `f16` | `-0` equals `+0`. If an input is NaN, `ne` is true and `eq`, `lt` and `le` are false |
+
+- On `f16x2`, each half is computed on its own and `imm16` must be 0. `CMP` rejects `f16x2`, because it would give two results per lane.
+- `FMA` has no shift operand, and `space` must be 0, so `.rnd` and `.sat` fault.
+- To multiply, write `FMA.f16 rd, a, b, sr_zero`. A product of `-0` then gives `+0`.
+- `~p` after `CMP.f16.lt` is not the same as `ge`, because both are false for NaN.
+
+**ISA-073** `CVT` converts between `f16` and `u32`, `i32`, `q16.16` or `q8.24`. `f16x2` is illegal. (DEC-055, DEC-058)
+- **To `f16`:** rounds as in ISA-071, and `space` must be 0. A value that rounds beyond 65504 becomes infinity.
+- **From `f16`:** rounds down, or half up with `.rnd`. `.sat` clamps, and without it the result is the low 32 bits (ISA-062). NaN gives 0. Infinity gives the limit of the type with `.sat`, and 0 without it.
+- **Halves:** `imm16[3]` selects the high half of `rs1` and must be 0 unless the source is `f16`. `imm16[4]` selects the high half of `rd` and must be 0 unless the destination is `f16`. `imm16[15:5]` must be 0.
+
+### 3.6 Lookup Functions: `SFU` (Stage 3)
+**ISA-074** `SFU.f16.fn rd, rs1` (`0x38`) evaluates one function by table lookup. (DEC-059)
+
+| `space` | `fn` | Result | Accuracy |
+| :---: | :--- | :--- | :--- |
+| `00` | `rcp` | $1 / x$ | Correctly rounded for all inputs |
+| `01` | `rsq` | $1 / \sqrt{x}$ | Correctly rounded for all inputs |
+| `10` | `sin` | $\sin(2 \pi x)$ | Absolute error below 0.0009 |
+| `11` | `cos` | $\cos(2 \pi x)$ | As `sin` |
+
+- `type` must be `f16`. `imm16[1:0]` selects halves (ISA-070). `imm16[15:2]`, `rs2` and `rs3` must be 0.
+- It follows the scalar rule and the number rules of ISA-071.
+- Angles are in turns: 1.0 is a full circle. For radians, multiply by $1 / 2\pi$ first.
+- `rcp` of a magnitude above 16384 is 0, because the true result is below $2^{-14}$.
+
+| Input | `rcp` | `rsq` | `sin` | `cos` |
+| :--- | :--- | :--- | :--- | :--- |
+| `+0`, `-0` | $+\infty$, $-\infty$ | $+\infty$, $-\infty$ | `+0` | 1 |
+| $+\infty$ | `+0` | `+0` | NaN | NaN |
+| $-\infty$ | `-0` | NaN | NaN | NaN |
+| Other negative | $1 / x$ | NaN | $-\sin(2 \pi \lvert x \rvert)$ | $\cos(2 \pi \lvert x \rvert)$ |
+| NaN | NaN | NaN | NaN | NaN |
+
+`sin` and `cos` are defined by a table `T`, where `T[i]` is the `f16` nearest to $\sin(\frac{\pi}{2} \cdot \frac{i}{1024})$ and `T[1024] = 1`:
+- `phase = floor(|x| * 4096 + 0.5) mod 4096`. `cos` adds 1024, again modulo 4096. Then `quadrant = phase[11:10]` and `i = phase[9:0]`.
+- The magnitude is `T[i]` in quadrants 0 and 2, and `T[1024 - i]` in quadrants 1 and 3. It is negative in quadrants 2 and 3. `sin` negates it again if `x < 0`. A zero result is `+0`.
+- A magnitude below 1/8192 of a turn gives `sin = 0`, so `sin` is not accurate in relative terms near 0.
+
+`sim/f16.py` generates all tables with exact arithmetic. The RTL must be loaded with the same contents.
+
+### 3.7 Lane Shuffle: `SHFL` (Stage 3)
+**ISA-075** `SHFL.type.mode rd, rs1, rs2` (`0x22`) gives each lane the `rs1` value of another lane of its warp. (DEC-060)
+
+| `space` | `mode` | Source lane |
+| :---: | :--- | :--- |
+| `00` | `idx` | `rs2[2:0]` |
+| `01` | `xor` | `lane ^ rs2[2:0]` |
+| `10`, `11` | reserved, fault | |
+
+- `rs2` is read in the destination lane, and its bits 31:3 are ignored. A uniform `rs2` with `idx` broadcasts one lane.
+- `type` is any register format. All 32 bits are copied, and the type matters only to the static checker, as on `SEL`. `rs2` is `u32` or `i32`. `rs3` and `imm16` must be 0.
+- It is always vector: an `sGPR` as `rd` is illegal.
+- `EXEC` and the guard decide which lanes are **written**. The source lane is read even if it is inactive, so it may hold an old value. The static checker therefore checks `rs1` against the writes that reach any lane, active or not.
+- All sources are read before `rd` is written, so `rd` may equal `rs1`.
+
+`xor` with the inline constants gives the neighbors in a $2 \times 2$ quad (`c_one`, `c_two`) and sums over a warp in three steps:
+
+```text
+SHFL.i32.xor v1, v0, c_one
+ADD.i32 v0, v0, v1
+SHFL.i32.xor v1, v0, c_two
+ADD.i32 v0, v0, v1
+SHFL.i32.xor v1, v0, c_four
+ADD.i32 v0, v0, v1
+```
 
 ---
 
@@ -223,14 +303,14 @@ A scalar `f16` write leaves the other half of `rd` unchanged. `MIN` and `MAX` al
 | `0x06` | `BAR` | 1 | — | — | — | Workgroup barrier; orders `LDS` and `GLOB` accesses |
 | `0x07` | `SAVEXEC` | 1 | `sd, ps1` | — | — | `rd = EXEC; EXEC = EXEC & ps1` |
 | `0x08` | `SETEXEC` | 1 | `rs1` | — | — | `EXEC = rs1[7:0]`, even when `EXEC == 0` |
-| `0x10` | `ADD` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | `rs1 + rs2`, wrapping |
-| `0x11` | `SUB` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | `rs1 - rs2`, wrapping |
+| `0x10` | `ADD` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `rs1 + rs2`, wrapping; floating-point for `f16`, see ISA-072 |
+| `0x11` | `SUB` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `rs1 - rs2`, wrapping; floating-point for `f16`, see ISA-072 |
 | `0x12` | `MUL` | 0 | `rd, rs1, rs2` | `u32`, `i32` | — | Low 32 bits of `rs1 * rs2` |
 | `0x13` | `MULHI` | 2 | `rd, rs1, rs2` | `u32`, `i32` | — | High 32 bits of the 64-bit `rs1 * rs2`; unsigned for `u32`, signed for `i32` |
-| `0x14` | `MIN` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed |
-| `0x15` | `MAX` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed |
-| `0x16` | `FMA` | 2 | `rd, rs1, rs2, rs3, imm16` | `i32`, `q16_16`, `q8_24` | `00` `plain`, `01` `rnd`, `10` `sat`, `11` `rnd.sat` | `(rs1 * rs2 + (rs3 << S) + round) >> S` with `S = imm16`; see ISA-061 |
-| `0x17` | `CVT` | 2 | `rd, rs1` | `u32`, `i32`, `q16_16`, `q8_24`, `f16` (S3) | `00` `plain`, `01` `rnd`, `10` `sat`, `11` `rnd.sat` | Convert `rs1` from the format in `imm16[2:0]` to `type`; see ISA-062 |
+| `0x14` | `MIN` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
+| `0x15` | `MAX` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
+| `0x16` | `FMA` | 2 | `rd, rs1, rs2, rs3, imm16` | `i32`, `q16_16`, `q8_24`, `f16` (S3), `f16x2` (S3) | `00` `plain`, `01` `rnd` (`i32`, `q16_16`, `q8_24` only), `10` `sat` (`i32`, `q16_16`, `q8_24` only), `11` `rnd.sat` (`i32`, `q16_16`, `q8_24` only) | `(rs1 * rs2 + (rs3 << S) + round) >> S` with `S = imm16`, see ISA-061; `rs1 * rs2 + rs3` for `f16`, see ISA-072 |
+| `0x17` | `CVT` | 2 | `rd, rs1` | `u32`, `i32`, `q16_16`, `q8_24`, `f16` (S3) | `00` `plain`, `01` `rnd` (`u32`, `i32`, `q16_16`, `q8_24` only), `10` `sat` (`u32`, `i32`, `q16_16`, `q8_24` only), `11` `rnd.sat` (`u32`, `i32`, `q16_16`, `q8_24` only) | Convert `rs1` from the format in `imm16[2:0]` to `type`; see ISA-062, and ISA-073 for `f16` |
 | `0x18` | `AND` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 & rs2` |
 | `0x19` | `OR` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 \| rs2` |
 | `0x1A` | `XOR` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 ^ rs2` |
@@ -240,25 +320,18 @@ A scalar `f16` write leaves the other half of `rd` unchanged. `MIN` and `MAX` al
 | `0x1E` | `UNPACK` | 2 | `rd, rs1, imm16` | `u8`, `i8`, `u16`, `i16` | — | Element `L = imm16` of `rs1`, extended to 32 bits; see ISA-064 |
 | `0x20` | `MOVI` | 0 | `rd, imm32` | — | — | `rd = imm32` |
 | `0x21` | `SEL` | 1 | `rd, rs1, rs2, ps3` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `ps3 ? rs1 : rs2`, bitwise for every type |
-| `0x28` | `CMP` | 1 | `pd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | `00` `eq`, `01` `ne`, `10` `lt`, `11` `le` | Per-lane compare; unsigned for `u32`, otherwise signed |
+| `0x22` | `SHFL` | 3 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16`, `q8_24`, `f16`, `f16x2` | `00` `idx`, `01` `xor` | `rs1` of lane `rs2[2:0]` (`idx`) or `lane ^ rs2[2:0]` (`xor`), all 32 bits; see ISA-075 |
+| `0x28` | `CMP` | 1 | `pd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3) | `00` `eq`, `01` `ne`, `10` `lt`, `11` `le` | Per-lane compare; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
 | `0x29` | `PLOG` | 1 | `pd, ps1, ps2` | — | `00` `and`, `01` `or`, `10` `xor` | Per-lane predicate logic |
 | `0x2A` | `VOTE` | 1 | `sd, ps1` | — | `00` `ballot`, `01` `any`, `10` `all` | `ballot`: `EXEC & ps1`. `any`: `(EXEC & ps1) != 0`. `all`: `(EXEC & ~ps1) == 0` |
 | `0x30` | `LD` | 0 | `rd, [rs1 + rs2 + imm16]` | `b32`, `u8`, `i8`, `u16`, `i16` | `00` `glob`, `01` `lds` (S1), `10` `const` (S1) | Load, extended to 32 bits |
 | `0x31` | `ST` | 0 | `[rs1 + rs2 + imm16], rs3` | `b32`, `u8`, `u16` | `00` `glob`, `01` `lds` (S1) | Store the low bits of `rs3` |
 | `0x32` | `ATOM_ADD` | 1 | `rd, [rs1 + rs2 + imm16], rs3` | `u32` | `00` `glob`, `01` `lds` | Atomic wrapping add of `rs3`; `rd` gets the old value |
+| `0x38` | `SFU` | 3 | `rd, rs1` | `f16` | `00` `rcp`, `01` `rsq`, `10` `sin`, `11` `cos` | `1 / rs1`, `1 / sqrt(rs1)`, `sin(2π * rs1)` or `cos(2π * rs1)`; see ISA-074 |
 <!-- /gen -->
 
-### 5.2 Stage 3: FP16, SFU & Helpers
-Not yet in `spec/isa.yaml`; the opcodes are reserved. The draft is in `docs/proposals/ISS-032-stage-3.md`.
-
-| Opcode | Operands | Semantics |
-| :--- | :--- | :--- |
-| `FMA` / `ADD` / `SUB` (`f16`, `f16x2`) | `rd, rs1, rs2, [rs3]` | Scalar or packed half-precision float math (FTZ denormals) |
-| `MIN` / `MAX` (`f16`, `f16x2`) | `rd, rs1, rs2` | Scalar or packed half-precision min and max |
-| `CMP` (`f16`) | `pd, rs1, rs2` | Scalar half-precision compare |
-| `SFU` | `rd, rs1` | Shared lookup unit (`space`: `RCP`, `RSQ`, `SIN`, `COS`) |
-| `SHFL` | `rd, rs1, rs2` | Intra-warp lane shuffle (for $2 \times 2$ quad derivatives & reductions) |
-| `TEX` | `rd, rs1, rs2, imm16` | Optional Texture Mapping Unit (TMU) bilinear sample request |
+### 5.2 Texture Unit
+**ISA-076** `TEX` (`0x33`) is reserved and belongs to no stage. A texture unit needs a descriptor format, a filter and a way for a binary to require it (ISS-031). Until then, kernels filter textures in software. (DEC-061)
 
 ---
 
@@ -279,6 +352,7 @@ SEL.u32 v2, v0, v1, ~p1
 BRA.nz s4, -7
 FMA.q16_16.rnd.sat v3, v0, v1, v2, 24
 CVT.i32.q16_16.rnd.sat v1, v0
+ADD.f16 v0.h, v1, v2.h
 ```
 
 - Opcodes are upper case. Types, sub-ops and modifiers are lower case.
@@ -295,11 +369,14 @@ The assembler tracks the type of every register value. Types are not encoded, so
 - **ISA-084** **Bitcast:** `v0:u32` on a source operand reads the bits as that type, for that use only. It emits no instruction. (DEC-039)
 - **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. `EXEC` counts as fully restored only by `SETEXEC` from a register that `SAVEXEC` filled at full `EXEC`. `RET` may return to any `CALL`. (DEC-040)
 - **ISA-086** **`FMA` factors:** `rs1` and `rs2` of a fixed-point `FMA` must have a known format, because `S` depends on it. An unannotated `MOVI` or `LD.b32` result there is an error, even if another use has pinned its type. Integer registers and constants count as `i32`, with no fractional bits. `sr_zero` fits any shift. A `u32` value is rejected, because `FMA` is signed. (DEC-029, DEC-057)
+- **ISA-088** **Register halves:** `.h` after a register is its high half, and no suffix is the low half: `ADD.f16 v0.h, v1, v2.h`. A bitcast follows it: `v1.h:f16`. The Python DSL writes `v.h`. It is legal only on `f16` operands. (DEC-058)
+- **ISA-089** **Static types of halves:** `f16` and `f16x2` are interchangeable on source operands, so `c_f16x2_one` also serves as an `f16` 1.0. A write to one half makes the whole register `f16`. The simulator catches a half that was never written (SIM-002), but not an old value of another type in the kept half. `LD.u16` yields `u32`, to be read as `v0:f16`. (DEC-058)
 - **ISA-087** **Integer operands:** Addresses, shift amounts and sub-word store data accept `u32` or `i32`. Special registers and the small integer constants count as either, and `sr_zero` fits any type. `ST.b32` data and `BRA` conditions are not checked. (DEC-039)
 
 ---
 
 ## Changelog
+- **0.8** (2026.12.22): Applied DEC-058 to DEC-061. Added ISA-071 to ISA-076, ISA-088 and ISA-089. Encoded `f16` and `f16x2` arithmetic, `f16` in `CVT`, `SFU` and `SHFL`, which completes Stage 3.
 - **0.7** (2026.12.22): Applied DEC-055 to DEC-057.
 - **0.6** (2026.12.22): Applied DEC-050. Added ISA-063 and ISA-064. Encoded `PACK` and `UNPACK`, which completes Stage 2.
 - **0.5** (2026.12.22): Applied DEC-046 and DEC-047. Added ISA-062. Encoded `FMA`, `MULHI` and `CVT`. The assembler checks `S` instead of computing it. Detailed ISA-086.

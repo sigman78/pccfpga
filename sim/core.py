@@ -1,4 +1,4 @@
-"""Functional SIMT warp interpreter for Stages 0 to 2.
+"""Functional SIMT warp interpreter for Stages 0 to 3.
 
 Each step runs one whole instruction of one warp, across all of its lanes. There is no timing.
 
@@ -18,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from sim import f16
 from sim.disasm import format_instr, pred_name
 from sim.isa import IllegalInstruction, Instr, Type, load
 from sim.memory import BUFFER_ALIGN, GUARD_BYTES, Memory
@@ -38,7 +39,6 @@ from sim.sanitizers import (
 )
 from sim.target import DEFAULT_TARGET, Target, load_target, load_targets
 
-IMPLEMENTED_STAGE = 2
 WORD = 0xFFFFFFFF
 MAX_WARPS_PER_GROUP = 8  # architectural limit (ARCH-010); a target may allow fewer
 
@@ -54,6 +54,17 @@ class KernelDescriptor:
     lds_bytes: int = 0
     const_base: int = 0
     const_size: int = 0
+
+
+@dataclass(frozen=True)
+class Partial:
+    """A register of which only one half was ever written (ISA-089)."""
+
+    value: int  # the other half is 0
+    high: bool
+
+
+Cell = int | Partial | None  # None marks a register never written (SIM-002)
 
 
 @dataclass
@@ -77,7 +88,7 @@ class Warp:
     vgpr_base: int
     launch_mask: int
     exec: int
-    sgprs: list[int | None]
+    sgprs: list[Cell]
     preds: list[list[bool | None]]  # [predicate][lane]
     issued: int = 0
     done: bool = False
@@ -153,6 +164,9 @@ def unpack(word: int, size: int, signed: bool, lane: int) -> int:
     return value & WORD
 
 
+F16_ALU = {"ADD": f16.add, "SUB": f16.sub, "MIN": f16.minimum, "MAX": f16.maximum, "FMA": f16.fma}
+
+
 COMPARE = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt, "le": operator.le}
 LOGIC = {"and": operator.and_, "or": operator.or_, "xor": operator.xor}
 
@@ -184,10 +198,8 @@ class Core:
     ):
         self.target = load_target(target) if isinstance(target, str) else target
         if stage is None:
-            stage = min(IMPLEMENTED_STAGE, self.target.stage_max)
+            stage = self.target.stage_max
         self._limit("STAGE_MAX", stage, "stage")
-        if not 0 <= stage <= IMPLEMENTED_STAGE:
-            raise ValueError(f"stage {stage} is not implemented; the limit is {IMPLEMENTED_STAGE}")
         self.isa = load()
         self.words, self.kernel, self.memory = words, kernel, memory
         self.stage, self.step_budget = stage, step_budget
@@ -200,7 +212,7 @@ class Core:
 
         lanes = self.target.warp_size
         pool = self.target.vgpr_pool_per_lane
-        self.vgprs: list[list[int | None]] = [[None] * pool for _ in range(lanes)]
+        self.vgprs: list[list[Cell]] = [[None] * pool for _ in range(lanes)]
         slots = self.target.max_warps
         if kernel.vgpr_count:
             slots = min(slots, pool // kernel.vgpr_count)
@@ -339,6 +351,9 @@ class Core:
     # Instruction handlers. Each returns the next PC, or None to continue with the next instruction.
 
     def _alu(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        if i.type in ("f16", "f16x2"):
+            self._f16(warp, i, lanes, record)
+            return
         op, signed = ALU[i.name], i.type != "u32"
         values = {
             lane: op(self.read(warp, i.rs1, lane), self.read(warp, i.rs2, lane), signed) & WORD
@@ -346,7 +361,29 @@ class Core:
         }
         self._write(warp, i.rd, values, record)
 
+    def _f16(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        """Arithmetic on one half, or on both halves separately (ISA-072)."""
+        op = F16_ALU[i.name]
+        sources = ("rs1", "rs2", "rs3") if i.name == "FMA" else ("rs1", "rs2")
+        values = {}
+        for lane in lanes:
+            if i.type == "f16":
+                values[lane] = op(*(self._read_half(warp, i, name, lane) for name in sources))
+            else:
+                words = [self.read(warp, getattr(i, name), lane) for name in sources]
+                low, high = op(*(w & 0xFFFF for w in words)), op(*(w >> 16 for w in words))
+                values[lane] = high << 16 | low
+        self._write_result(warp, i, values, record)
+
+    def _sfu(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        function = f16.SFU[i.space]
+        values = {lane: function(self._read_half(warp, i, "rs1", lane)) for lane in lanes}
+        self._write_result(warp, i, values, record)
+
     def _fma(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        if i.type in ("f16", "f16x2"):
+            self._f16(warp, i, lanes, record)
+            return
         rnd, sat = _rounding(i)
         values = {
             lane: fma(*(self.read(warp, r, lane) for r in (i.rs1, i.rs2, i.rs3)), i.imm, rnd, sat)
@@ -357,25 +394,32 @@ class Core:
     def _cvt(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
         rnd, sat = _rounding(i)
         source, target = self.isa.source_type(i), self.isa.type_tables["types"][i.type]
-        values = {
-            lane: convert(self.read(warp, i.rs1, lane), source, target, rnd, sat) for lane in lanes
-        }
-        self._write(warp, i.rd, values, record)
+        values = {}
+        for lane in lanes:
+            if source.name == "f16":
+                values[lane] = f16.to_fixed(self._read_half(warp, i, "rs1", lane), target, rnd, sat)
+            elif target.name == "f16":
+                values[lane] = f16.from_fixed(self.read(warp, i.rs1, lane), source)
+            else:
+                values[lane] = convert(self.read(warp, i.rs1, lane), source, target, rnd, sat)
+        self._write_result(warp, i, values, record)
 
     def _pack(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
         sources = (i.rs1, i.rs2, i.rs3)  # h16 leaves rs3 at 0, which must not be read
         used = 2 if i.space == "h16" else 3
+        read = self.read if i.space == "rgb8.sat" else self.read_half  # only .sat needs all bits
         values = {}
         for lane in lanes:
-            words = [self.read(warp, r, lane) for r in sources[:used]] + [0] * (3 - used)
+            words = [read(warp, r, lane) for r in sources[:used]] + [0] * (3 - used)
             values[lane] = pack(i.space, i.type == "i32", *words, i.imm)
         self._write(warp, i.rd, values, record)
 
     def _unpack(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
         element = self.isa.type_tables["mem_types"][i.type]
         signed = element.load == "i32"
+        half, place = divmod(i.imm, 2 // element.bytes)
         values = {
-            lane: unpack(self.read(warp, i.rs1, lane), element.bytes, signed, i.imm)
+            lane: unpack(self.read_half(warp, i.rs1, lane, half == 1), element.bytes, signed, place)
             for lane in lanes
         }
         self._write(warp, i.rd, values, record)
@@ -386,12 +430,32 @@ class Core:
     def _sel(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
         # Only the selected source is read, so the other one may be poisoned (ISA-016).
         values = {
-            lane: self.read(warp, i.rs1 if self._pred(warp, i.rs3, lane) else i.rs2, lane)
+            lane: self._copy(warp, i, i.rs1 if self._pred(warp, i.rs3, lane) else i.rs2, lane)
             for lane in lanes
         }
         self._write(warp, i.rd, values, record)
 
+    def _shfl(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        values = {}
+        for lane in lanes:
+            source = self.read(warp, i.rs2, lane) & 7
+            if i.space == "xor":
+                source ^= lane
+            values[lane] = self._copy(warp, i, i.rs1, source)  # EXEC does not matter (ISA-075)
+        self._write(warp, i.rd, values, record)
+
     def _cmp(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        if i.type == "f16":
+            values = {
+                lane: f16.compare(
+                    i.space,
+                    self._read_half(warp, i, "rs1", lane),
+                    self._read_half(warp, i, "rs2", lane),
+                )
+                for lane in lanes
+            }
+            self._write_pred(warp, i.rd, values, record)
+            return
         convert = _signed if i.type != "u32" else int
         values = {
             lane: COMPARE[i.space](
@@ -487,7 +551,8 @@ class Core:
         size = self.isa.type_tables["mem_types"][i.type].bytes
         mask = (1 << 8 * size) - 1
         addresses = self._addresses(warp, i, lanes, size)
-        stores = [(lane, a, self.read(warp, i.rs3, lane) & mask) for lane, a in addresses.items()]
+        read = self.read if size == 4 else self.read_half
+        stores = [(lane, a, read(warp, i.rs3, lane) & mask) for lane, a in addresses.items()]
         check_store_conflicts(stores)
         for lane, addr, value in stores:
             self._memory(warp, i.space).store(addr, size, value)
@@ -541,19 +606,46 @@ class Core:
             raise RegisterFault(f"v{reg} is outside the warp's {self.kernel.vgpr_count} vGPRs")
         return warp.vgpr_base + reg
 
-    def read(self, warp: Warp, reg: int, lane: int) -> int:
-        """Value of any readable register in one lane."""
+    def _cell(self, warp: Warp, reg: int, lane: int) -> Cell:
+        """Content of any readable register in one lane, which may be uninitialized."""
         if reg in self.isa.vgpr:
-            value = self.vgprs[lane][self._vgpr_index(warp, reg)]
-        elif reg in self.isa.sgpr:
-            value = warp.sgprs[reg - self.isa.sgpr.start]
-        else:
-            named = self.isa.named_by_id[reg]
-            return named.bits if named.bits is not None else self._special(warp, named.name, lane)
-        if value is None:
-            where = f" lane {lane}" if reg in self.isa.vgpr else ""
-            raise PoisonError(f"read of uninitialized {self.isa.reg_name(reg)}{where}")
-        return value
+            return self.vgprs[lane][self._vgpr_index(warp, reg)]
+        if reg in self.isa.sgpr:
+            return warp.sgprs[reg - self.isa.sgpr.start]
+        named = self.isa.named_by_id[reg]
+        return named.bits if named.bits is not None else self._special(warp, named.name, lane)
+
+    def _poison(self, reg: int, lane: int, half: str = "") -> PoisonError:
+        where = f" lane {lane}" if reg in self.isa.vgpr else ""
+        return PoisonError(f"read of uninitialized {self.isa.reg_name(reg)}{half}{where}")
+
+    def read(self, warp: Warp, reg: int, lane: int) -> int:
+        """All 32 bits of any readable register in one lane."""
+        cell = self._cell(warp, reg, lane)
+        if cell is None:
+            raise self._poison(reg, lane)
+        if isinstance(cell, Partial):
+            raise self._poison(reg, lane, ".l" if cell.high else ".h")
+        return cell
+
+    def read_half(self, warp: Warp, reg: int, lane: int, high: bool = False) -> int:
+        """One 16-bit half of a register. The other half may be uninitialized."""
+        cell = self._cell(warp, reg, lane)
+        if isinstance(cell, Partial) and cell.high == high:
+            cell = cell.value
+        if not isinstance(cell, int):
+            raise self._poison(reg, lane, ".h" if high else ".l")
+        return cell >> 16 if high else cell & 0xFFFF
+
+    def _read_half(self, warp: Warp, i: Instr, operand: str, lane: int) -> int:
+        """The half that an f16 instruction selects for one operand (ISA-070)."""
+        return self.read_half(warp, getattr(i, operand), lane, operand in i.high)
+
+    def _copy(self, warp: Warp, i: Instr, reg: int, lane: int) -> Cell:
+        """Source of a bitwise copy. With type f16, one valid half is enough (ISA-089)."""
+        if i.type == "f16" and isinstance(cell := self._cell(warp, reg, lane), Partial):
+            return cell
+        return self.read(warp, reg, lane)
 
     def _special(self, warp: Warp, name: str, lane: int) -> int:
         width, height = self.kernel.block_dim
@@ -583,19 +675,52 @@ class Core:
                 return self.clock() & WORD
         raise NotImplementedError(f"{name} has no implementation")
 
-    def _write(self, warp: Warp, reg: int, values: dict[int, int], record: dict) -> None:
+    def _write_result(self, warp: Warp, i: Instr, values: dict[int, int], record: dict) -> None:
+        """Write `rd`: one half if the result is f16, otherwise the whole register."""
+        if i.type != "f16":
+            self._write(warp, i.rd, values, record)
+            return
+        high = "rd" in i.high
+        cells = {}
+        for lane, value in values.items():
+            old = self._cell(warp, i.rd, lane)
+            kept = old.value if isinstance(old, Partial) else old or 0
+            merged = value << 16 | kept & 0xFFFF if high else kept & 0xFFFF0000 | value
+            whole = isinstance(old, int) or (isinstance(old, Partial) and old.high != high)
+            cells[lane] = merged if whole else Partial(merged, high)
+        self._write(warp, i.rd, cells, record)
+        if i.rd != self.isa.reg_zero:  # the RTL does not know the half it keeps
+            record["rd_writes"] = {}
+            self._record_write(i.rd, values, record, ".h" if high else ".l")
+
+    def _write(self, warp: Warp, reg: int, values: dict[int, Cell], record: dict) -> None:
         """Write one register. `values` maps lane to value; a scalar write uses lane 0."""
         if reg == self.isa.reg_zero:
             return
         if reg in self.isa.sgpr:
             warp.sgprs[reg - self.isa.sgpr.start] = values[0]
-            record["rd_writes"] = {self.isa.reg_name(reg): values[0]}
+        else:
+            index = self._vgpr_index(warp, reg)
+            for lane, value in values.items():
+                self.vgprs[lane][index] = value
+        if not any(isinstance(value, Partial) for value in values.values()):
+            self._record_write(reg, values, record, "")
             return
-        index = self._vgpr_index(warp, reg)
-        for lane, value in values.items():
-            self.vgprs[lane][index] = value
-        lanes = [values.get(lane) for lane in range(self.target.warp_size)]
-        record["rd_writes"] = {self.isa.reg_name(reg): lanes}
+        for half, shift in (("l", 0), ("h", 16)):  # a copy of half-written registers
+            known = {
+                lane: (v if isinstance(v, int) else v.value) >> shift & 0xFFFF
+                for lane, v in values.items()
+                if isinstance(v, int) or v.high == (half == "h")
+            }
+            self._record_write(reg, known, record, "." + half)
+
+    def _record_write(self, reg: int, values: dict[int, int], record: dict, half: str) -> None:
+        """Add a register write to the trace. None marks lanes not written or not known."""
+        if reg in self.isa.sgpr:
+            shown = values.get(0)
+        else:
+            shown = [values.get(lane) for lane in range(self.target.warp_size)]
+        record["rd_writes"][self.isa.reg_name(reg) + half] = shown
 
     # Memory
 
@@ -652,6 +777,8 @@ HANDLERS: dict[str, Handler] = dict.fromkeys(ALU, Core._alu) | {
     "UNPACK": Core._unpack,
     "MOVI": Core._movi,
     "SEL": Core._sel,
+    "SHFL": Core._shfl,
+    "SFU": Core._sfu,
     "CMP": Core._cmp,
     "PLOG": Core._plog,
     "VOTE": Core._vote,

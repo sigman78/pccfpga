@@ -2,6 +2,7 @@
 
 import copy
 import random
+from dataclasses import replace
 
 import pytest
 import yaml
@@ -28,7 +29,7 @@ def variant_id(variant):
 
 def random_instr(rng, op, type_, space):
     """A random legal instruction of the given variant."""
-    used = op.used_operands(space)
+    used = op.used_operands(space, type_)
     scalar = op.exec == "control" or (op.exec == "by_rd" and rng.random() < 0.5)
     uniform = [*ISA.sgpr, *(r.id for r in ISA.named if r.uniform)]
     pools = {
@@ -49,7 +50,9 @@ def random_instr(rng, op, type_, space):
     values = {name: rng.choice(pools[kind]) for name, kind in used.items()}
     imm = values.pop("imm16", values.pop("imm32", 0))
     pred = 0 if scalar else rng.choice([p for p in range(16) if p != 8])
-    return Instr(op.name, type_, space, pred, **values, imm=imm)
+    instr = Instr(op.name, type_, space, pred, **values, imm=imm)
+    high = [name for name in ISA.half_operands(instr) if rng.random() < 0.5]
+    return replace(instr, high=frozenset(high))
 
 
 # Words worked out by hand from the field layout, independent of the encoder.
@@ -68,6 +71,15 @@ GOLDEN = [
     (0x3A02_82_80_81_00_0000, "PACK.u32.h16 s2, s0, s1"),
     (0x3C04_01_00_00_00_0003, "UNPACK.u8 v1, v0, 3"),
     (0x3C10_81_80_00_00_0001, "UNPACK.i16 s1, s0, 1"),
+    (0x2010_00_01_02_00_0005, "ADD.f16 v0.h, v1, v2.h"),
+    (0x2C10_00_01_02_03_000A, "FMA.f16 v0, v1.h, v2, v3.h"),
+    (0x2C14_00_01_02_03_0000, "FMA.f16x2 v0, v1, v2, v3"),
+    (0x5012_01_00_01_00_0004, "CMP.f16.lt p1, v0, v1.h"),
+    (0x2E10_00_01_00_00_0012, "CVT.f16.q16_16 v0.h, v1"),
+    (0x2E07_00_01_00_00_000C, "CVT.i32.f16.rnd.sat v0, v1.h"),
+    (0x7011_00_01_00_00_0003, "SFU.f16.rsq v0.h, v1.h"),
+    (0x7013_80_81_00_00_0000, "SFU.f16.cos s0, s1"),
+    (0x4411_01_00_D0_00_0000, "SHFL.f16.xor v1, v0, c_one"),
     (0x2600_01_02_03_00_0000, "MULHI.u32 v1, v2, v3"),
     (0x5006_03_00_80_00_0000, "CMP.i32.lt p3, v0, s0"),
 ]
@@ -108,14 +120,18 @@ def test_every_bit_flip_faults_or_round_trips(variant):
 def test_unused_bits_fault(variant):
     """DEC-006: every bit outside the used fields must be 0."""
     op, type_, space = variant
-    used = set(op.used_operands(space)) | {"op", "pred"}
+    used = set(op.used_operands(space, type_)) | {"op", "pred"}
     used |= {"type"} if op.types else set()
     used |= {"space"} if op.spaces else set()
     used |= {"rs2", "rs3", "imm16"} if "imm32" in used else set()
-    word = ISA.encode(random_instr(random.Random(0), *variant))
+    instr = random_instr(random.Random(0), *variant)
+    word = ISA.encode(instr)
+    selectors = [op.halves[name] for name in ISA.half_operands(instr)]
     for name in set(ISA.fields) - used:
         msb, lsb = ISA.fields[name]
         for bit in range(lsb, msb + 1):
+            if name == "imm16" and bit in selectors:
+                continue
             with pytest.raises(IllegalInstruction):
                 ISA.decode(word | 1 << bit)
 
@@ -149,12 +165,40 @@ def test_pack_and_unpack_reserved_codes():
     assert sum(legal(0x1D, 0, 0, imm) for imm in range(1 << 16)) == 256
 
 
+def test_stage_3_selector_bits():
+    """ISA-070 and DEC-055: the legal values of imm16 for each use of half selectors."""
+
+    def legal(op, type_, space=0):
+        found = []
+        # Every combination of the low bits, alone and with each higher bit.
+        high_bits = [0, *(1 << bit for bit in range(6, 16))]
+        for imm in [high | low for high in high_bits for low in range(64)]:
+            try:
+                ISA.decode(op << 57 | type_ << 50 | space << 48 | imm)
+                found.append(imm)
+            except IllegalInstruction:
+                pass
+        return found
+
+    f16, f16x2 = 4, 5
+    assert legal(0x10, f16) == list(range(8))
+    assert legal(0x10, f16x2) == [0]
+    assert legal(0x16, f16) == list(range(16))
+    assert legal(0x16, f16x2) == [0]
+    assert legal(0x38, f16) == list(range(4))
+    assert legal(0x17, f16) == [0, 1, 2, 3, 16, 17, 18, 19]  # rd half in bit 4
+    assert legal(0x17, 1) == [0, 2, 3, 4, 12]  # rs1 half in bit 3, only for an f16 source
+    for space in (2, 3):
+        assert legal(0x22, 0, space) == []
+
+
 def test_illegal_opcodes_fault():
     for code in set(range(128)) - set(ISA.by_code):
         with pytest.raises(IllegalInstruction):
             ISA.decode(code << 57)
 
 
+HIGH_RD, HIGH_RS1 = frozenset({"rd"}), frozenset({"rs1"})
 ILLEGAL = {
     "DEC-001 p0 destination": Instr("CMP", "i32", "eq", rd=0),
     "DEC-002 signed store": Instr("ST", "i8", "glob"),
@@ -176,7 +220,8 @@ ILLEGAL = {
     "DEC-046 same formats": Instr("CVT", "i32", "plain", imm=1),
     "DEC-046 packed source": Instr("CVT", "i32", "plain", imm=5),
     "DEC-046 reserved format": Instr("CVT", "i32", "plain", imm=7),
-    "DEC-046 half selector": Instr("CVT", "i32", "plain", imm=0b01000),
+    "DEC-055 half of a q16_16 source": Instr("CVT", "i32", "plain", imm=2, high=HIGH_RS1),
+    "DEC-055 half of an i32 result": Instr("CVT", "i32", "plain", imm=4, high=HIGH_RD),
     "DEC-050 signed rgb8": Instr("PACK", "i32", "rgb8"),
     "DEC-050 signed h16": Instr("PACK", "i32", "h16"),
     "DEC-050 fixed-point rgb8.sat": Instr("PACK", "q16_16", "rgb8.sat"),
@@ -191,6 +236,19 @@ ILLEGAL = {
     "DEC-050 half lane 2": Instr("UNPACK", "i16", imm=2),
     "DEC-050 rs2 on UNPACK": Instr("UNPACK", "u8", rs2=1),
     "DEC-050 rs3 on UNPACK": Instr("UNPACK", "u8", rs3=1),
+    "DEC-058 rounding modifier on f16": Instr("FMA", "f16", "rnd"),
+    "DEC-058 saturating f16x2": Instr("FMA", "f16x2", "sat"),
+    "DEC-058 shift on f16": Instr("FMA", "f16", "plain", imm=16),
+    "DEC-058 half of f16x2": Instr("ADD", "f16x2", high=HIGH_RD),
+    "DEC-058 half of i32": Instr("ADD", "i32", high=HIGH_RS1),
+    "DEC-058 rounding modifier to f16": Instr("CVT", "f16", "rnd", imm=1),
+    "DEC-058 CVT to f16x2": Instr("CVT", "f16x2", "plain", imm=1),
+    "DEC-056 packed CMP": Instr("CMP", "f16x2", "eq", rd=1),
+    "DEC-059 packed SFU": Instr("SFU", "f16x2", "rcp"),
+    "DEC-059 fixed-point SFU": Instr("SFU", "q16_16", "rcp"),
+    "DEC-059 rs2 on SFU": Instr("SFU", "f16", "rcp", rs2=1),
+    "DEC-060 scalar SHFL": Instr("SHFL", "u32", "idx", rd=S, rs1=S, rs2=S),
+    "DEC-060 rs3 on SHFL": Instr("SHFL", "u32", "idx", rs3=1),
     "fixed-point MULHI": Instr("MULHI", "q16_16"),
     "constant memory store": Instr("ST", "b32", "const"),
     "immediate out of range": Instr("BRA", space="always", imm=1 << 15),
@@ -217,6 +275,9 @@ STAGES = [
     (3, Instr("CVT", "i32", "plain", imm=4)),
     (3, Instr("CVT", "f16", "plain", imm=1)),
     (3, Instr("SEL", "f16x2")),
+    (3, Instr("ADD", "f16")),
+    (3, Instr("SHFL", "u32", "idx")),
+    (3, Instr("SFU", "f16", "rcp")),
 ]
 
 
@@ -245,7 +306,7 @@ def _opcode_zero(spec):
 
 
 def _reserved_collision(spec):
-    spec["reserved_opcodes"]["SHFL"] = spec["instructions"][0]["op"]
+    spec["reserved_opcodes"]["TEX"] = spec["instructions"][0]["op"]
 
 
 def _sub_op_type(spec):

@@ -9,7 +9,7 @@ import pytest
 
 from sim import core
 from sim.asm import parse
-from sim.core import HANDLERS, IMPLEMENTED_STAGE, Core, KernelDescriptor
+from sim.core import HANDLERS, Core, KernelDescriptor
 from sim.isa import IllegalInstruction, load
 from sim.memory import Memory
 from sim.sanitizers import (
@@ -45,8 +45,8 @@ def words_at(c, count, addr=BASE):
     return np.frombuffer(c.memory.read(addr, 4 * count), np.uint32).tolist()
 
 
-def test_every_implemented_instruction_has_a_handler():
-    assert set(HANDLERS) == {op.name for op in load().ops if op.stage <= IMPLEMENTED_STAGE}
+def test_every_instruction_has_a_handler():
+    assert set(HANDLERS) == {op.name for op in load().ops}
 
 
 def high_half(dtype, wide):
@@ -274,8 +274,8 @@ def test_stage_limit():
     with pytest.raises(IllegalInstruction, match="stage"):
         start("BAR\nEXIT", stage=0).run()
     start("BAR\nEXIT", stage=1).run()
-    with pytest.raises(ValueError, match="not implemented"):
-        start("EXIT", stage=IMPLEMENTED_STAGE + 1)
+    with pytest.raises(ValueError, match="STAGE_MAX = 3"):
+        start("EXIT", stage=4)
 
 
 def test_exit_requires_the_launch_mask():

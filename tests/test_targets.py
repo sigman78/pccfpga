@@ -8,6 +8,7 @@ import pytest
 import test_stage0
 import test_stage1
 import test_stage2
+import test_stage3
 from test_core import BASE, start
 
 from sim.core import main, run
@@ -125,6 +126,7 @@ def test_coalescing_lines(name, lines):
     assert start(source, size=64, target=name).run().global_lines == lines
 
 
+SPHERE = test_stage3.exact_sphere()
 KERNELS = {
     "vector_add": test_stage0.test_vector_add,
     "strided_fill": test_stage0.test_strided_fill,
@@ -134,7 +136,11 @@ KERNELS = {
     "tile_binner": test_stage1.test_tile_binner,
     "gemm": test_stage2.test_gemm,
     "tile_rasterizer": test_stage2.test_tile_rasterizer,
+    "lit_sphere": lambda seed: test_stage3.test_lit_sphere(seed, SPHERE),
+    "packed_matrix_multiply": test_stage3.test_packed_matrix_multiply,
+    "quads": test_stage3.test_quad_derivatives_and_warp_sums,
 }
+STAGE_3 = {"lit_sphere", "packed_matrix_multiply", "quads"}
 
 
 def paths_on(target, kernel, monkeypatch):
@@ -160,8 +166,13 @@ def paths_on(target, kernel, monkeypatch):
 @pytest.mark.parametrize("name", KERNELS)
 def test_kernels_behave_the_same_on_every_target(name, monkeypatch):
     """TGT-001 and SIM-012: the same output and the same path through the program."""
-    paths = [paths_on(target, KERNELS[name], monkeypatch) for target in TARGETS]
+    small = {"ecp5_45f", "ecp5_25f"} if name in STAGE_3 else set()
+    fits = [target for target in TARGETS if target not in small]
+    paths = [paths_on(target, KERNELS[name], monkeypatch) for target in fits]
     assert all(p == paths[0] for p in paths)
+    for target in small:
+        with pytest.raises(ValueError, match=f"stage is 3, but {target} has STAGE_MAX = 2"):
+            paths_on(target, KERNELS[name], monkeypatch)
 
 
 def test_cli_target(tmp_path, capsys):

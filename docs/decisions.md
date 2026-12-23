@@ -63,3 +63,7 @@ name the issue they close.
 | **DEC-055** | ISS-010 | A scalar `f16` write keeps the other half of `rd`. In `CVT`, `imm16[3]` selects the source half and `imm16[4]` the destination half. | ISA-062, ISA-070 |
 | **DEC-056** | ISS-011 | `MIN` and `MAX` accept `f16x2`. `CMP` accepts only `f16`. | ISA-070 |
 | **DEC-057** | ISS-027 | The `FMA` checker details stay as built. | ISA-086 |
+| **DEC-058** | ISS-032, part A | `f16` rounds to nearest even, `FMA` rounds once, denormals become 0, and there is no clamping modifier. Halves are written `.h`, tracked separately for poison, and named in the trace. Added while building: `SEL.f16` and `SHFL.f16` accept a half-written register, because a copy after scalar `f16` work would otherwise fault. | ISA-070 to ISA-073, ISA-088, ISA-089, SIM-002, SIM-007 |
+| **DEC-059** | ISS-032, part B | `SFU` has `rcp`, `rsq`, `sin` and `cos` on `f16` only, with angles in turns, 1024 `sin` entries and bit-exact tables. | ISA-074 |
+| **DEC-060** | ISS-032, part C | `SHFL` picks a lane by index or by `xor`. It reads inactive lanes and cannot write an `sGPR`. | ISA-075 |
+| **DEC-061** | ISS-032, part D | `TEX` leaves Stage 3 and stays reserved. | ISA-076 |

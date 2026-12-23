@@ -44,7 +44,8 @@ class Instr:
     rs1: int = 0
     rs2: int = 0
     rs3: int = 0
-    imm: int = 0
+    imm: int = 0  # without the half selectors
+    high: frozenset[str] = frozenset()  # f16 operands that use the high half (ISA-070)
 
 
 @dataclass(frozen=True)
@@ -105,21 +106,27 @@ class Op:
     aliases: dict[str, Alias] = field(default_factory=dict)
     operands: dict[str, str] = field(default_factory=dict)
     operand_types: dict[str, str] = field(default_factory=dict)
+    halves: dict[str, int] = field(default_factory=dict)
     syntax: str | None = None
 
-    def used_operands(self, space: str | None) -> dict[str, str]:
-        """Operands encoded by the given sub-op."""
+    def used_operands(self, space: str | None, type_: str | None = None) -> dict[str, str]:
+        """Operands encoded by the given sub-op and type."""
         unused = self.spaces[space].unused if space else ()
-        return {name: kind for name, kind in self.operands.items() if name not in unused}
+        no_shift = type_ is not None and self.types[type_].frac is None
+        return {
+            name: kind
+            for name, kind in self.operands.items()
+            if name not in unused and not (kind == "shift" and no_shift)
+        }
 
     def static_rule(self, operand: str, space: str | None, default: str | None) -> str | None:
         """Entry of `operand_types` for one operand of the given sub-op."""
         override = self.spaces[space].operand_types if space else {}
         return override.get(operand) or self.operand_types.get(operand, default)
 
-    def template(self, space: str | None) -> str:
-        """Operand text of the given sub-op, with a {field} placeholder for each operand."""
-        operands = self.used_operands(space).items()
+    def template(self, space: str | None, type_: str | None = None) -> str:
+        """Operand text of the given sub-op and type, with a {field} placeholder per operand."""
+        operands = self.used_operands(space, type_).items()
         # A source format is written in the mnemonic instead.
         return self.syntax or ", ".join(f"{{{name}}}" for name, k in operands if k != "format")
 
@@ -221,6 +228,9 @@ class Isa:
             overrides = [r for s in op.spaces.values() for r in s.operand_types.values()]
             if not {*op.operand_types.values(), *overrides} <= statics:
                 raise SpecError(f"{op.name}: unknown static type")
+            unique(f"{op.name} half selector bit", list(op.halves.values()))
+            if not set(op.halves) <= set(op.operands) or "f16" not in op.types and op.halves:
+                raise SpecError(f"{op.name}: selects halves of an operand it does not have")
             for name, alias in op.aliases.items():
                 named = set(alias.fixed) | set(alias.swap)
                 if name in op.spaces or alias.space not in op.spaces:
@@ -253,6 +263,18 @@ class Isa:
         types = self.by_name[i.name].types.values()
         return next((t for t in types if t.code == i.imm), None)
 
+    def half_operands(self, i: Instr) -> list[str]:
+        """Operands of type f16 that live in one half of a register."""
+        op = self.by_name[i.name]
+
+        def type_name(operand: str) -> str | None:
+            if op.static_rule(operand, i.space, None) != "source":
+                return i.type
+            source = self.source_type(i)
+            return source and source.name
+
+        return [name for name in op.halves if type_name(name) == "f16"]
+
     def check(self, i: Instr, stage: int = MAX_STAGE) -> None:
         """Raise IllegalInstruction unless `i` is legal at `stage`."""
 
@@ -284,7 +306,7 @@ class Isa:
         if scalar and i.pred:
             raise bad("scalar and control instructions cannot be predicated")
 
-        used = op.used_operands(i.space)
+        used = op.used_operands(i.space, i.type)
         for name in ("rd", "rs1", "rs2", "rs3"):
             value = getattr(i, name)
             if name not in used:
@@ -319,6 +341,8 @@ class Isa:
             if source is None or source.name == i.type:
                 raise bad(f"illegal source format code {i.imm} for {i.type}")
             needed = max(needed, source.stage)
+        if wrong := sorted(i.high - set(self.half_operands(i))):
+            raise bad(f"{wrong[0]} is not f16, so it has no high half to select")
         if needed > stage:
             raise bad(f"needs stage {needed}, but the limit is {stage}")
 
@@ -353,7 +377,8 @@ class Isa:
         values = {"op": op.op, "pred": i.pred, "rd": i.rd, "rs1": i.rs1, "rs2": i.rs2, "rs3": i.rs3}
         values["type"] = op.types[i.type].code if i.type else 0
         values["space"] = op.spaces[i.space].code if i.space else 0
-        values["imm32" if "imm32" in op.operands else "imm16"] = i.imm
+        selectors = sum(1 << op.halves[name] for name in i.high)
+        values["imm32" if "imm32" in op.operands else "imm16"] = i.imm | selectors
         word = 0
         for name, value in values.items():
             word |= (value & (1 << self.width(name)) - 1) << self._span(name)[1]
@@ -384,7 +409,11 @@ class Isa:
             if op.operands.get("imm16") in ("s16", "rel16") and imm >> 15:
                 imm -= 1 << 16
         type_, space = modifier("type", op.types), modifier("space", op.spaces)
-        i = Instr(op.name, type_, space, raw["pred"], **regs, imm=imm)
+        high = frozenset()
+        if type_ == "f16" or "format" in op.operands.values():
+            high = frozenset(name for name, bit in op.halves.items() if imm >> bit & 1)
+            imm -= sum(1 << op.halves[name] for name in high)
+        i = Instr(op.name, type_, space, raw["pred"], **regs, imm=imm, high=high)
         self.check(i, stage)
         return i
 

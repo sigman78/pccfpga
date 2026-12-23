@@ -36,8 +36,9 @@ Do not break these without a new decision. The specs have the details.
 | `sim/target.py` | Loads and validates target profiles |
 | `sim/isa.py`, `sim/disasm.py` | Encode, decode, disassemble |
 | `sim/asm.py`, `sim/typecheck.py` | Python DSL, text assembler, `.hex` export, static types |
+| `sim/f16.py` | Bit-exact `f16` arithmetic and the `SFU` tables |
 | `sim/core.py`, `sim/memory.py`, `sim/sanitizers.py` | Interpreter, memory, fault checks, counters, trace |
-| `tools/` | Doc table generator and ID checker |
+| `tools/` | Doc table generator, ID checker, and exact `f16` reference (`study_f16.py`) |
 
 ## Working rules
 - Never hard-code encodings in Python. Edit `spec/isa.yaml` or `spec/targets.yaml` and run `just docs`.

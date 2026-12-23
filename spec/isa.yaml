@@ -1,8 +1,8 @@
 # Single source of truth for opcodes, bitfields, legal modifiers and stage tags.
-# Covers Stages 0 to 2. The rules are explained in docs/isa.md, whose tables are generated from this
+# Covers Stages 0 to 3. The rules are explained in docs/isa.md, whose tables are generated from this
 # file by tools/gen_docs.py. DEC-nnn: docs/decisions.md. ISS-nnn: docs/issues.md.
 
-rev: "0.6"
+rev: "0.8"
 
 # [msb, lsb]. Fields must be disjoint and cover all 64 bits.
 fields:
@@ -86,7 +86,7 @@ registers:
 #            dst      vGPR, sGPR or sr_zero       vdst  vGPR or sr_zero       sdst  sGPR
 #            src      any readable register       pdst  p1-p7                 psrc  [~]p0-p7
 #            s16      signed 16-bit immediate     u32   32-bit immediate
-#            shift    one of `shifts`
+#            shift    one of `shifts`; not used with a type that has no `frac`
 #            format   type code of the source, written after the type in the mnemonic (DEC-046)
 #            alpha    0 to 255
 #            lane     element of a register: 0-3 if `type` has 1 byte, 0-1 if it has 2
@@ -95,11 +95,12 @@ registers:
 #            int      u32 or i32                  any   not checked, or untyped for a result
 #            load, store    looked up in mem_types
 #            source   the type given by the `format` operand
-#            fixed    any type with `frac`; its format must be known (ISA-086)
+#            fixed    any type with `frac`; its format must be known (ISA-086). For other types, as default
 # types:     legal type names. Absent: the type field must be 0.
 # spaces:    legal sub-ops. Absent: the space field must be 0. `unused` drops operands for one sub-op,
 #            and `implicit` leaves its name out of assembly text. `types` narrows the legal types and
 #            `operand_types` overrides the static types for one sub-op.
+# halves:    the imm16 bit that selects the high half of each operand of type `f16` (ISA-070).
 # aliases:   extra sub-op spellings for the assembler. `fixed` fills operands and `swap` exchanges two.
 # syntax:    operand text. Absent: operands separated by commas.
 # Opcode 0x00 is illegal. Opcode numbers other than 0x00 and 0x01 are provisional (ISS-001).
@@ -165,16 +166,18 @@ instructions:
     op: 0x10
     stage: 0
     exec: by_rd
-    types: [u32, i32, q16_16, q8_24]
+    types: [u32, i32, q16_16, q8_24, f16, f16x2]
     operands: {rd: dst, rs1: src, rs2: src}
-    semantics: "`rs1 + rs2`, wrapping"
+    halves: {rd: 0, rs1: 1, rs2: 2}
+    semantics: "`rs1 + rs2`, wrapping; floating-point for `f16`, see ISA-072"
   - name: SUB
     op: 0x11
     stage: 0
     exec: by_rd
-    types: [u32, i32, q16_16, q8_24]
+    types: [u32, i32, q16_16, q8_24, f16, f16x2]
     operands: {rd: dst, rs1: src, rs2: src}
-    semantics: "`rs1 - rs2`, wrapping"
+    halves: {rd: 0, rs1: 1, rs2: 2}
+    semantics: "`rs1 - rs2`, wrapping; floating-point for `f16`, see ISA-072"
   - name: MUL
     op: 0x12
     stage: 0
@@ -193,43 +196,47 @@ instructions:
     op: 0x14
     stage: 1
     exec: by_rd
-    types: [u32, i32, q16_16, q8_24]
+    types: [u32, i32, q16_16, q8_24, f16, f16x2]
     operands: {rd: dst, rs1: src, rs2: src}
-    semantics: "Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed"
+    halves: {rd: 0, rs1: 1, rs2: 2}
+    semantics: "Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16`"
   - name: MAX
     op: 0x15
     stage: 1
     exec: by_rd
-    types: [u32, i32, q16_16, q8_24]
+    types: [u32, i32, q16_16, q8_24, f16, f16x2]
     operands: {rd: dst, rs1: src, rs2: src}
-    semantics: "Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed"
+    halves: {rd: 0, rs1: 1, rs2: 2}
+    semantics: "Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16`"
 
   - name: FMA
     op: 0x16
     stage: 2
     exec: by_rd
-    types: [i32, q16_16, q8_24]
+    types: [i32, q16_16, q8_24, f16, f16x2]
     spaces:  # bit 0 rounds and bit 1 saturates (DEC-024)
       plain: {code: 0, implicit: true}
-      rnd: {code: 1}
-      sat: {code: 2}
-      rnd.sat: {code: 3}
+      rnd: {code: 1, types: [i32, q16_16, q8_24]}
+      sat: {code: 2, types: [i32, q16_16, q8_24]}
+      rnd.sat: {code: 3, types: [i32, q16_16, q8_24]}
     operands: {rd: dst, rs1: src, rs2: src, rs3: src, imm16: shift}
     operand_types: {rs1: fixed, rs2: fixed}
-    semantics: "`(rs1 * rs2 + (rs3 << S) + round) >> S` with `S = imm16`; see ISA-061"
+    halves: {rd: 0, rs1: 1, rs2: 2, rs3: 3}
+    semantics: "`(rs1 * rs2 + (rs3 << S) + round) >> S` with `S = imm16`, see ISA-061; `rs1 * rs2 + rs3` for `f16`, see ISA-072"
   - name: CVT
     op: 0x17
     stage: 2
     exec: by_rd
-    types: [u32, i32, q16_16, q8_24, f16]  # f16 also needs imm16[4:3] in Stage 3
-    spaces:  # as on FMA
+    types: [u32, i32, q16_16, q8_24, f16]
+    spaces:  # as on FMA; a conversion to f16 has only one rounding
       plain: {code: 0, implicit: true}
-      rnd: {code: 1}
-      sat: {code: 2}
-      rnd.sat: {code: 3}
+      rnd: {code: 1, types: [u32, i32, q16_16, q8_24]}
+      sat: {code: 2, types: [u32, i32, q16_16, q8_24]}
+      rnd.sat: {code: 3, types: [u32, i32, q16_16, q8_24]}
     operands: {rd: dst, rs1: src, imm16: format}
     operand_types: {rs1: source}
-    semantics: "Convert `rs1` from the format in `imm16[2:0]` to `type`; see ISA-062"
+    halves: {rs1: 3, rd: 4}  # DEC-055
+    semantics: "Convert `rs1` from the format in `imm16[2:0]` to `type`; see ISA-062, and ISA-073 for `f16`"
 
   - name: AND
     op: 0x18
@@ -305,12 +312,23 @@ instructions:
     types: [u32, i32, q16_16, q8_24, f16, f16x2]
     operands: {rd: vdst, rs1: src, rs2: src, rs3: psrc}
     semantics: "`ps3 ? rs1 : rs2`, bitwise for every type"
+  - name: SHFL
+    op: 0x22
+    stage: 3
+    exec: vector  # an sGPR destination is illegal (DEC-060)
+    types: [u32, i32, q16_16, q8_24, f16, f16x2]
+    spaces:  # codes 2 and 3 are reserved
+      idx: {code: 0}
+      xor: {code: 1}
+    operands: {rd: vdst, rs1: src, rs2: src}
+    operand_types: {rs2: int}
+    semantics: "`rs1` of lane `rs2[2:0]` (`idx`) or `lane ^ rs2[2:0]` (`xor`), all 32 bits; see ISA-075"
 
   - name: CMP
     op: 0x28
     stage: 1
     exec: vector
-    types: [u32, i32, q16_16, q8_24]
+    types: [u32, i32, q16_16, q8_24, f16]
     spaces:
       eq: {code: 0}
       ne: {code: 1}
@@ -320,7 +338,8 @@ instructions:
       gt: {space: lt, swap: [rs1, rs2]}
       ge: {space: le, swap: [rs1, rs2]}
     operands: {rd: pdst, rs1: src, rs2: src}
-    semantics: "Per-lane compare; unsigned for `u32`, otherwise signed"
+    halves: {rs1: 1, rs2: 2}
+    semantics: "Per-lane compare; unsigned for `u32`, otherwise signed; ISA-072 for `f16`"
   - name: PLOG
     op: 0x29
     stage: 1
@@ -383,8 +402,20 @@ instructions:
     syntax: "{rd}, [{rs1} + {rs2} + {imm16}], {rs3}"
     semantics: "Atomic wrapping add of `rs3`; `rd` gets the old value"
 
+  - name: SFU
+    op: 0x38
+    stage: 3
+    exec: by_rd
+    types: [f16]
+    spaces:
+      rcp: {code: 0}
+      rsq: {code: 1}
+      sin: {code: 2}
+      cos: {code: 3}
+    operands: {rd: dst, rs1: src}
+    halves: {rd: 0, rs1: 1}
+    semantics: "`1 / rs1`, `1 / sqrt(rs1)`, `sin(2π * rs1)` or `cos(2π * rs1)`; see ISA-074"
+
 # Opcodes set aside for later stages. They are illegal until they move to `instructions`.
 reserved_opcodes:
-  SHFL: 0x22
-  TEX: 0x33
-  SFU: 0x38
+  TEX: 0x33  # not part of any stage yet (DEC-061)

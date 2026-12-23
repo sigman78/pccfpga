@@ -1,4 +1,4 @@
-"""Static register types (ISA-082 to ISA-087).
+"""Static register types (ISA-082 to ISA-087, ISA-089).
 
 Each register write is a definition with a set of candidate types: one if the type is known, all of
 them if it is untyped. A forward pass over the control-flow graph finds which definitions reach each
@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from sim.asm import Line, Program
 
 INTEGERS = frozenset({"u32", "i32"})
+HALVES = frozenset({"f16", "f16x2"})
 
 Defs = dict[int, frozenset[int]]  # register -> instruction indexes that may have written it
 
@@ -32,6 +33,11 @@ class State:
     inactive: Defs
     full: bool
     full_masks: frozenset[int]
+
+
+def _readable_as(types: frozenset[str]) -> frozenset[str]:
+    """Types a source may have if `types` are asked for: f16 and f16x2 are the same (ISA-089)."""
+    return types | HALVES if types & HALVES else types
 
 
 def _union(a: Defs, b: Defs) -> Defs:
@@ -68,8 +74,11 @@ class _Checker:
             rule = self.isa.source_type(i).name
         elif rule in ("load", "store"):
             rule = getattr(op.types[i.type], rule)
+        if rule == "fixed" and i.type not in self.frac:
+            rule = i.type
         classes = {"any": self.all_types, "int": INTEGERS, "fixed": frozenset(self.frac)}
-        return classes.get(rule) or frozenset({rule})
+        types = classes.get(rule) or frozenset({rule})
+        return types if operand == "rd" else _readable_as(types)
 
     def define(self, pc: int, line: Line) -> None:
         """Record the candidate types of the register that `line` writes."""
@@ -82,7 +91,7 @@ class _Checker:
         if line.annotation and len(result) == 1:
             raise AsmError(f"{line.where}: only untyped results can be annotated")
         for declared in filter(None, (line.annotation, reg.type)):
-            if declared not in result:
+            if declared not in result and not (declared in HALVES and result <= HALVES):
                 raise AsmError(
                     f"{line.where}: result is {self.show(result)}, "
                     f"but {self.isa.reg_name(reg.id)} is declared {declared}"
@@ -159,7 +168,7 @@ class _Checker:
                 )
             if reg.cast:
                 return
-            allowed = frozenset({reg.type})
+            allowed = _readable_as(frozenset({reg.type}))
         if named := self.isa.named_by_id.get(reg.id):
             held = {"any": self.all_types, "int": INTEGERS}.get(named.static, {named.static})
             if not allowed & held:
@@ -168,7 +177,10 @@ class _Checker:
                     f"but {name} is {self.show(held)}"
                 )
             return
-        for pc in sorted(state.active.get(reg.id, ())):
+        reaching = state.active.get(reg.id, frozenset())
+        if line.instr.name == "SHFL" and operand == "rs1":
+            reaching |= state.inactive.get(reg.id, frozenset())  # it reads any lane (ISA-075)
+        for pc in sorted(reaching):
             narrowed = self.candidates[pc] & allowed
             if not narrowed:
                 raise AsmError(
@@ -221,7 +233,8 @@ class _Checker:
             for operand in line.regs:
                 if operand != "rd":
                     self.use(line, operand, state)
-            if "shift" in self.isa.by_name[line.instr.name].operands.values():
+            i = line.instr
+            if "shift" in self.isa.by_name[i.name].used_operands(i.space, i.type).values():
                 self.check_shift(line, state)
 
 

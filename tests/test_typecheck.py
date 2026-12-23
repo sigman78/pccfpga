@@ -58,6 +58,33 @@ GOOD = {
         ADD.u32 v1, v1, v1
         ADD.i32 v2, v2, v2
     """,
+    "ISA-089 halves and pairs": """
+        CVT.f16.i32 v0, c_two
+        CVT.f16.i32 v0.h, c_three
+        ADD.f16x2 v1, v0, c_f16x2_one
+        MIN.f16 v2, v1.h, c_f16x2_half
+    """,
+    "ISA-089 half write retypes the register": """
+        MUL.i32 v0, c_two, c_two
+        CVT.f16.i32 v0, v0
+        ADD.f16 v0, v0, v0
+    """,
+    "ISA-075 same type in every lane": """
+        MUL.i32 v0, c_two, c_two
+        CVT.f16.i32 v0, c_two
+        CMP.u32.lt p1, sr_lane_id, c_four
+        SAVEXEC s0, p1
+        CVT.f16.i32 v0, c_one
+        SHFL.f16.xor v1, v0, c_one
+        ADD.i32 v2, sr_lane_id, sr_lane_id
+        SETEXEC s0
+    """,
+    "ISA-089 loaded half": "LD.u16.glob v0, [s0 + s0 + 0]\nADD.f16 v1, v0:f16, v0:f16",
+    "ISA-075 shuffle keeps the type": """
+        MOVI:f16 v0, 1
+        SHFL.f16.xor v1, v0, c_one
+        SFU.f16.rcp v2, v1
+    """,
     "ISA-087 either integer as address": """
         ADD.i32 v0, sr_tid_x, sr_lane_id
         LD.b32.glob v1, [s0 + v0 + 0]
@@ -137,6 +164,19 @@ BAD = {
     "ISA-063 channel type": "MOVI:i32 v0, 1\nPACK.u32.rgb8 v1, v0, v0, v0, 9",
     "ISA-063 result type": "PACK.u32.rgb8 v0, c_one, c_one, c_one, 9\nADD.i32 v1, v0, v0",
     "ISA-064 result type": "MOVI v0, 1\nUNPACK.i8 v1, v0, 0\nADD.u32 v2, v1, v1",
+    "ISA-075 other type in inactive lanes": """
+        MUL.i32 v0, c_two, c_two
+        CMP.u32.lt p1, sr_lane_id, c_four
+        SAVEXEC s0, p1
+        CVT.f16.i32 v0, c_one
+        SHFL.f16.xor v1, v0, c_one
+        SETEXEC s0
+    """,
+    "ISA-089 integer as f16": "MOVI:i32 v0, 1\nADD.f16 v1, v0, v0",
+    "ISA-089 f16 as integer": "CVT.f16.i32 v0, c_two\nADD.i32 v1, v0, v0",
+    "ISA-072 fixed-point factor": "MOVI:q16_16 v0, 1\nFMA.f16 v1, v0, v0, v0",
+    "ISA-074 fixed-point input": "MOVI:q16_16 v0, 1\nSFU.f16.rcp v1, v0",
+    "ISA-075 lane number": "MOVI:q16_16 v0, 1\nSHFL.u32.idx v1, c_one, v0",
     "ISA-086 unannotated MOVI": "MOVI v0, 1\nFMA.q16_16 v1, v0, c_q16_one, sr_zero, 16",
     "ISA-086 unannotated LD.b32": """
         LD.b32.glob v0, [s0 + s0 + 0]

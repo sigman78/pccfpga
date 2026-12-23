@@ -9,7 +9,6 @@
 | **ISS-001** | RTL | Are the opcode numbers final? DEC-006 fixes only `0x00` and `0x01`. | Numbers grouped by function in `spec/isa.yaml`, with later-stage opcodes reserved |
 | **ISS-023** | RTL | Is `CONST` coherent with `GLOB` stores? Constants live in global memory (ARCH-041) but are read through a cache. | A `CONST` read counts as a `GLOB` read for races. A warp that reads back its own store sees the new value, which a real cache may not give. |
 | **ISS-031** | First target with `HAS_FP32` or a texture unit | How do optional units reach the ISA? `f32` needs a type code (`110` and `111` are free), a stage and semantics. `STAGE_MAX` cannot say whether a target has `f32` or `TEX`, so a binary needs another way to declare them. | `HAS_FP32` is accepted and has no effect. There is no `HAS_TMU`. |
-| **ISS-032** | Stage 3 | What exactly do the `f16` arithmetic, `SFU`, `SHFL` and `TEX` do? | Drafted in `docs/proposals/ISS-032-stage-3.md`, awaiting approval. Not encoded, except that `SEL` and `CVT` already list the `f16` types. |
 
 ## Closed
 
@@ -45,3 +44,4 @@ The Rev 0.1 review items A1–D3 were closed as DEC-001 to DEC-026.
 | **ISS-028** | Two-valued cells in the target proposal | DEC-053 |
 | **ISS-029** | Warp count of `ecp5_25f` | DEC-052 |
 | **ISS-030** | Rules between target parameters | DEC-054 |
+| **ISS-032** | Definition of Stage 3 | DEC-058 to DEC-061 |

@@ -1,6 +1,6 @@
 # Target Hardware Profiles & Configurable Parameters
 
-Rev: 0.3
+Rev: 0.4
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`. The tables are generated from `spec/targets.yaml`.
@@ -127,7 +127,7 @@ To fit cleanly without routing congestion, the primary profiles (`ecp5_45f`, `ec
 4. **Leave out `FP32`:** Rely on Stage 2 fixed-point (`Q16.16`/`Q8.24`) and Stage 3 `FP16`.
 
 ### 3.2 Estimated ECP5-45F / 85F Resource Footprint (Primary Profile)
-- **EBRs (18 Kb):** ~16 (vGPRs, 2R1W) + 2 (`sGPR`s) + 4 (IMEM) + 8 (16 KB LDS) + 2 (L1/SFU) $\approx$ **32 EBRs** (~30% of 45F, ~15% of 85F).
+- **EBRs (18 Kb):** ~16 (vGPRs, 2R1W) + 2 (`sGPR`s) + 4 (IMEM) + 8 (16 KB LDS) + 1 (L1) + 3 (SFU, 85F only) $\approx$ **31 EBRs** on 45F (~29%) and **34** on 85F (~16%).
 - **`18x18` Multipliers:** 4–8 (`FMA`) + 2–4 (optional `FP16` on 85F) $\approx$ **4–12 multipliers** (~6–16% of 45F, ~8% of 85F).
 - **4-LUTs:** Narrow 2-lane datapath + `2 x 4` LDS crossbar keeps core logic well under 25K LUTs, leaving ample headroom for a DDR3/SDRAM controller and HDMI/VGA scanout DMA.
 
@@ -140,6 +140,7 @@ To fit cleanly without routing congestion, the primary profiles (`ecp5_45f`, `ec
 ---
 
 ## Changelog
+- **0.4** (2026.12.22): The `SFU` tables take 3 EBRs (DEC-059).
 - **0.3** (2026.12.22): Applied DEC-049 and DEC-051 to DEC-054: new default target, `HAS_FP32` restored, 8 warps on `ecp5_25f`, and stricter rules between parameters.
 - **0.2** (2026.12.22): Applied DEC-048. Added requirement IDs, launch limits for program length and workgroup size, the rules between parameters, and separate columns for the 45F and 85F. Moved the parameters to `spec/targets.yaml`. Removed `HAS_FP32`, which had one value.
 - **0.1** (2026.12.22): Original proposal.

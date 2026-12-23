@@ -44,12 +44,18 @@ class Reg:
     """A register operand.
 
     `type` declares the type of the value held. With `cast`, it instead reinterprets the bits for
-    one use (ISA-084).
+    one use (ISA-084). `high` selects the high half for an f16 operand (ISA-088).
     """
 
     id: int
     type: str | None = None
     cast: bool = False
+    high: bool = False
+
+    @property
+    def h(self) -> "Reg":
+        """The high half: `k.ADD.f16(v.h, a, b.h)`."""
+        return replace(self, high=True)
 
 
 @dataclass(frozen=True)
@@ -64,7 +70,7 @@ class Pred:
 
 def bitcast(reg: Reg, type_: str) -> Reg:
     """Read the bits of `reg` as `type_`, for one use."""
-    return Reg(reg.id, _type_name(load(), type_), cast=True)
+    return replace(reg, type=_type_name(load(), type_), cast=True)
 
 
 class _NamedRegisters:
@@ -125,10 +131,10 @@ def _split_modifiers(op: Op, mods: list[str]) -> tuple[str | None, str | None, i
     return type_, space, source
 
 
-def _operand_order(op: Op, space: str | None) -> list[str]:
-    """Operands to write for a sub-op or alias, in text order."""
+def _operand_order(op: Op, space: str | None, type_: str | None) -> list[str]:
+    """Operands to write for a sub-op or alias and a type, in text order."""
     alias = op.aliases.get(space)
-    names = re.findall(r"{(\w+)}", op.template(alias.space if alias else space))
+    names = re.findall(r"{(\w+)}", op.template(alias.space if alias else space, type_))
     return [n for n in names if not (alias and n in alias.fixed)]
 
 
@@ -146,7 +152,7 @@ def build_line(
     if op is None:
         raise AsmError(f"unknown instruction {name}")
     type_, space, source = _split_modifiers(op, mods)
-    order = _operand_order(op, space)
+    order = _operand_order(op, space, type_)
     if len(operands) != len(order):
         raise AsmError(f"{name} takes {len(order)} operands ({', '.join(order)})")
     given = dict(zip(order, operands, strict=True))
@@ -182,7 +188,9 @@ def build_line(
             regs[operand] = value
     if annotation:
         annotation = _type_name(isa, annotation)
-    return Line(Instr(name, type_, space, guard.code, **values), where, target, regs, annotation)
+    high = frozenset(operand for operand, reg in regs.items() if reg.high)
+    instr = Instr(name, type_, space, guard.code, **values, high=high)
+    return Line(instr, where, target, regs, annotation)
 
 
 @dataclass
@@ -384,6 +392,7 @@ def _parse_pred(text: str) -> Pred:
 
 def _parse_reg(isa: Isa, text: str) -> Reg:
     name, _, cast = text.partition(":")
+    name, high = name.removesuffix(".h"), name.endswith(".h")
     if m := NUMBERED.fullmatch(name):
         bank = isa.vgpr if m[1] == "v" else isa.sgpr
         if int(m[2]) >= len(bank):
@@ -393,6 +402,7 @@ def _parse_reg(isa: Isa, text: str) -> Reg:
         reg = Reg(isa.named_by_name[name].id)
     else:
         raise AsmError(f"{name} is not a register")
+    reg = replace(reg, high=high)
     return replace(reg, type=_type_name(isa, cast), cast=True) if cast else reg
 
 
@@ -418,11 +428,11 @@ def _parse_statement(isa: Isa, text: str, where: str) -> Line:
     if op is None:
         raise AsmError(f"unknown instruction {name}")
     mods = mods.split(".")[1:]
-    _, space, _ = _split_modifiers(op, mods)
-    order = _operand_order(op, space)
+    type_, space, _ = _split_modifiers(op, mods)
+    order = _operand_order(op, space, type_)
 
     alias = op.aliases.get(space)
-    template = op.template(alias.space if alias else space)
+    template = op.template(alias.space if alias else space, type_)
     if alias and alias.fixed:
         template = ", ".join(f"{{{n}}}" for n in order)
     # Punctuation must match; the spaces around it are optional.
