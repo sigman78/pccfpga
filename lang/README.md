@@ -180,6 +180,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else reads the counter |
 | Sums | Forms `FMA`. Adds the fixed and uniform parts of an integer or fixed-point sum first |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
+| Order | Starts loads early, and puts something else between a value and its first use |
 | `f16` | Does two equal operations with one `f16x2` instruction, if they do not need each other. Two values may share a register |
 
 **To help with `f16` pairs,** write the same steps for each value, as vectors do. Multiplying both by the same varying
@@ -191,11 +192,16 @@ nothing of warps and registers, and the same shader written by hand. Random prog
 nested control flow in combinations that nobody would write. `tests/test_lang_kernels.py` does the same for kernels, and
 compares all of memory.
 
-| Kernels | Estimated cycles (SIM-014, `four_lanes`), compared with those by hand |
+| Program | Estimated cycles (SIM-014, `four_lanes`), compared with the one by hand |
 | :--- | :--- |
-| `matmul`, 48 × 48 | 9.0% fewer than `matmul`, 3.2% more than `matmul_tuned` |
-| `histogram` | 1.2% more |
-| `sobel` | 4.9% more |
+| `gradient`, `plasma`, `blobs`, 320 × 240 | 1.4%, 10.0% and 11.9% fewer |
+| `julia`, `ball`, 320 × 240 | 3.7% and 12.9% fewer |
+| `lattice`, 160 × 120 | 3.0% fewer |
+| `matmul`, 48 × 48 | 21.6% fewer than `matmul`, 11.2% fewer than `matmul_tuned` |
+| `histogram`, `sobel` | 8.7% and 3.7% fewer |
+
+These are estimates. On the RTL, many launches take longer than estimated (`docs/proposals/ISS-046-performance-study.md`),
+and nothing compiled has been measured there yet.
 
 `ball` and `lattice` round in other places than their versions by hand. At 64 × 48 pixels, at most 80 of 3072 differ by
 more than 4 of 255, most of them at the edges of the mirrored squares. The other four are equal on every bit.

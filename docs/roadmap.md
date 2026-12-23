@@ -53,8 +53,9 @@ A language with a syntax like C, and its compiler (DEC-086). `lang/README.md` de
 | L1 | Parser, types, straight-line code, `FMA`, registers, interpreter | **Done**: `gradient` and `plasma` equal those written by hand, bit for bit |
 | L2 | Work per row, common subexpressions | **Done**: so does `blobs` |
 | L3 | `if`, loops, `break`, `continue`, `return` | **Done**: `julia` equals the one by hand, `ball` and `lattice` differ only in rounding. |
-| L4 | Short `if`, reloading of constants, vectors, `just compile` | **Done** in the simulator: all six shaders take between 6.3% fewer and 1.2% more estimated cycles than by hand. Still to do: a run on the board |
-| L5 | General kernels with buffers, `LDS`, atomics and barriers | **Done** in the simulator: `matmul`, `histogram` and `sobel` give the results of their references. They take between 9.0% fewer and 4.9% more estimated cycles than by hand, and `matmul` 3.2% more than `matmul_tuned` |
+| L4 | Short `if`, reloading of constants, vectors, `just compile` | **Done** in the simulator: all six shaders work. Still to do: a run on the board |
+| L5 | General kernels with buffers, `LDS`, atomics and barriers | **Done** in the simulator: `matmul`, `histogram` and `sobel` give the results of their references |
+| L6 | Two `f16` in one instruction, regrouped sums, order of instructions | **Done** in the simulator: all six shaders and three kernels take 1.4% to 21.6% fewer estimated cycles than by hand. Still to do: measure them on the RTL |
 
 ## Next
 Nothing here is decided. These are the steps with the most to gain, with what is known about them:

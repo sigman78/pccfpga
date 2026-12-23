@@ -5,7 +5,8 @@ from dataclasses import replace
 from lang.ir import Block
 from lang.machine import Code, Label, Lowering, Node, Operand, Register
 from lang.registers import allocate, same_kind
-from lang.source import Position
+from lang.schedule import schedule
+from lang.source import CompileError, Position
 from sim.asm import P0, C, Kernel, Pred, Program, Reg, bitcast
 
 OPPOSITE = {"z": "nz", "nz": "z"}
@@ -15,9 +16,20 @@ Places = list[Position | None]  # where in the source each instruction comes fro
 
 
 def emit(program: Block) -> tuple[Program, Places]:
-    code = Lowering(program).code
+    # The allocator changes nodes, so each try has its own.
+    code, numbers = _number(Lowering(program).code)
+    try:
+        faster = _number(schedule(Lowering(program).code))
+    except CompileError:  # values that live longer need more registers
+        faster = None
+    if faster and len(faster[0]) <= len(code):  # they may also need copies, or loads again
+        code, numbers = faster
+    return _Writer(numbers).write(code)
+
+
+def _number(code: Code) -> tuple[Code, dict[int, int]]:
     code, numbers = allocate(code)
-    return _Writer(numbers).write(simplify(expand(code, numbers)))
+    return simplify(expand(code, numbers)), numbers
 
 
 def expand(code: Code, numbers: dict[int, int]) -> Code:

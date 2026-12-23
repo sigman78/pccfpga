@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lang import machine, registers
+from lang import emit, machine, registers
 from lang.ir import Value, compute, walk
 from lang.ir import interpret as run
 from lang.listing import listing, loop_of_pixels
@@ -725,6 +725,37 @@ def test_the_listing_shows_each_line_and_what_runs_per_row():
     assert "test.pcc:2: pixel u32 test(f16 x, f16 y) { f16 a = sin(y);" in row
     assert "test.pcc:3: return u32(column) +" in pixels
     assert text.endswith("-- once per row --\n" + text.split("\n")[-2] + "\n")
+
+
+def test_nothing_waits_for_a_load_if_something_else_can_run():
+    body = "return p * 3 + frame * 5 + buttons;"
+    program = shader(body, "param u32 p = 1;").program(16, 8)
+    loads = 0
+    for a, b in zip(program.instrs, program.instrs[1:], strict=False):
+        if a.name == "LD":
+            loads += 1
+            assert a.rd not in (b.rs1, b.rs2, b.rs3)
+    assert loads == 4
+
+
+def test_an_order_that_needs_too_many_registers_is_not_used(monkeypatch):
+    """The order of the source needs a few registers here, and the other one more than there are."""
+    body = "u32 r = 0;" + "".join(f"r ^= u32.bits(sin(x * {n}.0));" for n in range(1, 40))
+    wanted = image(f"{body} return r;")
+    monkeypatch.setitem(registers.LIMITS, "v", 9)
+    monkeypatch.setattr(emit, "schedule", backwards)
+    assert image(f"{body} return r;") == wanted
+
+
+def backwards(code):
+    """Another correct order: all that needs no result of its part comes first."""
+    from lang import schedule as module
+
+    step, module.STEP = module.STEP, 0
+    try:
+        return module.schedule(code)
+    finally:
+        module.STEP = step
 
 
 TWO_AT_A_TIME = """

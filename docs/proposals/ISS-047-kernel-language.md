@@ -258,6 +258,7 @@ Measured on 2026-12-23 at `a5b528c`: one image of 320 × 240 pixels, image 60 at
 | L3 | `if`, loops, `break`, `continue`, `return`, and the random programs | `julia`, `ball`, `lattice` |
 | L4 | Short `if`, reloading of constants, vectors, `just compile` | All six within 10%, and on the board |
 | L5 | General kernels (part F) | `matmul`, `histogram` and `sobel` within 10% |
+| L6 | Added after the approval: two `f16` in one instruction (part F), regrouped sums, order of instructions | Fewer estimated cycles than without, for each program |
 
 ## Part F: later
 - **General kernels** (done, `lang/README.md` has the rules): `kernel void blur(global u32 *in, ...)`, `shared` arrays in `LDS`, `atomic_add`, `barrier()`. A
@@ -265,7 +266,7 @@ Measured on 2026-12-23 at `a5b528c`: one image of 320 × 240 pixels, image 60 at
   start.
 - **Values of other lanes** (`SHFL`), for derivatives. It reads inactive lanes, so it breaks the rule for vGPRs above and
   needs one of its own.
-- **Packing** two `f16` into one register, for `f16x2` arithmetic.
+- **Packing** two `f16` into one register, for `f16x2` arithmetic (done in L6).
 - **Tables** in `CONST`.
 - **Source lines in the trace report.**
 
