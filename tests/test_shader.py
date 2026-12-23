@@ -363,21 +363,32 @@ def test_layout():
 
 @needs_tools
 def test_memory_page_with_the_sdram():
-    """Some rows of the page about memory are measured again, with the cases of one session."""
-    size = study_memory.PER_SESSION
-    cases = study_memory.CASES[size : 2 * size]
+    """The page about memory is current: all cases without the display, and one session with it."""
+    size, cases = study_memory.PER_SESSION, study_memory.CASES
+    sessions = [cases[n : n + size] for n in range(0, len(cases), size)]
     shader_sim.build(*study_memory.UNIT)
-    with ProcessPoolExecutor(2) as pool:
-        dark, shown = pool.map(study_memory.in_unit, [cases, cases], [False, True])
+    with ProcessPoolExecutor(4) as pool:
+        lit = pool.submit(study_memory.in_unit, sessions[1], True)
+        tasks = [pool.submit(study_memory.in_unit, session, False) for session in sessions]
+        dark = [pair for task in tasks for pair in task.result()]
+        shown = lit.result()
     page = study_memory.PAGE.read_text(encoding="utf-8")
-    for case, a, b in zip(cases, dark, shown, strict=True):
-        for row in (study_memory.unit_row(case, a, b), study_memory.shares_row(case, a)):
-            assert row in page, "run `uv run python -m tools.study_memory`"
-        for launch in (*a, *b):
-            sdram, limits = launch.sdram, launch.limits
-            parts = sum(sdram[name] for name in ("moving", "refresh", "row", "turn", "idle"))
-            assert parts == sdram["all"]
-            # Each word that the core sends or gets is two halves for the SDRAM.
-            words = limits["read_requests"] + limits["write_requests"]
-            assert abs(sdram["core"] - 2 * words) <= 2
-            assert abs(sdram["core"] + sdram["display"] - sdram["moving"]) <= 16
+    old = "run `uv run python -m tools.study_memory`"
+
+    def without_display(row: str) -> list[str]:
+        return [cell for n, cell in enumerate(row.split("|")) if n not in (3, 4, 6)]
+
+    rows = [without_display(line) for line in page.splitlines()]
+    for case, pair in zip(cases, dark, strict=True):
+        assert without_display(study_memory.unit_row(case, pair, pair)) in rows, old
+        assert study_memory.shares_row(case, pair) in page, old
+    for case, a, b in zip(sessions[1], dark[size:], shown, strict=False):
+        assert study_memory.unit_row(case, a, b) in page, old
+    for launch in (launch for pair in (*dark, *shown) for launch in pair):
+        sdram, limits = launch.sdram, launch.limits
+        parts = sum(sdram[name] for name in ("moving", "refresh", "row", "turn", "idle"))
+        assert parts == sdram["all"]
+        # Each word is two halves for the SDRAM. A store of bytes needs only one of them.
+        words = limits["read_requests"] + limits["write_requests"]
+        assert words <= sdram["core"] <= 2 * words + 2
+        assert abs(sdram["core"] + sdram["display"] - sdram["moving"]) <= 16

@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("kernels", nargs="*", metavar="KERNEL", help=", ".join(KERNELS))
     parser.add_argument("--lanes", type=int, choices=CORES, default=4, help="default: 4")
-    parser.add_argument("--latency", type=int, default=26, help="of the memory, default: 26")
+    parser.add_argument("--latency", type=int, default=21, help="of the memory, default: 21")
     args = parser.parse_args(argv)
     if unknown := set(args.kernels) - set(KERNELS):
         parser.error(f"no kernel named {', '.join(sorted(unknown))}")

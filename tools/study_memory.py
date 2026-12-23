@@ -61,6 +61,7 @@ class Case:
 
 LOAD, STORE = "LD.b32.glob {d}, {a}", "ST.b32.glob {a}, v1"
 ADD = "ATOM_ADD.u32.glob {d}, {a}, v1"
+SINGLE = "`LD.glob` 8 lanes, miss, same line"
 CASES = [
     Case("`LD.glob` scalar, hit", LOAD, 4, lane=0),
     *(
@@ -68,7 +69,7 @@ CASES = [
         for n in (1, 2, 4, 8)
     ),
     Case("`LD.glob` scalar, miss", LOAD, 4, 32, 0),
-    Case("`LD.glob` 8 lanes, miss, same line", LOAD, 32, 32),
+    Case(SINGLE, LOAD, 32, 32),
     Case(
         "`LD.glob` 8 lanes, miss, same line, each access in another row", LOAD, 32, 1024, copies=4
     ),
@@ -281,11 +282,13 @@ board does, so a miss takes about one cycle more there.
 
 - **Latency:** one warp that waits for each access, from the last beat until the result can be used.
   `max` is the longest one while the display shows an image: it reads a whole line of the image at
-  once, and goes first.
+  once, and goes first. That of a store ends when the core is done with it. The SDRAM may get the
+  data later.
 - **Each:** cycles from one access to the next, if 8 warps have nothing else to do.
 - **MB/s:** what the program gets or stores in that time, without the display. Bytes that were only
   loaded with a line do not count.
-- **Limit:** what holds the 8 warps back.
+- **Limit:** what holds the 8 warps back. These are rules of thumb for the numbers below. Only a run
+  with that limit relaxed can prove it (step 5 of ISS-046).
   - *4 at a time*: `SLOTS`. The time for each is about a quarter of the latency.
   - *Memory unit*: it copies one word or serves one lane per cycle, for at least 85% of the time.
   - *Atomic*: one addition at a time.
@@ -345,8 +348,9 @@ def unit_row(case: Case, dark: tuple[Run, Run], shown: tuple[Run, Run]) -> str:
 
 def shares_row(case: Case, dark: tuple[Run, Run]) -> str:
     run = dark[1]
-    names = ("slots", "waiting", "queue", "fills", "requests", "bus", "copying", "data")
-    cells = [f"{run.limits[name] / run.limits['busy']:.0%}" for name in names]
+    names = ("slots", "waiting", "queue", "fills", "requests", "crossing", "copying", "data")
+    counts = run.limits | {"crossing": run.sdram["crossing"]}
+    cells = [f"{counts[name] / run.limits['busy']:.0%}" for name in names]
     cells += [f"{run.sdram[name] / run.sdram['all']:.0%}" for name in ("moving", "row", "idle")]
     return f"| {case.name} | {' | '.join(cells)} |"
 
@@ -358,6 +362,20 @@ def alone_row(case: Case, runs: list[tuple[Run, Run]]) -> str:
     return f"| {case.name} | {' | '.join(cells)} |"
 
 
+def bus_text(dark: Run, shown: Run) -> str:
+    """How long memory takes, seen from the core, for single lines."""
+
+    def text(run: Run) -> str:
+        low, high = run.limits["read_latency_min"], run.limits["read_latency_max"]
+        mean = run.limits["read_latency_sum"] / run.limits["read_requests"]
+        return f"{low} to {high} cycles, {mean:.0f} on average"
+
+    return (
+        "One warp that loads a line at a time gets the answer to a request after\n"
+        f"{text(dark)}. With the display: {text(shown)}.\n"
+    )
+
+
 def page(s: Study) -> str:
     dark = [s.unit[n, False] for n in range(len(CASES))]
     unit = [unit_row(case, dark[n], s.unit[n, True]) for n, case in enumerate(CASES)]
@@ -367,6 +385,8 @@ def page(s: Study) -> str:
         for n, case in enumerate(CASES)
         if case.differs_alone
     ]
+    line = next(n for n, case in enumerate(CASES) if case.name == SINGLE)
+    unit[-1] += "\n\n" + bus_text(dark[line][0], s.unit[line, True][0]).rstrip()
     parts = [(UNIT_TEXT, unit), (SHARES_TEXT, shares), (ALONE_TEXT, lone)]
     return INTRO + "\n".join(text + "\n".join(rows) + "\n" for text, rows in parts)
 

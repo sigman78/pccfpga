@@ -14,11 +14,13 @@ board does, so a miss takes about one cycle more there.
 
 - **Latency:** one warp that waits for each access, from the last beat until the result can be used.
   `max` is the longest one while the display shows an image: it reads a whole line of the image at
-  once, and goes first.
+  once, and goes first. That of a store ends when the core is done with it. The SDRAM may get the
+  data later.
 - **Each:** cycles from one access to the next, if 8 warps have nothing else to do.
 - **MB/s:** what the program gets or stores in that time, without the display. Bytes that were only
   loaded with a line do not count.
-- **Limit:** what holds the 8 warps back.
+- **Limit:** what holds the 8 warps back. These are rules of thumb for the numbers below. Only a run
+  with that limit relaxed can prove it (step 5 of ISS-046).
   - *4 at a time*: `SLOTS`. The time for each is about a quarter of the latency.
   - *Memory unit*: it copies one word or serves one lane per cycle, for at least 85% of the time.
   - *Atomic*: one addition at a time.
@@ -52,6 +54,9 @@ board does, so a miss takes about one cycle more there.
 | `ATOM_ADD.lds` 8 lanes | 72 | 72 | 72 | 56.0 | 56.0 | 43 | Atomic |
 | Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 568 | 16.2 | 18.2 | 148 | Several |
 
+One warp that loads a line at a time gets the answer to a request after
+18 to 32 cycles, 20 on average. With the display: 18 to 512 cycles, 28 on average.
+
 ## What is full
 The same runs with 8 warps and without the display.
 
@@ -73,8 +78,8 @@ The same runs with 8 warps and without the display.
 | `LD.glob` scalar, miss | 93% | 0% | 0% | 1% | 0% | 0% | 57% | 7% | 85% | 10% | 5% |
 | `LD.glob` 8 lanes, miss, same line | 94% | 2% | 29% | 0% | 0% | 0% | 47% | 47% | 69% | 8% | 22% |
 | `LD.glob` 8 lanes, miss, same line, each access in another row | 94% | 3% | 37% | 0% | 0% | 0% | 44% | 44% | 66% | 25% | 8% |
-| `LD.glob` 8 lanes, miss, 8 lines | 99% | 92% | 0% | 92% | 0% | 5% | 64% | 8% | 96% | 3% | 0% |
-| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 99% | 94% | 0% | 94% | 0% | 37% | 48% | 6% | 72% | 27% | 0% |
+| `LD.glob` 8 lanes, miss, 8 lines | 99% | 92% | 0% | 92% | 0% | 16% | 64% | 8% | 96% | 3% | 0% |
+| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 99% | 94% | 0% | 94% | 0% | 52% | 48% | 6% | 72% | 27% | 0% |
 | `LD.const` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 98% |
 | `LD.const` 8 lanes, miss, same line | 94% | 2% | 28% | 0% | 0% | 0% | 47% | 47% | 70% | 7% | 22% |
 | `LD.lds` scalar | 82% | 0% | 0% | 0% | 0% | 0% | 0% | 19% | 0% | 0% | 99% |
@@ -82,13 +87,13 @@ The same runs with 8 warps and without the display.
 | `ST.glob` 1 lane | 81% | 0% | 0% | 0% | 0% | 0% | 0% | 16% | 24% | 5% | 70% |
 | `ST.glob` 8 lanes, same line | 93% | 42% | 0% | 0% | 42% | 42% | 0% | 58% | 86% | 11% | 1% |
 | `ST.glob` 8 lanes, same line, each access in another row | 94% | 54% | 0% | 0% | 54% | 54% | 0% | 46% | 68% | 30% | 1% |
-| `ST.glob` 8 lanes, each lane in another row | 98% | 85% | 0% | 0% | 85% | 85% | 0% | 15% | 22% | 77% | 0% |
+| `ST.glob` 8 lanes, each lane in another row | 98% | 85% | 0% | 0% | 85% | 86% | 0% | 15% | 22% | 77% | 0% |
 | `ST.glob.u8` 8 lanes, 8 bytes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 74% | 5% | 21% |
 | `ST.lds` 8 lanes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 0% | 0% | 99% |
 | `ATOM_ADD.glob` 8 lanes, hit | 98% | 86% | 0% | 0% | 0% | 0% | 0% | 14% | 21% | 0% | 77% |
 | `ATOM_ADD.glob` 8 lanes, miss, same line | 99% | 91% | 0% | 0% | 0% | 0% | 9% | 9% | 27% | 2% | 69% |
 | `ATOM_ADD.lds` 8 lanes | 98% | 86% | 0% | 0% | 0% | 0% | 0% | 14% | 0% | 0% | 99% |
-| Copy: `LD.glob` and `ST.glob` of a line | 94% | 21% | 32% | 0% | 0% | 6% | 25% | 50% | 74% | 12% | 13% |
+| Copy: `LD.glob` and `ST.glob` of a line | 94% | 21% | 32% | 0% | 0% | 8% | 25% | 50% | 74% | 12% | 13% |
 
 ## The core alone
 The memory behind the core takes one request in every cycle, and answers each after a fixed time of
