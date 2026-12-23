@@ -10,6 +10,7 @@ import struct
 from examples.host import Host, argument, constant, pixel_position, store_pixel
 from sim.asm import C, Kernel
 
+ABOUT = "Draws a colorful wave pattern by adding three waves."
 STAGE = 3
 SIZE = (128, 96)
 WAVES_X, WAVES_Y, RINGS = 1.5, 1.25, 3.0

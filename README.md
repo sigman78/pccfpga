@@ -41,6 +41,7 @@ just trace show squares
 | Command | What it does |
 | :--- | :--- |
 | `just example NAME` | Draw an example into `build/`; `all` draws every one. See [`examples/README.md`](examples/README.md) |
+| `just stress` | Run small real workloads that stress the ISA. See [`stress/README.md`](stress/README.md) |
 | `just sim FILE` | Run a `.s` or `.hex` kernel. `--trace` records it in `build/trace` |
 | `just trace [COMMAND NAME]` | List or analyze traces. See [`tools/trace/README.md`](tools/trace/README.md) |
 | `uv run python -m sim.asm kernel.s -o kernel.hex --stage 1` | Assemble to `.hex` |

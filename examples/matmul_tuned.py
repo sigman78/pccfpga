@@ -9,7 +9,9 @@ from examples.host import Host, argument
 from examples.matmul import SIZE, STAGE, reference
 from sim.asm import C, Kernel, bitcast
 
-__all__ = ["SIZE", "STAGE", "draw", "reference"]
+__all__ = ["ABOUT", "SIZE", "STAGE", "draw", "reference"]
+
+ABOUT = "Draws the same blurred image as matmul, with a shorter inner loop."
 
 
 def multiply_kernel(left_type: str, right_type: str) -> Kernel:

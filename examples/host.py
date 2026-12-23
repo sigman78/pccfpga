@@ -28,8 +28,13 @@ class Host:
         target: str = DEFAULT_TARGET,
         seed: int | None = None,
         trace: Path | None = None,
+        about: str = "",
     ):
-        """`trace` is a path without suffix; launch 1 is traced to `<trace>-1.jsonl`, and so on."""
+        """`trace` is a path without suffix; launch 1 is traced to `<trace>-1.jsonl`, and so on.
+
+        `about` goes into the traces: what the kernel does, in plain words.
+        """
+        self.about = about
         if width <= 0 or height <= 0 or width % BLOCK or height % BLOCK:
             raise ValueError(f"width and height must be positive multiples of {BLOCK}")
         self.width, self.height = width, height
@@ -69,7 +74,7 @@ class Host:
         if self.trace:
             path = self.trace.with_name(f"{self.trace.name}-{len(self.launches) + 1}.jsonl")
             self.traces.append(path)
-            counters = run_traced(path, words, descriptor, self.memory, **options)
+            counters = run_traced(path, words, descriptor, self.memory, self.about, **options)
         else:
             counters = run(words, descriptor, self.memory, **options)
         self.launches.append(counters)

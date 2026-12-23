@@ -50,6 +50,16 @@ class Profile:
             mix[self.program.instr(pc).name] += counters.instructions
         return mix
 
+    def vgpr_reads(self) -> Counter[int]:
+        """Vector instructions by the number of different vGPRs they read (TGT-004)."""
+        isa, reads = self.program.isa, Counter()
+        for pc, counters in self.at.items():
+            instr = self.program.instr(pc)
+            operands = isa.by_name[instr.name].used_operands(instr.space, instr.type)
+            used = {getattr(instr, name) for name, kind in operands.items() if kind == "src"}
+            reads[sum(reg in isa.vgpr for reg in used)] += counters.vector_instructions
+        return +reads
+
     def rows(self) -> list[dict]:
         """One row per instruction of the program. A value that does not apply is None."""
         total = self.total.instructions or 1

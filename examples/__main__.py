@@ -11,8 +11,9 @@ from examples import EXAMPLES
 from examples.host import Host, write_png
 from sim.core import TRACES
 from sim.target import DEFAULT_TARGET, load_target, load_targets
+from tools.page import open_page
 from tools.trace.reader import Trace
-from tools.trace.report import open_report, write_report
+from tools.trace.report import write_report
 
 SHOWN_WIDTH = 512  # small images are enlarged to about this many pixels
 
@@ -22,7 +23,7 @@ def run_example(name: str, args: argparse.Namespace) -> bool:
     example = EXAMPLES[name]
     width, height = args.size or example.SIZE
     trace = TRACES / name if args.trace or args.report else None
-    host = Host(width, height, args.target, args.seed, trace)
+    host = Host(width, height, args.target, args.seed, trace, example.ABOUT)
     example.draw(host)
     pixels = host.pixels()
     path = args.output or Path("build") / f"{name}.png"
@@ -38,7 +39,7 @@ def run_example(name: str, args: argparse.Namespace) -> bool:
         if args.report:
             report = trace.with_suffix(".html")
             write_report(Trace(trace), report)
-            open_report(report)
+            open_page(report)
             trace = report
         print(f"  saved {trace}")
 

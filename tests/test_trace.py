@@ -25,7 +25,7 @@ from tools.trace.diff import compare
 from tools.trace.listing import GROUP_OF, GROUPS, arrows, branches_to, loops
 from tools.trace.profile import Profile
 from tools.trace.reader import Program, Trace, TraceError, find_trace
-from tools.trace.report import report_data
+from tools.trace.report import report_data, summary
 from tools.trace.state import WarpState
 from tools.trace.warps import Timeline, WarpAnalysis
 
@@ -83,9 +83,12 @@ def divergent(tmp_path):
 @pytest.mark.parametrize("name", ["t.jsonl", "t.jsonl.gz"])
 def test_file_describes_the_run(tmp_path, small, name):
     path = tmp_path / name
-    counters = record_run(path, "MOVI v0, 1\nEXIT", grid=(3, 1), target=small, seed=4)
+    counters = record_run(
+        path, "MOVI v0, 1\nEXIT", grid=(3, 1), target=small, seed=4, about="A test."
+    )
     trace = Trace(path)
     assert trace.header["target"] == trace.program.target.name == small
+    assert trace.header["about"] == "A test."
     assert (trace.header["seed"], trace.header["stage"]) == (4, 2)
     assert trace.header["kernel"]["grid_dim"] == [3, 1]
     assert trace.program.text(0) == "MOVI v0, 0x00000001"
@@ -723,16 +726,37 @@ def test_report(tmp_path, divergent, capsys):
     page = divergent.with_suffix(".html").read_text(encoding="utf-8")
     embedded = re.search(r'id="data">(.*?)</script>', page, re.S)[1]
     assert json.loads(embedded) == json.loads(json.dumps(data))
+    assert json.loads(divergent.with_suffix(".json").read_text(encoding="utf-8")) == json.loads(
+        embedded
+    )
+    text = divergent.with_suffix(".md").read_text(encoding="utf-8")
+    assert "| 6 | SAVEXEC s1, p1 | 16 |" in text and "ran to completion" in text
+    assert len(re.findall(r"^\| \d+ \|.* \|$", text.split("## Program")[1], re.M)) == len(
+        data["code"]
+    )
     assert "http" not in page  # it must work offline
     for name, _ in data["groups"]:
         assert page.count(f"--{name}: #") == 2  # a color for light and one for dark mode
+
+
+def test_report_explains_the_kernel(tmp_path):
+    path = tmp_path / "x.jsonl"
+    record_run(path, "EXIT", about="Does <nothing>.")
+    data = report_data(Trace(path))
+    assert data["about"] == "Does <nothing>." and "Does <nothing>." in summary(data)
+    record_run(path, "EXIT")
+    data = report_data(Trace(path))
+    assert "about" not in Trace(path).header and data["about"] is None
+    assert "None" not in summary(data)
 
 
 def test_report_of_a_program_with_illegal_words(tmp_path, divergent):
     """An RTL trace may come with a program that holds data after its end."""
     program = tmp_path / "k.hex"
     program.write_text(parse(DIVERGENT).hex(1) + "\n" + "0" * 16 + "\n", encoding="utf-8")
-    row = report_data(Trace(divergent, program))["code"][-1]
+    data = report_data(Trace(divergent, program))
+    row = data["code"][-1]
+    assert f"| {row['pc']} | 0 |" in summary(data)
     assert (row["group"], row["to"], row["count"]) == (None, None, 0)
 
 

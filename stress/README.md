@@ -1,0 +1,73 @@
+# Stress Kernels
+
+Small versions of real workloads that look for weak points of the ISA before there is RTL. The problem
+sizes are small, but the structure of each kernel is the usual one: its instruction mix, memory accesses
+and divergence are realistic.
+
+```text
+just stress                            run all of them on the default target
+just stress bfs --seed 1 --mix         one of them, with random scheduling and its instruction mix
+just stress raster --report            also analyze the run in the browser
+just stress all --target reference
+```
+
+Every output is compared with a NumPy reference. The exit code is 1 if one differs.
+
+| Name | Stage | Workload | Looks at |
+| :--- | :---: | :--- | :--- |
+| `sad` | 1 | Block motion search, 32 × 32 frame | Byte loads at every alignment, absolute differences, a minimum over a workgroup |
+| `histogram` | 1 | 256 saturating bins, 64 × 64 image | `ATOM_ADD` in `LDS` and `GLOB`, crowded banks |
+| `bfs` | 1 | Breadth-first search, 128 nodes | Loads through a loaded index, uneven loops, claiming with `ATOM_ADD` |
+| `scan` | 1 | Blelloch prefix sum, 64 values | Power-of-2 strides in `LDS`, many barriers, idle warps |
+| `scan_shuffle` | 3 | The same with `SHFL` | What `SHFL` saves |
+| `bitonic` | 1 | Sort of 128 keys with a payload | `CMP` and `SEL` without branches, constant `LDS` traffic |
+| `bitonic_shuffle` | 3 | Sort of 64 keys with `SHFL` | `SHFL.xor`, `MIN` and `MAX`, `CALL` and `RET` |
+| `sobel` | 2 | 3 × 3 edge filter, 64 × 64 image | Tile border in `LDS`, mixed fixed-point `FMA`, saturation, `PACK` |
+| `raster` | 2 | Triangle bins and 16 × 16 tiles, 64 × 64 image | Append with `ATOM_ADD`, `q8.24` × `q16.16`, Z16 in `LDS`, skipped shading |
+| `sphere_trace` | 3 | Ball on a floor, 24 × 24 image | `f16` precision, `SFU.rsq`, uneven loops, normals from quads |
+
+## Columns
+| Column | Meaning |
+| :--- | :--- |
+| `words` | Program length of each kernel. The limit is 150 |
+| `steps` | Instructions run by all warps |
+| `scalar` | Share of scalar and control instructions |
+| `lanes` | Lane utilization (SIM-006) |
+| `lines` | Lines per `GLOB` instruction |
+| `conflicts` | Bank conflicts per `LDS` instruction |
+| `3 vGPRs` | Share of vector instructions that read three different vGPRs, which two read ports cannot do at once (TGT-004) |
+| `seconds` | Time the simulator took. It says nothing about hardware (SIM-009) |
+
+## Findings on `ecp5_85f`
+Shares are shares of the steps of that kernel, not of time. No instruction below has been added.
+
+**Costs of the ISA**
+- **No absolute value.** `sad` needs `SUB`, `SUB` and `MAX` per pixel. An `ABS` would save 12% of its steps,
+  and an absolute difference in one instruction 25%. In `sobel`, `ABS` would save 3%.
+- **Uniform records are loaded word by word.** `raster` reads 16 words per triangle into sGPRs, which is 15%
+  of its steps. A scalar load of 4 words at once would save 11%.
+- **One `f16` in both halves takes a `PACK`.** This is needed before scaling an `f16x2` by a scalar, and is 5%
+  of `sphere_trace`.
+- **`ATOM_ADD` is the only atomic.** `sad` needs a tree with 5 barriers for a minimum, and `histogram` a second
+  launch to clamp. `bfs` can claim nodes with `ATOM_ADD`, so it does not need a compare-and-swap.
+
+**Limits to know about**
+- **`f16` range:** the normal in `sphere_trace` first came out wrong. A step between pixels is about 0.05, so the
+  squared length of their cross product was below the smallest `f16` and became 0. Normalizing both sides
+  first fixes it for 14 more instructions.
+- **Power-of-2 strides:** the trees of `scan` cause 1.5 conflicts per access, out of at most 4. `histogram` causes
+  1.9 per `ATOM_ADD`. All other kernels cause none.
+- **Idle warps:** 75% of the steps in `scan` are scalar or control instructions, many of them in warps that only
+  go from one barrier to the next.
+
+**What holds up**
+- **Two read ports:** less than 1% of all vector instructions read three different vGPRs.
+- **`SHFL`:** `scan_shuffle` needs 3.9 times fewer steps than `scan`, and has no conflicts.
+- **`bitonic` has no conflicts,** because neighboring lanes always use neighboring words or pairs.
+- **Uneven work is correct but costly:** `bfs` uses 29% of its lanes, and a quarter of its steps change `EXEC`.
+- **Coverage:** together the kernels use every instruction except `NOP`, `PLOG` and `VOTE`.
+
+## Adding a kernel
+Add a module with `ABOUT` (what it does, in plain words, for the reports), `STAGE`, `run(host)` and
+`reference()`, and list it in `stress/__init__.py`. Both functions return named arrays that must be equal. The reference must not use the arithmetic in `sim/`. For `f16`, use
+`stress/half.py`, because `np.float16` keeps denormals (ISA-071).

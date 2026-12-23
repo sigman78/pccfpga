@@ -21,6 +21,9 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 - **Encodings and parameters:** edit `spec/isa.yaml` or `spec/targets.yaml` and run `just docs`. Never
   hard-code them in Python, and never edit the tables between `gen` markers.
 - **Timing:** never add cycles to the simulator or its tools (SIM-009).
+- **Machine-readable output:** every page or chart for people also gets a counterpart for scripts and
+  language models, from the same data: a compact Markdown summary and the full data as JSON. `write_page` in
+  `tools/page.py` writes all three.
 - **Gaps in the specs:** log an `ISS` in `docs/issues.md` instead of choosing silently in code.
 - **Terms:** use `docs/glossary.md` in specs, code and tool output. Specs and technical docs use the main
   term; its listed synonyms are fine elsewhere. Do not invent others.
@@ -49,7 +52,9 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `sim/f16.py` | Bit-exact `f16` arithmetic and the `SFU` tables |
 | `sim/target.py` | Loads and validates target profiles |
 | `examples/` | Kernels that draw into a framebuffer, with plain Python references |
+| `stress/` | Stress kernels with NumPy references, and what they revealed about the ISA |
 | `tools/trace/` | Trace analysis: profile, warps, show, state, diff, HTML report |
+| `tools/page.py`, `tools/page.css`, `tools/page.js` | Shared parts of the HTML pages, and their counterparts |
 | `tools/` | Doc table generator, ID checker, and exact `f16` reference (`study_f16.py`) |
 | `tests/` | Tests, including the proof kernels of each stage |
 

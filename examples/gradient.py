@@ -3,6 +3,7 @@
 from examples.host import Host, argument, constant, pixel_position, store_pixel
 from sim.asm import C, Kernel, bitcast
 
+ABOUT = "Colors each pixel by its position: red follows x, green follows y and blue follows both."
 STAGE = 1
 SIZE = (128, 96)
 

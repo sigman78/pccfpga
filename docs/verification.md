@@ -28,7 +28,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 - **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated is a program error. Address 0 is never mapped. (DEC-041)
 - **SIM-012** **Target Profiles:** The simulator runs as one target from `spec/targets.yaml`. The target sets the launch limits (TGT-002), the number of resident warps and the counters of SIM-006. Other parameters have no effect, because they change only timing or area (SIM-009). (DEC-048)
 - **SIM-013** **Trace File:** A trace file is JSONL and can be read without any other file. (DEC-062)
-  - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `stage`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits).
+  - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `stage`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits). It may also have `about`, a plain explanation of what the kernel does.
   - The records of SIM-007 follow in issue order.
   - The last line has `end`: `exit`, `fault` or `interrupted`. A fault adds `message`, `workgroup`, `warp_id` and `pc`.
   - Tools must also accept files without the first and last lines, such as traces from RTL, if they are given the program.

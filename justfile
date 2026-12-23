@@ -31,6 +31,11 @@ docs:
 example *args:
     @uv run python -m examples {{args}}
 
+# Run the stress kernels: just stress bfs --mix. Without arguments: all
+[no-exit-message]
+stress *args:
+    @uv run python -m stress {{args}}
+
 # Run a .s or .hex kernel: just sim kernel.s --block 8 2 --trace
 [no-exit-message]
 sim *args:

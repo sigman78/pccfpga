@@ -829,12 +829,17 @@ def run(words: list[int], kernel: KernelDescriptor, memory: Memory, **options) -
 
 
 def run_traced(
-    path: Path, words: list[int], kernel: KernelDescriptor, memory: Memory, **options
+    path: Path,
+    words: list[int],
+    kernel: KernelDescriptor,
+    memory: Memory,
+    about: str = "",
+    **options,
 ) -> Counters:
     """Like `run`, and write a trace file that tools/trace can read on its own (SIM-013).
 
     The first line describes the launch and the last one says how it ended. The lines between are
-    the records of SIM-007.
+    the records of SIM-007. `about` says in plain words what the kernel does.
     """
     core = Core(words, kernel, memory, **options)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -847,6 +852,8 @@ def run_traced(
         "kernel": asdict(kernel),
         "program": [f"{word:016x}" for word in words],
     }
+    if about:
+        header["about"] = about
     with open_trace(path, "w") as file:
         core.trace = jsonl_sink(file)
         core.trace(header)

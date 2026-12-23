@@ -7,6 +7,10 @@ EXEC, and a warp stops as soon as none is left (ARCH-030).
 from examples.host import Host, argument, constant, pixel_position, store_pixel
 from sim.asm import P0, C, Kernel, bitcast
 
+ABOUT = (
+    "Draws the Mandelbrot set. Each pixel repeats a formula until its value grows too large or "
+    "a limit is reached."
+)
 STAGE = 2
 SIZE = (128, 96)
 LIMIT_BITS = 6

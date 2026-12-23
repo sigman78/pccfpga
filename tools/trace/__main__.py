@@ -15,6 +15,7 @@ from statistics import median
 
 from sim.isa import load
 from sim.target import load_targets
+from tools.page import open_page
 from tools.trace.diff import compare
 from tools.trace.profile import Profile
 from tools.trace.reader import (
@@ -26,7 +27,7 @@ from tools.trace.reader import (
     warp_key,
     warp_name,
 )
-from tools.trace.report import open_report, write_report
+from tools.trace.report import write_report
 from tools.trace.state import WarpState
 from tools.trace.warps import WarpAnalysis, WarpHistory
 
@@ -348,7 +349,7 @@ def report_command(args: argparse.Namespace) -> int:
     write_report(trace, path)
     print(f"saved as {path}")
     if args.open:
-        open_report(path)
+        open_page(path)
     return 0
 
 

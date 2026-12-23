@@ -10,6 +10,9 @@ from math import comb
 from examples.host import Host, argument, constant, pixel_position, store_pixel, word_offset
 from sim.asm import C, Kernel, bitcast
 
+ABOUT = (
+    "Blurs an image with two matrix multiplications. A third launch turns the result into colors."
+)
 STAGE = 2
 SIZE = (48, 48)
 RADIUS = 3
