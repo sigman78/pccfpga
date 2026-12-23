@@ -156,6 +156,15 @@ def test_measure(tmp_path, capsys):
 
 
 @needs_tools
+def test_page_of_the_board():
+    """The page is current for these kernels: their cycles in simulation are still the same."""
+    page = measure.PAGE.read_text(encoding="utf-8").splitlines()
+    for found in measure.measure_all(["bfs", "scan_shuffle", "shader-gradient"]):
+        [row, *_] = [line.split(" | ") for line in page if line.startswith(f"| {found.name} |")]
+        assert row[2] == f"{found.counts.cycles:,}", "run `just measure`, also with --board, --page"
+
+
+@needs_tools
 def test_measure_finds_wrong_results():
     shader_sim.build(*unit_run.UNIT)
 

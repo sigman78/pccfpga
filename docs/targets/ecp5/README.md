@@ -113,7 +113,8 @@ multiplier would limit the clock.
 ## Size and speed of the core
 The whole core, with all stages, 8 warps, caches and `LDS` **[M]**. The first two columns are `rtl/gpu_core.sv` placed
 and routed alone between registers, which are not counted (`just synth`, and `--set PHYS_LANES=4 --name lanes4`). The
-third is everything on the board (`just bitstream --seeds 16`), with the floorplan below.
+third is everything on the board (`just bitstream --seeds 16`), with the floorplan below, before it had performance
+counters.
 
 | | 2 lanes (`ecp5_85f`) | 4 lanes | Shader unit, 4 lanes |
 | :--- | ---: | ---: | ---: |
@@ -124,8 +125,12 @@ third is everything on the board (`just bitstream --seeds 16`), with the floorpl
 | EBRs | 36 (17%) | 40 (19%) | 43 (21%) |
 | `18x18` multipliers | 12 (8%) | 24 (15%) | 24 (15%) |
 
-- **The board runs at 75 MHz.** All 16 placements of the shader unit reach every clock. After a change to the RTL,
-  `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
+- **The board runs at 75 MHz.** Before the counters, all 16 placements of the shader unit reached every
+  clock. After a change to the RTL, `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
+- **The performance counters cost margin, not speed** (DEC-086). With them, 12 of 16 placements reach every clock, which
+  is just what `--check` asks for, and the core reaches 70.5 / 77.8 / 83.0 MHz. They take 1,500 LUTs, 550 flip-flops
+  and 1 EBR. With all counters in flip-flops it was 72.8 / 75.7 / 81.7, and without a register stage of their own between
+  them and the core 71.4 / 75.4 / 77.6 (8 seeds each).
 - **80 MHz is possible, but not reliable.** With `--mhz 80`, 4 of 8 placements reach every clock (core 73.6 / 80.1 / 82.4
   MHz), and with `--mhz 83.3` none does (73.4 / 77.1 / 80.4). A higher goal did not make the placements faster. ISS-045
   is the next step.

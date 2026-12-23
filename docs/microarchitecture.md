@@ -62,5 +62,7 @@ Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What th
   they belong to that wait.
 - **Only 6 bits of each counter are in flip-flops.** They are added to 32-bit totals in one block RAM, one counter in each
   cycle. With 34 whole counters in flip-flops, the middle placement of the shader unit was 6 MHz slower.
+- **Their cost in clock is in `docs/targets/ecp5/README.md`**, and what they say about real kernels on the board in
+  `docs/targets/ecp5/counters.md`.
 - **They agree with `just bottlenecks`,** which knows the future and so charges each idle cycle to the instruction that
   really came next. In the mean over 31 launches, 4% of the cycles get another kind.
