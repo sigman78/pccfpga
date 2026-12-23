@@ -124,7 +124,7 @@ class Allocation:
         return found
 
     def pool(self, reg: Register) -> tuple:
-        """A vGPR only ever holds one type, or the static checker refuses the program (DEC-085)."""
+        """A vGPR only ever holds one type, or the static checker refuses the program (DEC-086)."""
         return (reg.kind, reg.type) if reg.kind == "v" else (reg.kind,)
 
     def find(self, n: int) -> int:

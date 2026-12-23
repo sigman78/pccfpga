@@ -45,8 +45,8 @@ marcher 9 (DEC-081, DEC-082). Every image that
 was read back from the board equals the simulator's.
 
 ## Kernel language: done in the simulator
-A language with a syntax like C, and its compiler (DEC-085). `lang/README.md` describes what works today, and
-`docs/proposals/ISS-046-kernel-language.md` the plan.
+A language with a syntax like C, and its compiler (DEC-086). `lang/README.md` describes what works today, and
+`docs/proposals/ISS-047-kernel-language.md` the plan.
 
 | Milestone | Content | State |
 | :---: | :--- | :--- |

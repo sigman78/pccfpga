@@ -58,4 +58,4 @@ The Rev 0.1 review items A1–D3 were closed as DEC-001 to DEC-026.
 | **ISS-041** | Order of `ATOM_ADD`s in co-simulation | DEC-078 |
 | **ISS-043** | Faults in hardware | DEC-079 |
 | **ISS-042** | Host side of the core | DEC-075 |
-| **ISS-046** | A kernel language and its compiler | DEC-085 |
+| **ISS-047** | A kernel language and its compiler | DEC-086 |

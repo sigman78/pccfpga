@@ -1,7 +1,7 @@
 # Proposal: a kernel language and its compiler
 
-Issue: ISS-046
-Status: approved as DEC-085, with all recommendations. The names in choice 7 are provisional.
+Issue: ISS-047
+Status: approved as DEC-086, with all recommendations. The names in choice 7 are provisional.
 
 Kernels are written today as Python functions that emit one instruction per line. The author picks registers, converts
 types, saves `EXEC` and decides what runs once per row. This proposal adds a small language that does this work, and a
