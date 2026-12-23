@@ -59,7 +59,8 @@ def test_vector_add(seed):
     result = np.frombuffer(memory.read(pc, 4 * n), np.uint32)
     np.testing.assert_array_equal(result, a + b)
     assert counters.lane_utilization == 1.0
-    assert counters.lines_per_access == 1.0  # 8 consecutive words of an aligned buffer
+    # Each access is 8 consecutive words of an aligned buffer.
+    assert counters.lines_per_access == max(1, 32 / counters.target.coalesce_line_bytes)
 
 
 @pytest.mark.parametrize("seed", SEEDS)

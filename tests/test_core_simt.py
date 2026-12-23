@@ -9,6 +9,7 @@ from test_core import BASE, EDGE, start, trace_of, words_at
 from sim import core
 from sim.asm import parse
 from sim.sanitizers import ControlFault, MemoryFault, PoisonError, RaceError
+from sim.target import load_targets
 
 # p1 holds in even lanes and p2 in lanes 0-3.
 SETUP = """
@@ -267,7 +268,7 @@ def test_waiting_does_not_use_the_step_budget():
 
 
 STORE_WARP = f"MOVI s0, {BASE}\nST.b32.glob [s0 + sr_zero + 0], c_one\n"
-ONE_AT_A_TIME = {"vgprs": 128, "block": (64, 1)}  # each workgroup fills the register pool
+ONE_AT_A_TIME = {"vgprs": 64, "block": (64, 1)}  # each workgroup fills the register pool
 
 
 @pytest.mark.parametrize("seed", [None, 1, 2])
@@ -412,18 +413,35 @@ def test_const_is_relative_and_shared_by_workgroups():
 
 
 def test_lds_bank_conflicts():
-    """SIM-006 and ISS-024."""
+    """SIM-006 and DEC-051: lanes of one beat conflict when they need the same bank."""
 
-    def conflicts(stride, instruction):
-        source = f"MOVI s0, {stride}\nMUL.u32 v0, sr_lane_id, s0\n"
-        source += "ST.b32.lds [v0 + sr_zero + 0], c_one\n" + instruction + "\nEXIT"
-        return start(source, lds=512).run().lds_bank_conflicts
+    def conflicts(stride, target, instruction="NOP", exec_mask=0xFF):
+        source = f"""
+            MOVI s0, {stride}
+            MUL.u32 v0, sr_lane_id, s0
+            MOVI s1, {exec_mask}
+            SETEXEC s1
+            ST.b32.lds [v0 + sr_zero + 0], c_one
+            {instruction}
+            MOVI s1, 0xFF
+            SETEXEC s1
+            EXIT
+        """
+        return start(source, lds=512, target=target).run().lds_bank_conflicts
 
-    assert conflicts(4, "NOP") == 0
-    assert conflicts(32, "NOP") == 7
-    assert conflicts(16, "NOP") == 6
-    assert conflicts(4, "LD.b32.lds v1, [sr_zero + sr_zero + 0]") == 0
-    assert conflicts(4, "ATOM_ADD.u32.lds v1, [sr_zero + sr_zero + 0], c_one") == 7
+    for target in load_targets():
+        assert conflicts(4, target) == 0, "unit stride never conflicts (TGT-003)"
+    assert conflicts(32, "reference") == 2 * 3  # 2 beats of 4 lanes, all in bank 0
+    assert conflicts(16, "reference") == 2 * 2  # banks 0, 4, 0, 4
+    assert conflicts(32, "ecp5_85f") == 4 * 1  # 4 beats of 2 lanes
+    assert conflicts(8, "ecp5_85f") == 0  # banks 0, 2
+    assert conflicts(32, "ecp5_25f") == 0  # one lane per beat
+    # Inactive lanes leave gaps: lanes 0, 2, 4 and 6 are in 4 different beats.
+    assert conflicts(32, "ecp5_85f", exec_mask=0x55) == 0
+    assert conflicts(32, "reference", exec_mask=0x55) == 2 * 1
+    same_word = "[sr_zero + sr_zero + 0]"
+    assert conflicts(4, "reference", f"LD.b32.lds v1, {same_word}") == 0
+    assert conflicts(4, "reference", f"ATOM_ADD.u32.lds v1, {same_word}, c_one") == 2 * 3
 
 
 def test_trace_includes_predicates_and_exec():

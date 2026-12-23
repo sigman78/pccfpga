@@ -63,7 +63,7 @@ class _Checker:
     def allowed(self, i: Instr, operand: str) -> frozenset[str]:
         """Types the instruction accepts or yields for one register operand."""
         op = self.isa.by_name[i.name]
-        rule = op.operand_types.get(operand, i.type)
+        rule = op.static_rule(operand, i.space, i.type)
         if rule == "source":
             rule = self.isa.source_type(i).name
         elif rule in ("load", "store"):

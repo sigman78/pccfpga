@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 0.5
+Rev: 0.6
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -149,7 +149,40 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 - With saturation, a `u32` result clamps to $[0, 2^{32} - 1]$ and any other result to $[-2^{31}, 2^{31} - 1]$. Without it, the result is the low 32 bits.
 - Conversions to and from `f16` need Stage 3, where `imm16[4:3]` will select register halves.
 
-### 3.4 Scalar `f16` (Stage 3)
+### 3.4 Packing: `PACK` and `UNPACK`
+Both are Stage 2 instructions and need no multiplier. Both follow the scalar rule: an `sGPR` as `rd` is legal when the sources are uniform and `pred = 0` (ARCH-021). (DEC-050)
+
+**ISA-063** `PACK` (`0x1D`) builds one word from the low bits of its sources.
+
+| `space` | Assembly | Legal `type` | Result |
+| :---: | :--- | :--- | :--- |
+| `00` | `PACK.u32.rgb8 rd, rs1, rs2, rs3, A` | `u32` | `rs1[7:0]`, `rs2[7:0]`, `rs3[7:0]` and `A` in bytes 0 to 3 |
+| `01` | `PACK.type.rgb8.sat rd, rs1, rs2, rs3, A` | `u32`, `i32` | The same, with each source first clamped to $[0, 255]$ |
+| `10` | `PACK.u32.h16 rd, rs1, rs2` | `u32` | `rs1[15:0]` in bits 15:0 and `rs2[15:0]` in bits 31:16 |
+| `11` | reserved, faults | | |
+
+- `type` says how `.sat` reads the sources: a negative `i32` clamps to 0. Every other `type` code faults.
+- `A` is a constant in `imm16[7:0]`, and `imm16[15:8]` must be 0. On `h16`, `rs3` and `imm16` must be 0.
+- `ST.b32` writes an `rgb8` result as R, G, B, A in memory order.
+- Static types: `rgb8` sources have the instruction's type and `h16` sources are not checked. The result is `u32`; read two packed `f16` values with a bitcast to `f16x2`.
+
+A pixel with `q16.16` channels in 0.0 to 1.0 takes 4 instructions. With `s1 = 255`, one `FMA` scales a channel and converts it to an integer:
+
+```text
+FMA.i32.rnd v4, v0, s1, sr_zero, 16
+FMA.i32.rnd v5, v1, s1, sr_zero, 16
+FMA.i32.rnd v6, v2, s1, sr_zero, 16
+PACK.i32.rgb8.sat v7, v4, v5, v6, 255
+```
+
+**ISA-064** `UNPACK.elem rd, rs1, L` (`0x1E`) extracts one element of `rs1`.
+- `type` holds the memory element code (section 2): `u8`, `i8`, `u16` or `i16`. Codes `000` (`b32`) and `101` to `111` fault.
+- `L` is `imm16[1:0]`, and lane 0 is the least significant element. For 8-bit elements `L` is 0 to 3 and selects `rs1[8*L + 7 : 8*L]`. For 16-bit elements it is 0 or 1 and selects `rs1[16*L + 15 : 16*L]`. Other values fault.
+- `u8` and `u16` are zero-extended, and `i8` and `i16` are sign-extended.
+- `space`, `rs2`, `rs3` and `imm16[15:2]` must be 0.
+- Static types: the source is not checked. The result is `u32` for `u8` and `u16`, and `i32` for `i8` and `i16`, as for `LD`.
+
+### 3.5 Scalar `f16` (Stage 3)
 **ISA-070** On `type = f16`, `imm16[3:0]` selects the high half of each operand: bit 0 = `rd`, bit 1 = `rs1`, bit 2 = `rs2`, bit 3 = `rs3`. Bits for unused operands and `imm16[15:4]` must be 0. This applies to `ADD`, `SUB`, `FMA`, `MIN`, `MAX`, `CMP` and `SFU`. (DEC-025)
 
 ---
@@ -201,6 +234,8 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 | `0x1A` | `XOR` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 ^ rs2` |
 | `0x1B` | `SHL` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 << rs2[4:0]` |
 | `0x1C` | `SHR` | 0 | `rd, rs1, rs2` | `u32`, `i32` | — | `rs1 >> rs2[4:0]`; logical for `u32`, arithmetic for `i32` |
+| `0x1D` | `PACK` | 2 | `rd, rs1, rs2, rs3, imm16` | `u32`, `i32` | `00` `rgb8` (`u32` only), `01` `rgb8.sat`, `10` `h16` (`u32` only) | `rgb8`: bytes `{imm16[7:0], rs3, rs2, rs1}`, high to low. `h16`: `{rs2[15:0], rs1[15:0]}`; see ISA-063 |
+| `0x1E` | `UNPACK` | 2 | `rd, rs1, imm16` | `u8`, `i8`, `u16`, `i16` | — | Element `L = imm16` of `rs1`, extended to 32 bits; see ISA-064 |
 | `0x20` | `MOVI` | 0 | `rd, imm32` | — | — | `rd = imm32` |
 | `0x21` | `SEL` | 1 | `rd, rs1, rs2, ps3` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `ps3 ? rs1 : rs2`, bitwise for every type |
 | `0x28` | `CMP` | 1 | `pd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | `00` `eq`, `01` `ne`, `10` `lt`, `11` `le` | Per-lane compare; unsigned for `u32`, otherwise signed |
@@ -211,14 +246,7 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 | `0x32` | `ATOM_ADD` | 1 | `rd, [rs1 + rs2 + imm16], rs3` | `u32` | `00` `glob`, `01` `lds` | Atomic wrapping add of `rs3`; `rd` gets the old value |
 <!-- /gen -->
 
-### 5.2 Rest of Stage 2: Packing
-Not yet in `spec/isa.yaml`; the opcodes are reserved (ISS-026). The draft is in `docs/proposals/ISS-026-pack-unpack.md`.
-
-| Opcode | Operands | Semantics |
-| :--- | :--- | :--- |
-| `PACK`, `UNPACK` | `rd, rs1, rs2` | Pack/unpack 8-bit/16-bit channels (e.g., RGBA8888, Z16) |
-
-### 5.3 Stage 3: FP16, SFU & Helpers
+### 5.2 Stage 3: FP16, SFU & Helpers
 Not yet in `spec/isa.yaml`; the opcodes are reserved.
 
 | Opcode | Operands | Semantics |
@@ -269,6 +297,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
+- **0.6** (2026.12.22): Applied DEC-050. Added ISA-063 and ISA-064. Encoded `PACK` and `UNPACK`, which completes Stage 2.
 - **0.5** (2026.12.22): Applied DEC-046 and DEC-047. Added ISA-062. Encoded `FMA`, `MULHI` and `CVT`. The assembler checks `S` instead of computing it. Detailed ISA-086.
 - **0.4** (2026.12.22): Added ISA-087. Applied DEC-034 and DEC-039 to DEC-041.
 - **0.3** (2026.12.22): Added section 6 and memory element sizes in `spec/isa.yaml`. Applied DEC-029 to DEC-032.

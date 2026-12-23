@@ -23,11 +23,20 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from sim.disasm import format_instr
-from sim.isa import MAX_STAGE, AsmError, IllegalInstruction, Instr, Isa, Op, Type, load
+from sim.isa import (
+    IMMEDIATE_KINDS,
+    MAX_STAGE,
+    AsmError,
+    IllegalInstruction,
+    Instr,
+    Isa,
+    Op,
+    Type,
+    load,
+)
 from sim.typecheck import check_types
 
 WORD_MASK = 0xFFFFFFFF
-IMMEDIATE_KINDS = {"s16", "rel16", "shift", "u32"}
 
 
 @dataclass(frozen=True)

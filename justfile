@@ -22,7 +22,7 @@ fmt:
     uv run ruff check --fix .
     uv run ruff format .
 
-# Regenerate the docs/isa.md tables from spec/isa.yaml
+# Regenerate the doc tables from spec/isa.yaml and spec/targets.yaml
 docs:
     uv run python -m tools.gen_docs
 

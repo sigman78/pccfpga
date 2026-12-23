@@ -1,8 +1,8 @@
 # Single source of truth for opcodes, bitfields, legal modifiers and stage tags.
-# Covers Stages 0 and 1, and Stage 2 except PACK and UNPACK (ISS-026). The rules are explained in docs/isa.md, whose tables are
-# generated from this file by tools/gen_docs.py. DEC-nnn: docs/decisions.md. ISS-nnn: docs/issues.md.
+# Covers Stages 0 to 2. The rules are explained in docs/isa.md, whose tables are generated from this
+# file by tools/gen_docs.py. DEC-nnn: docs/decisions.md. ISS-nnn: docs/issues.md.
 
-rev: "0.5"
+rev: "0.6"
 
 # [msb, lsb]. Fields must be disjoint and cover all 64 bits.
 fields:
@@ -88,6 +88,8 @@ registers:
 #            s16      signed 16-bit immediate     u32   32-bit immediate
 #            shift    one of `shifts`
 #            format   type code of the source, written after the type in the mnemonic (DEC-046)
+#            alpha    0 to 255
+#            lane     element of a register: 0-3 if `type` has 1 byte, 0-1 if it has 2
 #            rel16    signed offset from pc + 1; the assembler accepts a label
 # operand_types: static types for the checker (DEC-029, DEC-039). Default: the instruction's type.
 #            int      u32 or i32                  any   not checked, or untyped for a result
@@ -96,7 +98,8 @@ registers:
 #            fixed    any type with `frac`; its format must be known (ISA-086)
 # types:     legal type names. Absent: the type field must be 0.
 # spaces:    legal sub-ops. Absent: the space field must be 0. `unused` drops operands for one sub-op,
-#            and `implicit` leaves its name out of assembly text.
+#            and `implicit` leaves its name out of assembly text. `types` narrows the legal types and
+#            `operand_types` overrides the static types for one sub-op.
 # aliases:   extra sub-op spellings for the assembler. `fixed` fills operands and `swap` exchanges two.
 # syntax:    operand text. Absent: operands separated by commas.
 # Opcode 0x00 is illegal. Opcode numbers other than 0x00 and 0x01 are provisional (ISS-001).
@@ -266,6 +269,28 @@ instructions:
     operand_types: {rs2: int}
     semantics: "`rs1 >> rs2[4:0]`; logical for `u32`, arithmetic for `i32`"
 
+  - name: PACK
+    op: 0x1D
+    stage: 2
+    exec: by_rd
+    types: [u32, i32]
+    spaces:  # code 3 is reserved
+      rgb8: {code: 0, types: [u32]}
+      rgb8.sat: {code: 1}
+      h16: {code: 2, types: [u32], unused: [rs3, imm16], operand_types: {rs1: any, rs2: any}}
+    operands: {rd: dst, rs1: src, rs2: src, rs3: src, imm16: alpha}
+    operand_types: {rd: u32}
+    semantics: "`rgb8`: bytes `{imm16[7:0], rs3, rs2, rs1}`, high to low. `h16`: `{rs2[15:0], rs1[15:0]}`; see ISA-063"
+  - name: UNPACK
+    op: 0x1E
+    stage: 2
+    exec: by_rd
+    type_table: mem_types
+    types: [u8, i8, u16, i16]
+    operands: {rd: dst, rs1: src, imm16: lane}
+    operand_types: {rd: load, rs1: any}
+    semantics: "Element `L = imm16` of `rs1`, extended to 32 bits; see ISA-064"
+
   - name: MOVI
     op: 0x20
     stage: 0
@@ -360,8 +385,6 @@ instructions:
 
 # Opcodes set aside for later stages. They are illegal until they move to `instructions`.
 reserved_opcodes:
-  PACK: 0x1D
-  UNPACK: 0x1E
   SHFL: 0x22
   TEX: 0x33
   SFU: 0x38

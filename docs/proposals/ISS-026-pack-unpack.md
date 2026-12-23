@@ -1,7 +1,8 @@
 # Proposal: `PACK` and `UNPACK`
 
 Issue: ISS-026
-Status: awaiting approval. Nothing here is encoded.
+Status: approved with changes as DEC-050. The specification is ISA-063 and ISA-064 in `docs/isa.md`;
+this draft is kept as a record.
 
 ## 1. `PACK` (opcode `0x1D`)
 Packs channels into one word. It needs only byte multiplexers and two comparators per channel.

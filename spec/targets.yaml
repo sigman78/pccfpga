@@ -1,0 +1,54 @@
+# Single source of truth for the hardware parameters and target profiles (DEC-048).
+# Explained in docs/fpga_target_profiles.md, whose tables are generated from this file. The simulator
+# loads it through sim/target.py, and the SystemVerilog top level will take the same parameters.
+
+# `values` lists what a build may choose. `used_by` says where the simulator uses a parameter:
+#   sim       launch limits and resident warps
+#   counters  profiling counters only
+#   rtl       nowhere; it matters only to the hardware
+parameters:
+  - {name: STAGE_MAX, group: topology, values: [0, 1, 2, 3], used_by: sim, desc: "Highest supported ISA stage (`0`: minimal int, `1`: SIMT/LDS, `2`: fixed-point, `3`: FP16/SFU/SHFL)"}
+  - {name: WARP_SIZE, group: topology, values: [8], used_by: sim, desc: "Logical threads per warp ($W$). Fixed in v1 so `EXEC` and `VOTE` masks stay 8-bit"}
+  - {name: PHYS_LANES, group: topology, values: [1, 2, 4, 8], used_by: counters, desc: "Physical SIMD execution lanes. A warp is pumped over `WARP_SIZE / PHYS_LANES` beats"}
+  - {name: MAX_WARPS, group: topology, values: [4, 8, 16], used_by: sim, desc: "Maximum resident warps per core (hides BRAM, DSP and DRAM latency)"}
+
+  - {name: VGPR_POOL_PER_LANE, group: memory, values: [256, 512, 1024], used_by: sim, desc: "Vector registers per *logical* lane (`512` matches 18 Kb EBRs; `1024` matches 36 Kb BRAMs). Limits the sum of `vgpr_count` over resident warps"}
+  - {name: VGPR_READ_PORTS, group: memory, values: [2, 3], used_by: rtl, desc: "Physical read ports per lane bank. `2` fetches `rs3` on a staggered beat (TGT-004)"}
+  - {name: REG_RAM_OUTREG, group: memory, values: [0, 1], used_by: rtl, desc: "Use the BRAM/EBR output register (`1` adds a cycle of read latency for higher $F_{max}$)"}
+  - {name: IMEM_DEPTH, group: memory, values: [512, 1024, 2048], used_by: sim, desc: "Instruction memory depth in 64-bit words (`512` = 4 KB = 1x 36 Kb BRAM or 2x 18 Kb EBRs)"}
+  - {name: LDS_BYTES, group: memory, values: [8192, 16384], used_by: sim, desc: "Shared Memory (LDS) capacity per core, in bytes"}
+  - {name: LDS_BANKS, group: memory, values: [2, 4, 8], used_by: counters, desc: "Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Fewer banks shrink the crossbar"}
+
+  - {name: FMA_UNITS, group: arithmetic, values: [1, 2, 4], used_by: rtl, desc: "Number of 32x32 fixed-point `FMA` units shared across the physical lanes (Stage 2)"}
+  - {name: FMA_MODE, group: arithmetic, values: [PIPE, ITER4], used_by: rtl, desc: "`PIPE`: 4x `18x18` DSPs per unit, 1 result/cycle (5–6 stages). `ITER4`: 1x `18x18` DSP per unit, 4 cycles/result"}
+  - {name: HAS_FP16, group: arithmetic, values: [0, 1], used_by: rtl, desc: "Stage 3 `f16` / `f16x2` execution pipe (1x `18x18` DSP per `f16` lane)"}
+  - {name: HAS_FP32, group: arithmetic, values: [0, 1], used_by: rtl, desc: "Single-precision `f32` pipe, for larger targets. The ISA has no `f32` yet (ISS-031)"}
+  - {name: HAS_SFU, group: arithmetic, values: [0, 1], used_by: rtl, desc: "Single shared BRAM-LUT `SFU` (`RCP`, `RSQ`, `SIN`, `COS`) in Stage 3"}
+
+  - {name: L1_MODE, group: external, values: [BYPASS, DM_2KB, DM_4KB], used_by: rtl, desc: "`BYPASS`: 1-warp coalescing request buffer only; `DM_*`: direct-mapped L1 data cache"}
+  - {name: MEM_BUS_WIDTH, group: external, values: [32, 64, 128], used_by: rtl, desc: "External AXI/Wishbone memory bus width in bits (matches the board's memory controller)"}
+  - {name: COALESCE_LINE_BYTES, group: external, values: [16, 32, 64], used_by: counters, desc: "Burst/coalescing line size used by the LSU"}
+
+# `notes` are shown beside the values in the docs and have no other effect.
+# The first profile is the default target (DEC-049).
+profiles:
+  - name: ecp5_85f
+    device: "ECP5-85F"
+    fmax_mhz: [60, 90]
+    values: {STAGE_MAX: 3, WARP_SIZE: 8, PHYS_LANES: 2, MAX_WARPS: 8, VGPR_POOL_PER_LANE: 512, VGPR_READ_PORTS: 2, REG_RAM_OUTREG: 1, IMEM_DEPTH: 1024, LDS_BYTES: 16384, LDS_BANKS: 4, FMA_UNITS: 2, FMA_MODE: PIPE, HAS_FP16: 1, HAS_FP32: 0, HAS_SFU: 1, L1_MODE: DM_2KB, MEM_BUS_WIDTH: 32, COALESCE_LINE_BYTES: 32}
+    notes: {PHYS_LANES: 4 beats/warp, VGPR_POOL_PER_LANE: 8 × 64 or 4 × 128, VGPR_READ_PORTS: staggered `rs3`, IMEM_DEPTH: "8 KB, 4 EBRs", LDS_BYTES: "16 KB, 8 EBRs", LDS_BANKS: 2 × 4 crossbar, FMA_MODE: 4 DSPs/unit}
+  - name: ecp5_45f
+    device: "ECP5-45F"
+    fmax_mhz: [60, 90]
+    values: {STAGE_MAX: 2, WARP_SIZE: 8, PHYS_LANES: 2, MAX_WARPS: 8, VGPR_POOL_PER_LANE: 512, VGPR_READ_PORTS: 2, REG_RAM_OUTREG: 1, IMEM_DEPTH: 1024, LDS_BYTES: 16384, LDS_BANKS: 4, FMA_UNITS: 1, FMA_MODE: PIPE, HAS_FP16: 0, HAS_FP32: 0, HAS_SFU: 0, L1_MODE: DM_2KB, MEM_BUS_WIDTH: 32, COALESCE_LINE_BYTES: 32}
+    notes: {PHYS_LANES: 4 beats/warp, VGPR_POOL_PER_LANE: 8 × 64 or 4 × 128, VGPR_READ_PORTS: staggered `rs3`, IMEM_DEPTH: "8 KB, 4 EBRs", LDS_BYTES: "16 KB, 8 EBRs", LDS_BANKS: 2 × 4 crossbar, FMA_MODE: 4 DSPs/unit}
+  - name: ecp5_25f
+    device: "ECP5-25F (Minimal)"
+    fmax_mhz: [60, 80]
+    values: {STAGE_MAX: 2, WARP_SIZE: 8, PHYS_LANES: 1, MAX_WARPS: 8, VGPR_POOL_PER_LANE: 256, VGPR_READ_PORTS: 2, REG_RAM_OUTREG: 1, IMEM_DEPTH: 512, LDS_BYTES: 8192, LDS_BANKS: 2, FMA_UNITS: 1, FMA_MODE: ITER4, HAS_FP16: 0, HAS_FP32: 0, HAS_SFU: 0, L1_MODE: BYPASS, MEM_BUS_WIDTH: 32, COALESCE_LINE_BYTES: 16}
+    notes: {PHYS_LANES: 8 beats/warp, VGPR_POOL_PER_LANE: 8 × 32 or 4 × 64, VGPR_READ_PORTS: staggered `rs3`, IMEM_DEPTH: "4 KB, 2 EBRs", LDS_BYTES: "8 KB, 4 EBRs", LDS_BANKS: 1 × 2 mux, FMA_MODE: 1 DSP/unit}
+  - name: reference
+    device: "Artix-7 / US+ (Reference)"
+    fmax_mhz: [120, 180]
+    values: {STAGE_MAX: 3, WARP_SIZE: 8, PHYS_LANES: 4, MAX_WARPS: 8, VGPR_POOL_PER_LANE: 1024, VGPR_READ_PORTS: 2, REG_RAM_OUTREG: 1, IMEM_DEPTH: 1024, LDS_BYTES: 16384, LDS_BANKS: 8, FMA_UNITS: 4, FMA_MODE: PIPE, HAS_FP16: 1, HAS_FP32: 0, HAS_SFU: 1, L1_MODE: DM_4KB, MEM_BUS_WIDTH: 64, COALESCE_LINE_BYTES: 64}
+    notes: {PHYS_LANES: 2 beats/warp, VGPR_POOL_PER_LANE: 8 × 128, IMEM_DEPTH: "8 KB, 2 BRAMs", LDS_BYTES: "16 KB, 4 BRAMs", LDS_BANKS: 4 × 8 crossbar, FMA_MODE: 4 DSPs/unit}

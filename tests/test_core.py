@@ -2,13 +2,14 @@
 
 import io
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from sim import core
 from sim.asm import parse
-from sim.core import HANDLERS, IMPLEMENTED_STAGE, Config, Core, KernelDescriptor
+from sim.core import HANDLERS, IMPLEMENTED_STAGE, Core, KernelDescriptor
 from sim.isa import IllegalInstruction, load
 from sim.memory import Memory
 from sim.sanitizers import (
@@ -19,6 +20,7 @@ from sim.sanitizers import (
     RegisterFault,
     jsonl_sink,
 )
+from sim.target import load_target
 
 BASE = 0x1000  # address of the first buffer in a default Memory
 EDGE = [0, 1, 2, 31, 32, 33, 0x7FFFFFFF, 0x80000000, 0x80000001, 0xFFFFFFFF, 0xDEADBEEF]
@@ -339,13 +341,14 @@ def test_registers_are_poisoned_for_each_new_warp():
     """A later workgroup reuses the slot but must not see old values (SIM-002)."""
     source = "BRA.nz sr_bid_x, .use\nMOVI v0, 1\nEXIT\n.use: ADD.u32 v1, v0, v0\nEXIT"
     with pytest.raises(PoisonError, match=r"workgroup \(1, 0\)"):
-        start(source, grid=(2, 1), config=Config(max_warps=1)).run()
+        start(source, grid=(2, 1), target=replace(load_target(), max_warps=1)).run()
 
 
 def test_register_pool_limits_resident_warps():
     """DEC-010: 1024 words per lane hold 8 warps of 128 registers, or 16 of 64."""
     for vgprs, max_warps, expected in [(128, 8, 8), (128, 16, 8), (64, 16, 16), (0, 8, 8)]:
-        c = start("EXIT", grid=(20, 1), vgprs=vgprs, config=Config(max_warps=max_warps))
+        target = replace(load_target("reference"), max_warps=max_warps)
+        c = start("EXIT", grid=(20, 1), vgprs=vgprs, target=target)
         c.dispatch()
         assert len(c.ready) == expected
         c.run()

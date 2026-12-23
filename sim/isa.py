@@ -15,7 +15,8 @@ MAX_STAGE = 3
 PRED_NEVER = 0b1000  # inverted p0
 
 REGISTER_KINDS = {"dst", "vdst", "sdst", "src"}
-OPERAND_KINDS = REGISTER_KINDS | {"pdst", "psrc", "s16", "rel16", "shift", "format", "u32"}
+IMMEDIATE_KINDS = {"s16", "rel16", "shift", "format", "alpha", "lane", "u32"}
+OPERAND_KINDS = REGISTER_KINDS | IMMEDIATE_KINDS | {"pdst", "psrc"}
 EXEC_CLASSES = {"by_rd", "vector", "control"}
 
 
@@ -66,6 +67,8 @@ class Space:
     stage: int = 0
     unused: tuple[str, ...] = ()
     implicit: bool = False
+    types: tuple[str, ...] = ()  # empty: every type of the instruction
+    operand_types: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,11 @@ class Op:
         unused = self.spaces[space].unused if space else ()
         return {name: kind for name, kind in self.operands.items() if name not in unused}
 
+    def static_rule(self, operand: str, space: str | None, default: str | None) -> str | None:
+        """Entry of `operand_types` for one operand of the given sub-op."""
+        override = self.spaces[space].operand_types if space else {}
+        return override.get(operand) or self.operand_types.get(operand, default)
+
     def template(self, space: str | None) -> str:
         """Operand text of the given sub-op, with a {field} placeholder for each operand."""
         operands = self.used_operands(space).items()
@@ -148,7 +156,7 @@ class Isa:
         except KeyError as e:
             raise SpecError(f"{entry['name']}: unknown type {e}") from None
         entry["spaces"] = {
-            name: Space(name, **{**s, "unused": tuple(s.get("unused", ()))})
+            name: Space(name, **s | {k: tuple(s.get(k, ())) for k in ("unused", "types")})
             for name, s in entry.get("spaces", {}).items()
         }
         entry["aliases"] = {name: Alias(**a) for name, a in entry.get("aliases", {}).items()}
@@ -203,10 +211,15 @@ class Isa:
                 fits(f"{op.name}.{s.name}", s.code, "space")
                 if not set(s.unused) <= set(op.operands):
                     raise SpecError(f"{op.name}.{s.name}: drops an operand it does not have")
+                if not set(s.types) <= set(op.types):
+                    raise SpecError(f"{op.name}.{s.name}: allows a type it does not have")
+                if not set(s.operand_types) <= set(op.used_operands(s.name)):
+                    raise SpecError(f"{op.name}.{s.name}: types an operand it does not have")
             statics = {*self.type_tables["types"], "int", "any", "fixed", "source", "load", "store"}
             if not set(op.operand_types) <= set(op.operands):
                 raise SpecError(f"{op.name}: types an operand it does not have")
-            if not set(op.operand_types.values()) <= statics:
+            overrides = [r for s in op.spaces.values() for r in s.operand_types.values()]
+            if not {*op.operand_types.values(), *overrides} <= statics:
                 raise SpecError(f"{op.name}: unknown static type")
             for name, alias in op.aliases.items():
                 named = set(alias.fixed) | set(alias.swap)
@@ -259,6 +272,10 @@ class Isa:
             if legal:
                 needed = max(needed, legal[value].stage)
 
+        if i.space and op.spaces[i.space].types and i.type not in op.spaces[i.space].types:
+            legal = ", ".join(op.spaces[i.space].types)
+            raise bad(f"illegal type {i.type} for {i.space}; expected one of {legal}")
+
         scalar = self.is_scalar(i)
         if not 0 <= i.pred < 1 << self.width("pred"):
             raise bad(f"predicate {i.pred} out of range")
@@ -289,6 +306,8 @@ class Isa:
             "rel16": (-(1 << 15), (1 << 15) - 1),
             "shift": (0, max(self.shifts)),
             "format": (0, (1 << 16) - 1),
+            "alpha": (0, 255),
+            "lane": (0, 4 // (op.types[i.type].bytes or 4) - 1 if i.type else 0),
             "u32": (0, (1 << 32) - 1),
         }[imm_kind]
         if not low <= i.imm <= high:

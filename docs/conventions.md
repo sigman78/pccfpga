@@ -7,6 +7,7 @@ Every requirement, decision and issue has a permanent ID, so code, tests and com
 | `ARCH-nnn` | Architecture requirement | `docs/architecture.md` |
 | `ISA-nnn` | Instruction set requirement | `docs/isa.md` |
 | `SIM-nnn` | Simulator and verification requirement | `docs/verification.md` |
+| `TGT-nnn` | Target profile requirement | `docs/fpga_target_profiles.md` |
 | `DEC-nnn` | Decision, with its source and where it was applied | `docs/decisions.md` |
 | `ISS-nnn` | Open question, defect or task | `docs/issues.md` |
 
@@ -22,4 +23,4 @@ Every requirement, decision and issue has a permanent ID, so code, tests and com
 7. Tests name the requirement, decision or issue they check in a docstring or test ID.
 
 `just check` fails on an ID that is defined twice or used without a definition, and on generated tables
-that no longer match `spec/isa.yaml`. Run `just docs` to regenerate the tables.
+that no longer match `spec/isa.yaml` or `spec/targets.yaml`. Run `just docs` to regenerate the tables.

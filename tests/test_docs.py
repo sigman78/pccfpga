@@ -4,8 +4,9 @@ from tools import check_ids, gen_docs
 
 
 def test_generated_tables_are_current():
-    text = gen_docs.DOC_PATH.read_text(encoding="utf-8")
-    assert gen_docs.generate(text) == text, "run `just docs`"
+    for path in gen_docs.DOC_PATHS:
+        text = path.read_text(encoding="utf-8")
+        assert gen_docs.generate(text) == text, f"{path.name}: run `just docs`"
 
 
 def test_ids_are_consistent():

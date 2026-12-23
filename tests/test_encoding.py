@@ -17,6 +17,7 @@ VARIANTS = [
     for op in ISA.ops
     for type_ in op.types or [None]
     for space in op.spaces or [None]
+    if not (space and op.spaces[space].types) or type_ in op.spaces[space].types
 ]
 
 
@@ -41,6 +42,8 @@ def random_instr(rng, op, type_, space):
         "rel16": range(-(1 << 15), 1 << 15),
         "shift": ISA.shifts,
         "format": [t.code for t in op.types.values() if t.name != type_],
+        "alpha": range(256),
+        "lane": range(4 if type_ in ("u8", "i8") else 2),
         "u32": range(1 << 32),
     }
     values = {name: rng.choice(pools[kind]) for name, kind in used.items()}
@@ -60,6 +63,11 @@ GOLDEN = [
     (0x4200_01_02_03_0A_0000, "SEL.u32 v1, v2, v3, ~p2"),
     (0x2C0B_03_00_01_02_0018, "FMA.q16_16.rnd.sat v3, v0, v1, v2, 24"),
     (0x2E07_01_00_00_00_0002, "CVT.i32.q16_16.rnd.sat v1, v0"),
+    (0x3A00_07_04_05_06_00FF, "PACK.u32.rgb8 v7, v4, v5, v6, 255"),
+    (0x3A05_07_04_05_06_0000, "PACK.i32.rgb8.sat v7, v4, v5, v6, 0"),
+    (0x3A02_82_80_81_00_0000, "PACK.u32.h16 s2, s0, s1"),
+    (0x3C04_01_00_00_00_0003, "UNPACK.u8 v1, v0, 3"),
+    (0x3C10_81_80_00_00_0001, "UNPACK.i16 s1, s0, 1"),
     (0x2600_01_02_03_00_0000, "MULHI.u32 v1, v2, v3"),
     (0x5006_03_00_80_00_0000, "CMP.i32.lt p3, v0, s0"),
 ]
@@ -123,6 +131,24 @@ def test_every_fma_shift_field():
                 ISA.decode(word | imm)
 
 
+def test_pack_and_unpack_reserved_codes():
+    """DEC-050: only the listed `type`, `space` and `imm16` codes decode."""
+
+    def legal(op, type_, space, imm):
+        try:
+            ISA.decode(op << 57 | type_ << 50 | space << 48 | imm)
+        except IllegalInstruction:
+            return False
+        return True
+
+    codes = [(t, s) for t in range(8) for s in range(4)]
+    assert [c for c in codes if legal(0x1D, *c, 0)] == [(0, 0), (0, 1), (0, 2), (1, 1)]
+    assert [c for c in codes if legal(0x1E, *c, 0)] == [(1, 0), (2, 0), (3, 0), (4, 0)]
+    for type_, lanes in [(1, 4), (2, 4), (3, 2), (4, 2)]:
+        assert sum(legal(0x1E, type_, 0, imm) for imm in range(1 << 16)) == lanes
+    assert sum(legal(0x1D, 0, 0, imm) for imm in range(1 << 16)) == 256
+
+
 def test_illegal_opcodes_fault():
     for code in set(range(128)) - set(ISA.by_code):
         with pytest.raises(IllegalInstruction):
@@ -151,6 +177,20 @@ ILLEGAL = {
     "DEC-046 packed source": Instr("CVT", "i32", "plain", imm=5),
     "DEC-046 reserved format": Instr("CVT", "i32", "plain", imm=7),
     "DEC-046 half selector": Instr("CVT", "i32", "plain", imm=0b01000),
+    "DEC-050 signed rgb8": Instr("PACK", "i32", "rgb8"),
+    "DEC-050 signed h16": Instr("PACK", "i32", "h16"),
+    "DEC-050 fixed-point rgb8.sat": Instr("PACK", "q16_16", "rgb8.sat"),
+    "DEC-050 half rgb8.sat": Instr("PACK", "f16", "rgb8.sat"),
+    "DEC-050 alpha above 255": Instr("PACK", "u32", "rgb8", imm=256),
+    "DEC-050 alpha on h16": Instr("PACK", "u32", "h16", imm=1),
+    "DEC-050 third source on h16": Instr("PACK", "u32", "h16", rs3=1),
+    "DEC-050 varying source in scalar PACK": Instr("PACK", "u32", "h16", rd=S, rs1=V, rs2=S),
+    "DEC-050 predicated scalar UNPACK": Instr("UNPACK", "u8", pred=1, rd=S, rs1=S),
+    "DEC-050 UNPACK of a word": Instr("UNPACK", "b32"),
+    "DEC-050 byte lane 4": Instr("UNPACK", "u8", imm=4),
+    "DEC-050 half lane 2": Instr("UNPACK", "i16", imm=2),
+    "DEC-050 rs2 on UNPACK": Instr("UNPACK", "u8", rs2=1),
+    "DEC-050 rs3 on UNPACK": Instr("UNPACK", "u8", rs3=1),
     "fixed-point MULHI": Instr("MULHI", "q16_16"),
     "constant memory store": Instr("ST", "b32", "const"),
     "immediate out of range": Instr("BRA", space="always", imm=1 << 15),
@@ -172,6 +212,8 @@ STAGES = [
     (2, Instr("MULHI", "u32")),
     (2, Instr("FMA", "i32", "plain")),
     (2, Instr("CVT", "i32", "plain", imm=0)),
+    (2, Instr("PACK", "u32", "rgb8")),
+    (2, Instr("UNPACK", "u8")),
     (3, Instr("CVT", "i32", "plain", imm=4)),
     (3, Instr("CVT", "f16", "plain", imm=1)),
     (3, Instr("SEL", "f16x2")),
@@ -203,11 +245,17 @@ def _opcode_zero(spec):
 
 
 def _reserved_collision(spec):
-    spec["reserved_opcodes"]["PACK"] = spec["instructions"][0]["op"]
+    spec["reserved_opcodes"]["SHFL"] = spec["instructions"][0]["op"]
+
+
+def _sub_op_type(spec):
+    pack = next(i for i in spec["instructions"] if i["name"] == "PACK")
+    pack["spaces"]["h16"]["types"] = ["f16"]
 
 
 @pytest.mark.parametrize(
-    "corrupt", [_overlap_fields, _duplicate_opcode, _opcode_zero, _reserved_collision]
+    "corrupt",
+    [_overlap_fields, _duplicate_opcode, _opcode_zero, _reserved_collision, _sub_op_type],
 )
 def test_contradictory_spec_is_rejected(corrupt):
     spec = copy.deepcopy(yaml.safe_load(SPEC_PATH.read_text(encoding="utf-8")))

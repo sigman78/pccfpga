@@ -1,4 +1,4 @@
-"""Sync spec/isa.yaml into the docs/isa.md tables.
+"""Sync spec/isa.yaml and spec/targets.yaml into the tables of the docs.
 
 Usage: python -m tools.gen_docs [--check]
 """
@@ -8,9 +8,12 @@ import sys
 from pathlib import Path
 
 from sim.isa import Isa, Op, load
+from sim.target import read_spec
 
-DOC_PATH = Path(__file__).resolve().parent.parent / "docs" / "isa.md"
+DOCS = Path(__file__).resolve().parent.parent / "docs"
+DOC_PATHS = [DOCS / "isa.md", DOCS / "fpga_target_profiles.md"]
 BLOCK = re.compile(r"(<!-- gen:(\w+) -->\n).*?(<!-- /gen -->)", re.DOTALL)
+USED_BY = {"sim": "Limits", "counters": "Counters", "rtl": "—"}
 PREFIX = {"pdst": "pd", "psrc": "ps", "sdst": "sd"}
 
 
@@ -30,6 +33,7 @@ def tagged(entries, base: int, code_width: int = 0) -> str:
         (f"`{e.code:0{code_width}b}` " if code_width else "")
         + f"`{e.name}`"
         + (f" (S{e.stage})" if e.stage > base else "")
+        + (f" ({', '.join(f'`{t}`' for t in e.types)} only)" if getattr(e, "types", ()) else "")
         for e in entries.values()
     )
 
@@ -51,7 +55,39 @@ def types_table(isa: Isa, name: str) -> str:
     return table(["`type`", "Mnemonic", "Stage", "Description"], rows)
 
 
+def parameters_table(spec: dict, group: str) -> str:
+    rows = [
+        [
+            f"`{p['name']}`",
+            ", ".join(f"`{v}`" for v in p["values"]),
+            USED_BY[p["used_by"]],
+            p["desc"],
+        ]
+        for p in spec["parameters"]
+        if p["group"] == group
+    ]
+    return table(["Parameter", "Values", "Simulator", "Description"], rows)
+
+
+def profiles_table(spec: dict) -> str:
+    def cell(profile: dict, name: str) -> str:
+        note = profile.get("notes", {}).get(name)
+        return f"`{profile['values'][name]}`" + (f" ({note})" if note else "")
+
+    profiles = spec["profiles"]
+    rows = [["Device", *(p["device"] for p in profiles)]]
+    for parameter in spec["parameters"]:
+        name = parameter["name"]
+        rows.append([f"`{name}`", *(cell(p, name) for p in profiles)])
+    rows.append(["Target $F_{max}$ (MHz)", *("–".join(map(str, p["fmax_mhz"])) for p in profiles)])
+    return table(["Parameter", *(f"`{p['name']}`" for p in profiles)], rows)
+
+
 def render(isa: Isa, block: str) -> str:
+    if block == "profiles":
+        return profiles_table(read_spec())
+    if block.startswith("params_"):
+        return parameters_table(read_spec(), block.removeprefix("params_"))
     if block in isa.type_tables:
         return types_table(isa, block)
     if block == "special":
@@ -83,7 +119,7 @@ def render(isa: Isa, block: str) -> str:
         ]
         header = ["Code", "Opcode", "Stage", "Operands", "`type`", "`space`", "Semantics"]
         return table(header, rows)
-    raise ValueError(f"unknown generated block {block!r} in {DOC_PATH.name}")
+    raise ValueError(f"unknown generated block {block!r}")
 
 
 def generate(text: str) -> str:
@@ -92,14 +128,17 @@ def generate(text: str) -> str:
 
 
 def main() -> int:
-    old = DOC_PATH.read_text(encoding="utf-8")
-    new = generate(old)
-    if "--check" in sys.argv[1:]:
-        if new != old:
-            print("docs/isa.md is out of date; run `just docs`")
-        return int(new != old)
-    DOC_PATH.write_text(new, encoding="utf-8", newline="\n")
-    return 0
+    stale = 0
+    for path in DOC_PATHS:
+        old = path.read_text(encoding="utf-8")
+        new = generate(old)
+        if "--check" in sys.argv[1:]:
+            if new != old:
+                print(f"docs/{path.name} is out of date; run `just docs`")
+                stale = 1
+        else:
+            path.write_text(new, encoding="utf-8", newline="\n")
+    return stale
 
 
 if __name__ == "__main__":

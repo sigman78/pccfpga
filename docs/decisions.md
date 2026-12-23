@@ -53,3 +53,10 @@ name the issue they close.
 | **DEC-045** | ISS-022 | An `ATOM_ADD` that overlaps a plain `LD` or `ST` without a `BAR` (same workgroup) or a kernel boundary (other workgroups) is a race. Atomic against atomic stays race-free everywhere. | SIM-005 |
 | **DEC-046** | ISS-025 | `CVT`: `type` is the destination, `imm16[2:0]` the source, `imm16[4:3]` is reserved for Stage 3 `f16` halves, and `space` rounds and saturates as on `FMA`. The shift follows from the formats, which must differ. The stage is the highest of 2 and both formats. | ISA-062 |
 | **DEC-047** | ISS-002 | Keep the current 16 inline constants. | ISA-012 |
+| **DEC-048** | User, 2026-12-22 | The ISA is fixed and the hardware is scaled by target profiles. `spec/targets.yaml` is the only source for parameters and profiles. Two vGPR read ports with a staggered `rs3` are enough, which also closes ISS-009. | TGT-001 to TGT-005, SIM-012, ARCH-001 to ARCH-008 |
+| **DEC-049** | User, 2026-12-22 | `ecp5_85f` is the default target. `HAS_FP32` stays as a parameter for later targets and is 0 in every current profile. | TGT-005, `spec/targets.yaml` |
+| **DEC-050** | ISS-026 | `PACK` and `UNPACK` as drafted, with constant alpha, no `.sat` on `h16` and `space = 11` reserved. Legal types, must-be-zero fields, lane bit slices, scalar use and Stage 2 are explicit. | ISA-063, ISA-064 |
+| **DEC-051** | ISS-024 | `LDS` bank conflicts are counted per beat of `PHYS_LANES`. This is an exception to SIM-009 for this counter only. | SIM-006, SIM-009 |
+| **DEC-052** | ISS-029 | `ecp5_25f` has `MAX_WARPS = 8`, with its 256-word vGPR pool unchanged. | `spec/targets.yaml` |
+| **DEC-053** | ISS-028 | Where the target proposal gave two values, the first applies. | `spec/targets.yaml` |
+| **DEC-054** | ISS-030 | `FMA_UNITS` divides `PHYS_LANES` in both modes. `LDS_BANKS` is a power of 2 and at least `PHYS_LANES`. Stage 3 requires `HAS_FP16` and `HAS_SFU`, and they require Stage 3. A future `HAS_TMU` would require Stage 3 but stay optional there. | TGT-003 |

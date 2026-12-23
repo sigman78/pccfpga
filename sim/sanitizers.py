@@ -9,8 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TextIO
 
-LINE_BYTES = 64
-LDS_BANKS = 8
+from sim.target import Target
 
 
 class SimError(Exception):
@@ -108,9 +107,9 @@ def check_store_conflicts(stores: Iterable[tuple[int, int, int]]) -> None:
 
 @dataclass
 class Counters:
-    """Profiling totals (SIM-006)."""
+    """Profiling totals for one target (SIM-006). They never influence execution."""
 
-    warp_size: int
+    target: Target
     instructions: int = 0
     vector_instructions: int = 0
     active_lanes: int = 0
@@ -129,25 +128,32 @@ class Counters:
         """Count one GLOB instruction that touches `addresses`, one per lane."""
         self.global_instructions += 1
         self.global_accesses += len(addresses)
-        self.global_lines += len({addr // LINE_BYTES for addr in addresses})
+        self.global_lines += len({addr // self.target.coalesce_line_bytes for addr in addresses})
 
-    def lds_access(self, addresses: list[int], atomic: bool) -> None:
-        """Count one LDS instruction, and its accesses beyond the first in each bank (ISS-024)."""
-        words = [addr >> 2 for addr in addresses]
-        banks = Counter(word % LDS_BANKS for word in (words if atomic else set(words)))
+    def lds_access(self, addresses: dict[int, int], atomic: bool) -> None:
+        """Count one LDS instruction with an address per active lane.
+
+        Lanes in one beat conflict when they need the same bank (DEC-051). Lanes that share a word
+        need it once, except for atomics.
+        """
         self.lds_instructions += 1
         self.lds_accesses += len(addresses)
-        self.lds_bank_conflicts += sum(n - 1 for n in banks.values())
+        beats: dict[int, list[int]] = {}
+        for lane, addr in addresses.items():
+            beats.setdefault(lane // self.target.phys_lanes, []).append(addr >> 2)
+        for words in beats.values():
+            banks = Counter(w % self.target.lds_banks for w in (words if atomic else set(words)))
+            self.lds_bank_conflicts += sum(n - 1 for n in banks.values())
 
     @property
     def lane_utilization(self) -> float:
         """Mean popcount(EXEC) / warp size over vector instructions."""
-        slots = self.vector_instructions * self.warp_size
+        slots = self.vector_instructions * self.target.warp_size
         return self.active_lanes / slots if slots else 0.0
 
     @property
     def lines_per_access(self) -> float:
-        """Mean number of 64-byte lines per GLOB instruction. Lower is better."""
+        """Mean number of coalescing lines per GLOB instruction. Lower is better."""
         return self.global_lines / self.global_instructions if self.global_instructions else 0.0
 
 

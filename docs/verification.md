@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.5
+Rev: 0.6
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`.
@@ -8,7 +8,7 @@ IDs follow `docs/conventions.md`.
 ## 1. Role of the Python Simulator
 The Python interpreter (`sim/core.py`) is both a **golden architectural oracle** and a **strict SIMT sanitizer**: it defines the correct result of a program and reports every program error it can detect.
 
-**SIM-009** The simulator is functional (instruction-accurate) only. Each step executes one whole instruction of one warp, atomically across its 8 lanes. It models no cycles, beats or latencies. Cycle accuracy belongs to SystemVerilog and Verilator later, verified by step-on-commit tandem co-simulation against this simulator.
+**SIM-009** The simulator is functional (instruction-accurate) only. Each step executes one whole instruction of one warp, atomically across its 8 lanes. It models no cycles, beats or latencies, except that the bank conflict counter groups lanes into beats (SIM-006, DEC-051). Cycle accuracy belongs to SystemVerilog and Verilator later, verified by step-on-commit tandem co-simulation against this simulator.
 
 ---
 
@@ -21,11 +21,12 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
   - Cross-workgroup checks cover `GLOB` only: `LDS` is private to each workgroup.
   - `BAR` does not clear cross-workgroup `GLOB` conflicts. They last until the launch ends.
   - `ATOM_ADD` against `ATOM_ADD` is always race-free. Against an unordered `LD` or `ST` of the same bytes it is a race (DEC-045).
-- **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique 64B cache lines per `GLOB` instruction), and LDS bank conflicts (`(addr >> 2) % 8`, ISS-024).
+- **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique lines of `COALESCE_LINE_BYTES` per `GLOB` instruction), and LDS bank conflicts. Lanes share a beat if `lane // PHYS_LANES` is equal; inactive lanes leave gaps, which assumes that the RTL does not compact them. In each beat, every access to a bank (`(addr >> 2) % LDS_BANKS`) beyond its first is a conflict. Lanes that share a word count once, except for `ATOM_ADD`. (DEC-051)
 - **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. (DEC-043)
 - **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation harness injects the RTL trace value into the functional model. Without one it counts instructions issued by the core. (DEC-026, DEC-044)
 - **SIM-010** **Launch Order:** Workgroups launch in row-major order, each as soon as all its warps, registers and `LDS` fit, so several can be resident. Programs must not rely on it. (DEC-044)
 - **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated raises a simulator error. Address 0 is never mapped. (DEC-041)
+- **SIM-012** **Target Profiles:** The simulator runs as one target from `spec/targets.yaml`. The target sets the launch limits (TGT-002), the number of resident warps and the counters of SIM-006. Other parameters have no effect, because they change only timing or area (SIM-009). (DEC-048)
 
 ---
 
@@ -36,11 +37,12 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 | SIM-001 to SIM-006 | Done for every encoded instruction |
 | SIM-007 | JSONL done. CSV not implemented |
 | SIM-008 | Injection hook done. The harness comes with the RTL |
-| SIM-009 to SIM-011 | Done |
+| SIM-009 to SIM-012 | Done |
 
 ---
 
 ## Changelog
-- **0.5** (2026.12.22): Applied DEC-045.
+- **0.6** (2026.12.22): Applied DEC-051: bank conflicts are counted per beat.
+- **0.5** (2026.12.22): Applied DEC-045 and DEC-048. Added SIM-012.
 - **0.4** (2026.12.22): Added SIM-010 and SIM-011. Applied DEC-038 and DEC-041 to DEC-044. Beyond those decisions: SIM-007 now records predicate and `EXEC` writes, and SIM-006 counts every `GLOB` instruction, including `ATOM_ADD`.
 - **0.3** (2026.12.22): Moved here from the project handoff (DEC-033). Added SIM-009, `workgroup` in SIM-007 (DEC-043), and predicates and re-poisoning for each warp in SIM-002.

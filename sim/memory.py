@@ -4,9 +4,11 @@ Global memory is one instance, where the host must allocate a buffer before anyt
 (SIM-011). Each workgroup's LDS is another.
 """
 
-from sim.sanitizers import LINE_BYTES, MemoryFault, PoisonError
+from sim.sanitizers import MemoryFault, PoisonError
 
 UNMAPPED, POISON, VALID = 0, 1, 2
+BUFFER_ALIGN = 64  # at least the coalescing line of every target
+GUARD_BYTES = 64
 
 
 class Memory:
@@ -32,7 +34,7 @@ class Memory:
         memory._limits = f"the workgroup's {size} bytes of LDS"
         return memory
 
-    def alloc(self, size: int, align: int = LINE_BYTES) -> int:
+    def alloc(self, size: int, align: int = BUFFER_ALIGN) -> int:
         """Map a new buffer of poisoned bytes and return its address.
 
         An unmapped gap follows each buffer, so running off its end faults.
@@ -41,7 +43,7 @@ class Memory:
         if size <= 0 or start + size > len(self._data):
             raise ValueError(f"cannot allocate {size} bytes")
         self._state[start : start + size] = bytes([POISON]) * size
-        self._next = start + size + LINE_BYTES
+        self._next = start + size + GUARD_BYTES
         return self.base + start
 
     def _span(self, addr: int, size: int) -> slice:

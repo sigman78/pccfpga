@@ -20,10 +20,9 @@ from pathlib import Path
 
 from sim.disasm import format_instr, pred_name
 from sim.isa import IllegalInstruction, Instr, Type, load
-from sim.memory import Memory
+from sim.memory import BUFFER_ALIGN, GUARD_BYTES, Memory
 from sim.sanitizers import (
     ATOMIC,
-    LINE_BYTES,
     READ,
     WRITE,
     ControlFault,
@@ -37,20 +36,11 @@ from sim.sanitizers import (
     check_store_conflicts,
     jsonl_sink,
 )
+from sim.target import DEFAULT_TARGET, Target, load_target, load_targets
 
 IMPLEMENTED_STAGE = 2
 WORD = 0xFFFFFFFF
-MAX_WARPS_PER_GROUP = 8  # ARCH-010
-MAX_LDS_BYTES = 16384  # ARCH-006
-
-
-@dataclass(frozen=True)
-class Config:
-    """Hardware parameters (ARCH-001 to ARCH-003, ARCH-008)."""
-
-    warp_size: int = 8
-    max_warps: int = 8
-    vgpr_pool: int = 1024
+MAX_WARPS_PER_GROUP = 8  # architectural limit (ARCH-010); a target may allow fewer
 
 
 @dataclass(frozen=True)
@@ -143,6 +133,26 @@ def convert(x: int, source: Type, target: Type, rnd: bool, sat: bool) -> int:
     return value & WORD
 
 
+def pack(form: str, signed: bool, a: int, b: int, c: int, alpha: int) -> int:
+    """Pack three bytes and a constant, or two halves, into a word (ISA-063)."""
+    if form == "h16":
+        return (b & 0xFFFF) << 16 | a & 0xFFFF
+    channels = [a, b, c]
+    if form == "rgb8.sat":
+        channels = [max(0, min(255, _signed(x) if signed else x)) for x in channels]
+    red, green, blue = (x & 0xFF for x in channels)
+    return alpha << 24 | blue << 16 | green << 8 | red
+
+
+def unpack(word: int, size: int, signed: bool, lane: int) -> int:
+    """Extract the little-endian element `lane` of `size` bytes and extend it (ISA-064)."""
+    bits = 8 * size
+    value = word >> bits * lane & (1 << bits) - 1
+    if signed and value >> bits - 1:
+        value -= 1 << bits
+    return value & WORD
+
+
 COMPARE = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt, "le": operator.le}
 LOGIC = {"and": operator.and_, "or": operator.or_, "xor": operator.xor}
 
@@ -150,6 +160,9 @@ LOGIC = {"and": operator.and_, "or": operator.or_, "xor": operator.xor}
 class Core:
     """One core running one kernel launch.
 
+    `target` is a profile name or a `Target`. It sets the launch limits, how many warps are resident
+    and the counters. A program without races computes the same results on every target that it
+    fits (TGT-001, SIM-012).
     `seed` selects random ready-warp scheduling; None is round-robin (SIM-004). `clock` supplies
     `sr_clock` values, so a co-simulation harness can inject them (SIM-008). By default it counts
     the instructions issued. `step_budget` limits the instructions of each warp.
@@ -161,43 +174,52 @@ class Core:
         kernel: KernelDescriptor,
         memory: Memory,
         *,
-        stage: int = IMPLEMENTED_STAGE,
-        config: Config | None = None,
+        stage: int | None = None,
+        target: str | Target = DEFAULT_TARGET,
         seed: int | None = None,
         step_budget: int = 100_000,
         trace: TraceSink | None = None,
         clock: Callable[[], int] | None = None,
         core_id: int = 0,
     ):
+        self.target = load_target(target) if isinstance(target, str) else target
+        if stage is None:
+            stage = min(IMPLEMENTED_STAGE, self.target.stage_max)
+        self._limit("STAGE_MAX", stage, "stage")
         if not 0 <= stage <= IMPLEMENTED_STAGE:
             raise ValueError(f"stage {stage} is not implemented; the limit is {IMPLEMENTED_STAGE}")
         self.isa = load()
         self.words, self.kernel, self.memory = words, kernel, memory
         self.stage, self.step_budget = stage, step_budget
-        self.config = config or Config()
         self.trace, self.core_id = trace, core_id
-        self.counters = Counters(self.config.warp_size)
+        self.counters = Counters(self.target)
         self.clock = clock or (lambda: self.counters.instructions)
         self._decoded: dict[int, Instr] = {}
         self._rng = random.Random(seed) if seed is not None else None
         self._check_kernel()
 
-        lanes = self.config.warp_size
-        self.vgprs: list[list[int | None]] = [[None] * self.config.vgpr_pool for _ in range(lanes)]
-        slots = self.config.max_warps
+        lanes = self.target.warp_size
+        pool = self.target.vgpr_pool_per_lane
+        self.vgprs: list[list[int | None]] = [[None] * pool for _ in range(lanes)]
+        slots = self.target.max_warps
         if kernel.vgpr_count:
-            slots = min(slots, self.config.vgpr_pool // kernel.vgpr_count)
-        if self.warps_per_group > slots:
-            raise ValueError(f"a workgroup needs {self.warps_per_group} warps, but {slots} fit")
+            slots = min(slots, pool // kernel.vgpr_count)
         self._free_slots = list(range(slots))
         gx, gy = kernel.grid_dim
         self._waiting = deque((x, y) for y in range(gy) for x in range(gx))
-        self._lds_free = MAX_LDS_BYTES
+        self._lds_free = self.target.lds_bytes
         self._races = RaceDetector()  # global memory, for the whole launch
         self._ready: deque[Warp] = deque()
 
+    def _limit(self, parameter: str, needed: int, what: str) -> None:
+        """Refuse a launch that exceeds one parameter of the target (TGT-002)."""
+        limit = getattr(self.target, parameter.lower())
+        if needed > limit:
+            name = self.target.name
+            raise ValueError(f"{what} is {needed}, but {name} has {parameter} = {limit}")
+
     def _check_kernel(self) -> None:
-        k, lanes = self.kernel, self.config.warp_size
+        k, lanes = self.kernel, self.target.warp_size
         if min(*k.block_dim, *k.grid_dim) < 1:
             raise ValueError("block_dim and grid_dim must be positive")
         threads = k.block_dim[0] * k.block_dim[1]
@@ -208,8 +230,13 @@ class Core:
             raise ValueError(f"a workgroup is limited to {MAX_WARPS_PER_GROUP} warps")
         if not 0 <= k.vgpr_count <= len(self.isa.vgpr):
             raise ValueError(f"vgpr_count must be 0..{len(self.isa.vgpr)}")
-        if not 0 <= k.lds_bytes <= MAX_LDS_BYTES:
-            raise ValueError(f"lds_bytes must be 0..{MAX_LDS_BYTES}")
+        if k.lds_bytes < 0:
+            raise ValueError("lds_bytes cannot be negative")
+        self._limit("IMEM_DEPTH", len(self.words), "program length in words")
+        self._limit("MAX_WARPS", self.warps_per_group, "warps per workgroup")
+        self._limit("LDS_BYTES", k.lds_bytes, "lds_bytes")
+        registers = self.warps_per_group * k.vgpr_count
+        self._limit("VGPR_POOL_PER_LANE", registers, "vGPRs per lane for one workgroup")
         if k.const_size < 0 or k.const_base < 0 or k.const_base + k.const_size > 1 << 32:
             raise ValueError("the constant region must fit in a 32-bit address space")
         if k.const_base % 4:
@@ -222,7 +249,7 @@ class Core:
 
     def dispatch(self) -> None:
         """Launch waiting workgroups while each fits as a whole (SIM-010)."""
-        lanes, count = self.config.warp_size, self.kernel.vgpr_count
+        lanes, count = self.target.warp_size, self.kernel.vgpr_count
         lds_bytes = self.kernel.lds_bytes
         while (
             self._waiting
@@ -332,6 +359,24 @@ class Core:
         source, target = self.isa.source_type(i), self.isa.type_tables["types"][i.type]
         values = {
             lane: convert(self.read(warp, i.rs1, lane), source, target, rnd, sat) for lane in lanes
+        }
+        self._write(warp, i.rd, values, record)
+
+    def _pack(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        sources = (i.rs1, i.rs2, i.rs3)  # h16 leaves rs3 at 0, which must not be read
+        used = 2 if i.space == "h16" else 3
+        values = {}
+        for lane in lanes:
+            words = [self.read(warp, r, lane) for r in sources[:used]] + [0] * (3 - used)
+            values[lane] = pack(i.space, i.type == "i32", *words, i.imm)
+        self._write(warp, i.rd, values, record)
+
+    def _unpack(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        element = self.isa.type_tables["mem_types"][i.type]
+        signed = element.load == "i32"
+        values = {
+            lane: unpack(self.read(warp, i.rs1, lane), element.bytes, signed, i.imm)
+            for lane in lanes
         }
         self._write(warp, i.rd, values, record)
 
@@ -475,7 +520,7 @@ class Core:
 
     def _active_lanes(self, warp: Warp, pred: int) -> list[int]:
         """Lanes where EXEC and the guard are both set (ARCH-020)."""
-        lanes = range(self.config.warp_size)
+        lanes = range(self.target.warp_size)
         return [n for n in lanes if warp.exec >> n & 1 and self._pred(warp, pred, n)]
 
     def _pred_mask(self, warp: Warp, code: int) -> int:
@@ -486,7 +531,7 @@ class Core:
         """Write a predicate in the given lanes. The others keep their value (ARCH-020)."""
         for lane, value in values.items():
             warp.preds[code][lane] = value
-        lanes = [values.get(lane) for lane in range(self.config.warp_size)]
+        lanes = [values.get(lane) for lane in range(self.target.warp_size)]
         record["rd_writes"] = {pred_name(code): lanes}
 
     # Registers
@@ -512,7 +557,7 @@ class Core:
 
     def _special(self, warp: Warp, name: str, lane: int) -> int:
         width, height = self.kernel.block_dim
-        thread = warp.index * self.config.warp_size + lane  # ARCH-012
+        thread = warp.index * self.target.warp_size + lane  # ARCH-012
         match name:
             case "sr_zero":
                 return 0
@@ -549,7 +594,7 @@ class Core:
         index = self._vgpr_index(warp, reg)
         for lane, value in values.items():
             self.vgprs[lane][index] = value
-        lanes = [values.get(lane) for lane in range(self.config.warp_size)]
+        lanes = [values.get(lane) for lane in range(self.target.warp_size)]
         record["rd_writes"] = {self.isa.reg_name(reg): lanes}
 
     # Memory
@@ -583,7 +628,7 @@ class Core:
         if i.space == "glob":
             self.counters.global_access(list(addresses.values()))
         elif i.space == "lds":
-            self.counters.lds_access(list(addresses.values()), atomic=i.name == "ATOM_ADD")
+            self.counters.lds_access(addresses, atomic=i.name == "ATOM_ADD")
 
     def _mem_op(self, i: Instr, lane: int, addr: int, size: int, data: int) -> dict:
         """Trace entry. `data` is the value loaded, or the value left in memory."""
@@ -603,6 +648,8 @@ HANDLERS: dict[str, Handler] = dict.fromkeys(ALU, Core._alu) | {
     "SETEXEC": Core._setexec,
     "FMA": Core._fma,
     "CVT": Core._cvt,
+    "PACK": Core._pack,
+    "UNPACK": Core._unpack,
     "MOVI": Core._movi,
     "SEL": Core._sel,
     "CMP": Core._cmp,
@@ -638,7 +685,8 @@ def read_hex(text: str) -> list[int]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sim.core", description="Run a kernel .hex file")
     parser.add_argument("program", type=Path)
-    parser.add_argument("--stage", type=int, default=IMPLEMENTED_STAGE)
+    parser.add_argument("--target", default=DEFAULT_TARGET, choices=load_targets())
+    parser.add_argument("--stage", type=int, help="default: the highest the target supports")
     parser.add_argument("--grid", type=int, nargs=2, default=(1, 1), metavar=("X", "Y"))
     parser.add_argument("--block", type=int, nargs=2, default=(8, 1), metavar=("X", "Y"))
     parser.add_argument("--vgprs", type=int, default=16, help="vector registers per warp")
@@ -656,7 +704,7 @@ def main(argv: list[str] | None = None) -> int:
     trace = args.trace.open("w", encoding="utf-8", newline="\n") if args.trace else None
     try:
         constants = args.const.read_bytes() if args.const else b""
-        memory = Memory(size=size + len(constants) + 4 * LINE_BYTES)
+        memory = Memory(size=size + len(constants) + 2 * (BUFFER_ALIGN + GUARD_BYTES))
         address = memory.alloc(size) if size else 0
         if initial:
             memory.write(address, initial)
@@ -675,6 +723,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
             memory,
             stage=args.stage,
+            target=args.target,
             seed=args.seed,
             trace=jsonl_sink(trace) if trace else None,
         )
@@ -689,7 +738,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"{counters.instructions} instructions, "
         f"{counters.lane_utilization:.0%} lane utilization, "
-        f"{counters.lines_per_access:.2f} lines per global access"
+        f"{counters.lines_per_access:.2f} lines per global access, "
+        f"{counters.lds_bank_conflicts} LDS bank conflicts"
     )
     return 0
 

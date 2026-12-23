@@ -15,6 +15,7 @@ HOME = {
     "ARCH": "docs/architecture.md",
     "ISA": "docs/isa.md",
     "SIM": "docs/verification.md",
+    "TGT": "docs/fpga_target_profiles.md",
     "DEC": "docs/decisions.md",
     "ISS": "docs/issues.md",
 }
