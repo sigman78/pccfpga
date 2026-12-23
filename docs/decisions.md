@@ -38,3 +38,4 @@ name the issue they close.
 | **DEC-030** | ISS-013 | Assembly text is `[@[~]pN] OP[.type][.space][.mod]`, with `~` for inversion and no `@p0`. | ISA-080, ISA-081 |
 | **DEC-031** | ISS-014 | `AND`, `OR`, `XOR`, `SHL` and `ATOM_ADD` are `u32`-only. This narrows item C7, the source of DEC-021, which also allowed `i32` on `ATOM_ADD`. Sub-word `LD`/`ST` are Stage 0. `type` is 0 on untyped instructions. | ISA-021, `spec/isa.yaml` |
 | **DEC-032** | ISS-006 | `sr_warp_id` is the warp's index in its workgroup. A hardware slot number, if ever needed, gets its own ID from 203–207. | ARCH-012 |
+| **DEC-033** | User, 2026-12-22 | `handoff.md` is retired. Its context moved to `CLAUDE.md`, its verification requirements to `docs/verification.md`, and its plan to `docs/roadmap.md`. | Those files |

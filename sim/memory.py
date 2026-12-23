@@ -1,1 +1,74 @@
-"""Global, constant and shared (LDS) memory spaces."""
+"""Flat byte-addressed memory with a state per byte.
+
+Stage 0 uses it for global memory. The host must allocate a buffer before anything can touch it.
+"""
+
+from sim.sanitizers import LINE_BYTES, MemoryFault, PoisonError
+
+UNMAPPED, POISON, VALID = 0, 1, 2
+
+
+class Memory:
+    """Little-endian memory covering `base` to `base + size`.
+
+    The default base leaves address 0 unmapped, so null pointers fault.
+    """
+
+    def __init__(self, size: int = 1 << 20, base: int = 0x1000):
+        if base < 0 or base + size > 1 << 32:
+            raise ValueError("memory must fit in a 32-bit address space")
+        self.base = base
+        self._data = bytearray(size)
+        self._state = bytearray(size)
+        self._next = 0
+
+    def alloc(self, size: int, align: int = LINE_BYTES) -> int:
+        """Map a new buffer of poisoned bytes and return its address.
+
+        An unmapped gap follows each buffer, so running off its end faults.
+        """
+        start = -(-(self.base + self._next) // align) * align - self.base
+        if size <= 0 or start + size > len(self._data):
+            raise ValueError(f"cannot allocate {size} bytes")
+        self._state[start : start + size] = bytes([POISON]) * size
+        self._next = start + size + LINE_BYTES
+        return self.base + start
+
+    def _span(self, addr: int, size: int) -> slice:
+        start = addr - self.base
+        inside = 0 <= start and start + size <= len(self._data)
+        if not inside or UNMAPPED in self._state[start : start + size]:
+            raise MemoryFault(f"{size}-byte access at {addr:#010x} is outside every buffer")
+        return slice(start, start + size)
+
+    def write(self, addr: int, data: bytes) -> None:
+        """Write bytes at any alignment, as the host does."""
+        span = self._span(addr, len(data))
+        self._data[span] = data
+        self._state[span] = bytes([VALID]) * len(data)
+
+    def read(self, addr: int, size: int) -> bytes:
+        """Read initialized bytes at any alignment, as the host does."""
+        span = self._span(addr, size)
+        poisoned = self._state[span].find(POISON)
+        if poisoned >= 0:
+            raise PoisonError(f"read of uninitialized memory at {addr + poisoned:#010x}")
+        return bytes(self._data[span])
+
+    def peek(self, addr: int, size: int) -> bytes:
+        """Read bytes for inspection. Uninitialized ones read as 0."""
+        return bytes(self._data[self._span(addr, size)])
+
+    def store(self, addr: int, size: int, value: int) -> None:
+        """Write the low `size` bytes of a register, as `ST` does."""
+        self._check_aligned(addr, size)
+        self.write(addr, (value & (1 << 8 * size) - 1).to_bytes(size, "little"))
+
+    def load(self, addr: int, size: int, signed: bool) -> int:
+        """Read `size` bytes extended to an unsigned 32-bit word, as `LD` does."""
+        self._check_aligned(addr, size)
+        return int.from_bytes(self.read(addr, size), "little", signed=signed) & 0xFFFFFFFF
+
+    def _check_aligned(self, addr: int, size: int) -> None:
+        if addr % size:
+            raise MemoryFault(f"{size}-byte access at {addr:#010x} is misaligned")

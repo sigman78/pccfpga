@@ -14,7 +14,7 @@ SOURCES = ["*.md", "docs/*.md", "spec/*.yaml", "sim/*.py", "tests/*.py", "tools/
 HOME = {
     "ARCH": "docs/architecture.md",
     "ISA": "docs/isa.md",
-    "SIM": "handoff.md",
+    "SIM": "docs/verification.md",
     "DEC": "docs/decisions.md",
     "ISS": "docs/issues.md",
 }

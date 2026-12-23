@@ -55,6 +55,7 @@ class Type:
     alias: str | None = None
     load: str | None = None
     store: str | None = None
+    bytes: int | None = None
 
 
 @dataclass(frozen=True)

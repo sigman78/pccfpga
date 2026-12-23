@@ -6,7 +6,7 @@ Every requirement, decision and issue has a permanent ID, so code, tests and com
 | :--- | :--- | :--- |
 | `ARCH-nnn` | Architecture requirement | `docs/architecture.md` |
 | `ISA-nnn` | Instruction set requirement | `docs/isa.md` |
-| `SIM-nnn` | Simulator and verification requirement | `handoff.md` §4 |
+| `SIM-nnn` | Simulator and verification requirement | `docs/verification.md` |
 | `DEC-nnn` | Decision, with its source and where it was applied | `docs/decisions.md` |
 | `ISS-nnn` | Open question, defect or task | `docs/issues.md` |
 

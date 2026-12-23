@@ -6,7 +6,7 @@ Last changed: 2026.12.22
 IDs follow `docs/conventions.md`.
 
 ## 1. Design Philosophy
-This GPU core is a **narrow, deep, BRAM-native SIMT processor** designed for consumer FPGAs. Instead of wide 32-lane execution units that cause routing congestion and BRAM port bottlenecks, the core uses **4 physical execution lanes** time-sharing **8-thread logical warps** across **8 resident warps** to hide memory and DSP pipeline latency.
+This GPU core is a **narrow, deep, BRAM-native SIMT processor** designed for consumer FPGAs. It targets parts such as Artix-7, Lattice ECP5-85F and mid-range UltraScale+. The ISA is a clean-sheet, fixed 64-bit design shaped around Block RAM and integer DSP slices, rather than a clone of a desktop core or SIMT added to a scalar RISC-V core. Instead of wide 32-lane execution units that cause routing congestion and BRAM port bottlenecks, the core uses **4 physical execution lanes** time-sharing **8-thread logical warps** across **8 resident warps** to hide memory and DSP pipeline latency.
 
 Graphics rendering is performed via **tile-based compute rasterization** on the generalized SIMT pipeline (vertex transform & tile binning in Pass 1; per-tile rasterization, early-Z, and shading in on-chip Shared Memory in Pass 2), eliminating hardware rasterizers and ROPs. A lightweight Texture Mapping Unit (`TEX`) and decoupled Display Scanout DMA are optional external helpers.
 
@@ -89,6 +89,6 @@ Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must 
 ---
 
 ## Changelog
-- **0.3** (2026.12.22): Applied DEC-030 and DEC-032.
+- **0.3** (2026.12.22): Applied DEC-030 and DEC-032. Moved the target parts and ISA rationale into section 1 (DEC-033).
 - **0.2** (2026.12.22): Added requirement IDs. Applied DEC-004, DEC-010, DEC-012 to DEC-014 and DEC-018 to DEC-023.
 - **0.1** (2026.12.22): Seed draft.

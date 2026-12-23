@@ -258,6 +258,6 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
-- **0.3** (2026.12.22): Added section 6. Applied DEC-029 to DEC-032.
+- **0.3** (2026.12.22): Added section 6 and memory element sizes in `spec/isa.yaml`. Applied DEC-029 to DEC-032.
 - **0.2** (2026.12.22): Added requirement IDs and generated tables. Applied DEC-001 to DEC-009, DEC-011, DEC-013, DEC-015 to DEC-017, DEC-020, DEC-024 and DEC-025.
 - **0.1** (2026.12.22): Seed draft.

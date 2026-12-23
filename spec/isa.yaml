@@ -33,11 +33,11 @@ types:
 # Memory element formats carried by `type` on instructions with `type_table: mem_types` (DEC-002).
 # `load` is the static type of a loaded value and `store` is what may be stored (DEC-029).
 mem_types:
-  - {name: b32, code: 0, stage: 0, load: any, store: any, desc: "32-bit word"}
-  - {name: u8, code: 1, stage: 0, load: u32, store: int, desc: "8 bits, zero-extended on load"}
-  - {name: i8, code: 2, stage: 0, load: i32, desc: "8 bits, sign-extended on load"}
-  - {name: u16, code: 3, stage: 0, load: u32, store: int, desc: "16 bits, zero-extended on load"}
-  - {name: i16, code: 4, stage: 0, load: i32, desc: "16 bits, sign-extended on load"}
+  - {name: b32, code: 0, stage: 0, bytes: 4, load: any, store: any, desc: "32-bit word"}
+  - {name: u8, code: 1, stage: 0, bytes: 1, load: u32, store: int, desc: "8 bits, zero-extended on load"}
+  - {name: i8, code: 2, stage: 0, bytes: 1, load: i32, desc: "8 bits, sign-extended on load"}
+  - {name: u16, code: 3, stage: 0, bytes: 2, load: u32, store: int, desc: "16 bits, zero-extended on load"}
+  - {name: i16, code: 4, stage: 0, bytes: 2, load: i32, desc: "16 bits, sign-extended on load"}
 
 registers:
   vgpr: [0, 127]
