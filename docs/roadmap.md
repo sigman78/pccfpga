@@ -9,17 +9,16 @@ Each stage adds instructions to `spec/isa.yaml`, then the simulator, then kernel
 | 2 | Fixed-point `FMA`, `MULHI`, `CVT`, `PACK`/`UNPACK` | `FMA` corner cases, GEMM, 64 × 64 compute rasterizer (`tests/test_stage2.py`, `tests/test_core_fma.py`) | **Done** |
 | 3 | `f16`, `f16x2`, `SFU`, `SHFL` | Lit sphere, `f16x2` matrix multiply, warp sums and quad derivatives (`tests/test_stage3.py`, `tests/test_core_f16.py`) | **Done** |
 
-## Next: example kernels
-Requested by the user on 2026-12-22. A set of examples that run in the simulator, from basic to advanced:
+## Example kernels: done
+Requested by the user on 2026-12-22. `examples/README.md` describes them, and `tests/test_examples.py`
+checks them on every target.
 
-| Level | Example |
-| :--- | :--- |
-| Basic | Not chosen, such as a vector operation or a gradient |
-| Medium | Matrix multiplication |
-| Advanced | A computed shader effect, such as the Mandelbrot set |
-
-- An application draws into a framebuffer at a fixed memory address and dumps it as an image.
-- Each example has a golden reference in plain Python that does the same work, and the two results are compared.
+| Level | Example | Stage |
+| :--- | :--- | :---: |
+| Basic | `gradient` | 1 |
+| Medium | `matmul`, a blur made of two matrix products | 2 |
+| Advanced | `mandelbrot` in `q8.24` | 2 |
+| Advanced | `plasma` in `f16` | 3 |
 
 ## Later
 SystemVerilog comes later. `isa_pkg.sv` will be generated from `spec/isa.yaml`, and Verilator will check

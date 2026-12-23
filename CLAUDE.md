@@ -38,6 +38,7 @@ Do not break these without a new decision. The specs have the details.
 | `sim/asm.py`, `sim/typecheck.py` | Python DSL, text assembler, `.hex` export, static types |
 | `sim/f16.py` | Bit-exact `f16` arithmetic and the `SFU` tables |
 | `sim/core.py`, `sim/memory.py`, `sim/sanitizers.py` | Interpreter, memory, fault checks, counters, trace |
+| `examples/` | Kernels that draw into a framebuffer, with plain Python references |
 | `tools/` | Doc table generator, ID checker, and exact `f16` reference (`study_f16.py`) |
 
 ## Working rules
@@ -54,6 +55,7 @@ just sync                 install the locked environment
 just check                lint and all tests; must pass before a commit
 just test [pytest args]   tests only
 just fmt | just docs      format | regenerate doc tables
+uv run python -m examples all   draw the example kernels into build/
 uv run python -m sim.asm kernel.s -o kernel.hex --stage 1
 uv run python -m sim.core kernel.hex --target ecp5_45f --block 8 1 --lds 256 --buffer in.bin --dump out.bin
 ```
