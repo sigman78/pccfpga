@@ -18,6 +18,12 @@ An operation has the name of its instruction. These are the others:
 - NOT      the opposite of a bool
 - LD, ST and ATOM_ADD have the address `args[0] + args[1] + imm`, and then what they store
 - TEST     a varying bool: is this uniform u32 different from 0?
+
+`lang/pairs.py` adds these for two f16 in one register, which have the type f16x2:
+
+- JOIN     its two arguments as the low and the high half
+- HALF     the low (0) or high (1) half of its argument. It belongs to no block
+- PLACED   its two arguments, which wrote their halves themselves (`slot`). It belongs to no block
 """
 
 from collections.abc import Iterator
@@ -32,6 +38,7 @@ INTEGERS = ("u32", "i32")
 FRACTIONS = {"i32": 0, "q16_16": 16, "q8_24": 24}  # types of a fixed-point FMA
 FLOATING = ("CONST", "SPECIAL", "ARGUMENT")  # they belong to no block
 EFFECTS = ("ST", "ATOM_ADD", "BAR")  # these must run
+VIEWS = ("HALF", "PLACED")  # another way to read registers. They belong to no block
 MEMORY = ("LD", *EFFECTS)  # these stay where they are, in order
 
 
@@ -51,11 +58,16 @@ class Value:
     # and changes with each round.
     join: "Item | None" = None
     rounds: bool = False  # for a PHI after a scope: lanes come from different rounds of a loop
+    slot: "Value | None" = None  # the PLACED value whose register holds this one in one half
 
     @property
     def root(self) -> "Value":
         """The value whose register holds this one."""
         return self.args[0].root if self.op == "BITS" else self
+
+    def parts(self) -> "tuple[Value, ...]":
+        """What has to be computed before this can be read: itself, unless it is a view."""
+        return tuple(p for a in self.args for p in a.parts()) if self.op in VIEWS else (self,)
 
 
 @dataclass(eq=False)
@@ -127,6 +139,13 @@ def walk(block: Block) -> Iterator[Item]:
 
 def compute(op: str, type_: str, mods: tuple[str, ...], imm: int | None, args: list[int]) -> int:
     """The result of one operation on words. An f16 is a word below 0x10000 and a bool 0 or 1."""
+    if op in ("JOIN", "PLACED"):
+        return args[0] | args[1] << 16
+    if op == "HALF":
+        return args[0] >> 16 * imm & 0xFFFF
+    if type_ == "f16x2" and op != "SEL":
+        low, high = ([a >> n & 0xFFFF for a in args] for n in (0, 16))
+        return F16_ALU[op](*low) | F16_ALU[op](*high) << 16
     if op == "BITS":
         return args[0] & 0xFFFF if type_ == "f16" else args[0]
     if op == "CMP":
@@ -300,6 +319,8 @@ def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Itera
             return v.imm
         if v.op == "SPECIAL":
             return machine.special(v.mods[0])
+        if v.op in VIEWS:
+            return compute(v.op, v.type, v.mods, v.imm, [read(a) for a in v.args])
         return found[id(v)]
 
     def compute_value(v: Value) -> None:

@@ -73,9 +73,6 @@ count = CompiledKernel.load(Path("stress/histogram.pcc"), "count")
 host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 ```
 
-**Work that the compiler does for loops:** a loop of up to 8 short rounds is written out. In others, an address that
-follows the counter becomes a pointer that moves, and a counter that nothing else reads counts down to 0.
-
 ## Types
 `u32`, `i32`, `f16`, fixed-point `q16_16` and `q8_24`, and `bool`. Nothing is converted by itself: write `a != 0` for a
 condition, and `c ? 1 : 0` for a number.
@@ -175,6 +172,18 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Fixed-point `a * b` | Rounds half up. `T.mul` rounds down without `.rnd` |
 | `a << b` | Uses the low 5 bits of `b` |
 | `c ? a : b`, `a && b` | Both sides are computed, unless one uses memory. This changes no result, and `i < n && a[i] > 0` never reads out of range |
+
+## What the compiler does for speed
+| Where | What |
+| :--- | :--- |
+| Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
+| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else reads the counter |
+| Sums | Forms `FMA`. Adds the fixed and uniform parts of an integer or fixed-point sum first |
+| `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
+| `f16` | Does two equal operations with one `f16x2` instruction, if they do not need each other. Two values may share a register |
+
+**To help with `f16` pairs,** write the same steps for each value, as vectors do. Multiplying both by the same varying
+number needs one instruction more, to have that number twice. Constants cost nothing.
 
 ## How the compiler is tested
 `tests/test_lang.py` compares three things on every bit: the compiled program in the simulator, an interpreter that knows

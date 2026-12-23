@@ -679,6 +679,17 @@ def test_uniform_parts_of_a_sum_are_added_once():
     assert image(body) == [3 - n & 0xFFFFFFFF for n in range(16)]
 
 
+def test_what_both_sides_of_an_if_compute_is_computed_once():
+    body = """
+        f16 a = f16(column);
+        f16 b = 0.0;
+        if (x > 0.0) { f16 s = sin(a * 3.0); b = cos(s) + a; }
+        else { f16 s = sin(a * 3.0); b = sqrt(s * s) - a; }
+        return u32.bits(b);"""
+    assert names(shader(body).program(16, 8)).count("SFU") == 3  # sin, cos and rsq
+    image(body)
+
+
 def test_an_empty_else_does_not_touch_exec():
     program = CompiledShader.load(ROOT / "shader/ball.pcc").program(16, 8)
     pairs = list(zip(program.instrs, program.instrs[1:], strict=False))
@@ -714,6 +725,49 @@ def test_the_listing_shows_each_line_and_what_runs_per_row():
     assert "test.pcc:2: pixel u32 test(f16 x, f16 y) { f16 a = sin(y);" in row
     assert "test.pcc:3: return u32(column) +" in pixels
     assert text.endswith("-- once per row --\n" + text.split("\n")[-2] + "\n")
+
+
+TWO_AT_A_TIME = """
+    f16 k = f16(column);
+    f16 a = f16.bits(5_u32);
+    f16 b = f16.bits(0x8007_u32);
+    if (x > 0.0) {
+        f16 s = sin(cos(k));
+        a = k * 0.5 + s;
+        b = s * 0.25 + k;
+        a = a * 2.0 + 1.0;
+        b = b * 3.0 + 2.0;
+    }
+    f16 c = a * 4.0 + 3.0;
+    f16 d = b * 5.0 + 4.0;
+    c = c * 4.0 + 3.0;
+    d = d * 5.0 + 4.0;"""
+
+
+def pairs(body: str) -> int:
+    program = shader(body).program(16, 8)
+    return sum(i.type == "f16x2" for i in program.instrs)
+
+
+def test_equal_operations_share_an_instruction():
+    body = f"{TWO_AT_A_TIME} return u32.bits(c * d);"
+    assert pairs(body) == 3
+    image(body)
+    assert pairs("return u32.bits(x * 2.0) ^ u32.bits(f16(column) + 1.0);") == 0
+    needs_the_other = (
+        "f16 a = x * 2.0 + 1.0; f16 b = a * 2.0 + 1.0; return u32.bits(a) ^ u32.bits(b);"
+    )
+    assert pairs(needs_the_other) == 0
+
+
+def test_a_copy_of_a_high_half_keeps_every_bit():
+    """5 and 0x8007 are denormals, which every f16 instruction turns into 0."""
+    body = f"""{TWO_AT_A_TIME}
+        f16 e = (column & 1) == 0 ? a : k;
+        f16 f = (column & 1) == 0 ? b : k;
+        return u32.bits(e) | u32.bits(f) << 16 ^ u32.bits(c * d) >> 16;"""
+    assert pairs(body) >= 3
+    assert image(body)[0] == 0x80070005
 
 
 # Random programs --------------------------------------------------------------------------------
@@ -898,6 +952,71 @@ class RandomFlow(Random):
 @pytest.mark.parametrize("seed", range(60))
 def test_random_programs(seed):
     agree(Random(seed).shader(), seed)
+
+
+class RandomPairs(RandomFlow):
+    """Does the same to two or three f16 at a time, as with vectors, so that they share registers.
+
+    Some of them hold bits that no f16 instruction would give, such as those of a denormal.
+    """
+
+    def __init__(self, seed: int):
+        super().__init__(seed)
+        self.groups: list[list[str]] = [["x", "f16(column)"], ["x", "y"]]
+
+    def block(self, depth: int, loops: int, inner: bool = True) -> str:
+        groups = list(self.groups)
+        text = super().block(depth, loops, inner)
+        self.groups = groups
+        return text
+
+    def statement(self, depth: int, loops: int) -> str:
+        rng = self.rng
+        if rng.random() < 0.4:
+            return super().statement(depth, loops)
+        size = rng.choice([2, 2, 3])
+        a, b, c = ([rng.choice(g)] * 3 if rng.random() < 0.2 else (g * 2)[:3] for g in self.pick())
+        bits = [
+            f"f16.bits({rng.choice(['5_u32', '0x8003_u32', '0x7D01_u32', 'u32(column)'])})",
+            "0.5",
+            "x",
+        ]
+        k = rng.choice([[self.typed("f16")] * 3, [self.typed("f16") for _ in range(3)]])
+        test = self.condition(0)
+        form = rng.choice(
+            [
+                "{a} + {b}", "{a} - {b}", "{a} * {b} + {c}", "{a} * {k} + {b}", "max({a}, {b})",
+                "min({a}, {k})", "{b} - {a} * {k}", "({test} ? {a} : {b})", "cos({a})", "{bits}",
+                "f16(i32({a}))", "{a} * {b}", "f16.bits(u32.bits({a}))",
+            ]
+        )  # fmt: skip
+        known = [g for g in self.groups if all((n, "f16") in self.free for n in g)]
+        old = rng.choice(known) if known and rng.random() < 0.6 else None
+        names = old or [self.new() for _ in range(size)]
+        lines = []
+        for n, name in enumerate(names):
+            parts = {"a": a[n], "b": b[n], "c": c[n], "k": k[n], "bits": rng.choice(bits)}
+            text = form.format(**parts, test=test)
+            lines.append(f"{name} = {text};" if old else f"f16 {name} = {text};")
+        if not old:
+            self.names["f16"] += names
+            self.free += [(name, "f16") for name in names]
+            self.groups.append(names)
+        return " ".join(lines)
+
+    def pick(self) -> list[list[str]]:
+        return [self.rng.choice(self.groups[-4:]) for _ in range(3)]  # what is new, so chains form
+
+    def shader(self) -> CompiledShader:
+        parts = [self.statement(0, 0) for _ in range(6)]
+        for _ in range(3):
+            parts += [self.block(2, 0, False), self.statement(0, 0), self.statement(0, 0)]
+        return shader(f"{' '.join(parts)} return {self.everything()};", PARAMETERS)
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_random_programs_with_values_that_share_registers(seed):
+    agree(RandomPairs(seed).shader(), seed)
 
 
 @pytest.mark.parametrize("seed", range(150))

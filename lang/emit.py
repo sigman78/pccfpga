@@ -134,8 +134,11 @@ class _Writer:
             return ~pred if o.inverted else pred
         if isinstance(o.reg, Register):
             reg = self.register(o.reg)
-            same = o.reg.type == o.type and (o.type != "f16" or reg.id not in self.words)
-            return reg if same else bitcast(reg, o.type)
+            halves = {o.reg.type, o.type} <= {"f16", "f16x2"}
+            same = o.reg.type == o.type or halves
+            same = same and (o.type != "f16" or reg.id not in self.words)
+            reg = reg if same else bitcast(reg, o.type)
+            return reg.h if o.high else reg
         return o.reg
 
     def write(self, code: Code) -> tuple[Program, Places]:
@@ -159,7 +162,9 @@ class _Writer:
                 operands.append(node.imm)
             if node.result:
                 reg = self.register(node.result)
-                operands.insert(0, Reg(reg.id, "u32") if node.name == "UNPACK" else reg)
+                if node.name == "UNPACK":
+                    reg = Reg(reg.id, "u32")
+                operands.insert(0, reg.h if node.high else reg)
             elif node.name == "ATOM_ADD":
                 operands.insert(0, C.sr_zero)  # nobody reads the old value
             if node.target:

@@ -3,7 +3,7 @@
 from lang.check import Checker
 from lang.emit import Places, emit
 from lang.ir import Block, Graph, Set, walk
-from lang.passes import expand_choices, find_varying, optimize, prepare
+from lang.passes import expand_choices, find_varying, optimize, prepare, use_halves
 from shader.toy import STAGE
 from sim.asm import Program
 
@@ -21,6 +21,8 @@ def finish(program: Block, graph: Graph, checker: Checker, fast: bool) -> None:
         v = promise.value
         if v.varying and (v.op != "PHI" or id(v) in read):
             raise promise.error
+    if fast:
+        use_halves(program, graph)
 
 
 def make(tree: Block) -> tuple[Program, Places]:

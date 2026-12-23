@@ -13,6 +13,7 @@ from lang.ir import (
     FRACTIONS,
     INTEGERS,
     MEMORY,
+    VIEWS,
     Block,
     Graph,
     If,
@@ -28,6 +29,7 @@ from lang.ir import (
 )
 
 # Uniform and varying ------------------------------------------------------------------------------
+from lang.pairs import pair
 
 
 def _meets_apart(block: Block) -> set[int]:
@@ -737,6 +739,8 @@ def replace(program: Block, new: dict[int, Value]) -> None:
     def of(v: Value) -> Value:
         while id(v) in new:
             v = new[id(v)]
+        if v.op in VIEWS:
+            v.args = tuple(map(of, v.args))
         return v
 
     if not new:
@@ -834,7 +838,7 @@ def share(program: Block) -> None:
     def visit(block: Block) -> None:
         added, kept = [], []
         for item in block.items:
-            if isinstance(item, Value) and item.op not in MEMORY:
+            if isinstance(item, Value) and item.op not in MEMORY and not item.slot:
                 item.args = tuple(new.get(id(a), a) for a in item.args)
                 args = tuple(map(id, item.args))
                 key = (item.op, item.type, args, item.mods, item.imm, item.varying)
@@ -854,6 +858,48 @@ def share(program: Block) -> None:
     replace(program, new)
 
 
+def lift(program: Block) -> None:
+    """Compute in front of an `if` what both sides of it compute anyway."""
+    new: dict[int, Value] = {}
+
+    def keys(block: Block, moved: dict[int, Value]) -> dict[tuple, Value]:
+        """What a side computes from values that are known in front of the `if`."""
+        here = {id(i) for i in block.items if isinstance(i, Value)} - moved.keys()
+        found: dict[tuple, Value] = {}
+        for v in block.items:
+            if not isinstance(v, Value) or v.op in MEMORY or v.slot or id(v) in moved:
+                continue
+            if not any(id(p) in here for a in v.args for p in a.parts()):
+                args = tuple(id(moved.get(id(a), a)) for a in v.args)
+                found.setdefault((v.op, v.type, args, v.mods, v.imm, v.varying), v)
+        return found
+
+    def visit(block: Block) -> None:
+        kept: list[Item] = []
+        for item in block.items:
+            for inner in blocks_of(item):
+                visit(inner)
+            if isinstance(item, If):
+                moved: dict[int, Value] = {}
+                while True:
+                    then, other = keys(item.then, moved), keys(item.other, moved)
+                    both = [k for k in then if k in other]
+                    if not both:
+                        break
+                    for key in both:
+                        kept.append(then[key])
+                        moved[id(then[key])] = moved[id(other[key])] = then[key]
+                        if other[key] is not then[key]:
+                            new[id(other[key])] = then[key]
+                for side in blocks_of(item):
+                    side.items = [i for i in side.items if id(i) not in moved]
+            kept.append(item)
+        block.items = kept
+
+    visit(program)
+    replace(program, new)
+
+
 def hoist(program: Block) -> None:
     """Move values in front of every loop that does not change them (DEC-082).
 
@@ -868,7 +914,8 @@ def hoist(program: Block) -> None:
             if isinstance(item, Value) and item.op in MEMORY:
                 depth[id(item)] = len(fronts)  # it may give another value in each round
             elif isinstance(item, Value):
-                level = max((depth.get(id(a), 0) for a in item.args), default=0)
+                needed = [p for a in item.args for p in a.parts()]
+                level = max((depth.get(id(p), 0) for p in needed), default=0)
                 depth[id(item)] = level
                 (fronts[level] if level < len(fronts) else block.items).append(item)
                 continue
@@ -951,8 +998,17 @@ def unpack(program: Block) -> None:
 def optimize(program: Block) -> None:
     unpack(program)
     share(program)
+    lift(program)
     hoist(program)
     test_last(program)
+    share(program)
+    drop_dead(program)
+
+
+def use_halves(program: Block, graph: Graph) -> None:
+    pair(program, graph)
+    lift(program)
+    hoist(program)
     share(program)
     drop_dead(program)
 
@@ -982,7 +1038,9 @@ def check_places(program: Block) -> None:
 
     def visit(block: Block, known: set[int]) -> None:
         def read(v: Value) -> None:
-            assert v.op in FLOATING or id(v) in known or id(v) in phis, f"{v.op} is read too early"
+            for p in v.parts():
+                there = p.op in FLOATING or id(p) in known or id(p) in phis
+                assert there, f"{p.op} is read too early"
 
         for item in block.items:
             match item:

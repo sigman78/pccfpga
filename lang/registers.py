@@ -68,6 +68,8 @@ class Allocation:
             used = [o.reg for o in node.reads if isinstance(o.reg, Register)]
             if node.guard and isinstance(node.guard.reg, Register):
                 used.append(node.guard.reg)
+            if node.keeps:
+                used.append(node.result)
             reads.append(sum({1 << self.number(r) for r in used}))
             writes.append(1 << self.number(node.result) if node.result else 0)
         scalars = sum(1 << n for n, reg in enumerate(self.all) if reg.kind == "s")
@@ -125,7 +127,7 @@ class Allocation:
 
     def pool(self, reg: Register) -> tuple:
         """A vGPR only ever holds one type, or the static checker refuses the program (DEC-086)."""
-        return (reg.kind, reg.type) if reg.kind == "v" else (reg.kind,)
+        return (reg.kind, _holds(reg)) if reg.kind == "v" else (reg.kind,)
 
     def find(self, n: int) -> int:
         while self.group[n] != n:
@@ -290,7 +292,14 @@ def same_kind(node: Node) -> bool:
     source, result = node.reads[0], node.result
     if not isinstance(source.reg, Register) or source.inverted:
         return False
-    return (source.reg.kind, source.reg.type) == (result.kind, result.type)
+    if source.high:
+        return False
+    return (source.reg.kind, _holds(source.reg)) == (result.kind, _holds(result))
+
+
+def _holds(reg: Register) -> str:
+    """The type of a register. One f16 and two of them are the same to the checker (ISA-089)."""
+    return "f16" if reg.type == "f16x2" else reg.type
 
 
 def _bits(mask: int):
