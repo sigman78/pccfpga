@@ -850,20 +850,14 @@ def test_times_of_a_trace_from_the_rtl(divergent, tmp_path, capsys):
     assert main(["times", str(divergent)]) == 2
     assert "no times" in capsys.readouterr().err
     records = [json.loads(line) for line in divergent.read_text(encoding="utf-8").splitlines()]
-    for n, record in enumerate(records[1:-1]):
-        names = {
-            "enter": 0,
-            "ready": 5,
-            "issue": 5,
-            "first": 7,
-            "last": 10,
-            "done": 17,
-            "write": 20,
-        }
-        record["cycles"] = {name: 10 * n + at for name, at in names.items()}
+    steps = records[1:-1]
+    passed = {"enter": 0, "ready": 5, "issue": 5, "first": 7, "last": 10, "done": 17, "write": 20}
+    for record in steps:
+        start = 10 * record["issue_seq_id"]
+        record["cycles"] = {name: start + at for name, at in passed.items()}
     path = tmp_path / "timed.jsonl"
-    path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+    path.write_text("\n".join(map(json.dumps, records)) + "\n", encoding="utf-8")
     text = output_of(capsys, "times", path, "--top", 1)
-    assert f"{10 * (len(records) - 3) + 20} cycles" in text
-    assert re.search(r"  3\.0 +0\.0 ", text)  # blocked for 5 cycles, and 2 is the least
+    assert f"{10 * max(record['issue_seq_id'] for record in steps) + 20} cycles" in text
+    assert re.search(r" 3\.0 +5\.0 +2\.0 ", text)  # 10 cycles after the one before
     output_of(capsys, "diff", divergent, path)  # no difference

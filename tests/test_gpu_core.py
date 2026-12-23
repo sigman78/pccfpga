@@ -27,8 +27,8 @@ from tb.dram_model import BusError
 from tests import test_stage0, test_stage1, test_stage2, test_stage3
 from tests.test_encoding import VARIANTS, random_instr
 from tools import rtl_trace, study_instructions, toolchain
-from tools.trace.reader import Trace
-from tools.trace.times import PARTS, Times
+from tools.trace.reader import Trace, warp_key
+from tools.trace.times import MEMORY_PARTS, Times
 
 pytestmark = pytest.mark.skipif(
     not cosim.available(), reason="needs g++, make and the tools of `just toolchain`"
@@ -856,7 +856,8 @@ def test_times(lanes, tmp_path):
 def test_every_instruction_is_measured():
     """The page about the instructions is current, and the cost model agrees with it."""
     chosen, results = study_instructions.study()
-    assert {case.name for case in chosen} == {op.name for op in load().ops} - {"EXIT"}
+    measured = {(case.name, case.instr.type, case.instr.space) for case in chosen}
+    assert measured == {(op.name, *rest) for op, *rest in VARIANTS if op.name != "EXIT"}
     assert study_instructions.problems(chosen, results) == []
     page = study_instructions.PAGE.read_text(encoding="utf-8")
     command = "uv run python -m tools.study_instructions"
@@ -866,13 +867,19 @@ def test_every_instruction_is_measured():
 def test_kernels_with_times(tmp_path):
     [(path, cycles)] = rtl_trace.record("gradient", 4, 26, tmp_path)
     trace = Trace(path)
+    assert trace.header["rtl"]["phys_lanes"] == 4 and trace.header["about"]
     times = Times(trace.program)
+    spans = {}
     for record in trace:
         times.add(record)
+        span, at = spans.setdefault(warp_key(record), []), record["cycles"]
+        span += [at["first"]] + ([at["enter"]] if record["issue_seq_id"] == 0 else [])
     assert 0 < times.beats < times.cycles <= cycles
+    # Every cycle of a warp has one reason.
+    assert times.warp_cycles == sum(max(span) - min(span) for span in spans.values())
     # No instruction is faster than the least that `times` assumes.
     for record in trace:
         at = record["cycles"]
-        for name, start, end, least in PARTS:
+        for name, start, end, least in MEMORY_PARTS:
             if start in at and end in at:
                 assert at[end] - at[start] >= least, (record["pc"], name)

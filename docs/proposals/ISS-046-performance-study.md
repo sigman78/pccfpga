@@ -36,6 +36,7 @@ The measurements that exist, and the RTL, already suggest these limits. The stud
 | 6 | **`hold`** | Memory results wait up to 8 cycles for a gap, and then stop the pipeline |
 | 7 | **`ATOM_ADD`** | Accesses behind it wait until the sum is stored, for each lane again |
 | 8 | **The display** | It goes first and takes about 9% of the 200 MB/s. It asks for whole lines, so a load may wait much longer than usual |
+| 9 | **Only 4 instructions of a warp in the scoreboard** (`ENTRIES`) | Found in step 1. In `histogram`, a load waits 160 cycles because the `ATOM_ADD` 4 instructions before it is not done. With 8 entries `sobel` takes 8% fewer cycles, but `histogram`, `matmul` and `mandelbrot` gain nothing |
 
 ## 4. Plan
 Each step gives a result of its own, so we can stop after any of them.

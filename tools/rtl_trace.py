@@ -10,7 +10,7 @@ with the estimate of `just trace cost`.
 """
 
 import argparse
-import shutil
+import json
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -51,8 +51,11 @@ def record(name: str, lanes: int, latency: int, folder: Path = TRACES) -> list[t
                 parameters=CORES[lanes][0],
                 times=True,
             )
-            path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(Path(work) / "rtl.jsonl", path)
+            first, rest = (Path(work) / "rtl.jsonl").read_text(encoding="utf-8").split("\n", 1)
+        how = {"cost_profile": CORES[lanes][1], "phys_lanes": lanes, "memory_latency": latency}
+        header = json.loads(first) | {"about": about, "rtl": how}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{json.dumps(header)}\n{rest}", encoding="utf-8", newline="\n")
         memory.__dict__.update(outcome.memory.__dict__)
         found.append((path, outcome.cycles))
         return outcome.counters

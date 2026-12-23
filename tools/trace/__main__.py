@@ -31,7 +31,7 @@ from tools.trace.reader import (
 )
 from tools.trace.report import write_report
 from tools.trace.state import WarpState
-from tools.trace.times import PARTS, Times
+from tools.trace.times import MEMORY_PARTS, WARP_PARTS, Times
 from tools.trace.warps import WarpAnalysis, WarpHistory
 
 
@@ -165,12 +165,17 @@ def origin(trace: Trace) -> str:
     return f"{trace.path}, recorded on {trace.program.target.name}"
 
 
+def recorded_profile(trace: Trace) -> str:
+    """The cost profile of the core that ran the trace, or else of its target."""
+    return trace.header.get("rtl", {}).get("cost_profile", trace.program.target.name)
+
+
 def cost_command(args: argparse.Namespace) -> int:
     trace = Trace(args.trace, args.program, args.target)
     if args.compare:
         compare_costs(trace, args.set)
         return 0
-    costs = changed_costs(args.profile or trace.program.target.name, args.set)
+    costs = changed_costs(args.profile or recorded_profile(trace), args.set)
     kernel = trace.header.get("kernel", {})
     stage = trace.header.get("stage", 0)
     if refusal := costs.refusal(len(trace.program.words), stage, kernel):
@@ -214,29 +219,32 @@ def times_command(args: argparse.Namespace) -> int:
     trace = Trace(args.trace, args.program, args.target)
     times = Times(trace.program)
     follow(trace, times)
-    cycles = times.cycles or 1
+    cycles, whole = times.cycles or 1, times.warp_cycles or 1
     print(f"{args.trace}: {trace.outcome()}, measured on the RTL")
-    print(f"{times.cycles} cycles, {times.beats / cycles:.0%} of them with a beat\n")
+    print(f"{times.cycles} cycles, {times.beats / cycles:.0%} of them with a beat")
+    totals = [sum(found.parts[name] for found in times.at.values()) for name in WARP_PARTS]
+    parts = [f"{name} {n / whole:.0%}" for name, n in zip(WARP_PARTS, totals, strict=True)]
+    print(f"Time of the warps: {', '.join(parts)}\n")
     pcs = sorted(times.at)
     if args.top:
-        spent = {pc: sum(found.waits.values()) + found.beats for pc, found in times.at.items()}
-        pcs = sorted(pcs, key=lambda pc: -spent[pc])[: args.top]
+        pcs = sorted(pcs, key=lambda pc: -times.at[pc].warp_cycles)[: args.top]
+    names = [*WARP_PARTS, *(name for name, *_ in MEMORY_PARTS)]
     rows = []
     for pc in pcs:
         found = times.at[pc]
-        waits = [
-            number(found.waits[name] / found.count, ".1f") if name in found.waits else None
-            for name, *_ in PARTS
+        means = [
+            number(found.parts[name] / found.count, ".1f") if name in found.parts else None
+            for name in names
         ]
-        busy = number(found.beats / cycles, ".1%")
-        rows.append([pc, found.count, busy, *waits, trace.program.text(pc)])
-    names = [name for name, *_ in PARTS]
-    print_table(["pc", "count", "beats", *names, "instruction"], rows, left=1)
-    print(
-        "\nMean cycles of one execution. blocked: by results of its own warp. queued: behind other"
-    )
-    print("warps, or behind too many memory instructions. enters: until the memory unit takes it.")
-    print("memory: in the memory unit. writes: until its result can be written.")
+        shares = [number(found.beats / cycles, ".1%"), number(found.warp_cycles / whole, ".1%")]
+        rows.append([pc, found.count, *shares, *means, trace.program.text(pc)])
+    print_table(["pc", "count", "beats", "warps", *names, "instruction"], rows, left=1)
+    print("\nbeats: share of the cycles of the core. warps: share of the time of all warps.")
+    print("The rest are mean cycles of one execution. The first three begin at the first beat of")
+    print("the instruction before. fetch: until it is in the scoreboard, after a branch, a barrier")
+    print("or a full scoreboard. blocked: until earlier results are there. queued: behind other")
+    print("warps, or behind too many memory instructions.")
+    print("enters: until the memory unit takes it. memory: in there. writes: until it can write.")
     return 0
 
 
@@ -611,7 +619,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     sub = command("profile", profile_command, "Totals and an annotated listing of the program")
     sub.add_argument("--top", type=int, help="only the N most executed instructions")
     sub = command("cost", cost_command, "Estimated cycles, and what the core waits for")
-    sub.add_argument("--profile", choices=load_costs(), help="default: that of the target")
+    sub.add_argument("--profile", choices=load_costs(), help="default: that of the trace")
     sub.add_argument("--compare", action="store_true", help="estimate with every profile")
     sub.add_argument("--top", type=int, help="only the N most expensive instructions")
     sub.add_argument(

@@ -28,10 +28,10 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 - **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated is a program error. Address 0 is never mapped. (DEC-041)
 - **SIM-012** **Target Profiles:** The simulator runs as one target from `spec/targets.yaml`. The target sets the launch limits (TGT-002), the number of resident warps and the counters of SIM-006. Other parameters have no effect, because they change only timing or area (SIM-009). (DEC-048)
 - **SIM-013** **Trace File:** A trace file is JSONL and can be read without any other file. (DEC-062)
-  - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `stage`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits). It may also have `about`, a plain explanation of what the kernel does.
+  - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `stage`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits). It may also have `about`, a plain explanation of what the kernel does, and `rtl`, which says how the RTL was set up: `cost_profile` (SIM-014), `phys_lanes` and `memory_latency`.
   - The records of SIM-007 follow in issue order.
   - The last line has `end`: `exit`, `fault` or `interrupted`. A fault adds `message`, `workgroup`, `warp_id` and `pc`.
-  - A trace of the RTL may give its records `cycles`: when the instruction passed each stage, counted from the launch. Its names are `enter`, `ready`, `issue`, `first` and `last` (beat), `done` (its results can be used) and `write` (its last write). Accesses may add `lane` (the memory unit begins), `request` (first one to memory), `line` (the last line is in the cache) and `result` (last lane finished). A name is absent if that never happened. The simulator never writes `cycles`, and comparisons ignore them. (DEC-085)
+  - A trace of the RTL may give its records `cycles`: when the instruction passed each stage, counted from the launch. Its names are `enter` (it is in the scoreboard), `ready` (it is the next of its warp, and the results it needs are there), `issue` (it is chosen), `first` and `last` (beat), `done` (its results can be used) and `write` (its last write). Accesses may add `lane` (the memory unit begins), `request` (first one to memory), `line` (the last line is in the cache) and `result` (last lane finished). A name is absent if that never happened. The simulator never writes `cycles`, and comparisons ignore them. (DEC-085)
   - Tools must also accept files without the first and last lines, such as traces from RTL, if they are given the program.
 
 ---
@@ -63,7 +63,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 ---
 
 ## Changelog
-- **0.13** (2026.12.23): Applied DEC-085: `cycles` in SIM-013.
+- **0.13** (2026.12.23): Applied DEC-085: `cycles` and `rtl` in SIM-013.
 - **0.12** (2026.12.23): Applied DEC-077, DEC-079 and DEC-081: added SIM-016, faults in SIM-015 and measured costs in SIM-014.
 - **0.11** (2026.12.23): Applied DEC-073: added SIM-015.
 - **0.10** (2026.12.23): Applied DEC-069: added SIM-014. SIM-013 allows an explanation in the first line.
