@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.3
+Rev: 0.4
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`.
@@ -15,29 +15,32 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 ## 2. Requirements
 - **SIM-001** **Encoding Verification:** Bijective round-trip (`asm -> u64 -> disasm -> u64`), disjoint opcode/bitfield check, and fault-on-reserved-bits.
 - **SIM-002** **Poison / Uninitialized Tracking:** A `valid` shadow state per register lane, predicate lane and memory byte. Reading an uninitialized one in an active lane raises a simulator error. Registers are poisoned again for every new warp.
-- **SIM-003** **SIMT Control-Flow Checks:** Detect `EXEC == 0` infinite loops (step budget watchdog), divergent `BAR` (active mask $\ne$ workgroup launch mask), partial-workgroup `BAR` deadlocks, and `EXIT` with `EXEC` $\ne$ `launch_mask` (ARCH-032).
+- **SIM-003** **SIMT Control-Flow Checks:** Detect `EXEC == 0` infinite loops (step budget watchdog), divergent `BAR` (active mask $\ne$ workgroup launch mask), partial-workgroup `BAR` deadlocks (one warp exits while another waits), `EXIT` with `EXEC` $\ne$ `launch_mask` (ARCH-032), and `SETEXEC` of lanes outside `launch_mask` (ARCH-031).
 - **SIM-004** **Warp-Interleaving Fuzzer:** Support both deterministic round-robin and seeded **random ready-warp selection** per step to expose missing `BAR` or `ATOM_ADD` synchronization.
-- **SIM-005** **Memory Race Detector:** Flag intra-warp write-write conflicts (two active lanes writing different values to the same address in one `ST`) and cross-warp `LDS` or `GLOB` hazards within a workgroup without an intervening `BAR`. Concurrent `ATOM_ADD`s are race-free. (ARCH-043, ARCH-044, ISS-019)
-- **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique 64B cache lines per `LD`/`ST`), and LDS bank conflicts (`(addr >> 2) % 8`).
-- **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. (ISS-020)
-- **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation harness injects the RTL trace value into the functional model. (DEC-026)
+- **SIM-005** **Memory Race Detector:** Flag intra-warp write-write conflicts (two active lanes writing different values to the same address in one `ST`) and cross-warp `LDS` or `GLOB` hazards within a workgroup without an intervening `BAR`, even if the values match. Also flag `GLOB` conflicts between workgroups of one launch. (ARCH-043, ARCH-044, DEC-042)
+  - Cross-workgroup checks cover `GLOB` only: `LDS` is private to each workgroup.
+  - `BAR` does not clear cross-workgroup `GLOB` conflicts. They last until the launch ends.
+  - `ATOM_ADD` against `ATOM_ADD` is always race-free. Against `LD` or `ST` it counts as a conflict (ISS-022).
+- **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique 64B cache lines per `GLOB` instruction), and LDS bank conflicts (`(addr >> 2) % 8`, ISS-024).
+- **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. (DEC-043)
+- **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation harness injects the RTL trace value into the functional model. Without one it counts instructions issued by the core. (DEC-026, DEC-044)
+- **SIM-010** **Launch Order:** Workgroups launch in row-major order, each as soon as all its warps, registers and `LDS` fit, so several can be resident. Programs must not rely on it. (DEC-044)
+- **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated raises a simulator error. Address 0 is never mapped. (DEC-041)
 
 ---
 
 ## 3. Coverage
 
-| Requirement | Stage 0 | Added in Stage 1 |
-| :--- | :--- | :--- |
-| SIM-001 | Done, for Stages 0 and 1 | |
-| SIM-002 | Registers, predicates, global memory | `LDS`, `CONST` |
-| SIM-003 | Step budget, `EXIT` mask | `BAR` checks |
-| SIM-004 | Done | |
-| SIM-005 | `GLOB` | `LDS`, `BAR` epochs, `ATOM_ADD` |
-| SIM-006 | Lanes, global lines | `LDS` bank conflicts |
-| SIM-007 | Done | |
-| SIM-008 | Injection hook | |
+| Requirement | State |
+| :--- | :--- |
+| SIM-001 to SIM-005 | Done for Stages 0 and 1 |
+| SIM-006 | Done for Stages 0 and 1 |
+| SIM-007 | JSONL done. CSV not implemented |
+| SIM-008 | Injection hook done. The harness comes with the RTL |
+| SIM-009 to SIM-011 | Done |
 
 ---
 
 ## Changelog
-- **0.3** (2026.12.22): Moved here from the project handoff (DEC-033). Added SIM-009, `workgroup` in SIM-007 (ISS-020), and predicates and re-poisoning for each warp in SIM-002.
+- **0.4** (2026.12.22): Added SIM-010 and SIM-011. Applied DEC-038 and DEC-041 to DEC-044. Beyond those decisions: SIM-007 now records predicate and `EXEC` writes, and SIM-006 counts every `GLOB` instruction, including `ATOM_ADD`.
+- **0.3** (2026.12.22): Moved here from the project handoff (DEC-033). Added SIM-009, `workgroup` in SIM-007 (DEC-043), and predicates and re-poisoning for each warp in SIM-002.

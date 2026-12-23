@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 0.3
+Rev: 0.4
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -90,7 +90,7 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 - **ISA-013** **Predicate operands:** `pd` is in `rd[2:0]` and must be `p1`–`p7`. Sources `ps1`, `ps2` and `ps3` are in `rs1[3:0]`, `rs2[3:0]` and `rs3[3:0]`, where bit 3 inverts the predicate. The upper bits must be 0. (DEC-001)
 - **ISA-014** **Constant sources:** `p0` (true) and `~p0` (false) are legal as predicate *sources*, so `PLOG` covers `NOT` and `MOV`. (DEC-001)
 - **ISA-015** **Guard:** `pred = 1000` (`~p0`, never execute) is illegal and faults. (DEC-009)
-- **ISA-016** **`SEL`:** The selector is `ps3`, separate from the guard. Only the selected source of each active lane is checked for poison. (DEC-013)
+- **ISA-016** **`SEL`:** The selector is `ps3`, separate from the guard. It cannot write an `sGPR`. Only the selected source of each active lane is checked for poison. (DEC-013, DEC-034)
 
 ---
 
@@ -146,7 +146,7 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 ---
 
 ## 4. Instruction Rules
-- **ISA-030** **Addresses:** Memory instructions compute `rs1 + rs2 + sext(imm16)` in bytes. Use `sr_zero` when there is no index. (DEC-002, DEC-016)
+- **ISA-030** **Addresses:** Memory instructions compute `rs1 + rs2 + sext(imm16)` in bytes. The sum wraps at 32 bits. Use `sr_zero` when there is no index. (DEC-002, DEC-016, DEC-041)
 - **ISA-031** **`ST` is always vector**, even when every operand is uniform. To store once per warp, guard it with a single-lane predicate such as `lane_id == 0`. (DEC-004)
 - **ISA-040** **Program counter:** PC, branch offsets and links count instruction words. A branch target is `pc + 1 + sext(imm16)`, and a `CALL` link is `pc + 1`. (DEC-015)
 - **ISA-041** **Branch conditions:** `BRA` tests one uniform value, `rs1`. `BRA.always`, written `BRA`, has `rs1 = 0`. (DEC-003)
@@ -244,20 +244,22 @@ FMA.q16_16.rnd.sat v3, v0, v1, v2, 24      (Stage 2)
 - Addresses always show all three terms. `MOVI` immediates are 8-digit hex and all others are decimal.
 - An instruction without a guard has no `@p0`. `BRA.always` is written `BRA`.
 
-**ISA-081** The assembler also accepts these, which the disassembler never prints: labels (`.loop:`) as `BRA` and `CALL` targets, the aliases of ISA-050, `@p0`, `//` comments, and the type marks of ISA-083 and ISA-084. (DEC-030, ISS-016)
+**ISA-081** The assembler also accepts these, which the disassembler never prints: labels (`.loop:`) as `BRA` and `CALL` targets, the aliases of ISA-050, `@p0`, `//` comments, and the type marks of ISA-083 and ISA-084. (DEC-030, DEC-039)
 
 ### 6.2 Static Types
 The assembler tracks the type of every register value. Types are not encoded, so a program that fails these checks still has a well-defined encoding. (DEC-029)
 
-- **ISA-082** **Known results:** A typed instruction yields its own type. `LD.u8` and `LD.u16` yield `u32`. `LD.i8` and `LD.i16` yield `i32`. `CALL`, `SAVEXEC` and `VOTE` yield `u32`. (ISS-016)
+- **ISA-082** **Known results:** A typed instruction yields its own type. `LD.u8` and `LD.u16` yield `u32`. `LD.i8` and `LD.i16` yield `i32`. `CALL`, `SAVEXEC` and `VOTE` yield `u32`. (DEC-039)
 - **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:q16_16 v0, 0x00018000` or `LD.b32.glob:f16x2 v1, [s0 + v0 + 0]`. A typed register declared in the Python DSL does the same. Annotations and bitcasts also accept the spellings `q16.16` and `q8.24`.
-- **ISA-084** **Bitcast:** `v0:u32` on a source operand reads the bits as that type, for that use only. It emits no instruction.
-- **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. (ISS-017)
+- **ISA-084** **Bitcast:** `v0:u32` on a source operand reads the bits as that type, for that use only. It emits no instruction. (DEC-039)
+- **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. `EXEC` counts as fully restored only by `SETEXEC` from a register that `SAVEXEC` filled at full `EXEC`. `RET` may return to any `CALL`. (DEC-040)
 - **ISA-086** **`FMA` sources (Stage 2):** `rs1` and `rs2` of a fixed-point `FMA` must have a known type, because `S` depends on their formats. An untyped value there is an error. (ISS-015)
+- **ISA-087** **Integer operands:** Addresses, shift amounts and sub-word store data accept `u32` or `i32`. Special registers and the small integer constants count as either, and `sr_zero` fits any type. `ST.b32` data and `BRA` conditions are not checked. (DEC-039)
 
 ---
 
 ## Changelog
+- **0.4** (2026.12.22): Added ISA-087. Applied DEC-034 and DEC-039 to DEC-041.
 - **0.3** (2026.12.22): Added section 6 and memory element sizes in `spec/isa.yaml`. Applied DEC-029 to DEC-032.
 - **0.2** (2026.12.22): Added requirement IDs and generated tables. Applied DEC-001 to DEC-009, DEC-011, DEC-013, DEC-015 to DEC-017, DEC-020, DEC-024 and DEC-025.
 - **0.1** (2026.12.22): Seed draft.

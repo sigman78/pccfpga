@@ -1,6 +1,7 @@
 """Flat byte-addressed memory with a state per byte.
 
-Stage 0 uses it for global memory. The host must allocate a buffer before anything can touch it.
+Global memory is one instance, where the host must allocate a buffer before anything can touch it
+(SIM-011). Each workgroup's LDS is another.
 """
 
 from sim.sanitizers import LINE_BYTES, MemoryFault, PoisonError
@@ -21,6 +22,15 @@ class Memory:
         self._data = bytearray(size)
         self._state = bytearray(size)
         self._next = 0
+        self._limits = "every buffer"
+
+    @classmethod
+    def lds(cls, size: int) -> "Memory":
+        """A workgroup's private memory: `size` poisoned bytes from address 0 (ARCH-045)."""
+        memory = cls(size, base=0)
+        memory._state[:] = bytes([POISON]) * size
+        memory._limits = f"the workgroup's {size} bytes of LDS"
+        return memory
 
     def alloc(self, size: int, align: int = LINE_BYTES) -> int:
         """Map a new buffer of poisoned bytes and return its address.
@@ -38,7 +48,7 @@ class Memory:
         start = addr - self.base
         inside = 0 <= start and start + size <= len(self._data)
         if not inside or UNMAPPED in self._state[start : start + size]:
-            raise MemoryFault(f"{size}-byte access at {addr:#010x} is outside every buffer")
+            raise MemoryFault(f"{size}-byte access at {addr:#010x} is outside {self._limits}")
         return slice(start, start + size)
 
     def write(self, addr: int, data: bytes) -> None:

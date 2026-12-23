@@ -33,7 +33,7 @@ GOOD = {
         SETEXEC s0
         AND.u32 v3, v0, v0
     """,
-    "ISS-016 either integer as address": """
+    "ISA-087 either integer as address": """
         ADD.i32 v0, sr_tid_x, sr_lane_id
         LD.b32.glob v1, [s0 + v0 + 0]
         ST.b32.glob [s0 + v0 + 0], v1

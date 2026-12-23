@@ -2,7 +2,7 @@
 # Covers Stage 0 and Stage 1 instructions. The rules are explained in docs/isa.md, whose tables are
 # generated from this file by tools/gen_docs.py. DEC-nnn: docs/decisions.md. ISS-nnn: docs/issues.md.
 
-rev: "0.3"
+rev: "0.4"
 
 # [msb, lsb]. Fields must be disjoint and cover all 64 bits.
 fields:
@@ -43,7 +43,7 @@ registers:
   vgpr: [0, 127]
   sgpr: [128, 191]
   # IDs 203-207 are reserved. `uniform: false` registers differ per lane (DEC-005, DEC-012).
-  # `static` is the type the checker gives the value, `int` unless stated (ISS-016).
+  # `static` is the type the checker gives the value, `int` unless stated (DEC-039).
   special:
     - {id: 192, name: sr_zero, uniform: true, stage: 0, static: any, desc: "Reads 0; writes are discarded"}
     - {id: 193, name: sr_lane_id, uniform: false, stage: 0, desc: "Lane within the warp"}
@@ -83,7 +83,7 @@ registers:
 #            src      any readable register       pdst  p1-p7                 psrc  [~]p0-p7
 #            s16      signed 16-bit immediate     u32   32-bit immediate
 #            rel16    signed offset from pc + 1; the assembler accepts a label
-# operand_types: static types for the checker (DEC-029, ISS-016). Default: the instruction's type.
+# operand_types: static types for the checker (DEC-029, DEC-039). Default: the instruction's type.
 #            int      u32 or i32                  any   not checked, or untyped for a result
 #            load, store    looked up in mem_types
 # types:     legal type names. Absent: the type field must be 0.
@@ -234,7 +234,7 @@ instructions:
   - name: SEL
     op: 0x21
     stage: 1
-    exec: vector  # an sGPR destination is illegal (ISS-003)
+    exec: vector  # an sGPR destination is illegal (DEC-034)
     types: [u32, i32, q16_16, q8_24, f16, f16x2]
     operands: {rd: vdst, rs1: src, rs2: src, rs3: psrc}
     semantics: "`ps3 ? rs1 : rs2`, bitwise for every type"

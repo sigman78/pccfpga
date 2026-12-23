@@ -4,11 +4,13 @@ Poison and register-window checks live with the state they guard, in sim/core.py
 """
 
 import json
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TextIO
 
 LINE_BYTES = 64
+LDS_BANKS = 8
 
 
 class SimError(Exception):
@@ -28,48 +30,65 @@ class RegisterFault(SimError):
 
 
 class ControlFault(SimError):
-    """Bad PC, EXIT with inactive lanes, or exhausted step budget (SIM-003)."""
+    """Bad PC, EXEC mask or barrier use, or an exhausted step budget (SIM-003)."""
 
 
 class RaceError(SimError):
     """Unordered conflicting memory accesses (SIM-005)."""
 
 
-@dataclass
-class _Access:
-    epoch: int
-    writer: int | None
-    readers: set[int]
+READ, WRITE, ATOMIC = "read", "write", "atomic add"
+CONFLICTS = {READ: (WRITE, ATOMIC), WRITE: (READ, WRITE, ATOMIC), ATOMIC: (READ, WRITE)}
+
+GroupId = tuple[int, int]
+
+
+class _ByteHistory:
+    """Who touched one byte, and how."""
+
+    def __init__(self) -> None:
+        # Workgroups per access kind since launch. Keeping two always leaves one that is not the
+        # caller.
+        self.groups: dict[str, set[GroupId]] = {}
+        # Per workgroup: the epoch of its latest accesses, and the warps that made them.
+        self.warps: dict[GroupId, tuple[int, dict[str, set[int]]]] = {}
 
 
 class RaceDetector:
-    """Finds conflicting accesses by different warps of one workgroup in one barrier epoch.
+    """Finds unordered conflicting accesses in one address space (SIM-005).
 
-    Two accesses to a byte conflict if they come from different warps and at least one is a write.
+    Warps of one workgroup conflict only within a barrier epoch. Workgroups are never ordered during
+    a launch, so conflicts between them ignore epochs. Global memory uses one detector per launch.
+    Each workgroup's LDS has its own, which can therefore never see another workgroup.
     """
 
     def __init__(self) -> None:
-        self.epoch = 0
-        self._bytes: dict[int, _Access] = {}
+        self._bytes: dict[int, _ByteHistory] = {}
 
-    def access(self, warp: int, addr: int, size: int, write: bool) -> None:
+    def access(
+        self, group: GroupId, epoch: int, warp: int, addr: int, size: int, kind: str
+    ) -> None:
         for byte in range(addr, addr + size):
-            seen = self._bytes.get(byte)
-            if seen is None or seen.epoch != self.epoch:
-                seen = self._bytes[byte] = _Access(self.epoch, None, set())
-            others = {seen.writer} - {None, warp}
-            if write:
-                others |= seen.readers - {warp}
-            if others:
-                verb = "write to" if write else "read of"
-                raise RaceError(
-                    f"{verb} {byte:#010x} conflicts with warp {min(others)} of the same workgroup; "
-                    f"no BAR orders them"
-                )
-            if write:
-                seen.writer = warp
-            else:
-                seen.readers.add(warp)
+            history = self._bytes.setdefault(byte, _ByteHistory())
+            last_epoch, warps = history.warps.get(group, (epoch, {}))
+            if last_epoch != epoch:
+                warps = {}
+            for other in CONFLICTS[kind]:
+                if rivals := warps.get(other, set()) - {warp}:
+                    raise RaceError(
+                        f"{kind} at {byte:#010x} conflicts with a {other} by warp {min(rivals)} "
+                        f"of the same workgroup; no BAR orders them"
+                    )
+                if rivals := history.groups.get(other, set()) - {group}:
+                    raise RaceError(
+                        f"{kind} at {byte:#010x} conflicts with a {other} by workgroup "
+                        f"{min(rivals)}; nothing orders workgroups within a launch"
+                    )
+            warps.setdefault(kind, set()).add(warp)
+            history.warps[group] = (epoch, warps)
+            groups = history.groups.setdefault(kind, set())
+            if len(groups) < 2:
+                groups.add(group)
 
 
 def check_store_conflicts(stores: Iterable[tuple[int, int, int]]) -> None:
@@ -98,16 +117,27 @@ class Counters:
     global_instructions: int = 0
     global_accesses: int = 0
     global_lines: int = 0
+    lds_instructions: int = 0
+    lds_accesses: int = 0
+    lds_bank_conflicts: int = 0
 
     def vector(self, exec_mask: int) -> None:
         self.vector_instructions += 1
         self.active_lanes += exec_mask.bit_count()
 
     def global_access(self, addresses: list[int]) -> None:
-        """Count one LD or ST that touches `addresses`, one per lane."""
+        """Count one GLOB instruction that touches `addresses`, one per lane."""
         self.global_instructions += 1
         self.global_accesses += len(addresses)
         self.global_lines += len({addr // LINE_BYTES for addr in addresses})
+
+    def lds_access(self, addresses: list[int], atomic: bool) -> None:
+        """Count one LDS instruction, and its accesses beyond the first in each bank (ISS-024)."""
+        words = [addr >> 2 for addr in addresses]
+        banks = Counter(word % LDS_BANKS for word in (words if atomic else set(words)))
+        self.lds_instructions += 1
+        self.lds_accesses += len(addresses)
+        self.lds_bank_conflicts += sum(n - 1 for n in banks.values())
 
     @property
     def lane_utilization(self) -> float:
@@ -117,7 +147,7 @@ class Counters:
 
     @property
     def lines_per_access(self) -> float:
-        """Mean number of 64-byte lines per global LD or ST. Lower is better."""
+        """Mean number of 64-byte lines per GLOB instruction. Lower is better."""
         return self.global_lines / self.global_instructions if self.global_instructions else 0.0
 
 

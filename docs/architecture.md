@@ -1,6 +1,6 @@
 # Architecture Specification
 
-Rev: 0.3
+Rev: 0.4
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`.
@@ -53,9 +53,9 @@ Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must 
 3. `XOR.u32 s_else, s_save, sr_exec` + `SETEXEC s_else`: Flips to the inactive lanes *within* `s_save`.
 4. `SETEXEC s_save`: Restores original `EXEC` at reconvergence.
 
-**ARCH-031** `SETEXEC` executes whatever the current `EXEC`, so a warp can recover from `EXEC == 0`. (DEC-004)
+**ARCH-031** `SETEXEC` executes whatever the current `EXEC`, so a warp can recover from `EXEC == 0`. Hardware uses bits 7:0 of the source. Setting any bit outside the launch mask is a program error that the simulator reports. (DEC-004, DEC-038)
 
-**ARCH-032** `EXIT` ends the whole warp, including inactive lanes. A warp launches with `launch_mask = (1 << active_threads_in_warp) - 1`, and exiting with any other `EXEC` is a program error that the simulator reports. (DEC-019)
+**ARCH-032** `EXIT` ends the whole warp, including inactive lanes. A warp launches with `launch_mask = (1 << active_threads_in_warp) - 1`, and exiting with any other `EXEC` is a program error that the simulator reports. Every warp launches full, so the mask is `0xFF`. (DEC-019, DEC-036)
 
 ---
 
@@ -71,8 +71,9 @@ Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must 
 
 - **ARCH-041** **Constant addressing:** Hardware computes `phys_addr = const_base + byte_offset` into global memory and checks the offset against `const_size`. Stage 0 has no `CONST`, so its kernels embed pointers with `MOVI`. (DEC-014)
 - **ARCH-042** **Layout:** Memory is little-endian. An address that is not a multiple of the access size faults. (DEC-018)
-- **ARCH-043** **Barrier:** `BAR` orders both `LDS` and `GLOB` accesses within the workgroup. Ordering `GLOB` accesses between workgroups requires a kernel boundary. (DEC-023)
-- **ARCH-044** **Atomics:** `ATOM_ADD` works on 32-bit words in `GLOB` and `LDS`. Lanes that target the same address apply in ascending lane order. Concurrent `ATOM_ADD`s do not race with each other. (DEC-021)
+- **ARCH-043** **Barrier:** `BAR` orders both `LDS` and `GLOB` accesses within the workgroup. Every warp of the workgroup must reach it, with `EXEC` equal to the launch mask. Ordering `GLOB` accesses between workgroups requires a kernel boundary, whatever barriers either one passes. (DEC-023, DEC-042)
+- **ARCH-044** **Atomics:** `ATOM_ADD` works on 32-bit words in `GLOB` and `LDS`. Lanes that target the same address apply in ascending lane order. Concurrent `ATOM_ADD`s do not race with each other. With an `sGPR` destination it adds once per warp, even when `EXEC == 0`. (DEC-021, DEC-035, DEC-042)
+- **ARCH-045** **Shared addressing:** `LDS` addresses start at 0 for each workgroup and must stay below its `lds_bytes`. Its contents are undefined at launch. The allocations of all resident workgroups must fit in 16 KB. (DEC-037)
 
 ---
 
@@ -80,15 +81,16 @@ Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must 
 **ARCH-050** To keep software, Python simulation, and future FPGA host drivers aligned, every kernel launch passes a **Kernel Descriptor**:
 - `entry_pc`: Starting instruction address, in instruction words.
 - `grid_dim`: `(gx, gy)` number of workgroups.
-- `block_dim`: `(bx, by)` threads per workgroup (multiple of warp size $W=8$; see ISS-005).
+- `block_dim`: `(bx, by)` threads per workgroup (multiple of warp size $W=8$).
 - `vgpr_count`: Number of `vGPR`s allocated per warp ($\le 128$).
 - `lds_bytes`: Shared memory allocation per workgroup ($\le 16384$).
-- `const_base`: Global address of the kernel arguments and constants.
+- `const_base`: Global address of the kernel arguments and constants (multiple of 4).
 - `const_size`: Size of the constant region in bytes.
 
 ---
 
 ## Changelog
+- **0.4** (2026.12.22): Added ARCH-045 and the alignment of `const_base`. Applied DEC-035 to DEC-038 and DEC-042.
 - **0.3** (2026.12.22): Applied DEC-030 and DEC-032. Moved the target parts and ISA rationale into section 1 (DEC-033).
 - **0.2** (2026.12.22): Added requirement IDs. Applied DEC-004, DEC-010, DEC-012 to DEC-014 and DEC-018 to DEC-023.
 - **0.1** (2026.12.22): Seed draft.

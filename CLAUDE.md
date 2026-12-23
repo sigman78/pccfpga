@@ -46,6 +46,6 @@ just sync                 install the locked environment
 just check                lint and all tests; must pass before a commit
 just test [pytest args]   tests only
 just fmt | just docs      format | regenerate doc tables
-uv run python -m sim.asm kernel.s -o kernel.hex --stage 0
-uv run python -m sim.core kernel.hex --stage 0 --block 8 1 --buffer in.bin --dump out.bin
+uv run python -m sim.asm kernel.s -o kernel.hex --stage 1
+uv run python -m sim.core kernel.hex --stage 1 --block 8 1 --lds 256 --buffer in.bin --dump out.bin
 ```

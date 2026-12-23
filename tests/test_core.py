@@ -8,7 +8,7 @@ import pytest
 
 from sim import core
 from sim.asm import parse
-from sim.core import ALU, IMPLEMENTED_STAGE, Config, Core, KernelDescriptor
+from sim.core import HANDLERS, IMPLEMENTED_STAGE, Config, Core, KernelDescriptor
 from sim.isa import IllegalInstruction, load
 from sim.memory import Memory
 from sim.sanitizers import (
@@ -24,23 +24,27 @@ BASE = 0x1000  # address of the first buffer in a default Memory
 EDGE = [0, 1, 2, 31, 32, 33, 0x7FFFFFFF, 0x80000000, 0x80000001, 0xFFFFFFFF, 0xDEADBEEF]
 
 
-def start(source, block=(8, 1), grid=(1, 1), vgprs=8, size=256, data=None, **options):
-    """A core ready to run `source`, with one buffer at BASE."""
+def start(
+    source, block=(8, 1), grid=(1, 1), vgprs=8, size=256, data=None, lds=0, const=0, **options
+):
+    """A core ready to run `source`, with one buffer at BASE whose first `const` bytes are CONST."""
     memory = Memory()
     memory.alloc(size)
     if data is not None:
         memory.write(BASE, data)
     words = parse(source).words()
-    return Core(words, KernelDescriptor(block, vgprs, grid), memory, **options)
+    kernel = KernelDescriptor(
+        block, vgprs, grid, lds_bytes=lds, const_base=BASE if const else 0, const_size=const
+    )
+    return Core(words, kernel, memory, **options)
 
 
 def words_at(c, count, addr=BASE):
     return np.frombuffer(c.memory.read(addr, 4 * count), np.uint32).tolist()
 
 
-def test_every_stage_0_instruction_has_a_handler():
-    names = {op.name for op in load().ops if op.stage <= IMPLEMENTED_STAGE}
-    assert names == set(ALU) | {"MOVI", "LD", "ST", "BRA", "EXIT", "NOP"}
+def test_every_implemented_instruction_has_a_handler():
+    assert set(HANDLERS) == {op.name for op in load().ops if op.stage <= IMPLEMENTED_STAGE}
 
 
 # Independent references: NumPy fixed-width arithmetic.
@@ -117,7 +121,7 @@ def test_sub_word_store_truncates_and_leaves_neighbors():
 
 
 def test_address_wraps_at_32_bits():
-    """ISS-018."""
+    """DEC-041."""
     source = f"MOVI s0, {BASE - 4}\nMOVI s1, -4\nLD.b32.glob v0, [s0 + s1 + 8]\nEXIT"
     c = start(source, data=b"abcd")
     c.run()
@@ -156,16 +160,16 @@ def test_clock_is_injectable():
     """SIM-008."""
     c = start("ADD.u32 s0, sr_clock, sr_zero\nEXIT", clock=lambda: 1234)
     c.dispatch()
-    warp = c.resident[0]
+    warp = c.ready[0]
     c.run()
     assert warp.sgprs[0] == 1234
 
 
 def test_guard_writes_only_selected_lanes():
-    """ARCH-020. Stage 0 cannot write a predicate, so the test sets one directly."""
+    """ARCH-020."""
     c = start("MOVI v0, 1\n@p1 MOVI v0, 2\n@~p1 MOVI v1, 3\nEXIT")
     c.dispatch()
-    c.resident[0].preds[1] = [lane % 2 == 0 for lane in range(8)]
+    c.ready[0].preds[1] = [lane % 2 == 0 for lane in range(8)]
     c.run()
     assert [c.vgprs[lane][0] for lane in range(8)] == [2, 1] * 4
     assert [c.vgprs[lane][1] for lane in range(8)] == [None, 3] * 4
@@ -176,7 +180,7 @@ def test_poison_is_checked_only_in_active_lanes():
     source = "@p1 MOVI v0, 1\n@p1 ADD.u32 v1, v0, v0\nADD.u32 v1, v0, v0\nEXIT"
     c = start(source)
     c.dispatch()
-    c.resident[0].preds[1] = [True] * 7 + [False]
+    c.ready[0].preds[1] = [True] * 7 + [False]
     with pytest.raises(PoisonError, match="pc 2 .*uninitialized v0 lane 7"):
         c.run()
 
@@ -184,7 +188,7 @@ def test_poison_is_checked_only_in_active_lanes():
 def test_zero_register_discards_writes():
     c = start("MOVI sr_zero, 5\nADD.u32 s0, sr_zero, sr_zero\nEXIT")
     c.dispatch()
-    warp = c.resident[0]
+    warp = c.ready[0]
     c.run()
     assert warp.sgprs[0] == 0
 
@@ -195,7 +199,7 @@ def test_branch_conditions(value, taken):
     for cond in ("z", "nz"):
         c = start(f"MOVI s0, {value}\nMOVI s1, 1\nBRA.{cond} s0, .end\nMOVI s1, 2\n.end: EXIT")
         c.dispatch()
-        warp = c.resident[0]
+        warp = c.ready[0]
         c.run()
         assert warp.sgprs[1] == (1 if cond == taken else 2)
 
@@ -208,7 +212,7 @@ FAULTS = {
         PoisonError,
         "uninitialized v0",
     ),
-    "SIM-002 predicate": ("@p1 MOVI v0, 1", PoisonError, "guard reads uninitialized p1"),
+    "SIM-002 predicate": ("@p1 MOVI v0, 1", PoisonError, "uninitialized p1 lane 0"),
     "SIM-002 memory": (
         f"MOVI s0, {BASE}\nLD.b32.glob v0, [s0 + sr_zero + 0]",
         PoisonError,
@@ -220,8 +224,8 @@ FAULTS = {
         MemoryFault,
         "misaligned",
     ),
-    "ISS-018 null pointer": ("LD.b32.glob v0, [sr_zero + sr_zero + 0]", MemoryFault, "outside"),
-    "ISS-018 past the buffer": (
+    "SIM-011 null pointer": ("LD.b32.glob v0, [sr_zero + sr_zero + 0]", MemoryFault, "outside"),
+    "SIM-011 past the buffer": (
         f"MOVI s0, {BASE + 256}\nST.b32.glob [s0 + sr_zero + 0], s0",
         MemoryFault,
         "outside every buffer",
@@ -255,7 +259,8 @@ def test_illegal_words_fault_when_fetched():
 def test_stage_limit():
     """ISA-005."""
     with pytest.raises(IllegalInstruction, match="stage"):
-        start("BAR\nEXIT").run()
+        start("BAR\nEXIT", stage=0).run()
+    start("BAR\nEXIT", stage=1).run()
     with pytest.raises(ValueError, match="not implemented"):
         start("EXIT", stage=IMPLEMENTED_STAGE + 1)
 
@@ -264,13 +269,13 @@ def test_exit_requires_the_launch_mask():
     """DEC-019. Stage 0 cannot change EXEC, so the test does."""
     c = start("EXIT")
     c.dispatch()
-    c.resident[0].exec = 0x0F
+    c.ready[0].exec = 0x0F
     with pytest.raises(ControlFault, match="launch mask"):
         c.run()
 
 
 def test_overrun_does_not_reach_the_next_buffer():
-    """ISS-018."""
+    """SIM-011."""
     memory = Memory()
     first, second = memory.alloc(64), memory.alloc(64)
     assert second > first + 64
@@ -331,7 +336,7 @@ def test_register_pool_limits_resident_warps():
     for vgprs, max_warps, expected in [(128, 8, 8), (128, 16, 8), (64, 16, 16), (0, 8, 8)]:
         c = start("EXIT", grid=(20, 1), vgprs=vgprs, config=Config(max_warps=max_warps))
         c.dispatch()
-        assert len(c.resident) == expected
+        assert len(c.ready) == expected
         c.run()
         assert c.counters.instructions == 20
 
@@ -345,6 +350,7 @@ def test_register_pool_limits_resident_warps():
         {"vgpr_count": 129},
         {"grid_dim": (0, 1)},
         {"lds_bytes": 16385},
+        {"const_base": 0x1002, "const_size": 4},
     ],
 )
 def test_bad_descriptors(bad):
@@ -417,7 +423,7 @@ def test_cli(tmp_path, capsys):
     assert out.read_bytes() == bytes(range(1, 9))
     assert len(trace.read_text(encoding="utf-8").splitlines()) == 5
     assert core.main([*args, "--block", "16", "1"]) == 1
-    assert "conflicts with warp" in capsys.readouterr().err
+    assert "conflicts with a read by warp 1" in capsys.readouterr().err
 
 
 def test_cli_dumps_unwritten_bytes_as_zero(tmp_path):

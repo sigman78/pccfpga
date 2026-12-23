@@ -125,7 +125,7 @@ ILLEGAL = {
     "DEC-008 fixed-point MUL": Instr("MUL", "q16_16"),
     "DEC-009 inverted p0 guard": Instr("ADD", "u32", pred=8),
     "DEC-012 varying source in scalar op": Instr("ADD", "u32", rd=S, rs1=REG["sr_tid_x"], rs2=S),
-    "ISS-003 scalar SEL": Instr("SEL", "u32", rd=S, rs1=S, rs2=S),
+    "DEC-034 scalar SEL": Instr("SEL", "u32", rd=S, rs1=S, rs2=S),
     "DEC-031 signed SHL": Instr("SHL", "i32"),
     "DEC-031 signed ATOM_ADD": Instr("ATOM_ADD", "i32", "glob"),
     "constant memory store": Instr("ST", "b32", "const"),

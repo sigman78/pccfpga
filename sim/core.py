@@ -1,4 +1,4 @@
-"""Functional SIMT warp interpreter for Stage 0.
+"""Functional SIMT warp interpreter for Stages 0 and 1.
 
 Each step runs one whole instruction of one warp, across all of its lanes. There is no timing.
 
@@ -10,6 +10,7 @@ Command line: python -m sim.core kernel.hex --block 8 1 --vgprs 4 --buffer in.bi
 """
 
 import argparse
+import operator
 import random
 import sys
 from collections import deque
@@ -21,8 +22,13 @@ from sim.disasm import format_instr, pred_name
 from sim.isa import IllegalInstruction, Instr, load
 from sim.memory import Memory
 from sim.sanitizers import (
+    ATOMIC,
+    LINE_BYTES,
+    READ,
+    WRITE,
     ControlFault,
     Counters,
+    MemoryFault,
     PoisonError,
     RaceDetector,
     RegisterFault,
@@ -32,7 +38,7 @@ from sim.sanitizers import (
     jsonl_sink,
 )
 
-IMPLEMENTED_STAGE = 0
+IMPLEMENTED_STAGE = 1
 WORD = 0xFFFFFFFF
 MAX_WARPS_PER_GROUP = 8  # ARCH-010
 MAX_LDS_BYTES = 16384  # ARCH-006
@@ -63,7 +69,11 @@ class KernelDescriptor:
 @dataclass
 class Workgroup:
     id: tuple[int, int]
-    races: RaceDetector = field(default_factory=RaceDetector)
+    lds: Memory
+    lds_races: RaceDetector = field(default_factory=RaceDetector)
+    epoch: int = 0  # barriers passed
+    waiting: list["Warp"] = field(default_factory=list)  # warps at the current barrier
+    exited: int = 0
 
 
 @dataclass
@@ -81,6 +91,7 @@ class Warp:
     preds: list[list[bool | None]]  # [predicate][lane]
     issued: int = 0
     done: bool = False
+    waiting: bool = False
 
 
 def _signed(x: int) -> int:
@@ -97,7 +108,11 @@ ALU: dict[str, Callable[[int, int, bool], int]] = {
     "XOR": lambda a, b, signed: a ^ b,
     "SHL": lambda a, b, signed: a << (b & 31),
     "SHR": lambda a, b, signed: (_signed(a) if signed else a) >> (b & 31),
+    "MIN": lambda a, b, signed: min(a, b, key=_signed if signed else None),
+    "MAX": lambda a, b, signed: max(a, b, key=_signed if signed else None),
 }
+COMPARE = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt, "le": operator.le}
+LOGIC = {"and": operator.and_, "or": operator.or_, "xor": operator.xor}
 
 
 class Core:
@@ -143,7 +158,9 @@ class Core:
             raise ValueError(f"a workgroup needs {self.warps_per_group} warps, but {slots} fit")
         self._free_slots = list(range(slots))
         gx, gy = kernel.grid_dim
-        self._waiting = deque(Workgroup((x, y)) for y in range(gy) for x in range(gx))
+        self._waiting = deque((x, y) for y in range(gy) for x in range(gx))
+        self._lds_free = MAX_LDS_BYTES
+        self._races = RaceDetector()  # global memory, for the whole launch
         self._ready: deque[Warp] = deque()
 
     def _check_kernel(self) -> None:
@@ -160,17 +177,27 @@ class Core:
             raise ValueError(f"vgpr_count must be 0..{len(self.isa.vgpr)}")
         if not 0 <= k.lds_bytes <= MAX_LDS_BYTES:
             raise ValueError(f"lds_bytes must be 0..{MAX_LDS_BYTES}")
+        if k.const_size < 0 or k.const_base < 0 or k.const_base + k.const_size > 1 << 32:
+            raise ValueError("the constant region must fit in a 32-bit address space")
+        if k.const_base % 4:
+            raise ValueError("const_base must be a multiple of 4")
 
     @property
-    def resident(self) -> list[Warp]:
-        """Warps on the core that have not exited, in scheduling order."""
+    def ready(self) -> list[Warp]:
+        """Warps that can run, in scheduling order. Warps at a barrier are not included."""
         return list(self._ready)
 
     def dispatch(self) -> None:
-        """Launch waiting workgroups while all of their warps fit."""
+        """Launch waiting workgroups while each fits as a whole (SIM-010)."""
         lanes, count = self.config.warp_size, self.kernel.vgpr_count
-        while self._waiting and len(self._free_slots) >= self.warps_per_group:
-            group = self._waiting.popleft()
+        lds_bytes = self.kernel.lds_bytes
+        while (
+            self._waiting
+            and len(self._free_slots) >= self.warps_per_group
+            and self._lds_free >= lds_bytes
+        ):
+            group = Workgroup(self._waiting.popleft(), Memory.lds(lds_bytes))
+            self._lds_free -= lds_bytes
             for index in range(self.warps_per_group):
                 slot = self._free_slots.pop(0)
                 base = slot * count
@@ -193,8 +220,10 @@ class Core:
             if warp.done:
                 self._free_slots.append(warp.slot)
                 self._free_slots.sort()
+                if warp.group.exited == self.warps_per_group:
+                    self._lds_free += self.kernel.lds_bytes
                 self.dispatch()
-            else:
+            elif not warp.waiting:
                 self._ready.append(warp)
         return self.counters
 
@@ -230,54 +259,181 @@ class Core:
             "rd_writes": {},
             "mem_ops": [],
         }
-        next_pc = warp.pc + 1
-
-        if i.name in ALU:
-            op, signed = ALU[i.name], i.type != "u32"
-            result = {
-                lane: op(self.read(warp, i.rs1, lane), self.read(warp, i.rs2, lane), signed) & WORD
-                for lane in lanes
-            }
-            self._write(warp, i.rd, result, record)
-        elif i.name == "MOVI":
-            self._write(warp, i.rd, dict.fromkeys(lanes, i.imm), record)
-        elif i.name == "LD":
-            self._load(warp, i, lanes, scalar, record)
-        elif i.name == "ST":
-            self._store(warp, i, lanes, record)
-        elif i.name == "BRA":
-            if i.space == "always" or (self.read(warp, i.rs1, 0) == 0) == (i.space == "z"):
-                next_pc += i.imm
-        elif i.name == "EXIT":
-            if warp.exec != warp.launch_mask:
-                raise ControlFault(
-                    f"EXIT with EXEC={warp.exec:#04x}, but the launch mask is "
-                    f"{warp.launch_mask:#04x}"
-                )
-            warp.done = True
-        elif i.name != "NOP":
-            raise NotImplementedError(f"{i.name} has no implementation")
-
-        self.counters.instructions += 1
         if not scalar:
             self.counters.vector(warp.exec)
+        next_pc = HANDLERS[i.name](self, warp, i, lanes, record)
+
+        self.counters.instructions += 1
         if self.trace:
             self.trace(record)
         warp.issued += 1
-        warp.pc = next_pc
+        warp.pc = warp.pc + 1 if next_pc is None else next_pc
+
+    # Instruction handlers. Each returns the next PC, or None to continue with the next instruction.
+
+    def _alu(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        op, signed = ALU[i.name], i.type != "u32"
+        values = {
+            lane: op(self.read(warp, i.rs1, lane), self.read(warp, i.rs2, lane), signed) & WORD
+            for lane in lanes
+        }
+        self._write(warp, i.rd, values, record)
+
+    def _movi(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        self._write(warp, i.rd, dict.fromkeys(lanes, i.imm), record)
+
+    def _sel(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        # Only the selected source is read, so the other one may be poisoned (ISA-016).
+        values = {
+            lane: self.read(warp, i.rs1 if self._pred(warp, i.rs3, lane) else i.rs2, lane)
+            for lane in lanes
+        }
+        self._write(warp, i.rd, values, record)
+
+    def _cmp(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        convert = _signed if i.type != "u32" else int
+        values = {
+            lane: COMPARE[i.space](
+                convert(self.read(warp, i.rs1, lane)), convert(self.read(warp, i.rs2, lane))
+            )
+            for lane in lanes
+        }
+        self._write_pred(warp, i.rd, values, record)
+
+    def _plog(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        values = {
+            lane: LOGIC[i.space](self._pred(warp, i.rs1, lane), self._pred(warp, i.rs2, lane))
+            for lane in lanes
+        }
+        self._write_pred(warp, i.rd, values, record)
+
+    def _vote(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        ballot = self._pred_mask(warp, i.rs1)
+        value = {"ballot": ballot, "any": ballot != 0, "all": ballot == warp.exec}[i.space]
+        self._write(warp, i.rd, {0: int(value)}, record)
+
+    def _savexec(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        narrowed = self._pred_mask(warp, i.rs1)
+        self._write(warp, i.rd, {0: warp.exec}, record)
+        warp.exec = record["rd_writes"]["exec"] = narrowed
+
+    def _setexec(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        mask = self.read(warp, i.rs1, 0)
+        if mask & ~warp.launch_mask:
+            raise ControlFault(
+                f"{mask:#010x} enables lanes outside the launch mask {warp.launch_mask:#04x}"
+            )
+        warp.exec = record["rd_writes"]["exec"] = mask
+
+    def _bra(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> int | None:
+        if i.space == "always" or (self.read(warp, i.rs1, 0) == 0) == (i.space == "z"):
+            return warp.pc + 1 + i.imm
+        return None
+
+    def _call(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> int:
+        self._write(warp, i.rd, {0: warp.pc + 1}, record)
+        return warp.pc + 1 + i.imm
+
+    def _ret(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> int:
+        return self.read(warp, i.rs1, 0)
+
+    def _nop(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        pass
+
+    def _require_launch_mask(self, warp: Warp, what: str) -> None:
+        if warp.exec != warp.launch_mask:
+            raise ControlFault(
+                f"{what} with EXEC={warp.exec:#04x}, but the launch mask is {warp.launch_mask:#04x}"
+            )
+
+    def _exit(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        self._require_launch_mask(warp, "EXIT")
+        group = warp.group
+        if group.waiting:
+            names = ", ".join(str(w.index) for w in group.waiting)
+            raise ControlFault(f"EXIT while warp {names} waits at BAR, which can never complete")
+        group.exited += 1
+        warp.done = True
+
+    def _bar(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        self._require_launch_mask(warp, "BAR")
+        group = warp.group
+        if group.exited:
+            raise ControlFault("BAR can never complete, because a warp of the workgroup has exited")
+        group.waiting.append(warp)
+        warp.waiting = True
+        if len(group.waiting) == self.warps_per_group:
+            for other in group.waiting:
+                other.waiting = False
+                if other is not warp:  # run() puts the current warp back itself
+                    self._ready.append(other)
+            group.waiting = []
+            group.epoch += 1
+
+    def _ld(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        element = self.isa.type_tables["mem_types"][i.type]
+        addresses = self._addresses(warp, i, lanes, element.bytes)
+        memory = self._memory(warp, i.space)
+        values = {}
+        for lane, addr in addresses.items():
+            values[lane] = memory.load(addr, element.bytes, element.load == "i32")
+            self._track(warp, i, addr, element.bytes, READ)
+            record["mem_ops"].append(self._mem_op(i, lane, addr, element.bytes, values[lane]))
+        self._count(i, addresses)
+        self._write(warp, i.rd, values, record)
+
+    def _st(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        size = self.isa.type_tables["mem_types"][i.type].bytes
+        mask = (1 << 8 * size) - 1
+        addresses = self._addresses(warp, i, lanes, size)
+        stores = [(lane, a, self.read(warp, i.rs3, lane) & mask) for lane, a in addresses.items()]
+        check_store_conflicts(stores)
+        for lane, addr, value in stores:
+            self._memory(warp, i.space).store(addr, size, value)
+            self._track(warp, i, addr, size, WRITE)
+            record["mem_ops"].append(self._mem_op(i, lane, addr, size, value))
+        self._count(i, addresses)
+
+    def _atom_add(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        addresses = self._addresses(warp, i, lanes, 4)
+        addends = {lane: self.read(warp, i.rs3, lane) for lane in lanes}
+        memory = self._memory(warp, i.space)
+        old = {}
+        for lane, addr in addresses.items():  # ascending lane order (ARCH-044)
+            old[lane] = memory.load(addr, 4, signed=False)
+            new = old[lane] + addends[lane] & WORD
+            memory.store(addr, 4, new)
+            self._track(warp, i, addr, 4, ATOMIC)
+            record["mem_ops"].append(self._mem_op(i, lane, addr, 4, new))
+        self._count(i, addresses)
+        self._write(warp, i.rd, old, record)
+
+    # Predicates
+
+    def _pred(self, warp: Warp, code: int, lane: int) -> bool:
+        """Value of a 4-bit predicate source in one lane."""
+        value = warp.preds[code & 7][lane]
+        if value is None:
+            raise PoisonError(f"read of uninitialized {pred_name(code & 7)} lane {lane}")
+        return value != bool(code & 8)
 
     def _active_lanes(self, warp: Warp, pred: int) -> list[int]:
         """Lanes where EXEC and the guard are both set (ARCH-020)."""
-        lanes = []
-        for lane in range(self.config.warp_size):
-            if not warp.exec >> lane & 1:
-                continue
-            value = warp.preds[pred & 7][lane]
-            if value is None:
-                raise PoisonError(f"guard reads uninitialized {pred_name(pred & 7)} lane {lane}")
-            if value != bool(pred & 8):
-                lanes.append(lane)
-        return lanes
+        lanes = range(self.config.warp_size)
+        return [n for n in lanes if warp.exec >> n & 1 and self._pred(warp, pred, n)]
+
+    def _pred_mask(self, warp: Warp, code: int) -> int:
+        """`EXEC & ps` as a bit mask. Inactive lanes are not read."""
+        return sum(1 << lane for lane in self._active_lanes(warp, code))
+
+    def _write_pred(self, warp: Warp, code: int, values: dict[int, bool], record: dict) -> None:
+        """Write a predicate in the given lanes. The others keep their value (ARCH-020)."""
+        for lane, value in values.items():
+            warp.preds[code][lane] = value
+        lanes = [values.get(lane) for lane in range(self.config.warp_size)]
+        record["rd_writes"] = {pred_name(code): lanes}
+
+    # Registers
 
     def _vgpr_index(self, warp: Warp, reg: int) -> int:
         if reg >= self.kernel.vgpr_count:
@@ -340,41 +496,64 @@ class Core:
         lanes = [values.get(lane) for lane in range(self.config.warp_size)]
         record["rd_writes"] = {self.isa.reg_name(reg): lanes}
 
-    def _addresses(self, warp: Warp, i: Instr, lanes: list[int]) -> dict[int, int]:
-        """Byte address per lane, wrapping at 32 bits (ISA-030)."""
-        return {
+    # Memory
+
+    def _addresses(self, warp: Warp, i: Instr, lanes: list[int], size: int) -> dict[int, int]:
+        """Address per lane, wrapping at 32 bits (ISA-030). CONST offsets become global ones."""
+        addresses = {
             lane: self.read(warp, i.rs1, lane) + self.read(warp, i.rs2, lane) + i.imm & WORD
             for lane in lanes
         }
+        if i.space != "const":
+            return addresses
+        for offset in addresses.values():
+            if offset + size > self.kernel.const_size:
+                raise MemoryFault(
+                    f"{size}-byte access at offset {offset:#x} is outside the "
+                    f"{self.kernel.const_size} bytes of CONST"
+                )
+        return {lane: self.kernel.const_base + offset for lane, offset in addresses.items()}
 
-    def _load(self, warp: Warp, i: Instr, lanes: list[int], scalar: bool, record: dict) -> None:
-        element = self.isa.type_tables["mem_types"][i.type]
-        size, signed = element.bytes, element.load == "i32"
-        addresses = self._addresses(warp, i, lanes)
-        values = {}
-        for lane, addr in addresses.items():
-            values[lane] = self.memory.load(addr, size, signed)
-            warp.group.races.access(warp.index, addr, size, write=False)
-            who = None if scalar else lane
-            record["mem_ops"].append(_mem_op(i, who, addr, size, values[lane]))
-        self.counters.global_access(list(addresses.values()))
-        self._write(warp, i.rd, values, record)
+    def _memory(self, warp: Warp, space: str) -> Memory:
+        return warp.group.lds if space == "lds" else self.memory
 
-    def _store(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
-        size = self.isa.type_tables["mem_types"][i.type].bytes
-        mask = (1 << 8 * size) - 1
-        addresses = self._addresses(warp, i, lanes)
-        stores = [(lane, a, self.read(warp, i.rs3, lane) & mask) for lane, a in addresses.items()]
-        check_store_conflicts(stores)
-        for lane, addr, value in stores:
-            self.memory.store(addr, size, value)
-            warp.group.races.access(warp.index, addr, size, write=True)
-            record["mem_ops"].append(_mem_op(i, lane, addr, size, value))
-        self.counters.global_access(list(addresses.values()))
+    def _track(self, warp: Warp, i: Instr, addr: int, size: int, kind: str) -> None:
+        """Report the access to the race detector. CONST counts as global memory (ISS-023)."""
+        group = warp.group
+        races = group.lds_races if i.space == "lds" else self._races
+        races.access(group.id, group.epoch, warp.index, addr, size, kind)
+
+    def _count(self, i: Instr, addresses: dict[int, int]) -> None:
+        if i.space == "glob":
+            self.counters.global_access(list(addresses.values()))
+        elif i.space == "lds":
+            self.counters.lds_access(list(addresses.values()), atomic=i.name == "ATOM_ADD")
+
+    def _mem_op(self, i: Instr, lane: int, addr: int, size: int, data: int) -> dict:
+        """Trace entry. `data` is the value loaded, or the value left in memory."""
+        who = None if self.isa.is_scalar(i) else lane
+        return dict(op=i.name, space=i.space, lane=who, addr=addr, size=size, data=data)
 
 
-def _mem_op(i: Instr, lane: int | None, addr: int, size: int, data: int) -> dict:
-    return {"op": i.name, "space": i.space, "lane": lane, "addr": addr, "size": size, "data": data}
+Handler = Callable[[Core, Warp, Instr, list[int], dict], int | None]
+HANDLERS: dict[str, Handler] = dict.fromkeys(ALU, Core._alu) | {
+    "NOP": Core._nop,
+    "EXIT": Core._exit,
+    "BRA": Core._bra,
+    "CALL": Core._call,
+    "RET": Core._ret,
+    "BAR": Core._bar,
+    "SAVEXEC": Core._savexec,
+    "SETEXEC": Core._setexec,
+    "MOVI": Core._movi,
+    "SEL": Core._sel,
+    "CMP": Core._cmp,
+    "PLOG": Core._plog,
+    "VOTE": Core._vote,
+    "LD": Core._ld,
+    "ST": Core._st,
+    "ATOM_ADD": Core._atom_add,
+}
 
 
 def _locate(e: Exception, place: str) -> Exception:
@@ -399,6 +578,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--grid", type=int, nargs=2, default=(1, 1), metavar=("X", "Y"))
     parser.add_argument("--block", type=int, nargs=2, default=(8, 1), metavar=("X", "Y"))
     parser.add_argument("--vgprs", type=int, default=16, help="vector registers per warp")
+    parser.add_argument("--lds", type=int, default=0, help="LDS bytes per workgroup")
+    parser.add_argument("--const", type=Path, help="contents of the CONST space")
     parser.add_argument("--seed", type=int, help="random warp scheduling; default: round-robin")
     parser.add_argument("--buffer", type=Path, help="initial contents of the buffer at 0x1000")
     parser.add_argument("--buffer-bytes", type=int, help="buffer size; default: that of --buffer")
@@ -410,13 +591,24 @@ def main(argv: list[str] | None = None) -> int:
     size = max(len(initial), args.buffer_bytes or 0)
     trace = args.trace.open("w", encoding="utf-8", newline="\n") if args.trace else None
     try:
-        memory = Memory(size=size)
+        constants = args.const.read_bytes() if args.const else b""
+        memory = Memory(size=size + len(constants) + 4 * LINE_BYTES)
         address = memory.alloc(size) if size else 0
         if initial:
             memory.write(address, initial)
+        const_base = memory.alloc(len(constants)) if constants else 0
+        if constants:
+            memory.write(const_base, constants)
         counters = run(
             read_hex(args.program.read_text(encoding="utf-8")),
-            KernelDescriptor(tuple(args.block), args.vgprs, tuple(args.grid)),
+            KernelDescriptor(
+                tuple(args.block),
+                args.vgprs,
+                tuple(args.grid),
+                lds_bytes=args.lds,
+                const_base=const_base,
+                const_size=len(constants),
+            ),
             memory,
             stage=args.stage,
             seed=args.seed,

@@ -39,3 +39,14 @@ name the issue they close.
 | **DEC-031** | ISS-014 | `AND`, `OR`, `XOR`, `SHL` and `ATOM_ADD` are `u32`-only. This narrows item C7, the source of DEC-021, which also allowed `i32` on `ATOM_ADD`. Sub-word `LD`/`ST` are Stage 0. `type` is 0 on untyped instructions. | ISA-021, `spec/isa.yaml` |
 | **DEC-032** | ISS-006 | `sr_warp_id` is the warp's index in its workgroup. A hardware slot number, if ever needed, gets its own ID from 203–207. | ARCH-012 |
 | **DEC-033** | User, 2026-12-22 | `handoff.md` is retired. Its context moved to `CLAUDE.md`, its verification requirements to `docs/verification.md`, and its plan to `docs/roadmap.md`. | Those files |
+| **DEC-034** | ISS-003 | `SEL` cannot write an `sGPR`. | ISA-016 |
+| **DEC-035** | ISS-004 | An `ATOM_ADD` with an `sGPR` destination adds once per warp, even when `EXEC == 0`. | ARCH-044 |
+| **DEC-036** | ISS-005 | `block_dim` holds a multiple of 8 threads, so every warp launches full. | ARCH-032, ARCH-050 |
+| **DEC-037** | ISS-007 | `LDS` addresses are relative to the workgroup and checked against `lds_bytes`. | ARCH-045 |
+| **DEC-038** | ISS-008 | Enabling lanes that never launched is a program error. As every warp launches full (DEC-036), those are bits 31:8 of the `SETEXEC` source. | ARCH-031, SIM-003 |
+| **DEC-039** | ISS-016 | The assembler details stay as built: integer operand types, register and constant types, bitcast and comment syntax. | ISA-081, ISA-082, ISA-084, ISA-087 |
+| **DEC-040** | ISS-017 | The type checker's flow rules stay as built. | ISA-085 |
+| **DEC-041** | ISS-018 | Addresses wrap at 32 bits. The simulator faults outside host-allocated buffers and leaves address 0 unmapped. | ISA-030, SIM-011 |
+| **DEC-042** | ISS-019 | Two warps writing one byte race even if the values match. Conflicts between workgroups are reported too, with three guardrails: cross-workgroup checks cover `GLOB` only, because `LDS` is private per workgroup; `BAR` does not clear cross-workgroup `GLOB` conflicts; `ATOM_ADD` against `ATOM_ADD` stays race-free. | ARCH-043, ARCH-044, SIM-005 |
+| **DEC-043** | ISS-020 | Trace records include `workgroup`, and `issue_seq_id` counts per warp. | SIM-007 |
+| **DEC-044** | ISS-021 | Workgroups launch in row-major order, each as soon as it fits. `sr_clock` counts issued instructions when nothing is injected. | SIM-008, SIM-010 |
