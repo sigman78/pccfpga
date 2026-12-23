@@ -435,7 +435,8 @@ def test_cli(tmp_path, capsys):
     args = [str(program), "--stage", "0", "--buffer", str(data)]
     assert core.main([*args, "--dump", str(out), "--trace", str(trace)]) == 0
     assert out.read_bytes() == bytes(range(1, 9))
-    assert len(trace.read_text(encoding="utf-8").splitlines()) == 5
+    header, *records, end = map(json.loads, trace.read_text(encoding="utf-8").splitlines())
+    assert (header["trace"], len(records), end) == (1, 5, {"end": "exit"})
     assert core.main([*args, "--block", "16", "1"]) == 1
     assert "conflicts with a read by warp 1" in capsys.readouterr().err
 

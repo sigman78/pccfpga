@@ -14,6 +14,8 @@ from test_core import BASE, start
 from sim.core import main, run
 from sim.isa import SpecError
 from sim.target import load_target, load_targets, parse_targets, read_spec
+from tools.trace.profile import Profile
+from tools.trace.reader import Program
 
 TARGETS = list(load_targets())
 
@@ -144,17 +146,24 @@ STAGE_3 = {"lit_sphere", "packed_matrix_multiply", "quads"}
 
 
 def paths_on(target, kernel, monkeypatch):
-    """Run one proof kernel, which checks its own output, and return each warp's path."""
+    """Run one proof kernel, which checks its own output, and return each warp's path.
+
+    The profile of its trace must also equal the simulator's counters (SIM-006).
+    """
     paths, launches = defaultdict(list), []
 
-    def run_on_target(*args, **options):
+    def run_on_target(words, *args, **options):
         launches.append(None)
+        profile = Profile(Program(words, load_target(target)))
 
         def trace(record):
             warp = (len(launches), tuple(record["workgroup"]), record["warp_id"])
             paths[warp].append((record["pc"], record["exec_mask"]))
+            profile.add(record)
 
-        return run(*args, **options, target=target, trace=trace)
+        counters = run(words, *args, **options, target=target, trace=trace)
+        assert profile.total == counters
+        return counters
 
     for module in (test_stage0, test_stage1):
         monkeypatch.setattr(module, "run", run_on_target)

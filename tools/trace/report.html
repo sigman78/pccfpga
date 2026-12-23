@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trace report</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --muted: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,.1); --bar: #257de0; --bad: #dc3c3d;
+  --r1: #cce3fd; --r2: #9dc8f7; --r3: #6aabf1; --r4: #338ced;
+  --r5: #257de0; --r6: #2370cd; --r7: #1757ac; --r8: #0e3d7e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --muted: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,.1); --bar: #338ced;
+    --r1: #0e3d7e; --r2: #1757ac; --r3: #2370cd; --r4: #257de0;
+    --r5: #338ced; --r6: #6aabf1; --r7: #9dc8f7; --r8: #cce3fd;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1160px; margin: 0 auto; display: grid; gap: 16px; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 2px; }
+p { margin: 0; color: var(--muted); }
+section { background: var(--surface); border: 1px solid var(--ring); border-radius: 8px;
+  padding: 16px; min-width: 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; }
+.tiles strong { display: block; font-size: 26px; font-weight: 600; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+.fault { border-left: 4px solid var(--bad); }
+.fault p { color: var(--ink); }
+canvas { display: block; width: 100%; margin-top: 12px; }
+canvas:focus-visible, button:focus-visible { outline: 2px solid var(--bar); outline-offset: 2px; }
+.ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 10px; font-size: 12px;
+  color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px;
+  margin-right: 4px; vertical-align: -2px; }
+.columns { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px;
+  margin-top: 12px; text-align: center; font-size: 12px; }
+.columns > div { display: grid; grid-template-rows: 150px auto; }
+.plot { display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+  border-bottom: 1px solid var(--axis); }
+.plot i { width: 24px; background: var(--bar); border-radius: 4px 4px 0 0; }
+.columns small { color: var(--muted); font-size: 12px; }
+.scroll { overflow: auto; max-height: 560px; margin-top: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { position: sticky; top: 0; background: var(--surface); color: var(--muted); font-weight: 500;
+  text-align: right; padding: 4px 10px; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+td { text-align: right; padding: 3px 10px; border-bottom: 1px solid var(--grid);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.text { text-align: left; }
+code { font: 12.5px ui-monospace, Consolas, monospace; }
+.never { color: var(--muted); }
+.meter { display: inline-block; width: 90px; height: 8px; margin-right: 8px; }
+.meter i { display: block; height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 3px; }
+tr.chosen td { background: var(--grid); }
+#tip { position: fixed; display: none; pointer-events: none; background: var(--surface);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 8px 10px; font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.18); max-width: 320px; z-index: 2; }
+#tip strong { display: block; font-size: 13px; }
+#tip span { display: block; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="title"></h1><p id="subtitle"></p></header>
+  <section class="fault" id="fault" hidden><h2>The run did not complete</h2><p></p></section>
+  <div class="tiles" id="tiles"></div>
+  <section>
+    <h2>Warps over the run</h2>
+    <p id="timeline-note"></p>
+    <canvas id="timeline" tabindex="0" role="img"></canvas>
+    <div class="ends"><span>first instruction issued</span><span>last</span></div>
+    <div class="legend" id="ramp"></div>
+  </section>
+  <div class="pair">
+    <section>
+      <h2>Active lanes per vector instruction</h2>
+      <p>Vector instructions by the number of lanes that EXEC enabled.</p>
+      <div class="columns" id="lanes"></div>
+    </section>
+    <section>
+      <h2>Where lanes are lost</h2>
+      <p id="causes-note"></p>
+      <div class="scroll"><table id="causes"></table></div>
+    </section>
+  </div>
+  <section id="barriers-section" hidden>
+    <h2>Barriers</h2>
+    <p>Idle counts the instructions by which warps fall short of the longest one in their workgroup.</p>
+    <div class="scroll"><table id="barriers"></table></div>
+  </section>
+  <section>
+    <h2>One warp, lane by lane</h2>
+    <p id="warp-note"></p>
+    <canvas id="warp" tabindex="0" role="img"></canvas>
+    <div class="ends"><span>first instruction of the warp</span><span>last</span></div>
+    <div class="scroll" style="max-height:260px"><table id="warps"></table></div>
+  </section>
+  <section>
+    <h2>Program</h2>
+    <p>Lanes is the mean per vector instruction. Lines is per GLOB access. A &gt; marks a branch target.</p>
+    <div class="scroll" style="max-height:none"><table id="code"></table></div>
+  </section>
+</main>
+<div id="tip"></div>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const count = n => n.toLocaleString("en-US");
+const percent = (x, digits = 1) => (100 * x).toFixed(digits) + "%";
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function make(tag, text, className) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = text;
+  if (className) e.className = className;
+  return e;
+}
+function table(id, header, rows, textColumns = []) {
+  const kind = n => textColumns.includes(n) ? "text" : "";
+  const head = make("tr"), t = $(id);
+  header.forEach((h, n) => head.append(make("th", h, kind(n))));
+  t.append(head);
+  for (const row of rows) {
+    const tr = make("tr");
+    row.forEach((cell, n) => {
+      const td = make("td", cell instanceof Node ? null : cell, kind(n));
+      if (cell instanceof Node) td.append(cell);
+      tr.append(td);
+    });
+    t.append(tr);
+  }
+  return [...t.rows].slice(1);
+}
+function meter(share, text) {
+  const e = make("span"), track = make("span", null, "meter"), fill = make("i");
+  fill.style.width = percent(share);
+  track.append(fill);
+  e.append(track, text);
+  return e;
+}
+function tip(event, lines) {
+  const t = $("tip");
+  if (!lines) { t.style.display = "none"; return; }
+  t.replaceChildren(make("strong", lines[0]), ...lines.slice(1).map(l => make("span", l)));
+  t.style.display = "block";
+  const box = t.getBoundingClientRect();
+  t.style.left = Math.min(event.clientX + 14, innerWidth - box.width - 8) + "px";
+  t.style.top = Math.min(event.clientY + 14, innerHeight - box.height - 8) + "px";
+}
+function fit(canvas, height) {
+  const ratio = devicePixelRatio || 1, width = canvas.clientWidth;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  canvas.style.height = height + "px";
+  const c = canvas.getContext("2d");
+  c.scale(ratio, ratio);
+  c.clearRect(0, 0, width, height);
+  return [c, width];
+}
+// Mouse and arrow keys both move over a canvas. `at` returns tooltip lines for a position in it.
+function explore(canvas, step, at, choose) {
+  let x = 0, y = 0;
+  const show = event => tip(event, at(x, y));
+  canvas.addEventListener("pointermove", e => { x = e.offsetX; y = e.offsetY; show(e); });
+  canvas.addEventListener("pointerleave", () => tip());
+  canvas.addEventListener("blur", () => tip());
+  canvas.addEventListener("click", () => choose && choose(x, y));
+  canvas.addEventListener("keydown", e => {
+    const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (e.key === "Enter" && choose) choose(x, y);
+    if (!move) return;
+    e.preventDefault();
+    const [dx, dy] = step(), box = canvas.getBoundingClientRect();
+    x = Math.max(0, Math.min(canvas.clientWidth - 1, x + move[0] * dx));
+    y = Math.max(0, Math.min(canvas.clientHeight - 1, y + move[1] * dy));
+    show({ clientX: box.left + x, clientY: box.top + y });
+  });
+}
+
+// Header and totals
+$("title").textContent = D.name;
+document.title = "Trace report: " + D.name;
+const k = D.kernel;
+$("subtitle").textContent = [D.target, D.seed === null ? "round-robin scheduling" : "seed " + D.seed,
+  k && `${k.grid_dim.join(" x ")} workgroups of ${k.block_dim.join(" x ")} threads`,
+  "counts are instructions, not cycles"].filter(Boolean).join(" · ");
+if (D.end !== "exit") {
+  $("fault").hidden = false;
+  $("fault").querySelector("p").textContent = D.outcome;
+}
+for (const [label, value, note] of [
+  ["Instructions", count(D.total.instructions), "issued by all warps"],
+  ["Lane utilization", percent(D.total.utilization), "of vector instructions"],
+  ["Warps", count(D.warpCount), `on ${count(D.pathCount)} different paths`],
+  ["Lines per GLOB access", D.total.globals ? D.total.lines.toFixed(2) : "none",
+    `${count(D.total.globals)} accesses`],
+  ["LDS bank conflicts", D.total.lds ? count(D.total.conflicts) : "none",
+    `${count(D.total.lds)} accesses`],
+]) {
+  const tile = make("section");
+  tile.append(make("p", label), make("strong", value), make("p", note));
+  $("tiles").append(tile);
+}
+
+// Timeline
+const T = D.timeline, ROW = 18, GAP = 2;
+const columns = Math.ceil(T.issued / T.width) || 1;
+const cells = new Map(T.cells.map(c => [c[0] + "," + c[1], c]));
+const shade = lanes => css("--r" + Math.max(1, Math.round(lanes / D.warpSize * 8)));
+$("timeline-note").textContent = "Each row is a place for a resident warp. A cell covers " +
+  `${T.width === 1 ? "one issued instruction" : count(T.width) + " issued instructions"}, and its color is the mean number of active lanes. ` +
+  "A gap means that the row issued nothing: its warp waited for its turn or at a barrier, or the row " +
+  "was empty until the next workgroup fitted. " +
+  "Click a cell to see that warp below.";
+$("timeline").setAttribute("aria-label", "Active lanes per resident warp over issue order");
+function drawTimeline() {
+  const [c, width] = fit($("timeline"), T.rows * (ROW + GAP));
+  for (const [row, column, , vector, active] of T.cells) {
+    const left = Math.floor(column * width / columns), right = Math.floor((column + 1) * width / columns);
+    c.fillStyle = vector ? shade(active / vector) : css("--axis");
+    c.fillRect(left, row * (ROW + GAP), Math.max(1, right - left), ROW);
+  }
+}
+const cellAt = (x, y) => cells.get(Math.floor(y / (ROW + GAP)) + "," +
+  Math.floor(x * columns / $("timeline").clientWidth));
+explore($("timeline"), () => [Math.max(1, $("timeline").clientWidth / columns), ROW + GAP], (x, y) => {
+  const cell = cellAt(x, y);
+  if (!cell) return null;
+  const [, column, n, vector, active, warp] = cell;
+  return [vector ? (active / vector).toFixed(1) + " lanes" : "scalar only", D.warpNames[warp],
+    `${count(n)} of the instructions from ${count(column * T.width)}`];
+}, (x, y) => { const cell = cellAt(x, y); if (cell) chooseWarp(cell[5]); });
+function drawRamp() {
+  $("ramp").replaceChildren();
+  const add = (color, text) => {
+    const item = make("span"), swatch = make("i");
+    swatch.style.background = color;
+    item.append(swatch, text);
+    $("ramp").append(item);
+  };
+  for (let n = 1; n <= 8; n++) add(css("--r" + n), n * D.warpSize / 8 + (n === 8 ? " lanes" : ""));
+  add(css("--axis"), "scalar only");
+}
+
+// Histogram
+const most = Math.max(1, ...D.lanes), vectors = D.lanes.reduce((a, b) => a + b, 0) || 1;
+D.lanes.forEach((n, lanes) => {
+  const column = make("div"), plot = make("div", null, "plot"), bar = make("i");
+  bar.style.height = 125 * n / most + "px";
+  plot.append(make("span", n ? percent(n / vectors, 0) : ""), bar);
+  column.append(plot, make("small", lanes));
+  column.addEventListener("pointermove", e =>
+    tip(e, [count(n) + " instructions", `with ${lanes} active lanes`]));
+  column.addEventListener("pointerleave", () => tip());
+  $("lanes").append(column);
+});
+
+// Causes and barriers
+$("causes-note").textContent = D.lost
+  ? `${count(D.lost)} lane slots were empty. Each is charged to the instruction that switched the lane off.`
+  : "No vector instruction ran with a lane switched off.";
+if (D.lost) table("causes", ["pc", "lost slots", "share", "instruction"], D.causes.map(
+  ([pc, text, slots]) => [pc, count(slots), meter(slots / D.lost, percent(slots / D.lost)),
+    make("code", text)]), [3]);
+if (D.barriers.length) {
+  $("barriers-section").hidden = false;
+  table("barriers", ["barrier", "issued before", "idle", "idle share"], D.barriers.map(
+    ([issued, idle], n) => [n + 1, count(issued), count(idle),
+      meter(idle / (issued + idle), percent(idle / (issued + idle)))]));
+}
+
+// One warp
+let chosen = 0;
+const LANE = 14;
+const warpRows = table("warps", ["warp", "instructions", "lanes used", "lost slots", "EXEC changes",
+  "barriers"], D.warps.map((w, n) => {
+    const b = make("button", D.warpNames[n]);
+    b.addEventListener("click", () => chooseWarp(n));
+    return [b, count(w.instructions), percent(w.utilization), count(w.lost),
+      count(w.segments.length - 1), w.barriers];
+  }), [0]);
+function chooseWarp(n) {
+  const w = D.warps[n];
+  if (!w) {
+    $("warp-note").textContent = `${D.warpNames[n]} is not in this page, which holds the ` +
+      `${D.warps.length} warps that lost the most lanes. Use "tools.trace warps" for it.`;
+    return;
+  }
+  warpRows.forEach((row, m) => row.classList.toggle("chosen", m === n));
+  chosen = n;
+  $("warp-note").textContent = `${D.warpNames[n]}: ${count(w.instructions)} instructions. A filled ` +
+    "part means that the lane was active. Lane 0 is at the top. " + (D.warps.length < D.warpCount
+      ? `The table lists the ${D.warps.length} warps of ${count(D.warpCount)} that lost the most lanes.`
+      : "The table lists the warps by lost lanes.");
+  $("warp").setAttribute("aria-label", "Active lanes of " + D.warpNames[n]);
+  drawWarp();
+}
+function drawWarp() {
+  const [c, width] = fit($("warp"), D.warpSize * (LANE + GAP)), w = D.warps[chosen];
+  c.fillStyle = css("--grid");
+  for (let lane = 0; lane < D.warpSize; lane++) c.fillRect(0, lane * (LANE + GAP), width, LANE);
+  if (!w) return;
+  c.fillStyle = css("--bar");
+  let first = 0;
+  for (const [mask, n] of w.segments) {
+    const left = Math.floor(first * width / w.instructions);
+    const size = Math.max(1, Math.floor((first + n) * width / w.instructions) - left);
+    for (let lane = 0; lane < D.warpSize; lane++)
+      if (mask >> lane & 1) c.fillRect(left, lane * (LANE + GAP), size, LANE);
+    first += n;
+  }
+}
+explore($("warp"), () => [Math.max(1, $("warp").clientWidth / 200), LANE + GAP], x => {
+  const w = D.warps[chosen];
+  if (!w) return null;
+  let left = x * w.instructions / $("warp").clientWidth, first = 0;
+  for (const [mask, n, low, high] of w.segments) {
+    if (left < n) {
+      const lanes = [...Array(D.warpSize).keys()].filter(lane => mask >> lane & 1);
+      return [`${lanes.length} active lane${lanes.length === 1 ? "" : "s"}`, lanes.length ? "lanes " + lanes.join(", ") : "none",
+        `instructions ${count(first)} to ${count(first + n - 1)}`, `pc ${low} to ${high}`];
+    }
+    left -= n;
+    first += n;
+  }
+  return null;
+});
+
+// Program
+const targets = new Set(D.code.map(r => r.to)), top_ = Math.max(...D.code.map(r => r.share), 1e-9);
+const show = (x, digits = 2) => x === null ? "" : x.toFixed(digits);
+table("code", ["pc", "count", "share", "lanes", "taken", "lines", "conflicts", "", "instruction"],
+  D.code.map(r => [r.pc, count(r.count), meter(r.share / top_, percent(r.share)), show(r.lanes),
+    r.taken === null ? "" : percent(r.taken, 0), show(r.lines), r.conflicts === null ? "" :
+    count(r.conflicts), targets.has(r.pc) ? ">" : "",
+    make("code", r.text + (r.to === null ? "" : "  → " + r.to))]), [7, 8]
+).forEach((row, n) => row.classList.toggle("never", !D.code[n].count));
+
+function draw() { drawTimeline(); drawRamp(); drawWarp(); }
+if (D.warps.length) chooseWarp(0);
+draw();
+addEventListener("resize", draw);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+</script>
+</body>
+</html>

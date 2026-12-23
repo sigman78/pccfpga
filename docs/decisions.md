@@ -67,3 +67,4 @@ name the issue they close.
 | **DEC-059** | ISS-032, part B | `SFU` has `rcp`, `rsq`, `sin` and `cos` on `f16` only, with angles in turns, 1024 `sin` entries and bit-exact tables. | ISA-074 |
 | **DEC-060** | ISS-032, part C | `SHFL` picks a lane by index or by `xor`. It reads inactive lanes and cannot write an `sGPR`. | ISA-075 |
 | **DEC-061** | ISS-032, part D | `TEX` leaves Stage 3 and stays reserved. | ISA-076 |
+| **DEC-062** | ISS-033 | A trace file starts with a line that describes the launch and program, and ends with a line that says how the run ended. The records of SIM-007 are unchanged. | SIM-013 |

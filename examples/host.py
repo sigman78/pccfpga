@@ -9,7 +9,7 @@ import zlib
 from pathlib import Path
 
 from sim.asm import C, Kernel, Reg, bitcast
-from sim.core import KernelDescriptor, read_hex, run
+from sim.core import KernelDescriptor, read_hex, run, run_traced
 from sim.memory import Memory
 from sim.sanitizers import Counters
 from sim.target import DEFAULT_TARGET
@@ -22,12 +22,18 @@ class Host:
     """Owns the memory of one drawing and launches kernels on it."""
 
     def __init__(
-        self, width: int, height: int, target: str = DEFAULT_TARGET, seed: int | None = None
+        self,
+        width: int,
+        height: int,
+        target: str = DEFAULT_TARGET,
+        seed: int | None = None,
+        trace: Path | None = None,
     ):
+        """`trace` is a path without suffix; launch 1 is traced to `<trace>-1.jsonl`, and so on."""
         if width <= 0 or height <= 0 or width % BLOCK or height % BLOCK:
             raise ValueError(f"width and height must be positive multiples of {BLOCK}")
         self.width, self.height = width, height
-        self.target, self.seed = target, seed
+        self.target, self.seed, self.trace = target, seed, trace
         self.memory = Memory(size=4 * width * height + (1 << 20))
         self.launches: list[Counters] = []
         if self.memory.alloc(4 * width * height) != FRAMEBUFFER:
@@ -59,7 +65,13 @@ class Host:
         )
         words = read_hex(program.hex(stage))
         options = {"stage": stage, "target": self.target, "seed": self.seed}
-        self.launches.append(run(words, descriptor, self.memory, **options))
+        if self.trace:
+            path = self.trace.with_name(f"{self.trace.name}-{len(self.launches) + 1}.jsonl")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            counters = run_traced(path, words, descriptor, self.memory, **options)
+        else:
+            counters = run(words, descriptor, self.memory, **options)
+        self.launches.append(counters)
 
 
 def argument(k: Kernel, index: int, type_: str = "u32") -> Reg:

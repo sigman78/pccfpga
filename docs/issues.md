@@ -45,3 +45,4 @@ The Rev 0.1 review items A1–D3 were closed as DEC-001 to DEC-026.
 | **ISS-029** | Warp count of `ecp5_25f` | DEC-052 |
 | **ISS-030** | Rules between target parameters | DEC-054 |
 | **ISS-032** | Definition of Stage 3 | DEC-058 to DEC-061 |
+| **ISS-033** | Contents of a trace file | DEC-062 |

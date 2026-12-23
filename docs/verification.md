@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.7
+Rev: 0.8
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`.
@@ -27,6 +27,11 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 - **SIM-010** **Launch Order:** Workgroups launch in row-major order, each as soon as all its warps, registers and `LDS` fit, so several can be resident. Programs must not rely on it. (DEC-044)
 - **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated raises a simulator error. Address 0 is never mapped. (DEC-041)
 - **SIM-012** **Target Profiles:** The simulator runs as one target from `spec/targets.yaml`. The target sets the launch limits (TGT-002), the number of resident warps and the counters of SIM-006. Other parameters have no effect, because they change only timing or area (SIM-009). (DEC-048)
+- **SIM-013** **Trace File:** A trace file is JSONL and can be read without any other file. (DEC-062)
+  - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `stage`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits).
+  - The records of SIM-007 follow in issue order.
+  - The last line has `end`: `exit`, `fault` or `interrupted`. A fault adds `message`, `workgroup`, `warp_id` and `pc`.
+  - Tools must also accept files without the first and last lines, such as traces from RTL, if they are given the program.
 
 ---
 
@@ -35,13 +40,14 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 | Requirement | State |
 | :--- | :--- |
 | SIM-001 to SIM-006 | Done for every encoded instruction |
-| SIM-007 | JSONL done. CSV not implemented |
+| SIM-007 | JSONL done, analyzed by `tools/trace`. CSV not implemented |
 | SIM-008 | Injection hook done. The harness comes with the RTL |
-| SIM-009 to SIM-012 | Done |
+| SIM-009 to SIM-013 | Done |
 
 ---
 
 ## Changelog
+- **0.8** (2026.12.22): Applied DEC-062: added SIM-013.
 - **0.7** (2026.12.22): Applied DEC-058: SIM-002 and SIM-007 track register halves.
 - **0.6** (2026.12.22): Applied DEC-051: bank conflicts are counted per beat.
 - **0.5** (2026.12.22): Applied DEC-045 and DEC-048. Added SIM-012.

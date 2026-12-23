@@ -18,7 +18,7 @@ def run_example(name: str, args: argparse.Namespace) -> bool:
     """Draw, save and check one example. Returns whether every pixel matches."""
     example = EXAMPLES[name]
     width, height = args.size or example.SIZE
-    host = Host(width, height, args.target, args.seed)
+    host = Host(width, height, args.target, args.seed, args.trace and args.trace / name)
     example.draw(host)
     pixels = host.pixels()
     path = args.output or Path("build") / f"{name}.png"
@@ -50,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"))
     parser.add_argument("--seed", type=int, help="random warp scheduling; default: round-robin")
     parser.add_argument("--scale", type=int, help="PNG pixels per pixel; default: fit 512")
+    parser.add_argument(
+        "--trace", type=Path, metavar="DIR", help="write DIR/<name>-<launch>.jsonl for tools.trace"
+    )
     parser.add_argument("-o", "--output", type=Path, help="default: build/<name>.png")
     args = parser.parse_args(argv)
     if args.scale is not None and args.scale < 1:

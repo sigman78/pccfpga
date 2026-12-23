@@ -20,6 +20,11 @@ checks them on every target.
 | Advanced | `mandelbrot` in `q8.24` | 2 |
 | Advanced | `plasma` in `f16` | 3 |
 
+## Trace tools: done
+Requested by the user on 2026-12-22. `tools/trace/README.md` describes them: profile, warp and divergence
+analysis, register history and state, comparison of two runs, and an HTML report. `diff` is meant to
+become the comparison between RTL and simulator. SIM-013 defines the file format.
+
 ## Later
 SystemVerilog comes later. `isa_pkg.sv` will be generated from `spec/isa.yaml`, and Verilator will check
 the RTL against the simulator (SIM-007, SIM-009). The stage at which it starts is not decided.

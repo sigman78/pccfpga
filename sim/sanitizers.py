@@ -3,10 +3,12 @@
 Poison and register-window checks live with the state they guard, in sim/core.py and sim/memory.py.
 """
 
+import gzip
 import json
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TextIO
 
 from sim.target import Target
@@ -158,6 +160,12 @@ class Counters:
 
 
 TraceSink = Callable[[dict], None]
+
+
+def open_trace(path: Path, mode: str) -> TextIO:
+    """Open a trace file as text. A name ending in .gz is compressed."""
+    opener = gzip.open if path.suffix == ".gz" else open
+    return opener(path, mode + "t", encoding="utf-8", newline="\n")
 
 
 def jsonl_sink(file: TextIO) -> TraceSink:

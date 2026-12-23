@@ -15,7 +15,8 @@ import random
 import sys
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 
 from sim import f16
@@ -36,6 +37,7 @@ from sim.sanitizers import (
     TraceSink,
     check_store_conflicts,
     jsonl_sink,
+    open_trace,
 )
 from sim.target import DEFAULT_TARGET, Target, load_target, load_targets
 
@@ -222,6 +224,7 @@ class Core:
         self._lds_free = self.target.lds_bytes
         self._races = RaceDetector()  # global memory, for the whole launch
         self._ready: deque[Warp] = deque()
+        self.running: Warp | None = None  # the warp of the latest step, for fault reports
 
     def _limit(self, parameter: str, needed: int, what: str) -> None:
         """Refuse a launch that exceeds one parameter of the target (TGT-002)."""
@@ -301,6 +304,7 @@ class Core:
 
     def step(self, warp: Warp) -> None:
         """Run one instruction of `warp`."""
+        self.running = warp
         place = f"core {self.core_id} workgroup {warp.group.id} warp {warp.index} pc {warp.pc}"
         try:
             if warp.issued >= self.step_budget:
@@ -804,6 +808,46 @@ def run(words: list[int], kernel: KernelDescriptor, memory: Memory, **options) -
     return Core(words, kernel, memory, **options).run()
 
 
+def run_traced(
+    path: Path, words: list[int], kernel: KernelDescriptor, memory: Memory, **options
+) -> Counters:
+    """Like `run`, and write a trace file that tools/trace can read on its own (SIM-013).
+
+    The first line describes the launch and the last one says how it ended. The lines between are
+    the records of SIM-007.
+    """
+    core = Core(words, kernel, memory, **options)
+    header = {
+        "trace": 1,
+        "isa_rev": core.isa.rev,
+        "target": core.target.name,
+        "stage": core.stage,
+        "seed": options.get("seed"),
+        "kernel": asdict(kernel),
+        "program": [f"{word:016x}" for word in words],
+    }
+    with open_trace(path, "w") as file:
+        core.trace = jsonl_sink(file)
+        core.trace(header)
+        end = {"end": "interrupted"}
+        try:
+            counters = core.run()
+            end = {"end": "exit"}
+        except (SimError, IllegalInstruction) as e:
+            warp = core.running
+            end = {
+                "end": "fault",
+                "message": str(e),
+                "workgroup": list(warp.group.id),
+                "warp_id": warp.index,
+                "pc": warp.pc,
+            }
+            raise
+        finally:
+            core.trace(end)
+    return counters
+
+
 def read_hex(text: str) -> list[int]:
     """Read `$readmemh` text as written by sim/asm.py."""
     return [int(w, 16) for line in text.splitlines() for w in line.split("//")[0].split()]
@@ -823,12 +867,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--buffer", type=Path, help="initial contents of the buffer at 0x1000")
     parser.add_argument("--buffer-bytes", type=int, help="buffer size; default: that of --buffer")
     parser.add_argument("--dump", type=Path, help="write the final buffer here")
-    parser.add_argument("--trace", type=Path, help="write a JSONL commit trace here")
+    parser.add_argument("--trace", type=Path, help="write a trace for tools.trace (.jsonl or .gz)")
     args = parser.parse_args(argv)
 
     initial = args.buffer.read_bytes() if args.buffer else b""
     size = max(len(initial), args.buffer_bytes or 0)
-    trace = args.trace.open("w", encoding="utf-8", newline="\n") if args.trace else None
     try:
         constants = args.const.read_bytes() if args.const else b""
         memory = Memory(size=size + len(constants) + 2 * (BUFFER_ALIGN + GUARD_BYTES))
@@ -838,7 +881,8 @@ def main(argv: list[str] | None = None) -> int:
         const_base = memory.alloc(len(constants)) if constants else 0
         if constants:
             memory.write(const_base, constants)
-        counters = run(
+        launch = partial(run_traced, args.trace) if args.trace else run
+        counters = launch(
             read_hex(args.program.read_text(encoding="utf-8")),
             KernelDescriptor(
                 tuple(args.block),
@@ -852,16 +896,12 @@ def main(argv: list[str] | None = None) -> int:
             stage=args.stage,
             target=args.target,
             seed=args.seed,
-            trace=jsonl_sink(trace) if trace else None,
         )
         if args.dump:
             args.dump.write_bytes(memory.peek(address, size))
     except (SimError, IllegalInstruction, ValueError) as e:
         print(f"{args.program}: {e}", file=sys.stderr)
         return 1
-    finally:
-        if trace:
-            trace.close()
     print(
         f"{counters.instructions} instructions, "
         f"{counters.lane_utilization:.0%} lane utilization, "

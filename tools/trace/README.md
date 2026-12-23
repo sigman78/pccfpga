@@ -1,0 +1,63 @@
+# Trace Tools
+
+Tools that analyze what a kernel did, from the trace that the simulator writes (SIM-007). They count
+instructions, never cycles, because the simulator has no timing (SIM-009).
+
+```text
+uv run python -m examples mandelbrot --trace build/trace        one file per launch
+uv run python -m sim.core kernel.hex --trace run.jsonl.gz       .gz files are compressed
+
+uv run python -m tools.trace profile build/trace/mandelbrot-1.jsonl
+```
+
+| Command | Question it answers |
+| :--- | :--- |
+| `profile` | Which instructions run most? How full are their lanes, and how do they use memory? |
+| `warps` | Which warps lose lanes, which instruction caused it, and who waits at barriers? |
+| `warps --group X Y --warp N` | How did `EXEC` change over the life of one warp? |
+| `show` | What did an instruction write? Who wrote this register or address? What led to a fault? |
+| `state --group X Y --warp N --seq S` | What did every register hold after instruction `S` of a warp? |
+| `diff A B` | Where do two runs first differ? |
+| `report` | All of the above except `show`, `state` and `diff`, as one HTML page that works offline |
+
+`-h` after a command lists its options. The exit code is 1 if `diff` finds a difference, and 2 if a file
+cannot be analyzed.
+
+## Examples
+```text
+show run.jsonl --fault --tail 8                     the last steps of the warp that faulted
+show run.jsonl --group 0 0 --warp 1 --writes v5     history of one register
+show run.jsonl --addr 0x1040                        every access to one byte
+show run.jsonl --writes v5 --type q16_16            the same bits, read as another type
+```
+
+## How to read the numbers
+- **Lanes** and **lane utilization** come from `EXEC`, as in SIM-006. Lanes that a guard such as `@p1`
+  switches off still count as active.
+- **Lost slots** are the lanes that `EXEC` left empty in vector instructions. Each is charged to the
+  instruction that switched the lane off: the `SAVEXEC` of a branch or loop, or the `SETEXEC` that starts
+  an else part.
+- **Idle** at a barrier is how many instructions a warp executes fewer than the longest warp of its
+  workgroup since the last barrier. It compares work, not waiting time.
+- **Paths** are equal if two warps executed the same sequence of `pc` values.
+- **Resident warps** in the report are placed in the lowest free row. The rows need not match the warp slots
+  of the hardware.
+- Lane 0 is on the left in text, and at the top in the report.
+
+## What `diff` compares
+- It compares each warp with the same warp of the other trace, instruction by instruction: `pc`,
+  `exec_mask`, `rd_writes` and `mem_ops`. It ignores how warps interleave.
+- It reports only the first difference of each warp, because later ones usually follow from it.
+- A kernel without races gives the same result for every seed and target, except for values that depend on
+  `sr_clock` (SIM-008) or on the order of `ATOM_ADD`s.
+- The second trace may lack the header and the last line, as one from RTL may. The program of the first one
+  is then used, and only the instructions are compared.
+
+## File format
+The first line describes the launch: version, ISA revision, target, stage, seed, kernel descriptor and
+program words. The last line says how the run ended, with the message, warp and `pc` of a fault. The lines between are
+the records of SIM-007. SIM-013 defines the format.
+
+## Adding an analysis
+Write a class with an `add(record)` method. It then works on a file, or on a running simulation through
+`Core(trace=analysis.add)`.
