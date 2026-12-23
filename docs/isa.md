@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 0.4
+Rev: 0.5
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -19,9 +19,9 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 - **`op` `[63:57]` (7 bits):** Primary opcode (128 slots).
 - **`pred` `[56:53]` (4 bits):** `[56]` = invert predicate; `[55:53]` = predicate register `p0`–`p7` (`p0` is hardwired true / all-1s).
 - **`type` `[52:50]` (3 bits):** Operand data format or memory element format.
-- **`space` `[49:48]` (2 bits):** Sub-op: address space on memory instructions, comparison on `CMP`, condition on `BRA`, function on `PLOG`, `VOTE` and `SFU`, round/saturate on fixed-point `FMA`.
+- **`space` `[49:48]` (2 bits):** Sub-op: address space on memory instructions, comparison on `CMP`, condition on `BRA`, function on `PLOG`, `VOTE` and `SFU`, round/saturate on `FMA` and `CVT`.
 - **`rd`, `rs1`, `rs2`, `rs3` `[47:16]` (4 $\times$ 8 bits):** Unified register IDs (`0`–`255`), or predicate operands.
-- **`imm16` `[15:0]` (16 bits):** Signed address or branch offset, fixed-point shift `S`, or `f16` half selectors.
+- **`imm16` `[15:0]` (16 bits):** Signed address or branch offset, fixed-point shift `S`, `CVT` source format, or `f16` half selectors.
 
 **ISA-002** **32-bit immediate (`MOVI`):** Concatenates `rs2:rs3:imm16` (`[31:0]`) into a single 32-bit literal.
 
@@ -63,7 +63,7 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 | `202` | `sr_clock` | uniform | Cycle counter (volatile, DEC-026) |
 <!-- /gen -->
 
-**ISA-012** **Inline constants.** Each ID is one fixed bit pattern, whatever the instruction's `type`. IDs not listed are reserved and fault. The list is provisional (ISS-002). (DEC-005)
+**ISA-012** **Inline constants.** Each ID is one fixed bit pattern, whatever the instruction's `type`. IDs not listed are reserved and fault. (DEC-005, DEC-047)
 
 <!-- gen:constants -->
 | ID | Name | Bits | Stage |
@@ -126,10 +126,11 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 
 **ISA-023** Shifts use only the low 5 bits of `rs2`. (DEC-017)
 
-### 3.2 Fixed-Point `FMA` (Stage 2)
+### 3.2 Fixed-Point `FMA`
 **ISA-060** For signed fixed-point `FMA rd, rs1, rs2, rs3, #S`:
-- Given fractional widths $f_1, f_2$ for `rs1, rs2` and $f_d$ for `rs3` / `rd`, the assembler computes:
+- Given fractional widths $f_1, f_2$ for `rs1, rs2` and $f_d$ for `rs3` / `rd`, the shift must be:
   $$S = f_1 + f_2 - f_d, \quad S \in \{0, 8, 16, 24, 32\}$$
+- The program writes $S$ out, and the assembler checks it against the formats of `rs1` and `rs2`.
 - `imm16[5:0]` holds the plain value of $S$. Any other value faults, and the upper bits must be 0.
 - `type` is the format of `rd` and `rs3`: `i32`, `q16.16` or `q8.24`.
 - `space[0]` enables rounding and `space[1]` enables saturation. (DEC-024)
@@ -140,7 +141,15 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 - The result is `acc[31 + S : S]`.
 - If saturation is enabled and the bits `acc[64 : 31 + S]` are not all identical, the result is `0x7FFFFFFF` when `acc[64] == 0` and `0x80000000` when `acc[64] == 1`. (DEC-011, DEC-024)
 
-### 3.3 Scalar `f16` (Stage 3)
+### 3.3 Conversion: `CVT`
+**ISA-062** `CVT.dst.src[.rnd][.sat] rd, rs1` converts between `u32`, `i32`, `q16.16` and `q8.24`, such as `CVT.i32.q16_16.rnd.sat v1, v0`. (DEC-046)
+- `type` is the destination format and `imm16[2:0]` holds the `type` code of the source. The two must differ. The other bits of `imm16` must be 0.
+- `space[0]` enables rounding and `space[1]` enables saturation, as on `FMA`.
+- A `u32` source is zero-extended and every other source is sign-extended. The value is then shifted left by $f_{dst} - f_{src}$, or right when that is negative. Rounding adds half of the last kept bit before a right shift.
+- With saturation, a `u32` result clamps to $[0, 2^{32} - 1]$ and any other result to $[-2^{31}, 2^{31} - 1]$. Without it, the result is the low 32 bits.
+- Conversions to and from `f16` need Stage 3, where `imm16[4:3]` will select register halves.
+
+### 3.4 Scalar `f16` (Stage 3)
 **ISA-070** On `type = f16`, `imm16[3:0]` selects the high half of each operand: bit 0 = `rd`, bit 1 = `rs1`, bit 2 = `rs2`, bit 3 = `rs3`. Bits for unused operands and `imm16[15:4]` must be 0. This applies to `ADD`, `SUB`, `FMA`, `MIN`, `MAX`, `CMP` and `SFU`. (DEC-025)
 
 ---
@@ -165,8 +174,8 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 
 ## 5. Instruction Set
 
-### 5.1 Stages 0 and 1
-**ISA-051** Encoded instructions. Opcode numbers other than `0x00` and `0x01` are provisional (ISS-001). A sub-op or type marked `(Sn)` needs that stage.
+### 5.1 Encoded Instructions
+**ISA-051** Opcode numbers other than `0x00` and `0x01` are provisional (ISS-001). A sub-op or type marked `(Sn)` needs that stage.
 
 <!-- gen:instructions -->
 | Code | Opcode | Stage | Operands | `type` | `space` | Semantics |
@@ -182,8 +191,11 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 | `0x10` | `ADD` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | `rs1 + rs2`, wrapping |
 | `0x11` | `SUB` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | `rs1 - rs2`, wrapping |
 | `0x12` | `MUL` | 0 | `rd, rs1, rs2` | `u32`, `i32` | — | Low 32 bits of `rs1 * rs2` |
+| `0x13` | `MULHI` | 2 | `rd, rs1, rs2` | `u32`, `i32` | — | High 32 bits of the 64-bit `rs1 * rs2`; unsigned for `u32`, signed for `i32` |
 | `0x14` | `MIN` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed |
 | `0x15` | `MAX` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed |
+| `0x16` | `FMA` | 2 | `rd, rs1, rs2, rs3, imm16` | `i32`, `q16_16`, `q8_24` | `00` `plain`, `01` `rnd`, `10` `sat`, `11` `rnd.sat` | `(rs1 * rs2 + (rs3 << S) + round) >> S` with `S = imm16`; see ISA-061 |
+| `0x17` | `CVT` | 2 | `rd, rs1` | `u32`, `i32`, `q16_16`, `q8_24`, `f16` (S3) | `00` `plain`, `01` `rnd`, `10` `sat`, `11` `rnd.sat` | Convert `rs1` from the format in `imm16[2:0]` to `type`; see ISA-062 |
 | `0x18` | `AND` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 & rs2` |
 | `0x19` | `OR` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 \| rs2` |
 | `0x1A` | `XOR` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 ^ rs2` |
@@ -199,14 +211,11 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 | `0x32` | `ATOM_ADD` | 1 | `rd, [rs1 + rs2 + imm16], rs3` | `u32` | `00` `glob`, `01` `lds` | Atomic wrapping add of `rs3`; `rd` gets the old value |
 <!-- /gen -->
 
-### 5.2 Stage 2: Fixed-Point Graphics & Compute
-Not yet in `spec/isa.yaml`; the opcodes are reserved.
+### 5.2 Rest of Stage 2: Packing
+Not yet in `spec/isa.yaml`; the opcodes are reserved (ISS-026). The draft is in `docs/proposals/ISS-026-pack-unpack.md`.
 
 | Opcode | Operands | Semantics |
 | :--- | :--- | :--- |
-| `FMA` | `rd, rs1, rs2, rs3, #S` | Signed fixed-point MAC with shift $S \in \{0, 8, 16, 24, 32\}$, round/sat in `space` |
-| `MULHI` | `rd, rs1, rs2` | High 32 bits of $32 \times 32$ multiply (`u32` or `i32`) |
-| `CVT` | `rd, rs1, imm16` | Convert between `u32`, `i32`, `q16.16`, `q8.24` (explicit shift/round/sat in `imm16`) |
 | `PACK`, `UNPACK` | `rd, rs1, rs2` | Pack/unpack 8-bit/16-bit channels (e.g., RGBA8888, Z16) |
 
 ### 5.3 Stage 3: FP16, SFU & Helpers
@@ -228,7 +237,7 @@ Not yet in `spec/isa.yaml`; the opcodes are reserved.
 **ISA-080** Canonical form, which the disassembler prints and the assembler reads back to the same word (DEC-030):
 
 ```text
-[@[~]pN] OP[.type][.space][.mod...] operands
+[@[~]pN] OP[.type][.source][.space][.mod...] operands
 
 @~p1 ADD.i32 v2, v0, v1
 LD.b32.glob v2, [s0 + v0 + 16]
@@ -237,7 +246,8 @@ CMP.i32.lt p1, v0, v1
 PLOG.and p3, p1, ~p2
 SEL.u32 v2, v0, v1, ~p1
 BRA.nz s4, -7
-FMA.q16_16.rnd.sat v3, v0, v1, v2, 24      (Stage 2)
+FMA.q16_16.rnd.sat v3, v0, v1, v2, 24
+CVT.i32.q16_16.rnd.sat v1, v0
 ```
 
 - Opcodes are upper case. Types, sub-ops and modifiers are lower case.
@@ -253,12 +263,13 @@ The assembler tracks the type of every register value. Types are not encoded, so
 - **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:q16_16 v0, 0x00018000` or `LD.b32.glob:f16x2 v1, [s0 + v0 + 0]`. A typed register declared in the Python DSL does the same. Annotations and bitcasts also accept the spellings `q16.16` and `q8.24`.
 - **ISA-084** **Bitcast:** `v0:u32` on a source operand reads the bits as that type, for that use only. It emits no instruction. (DEC-039)
 - **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. `EXEC` counts as fully restored only by `SETEXEC` from a register that `SAVEXEC` filled at full `EXEC`. `RET` may return to any `CALL`. (DEC-040)
-- **ISA-086** **`FMA` sources (Stage 2):** `rs1` and `rs2` of a fixed-point `FMA` must have a known type, because `S` depends on their formats. An untyped value there is an error. (ISS-015)
+- **ISA-086** **`FMA` factors:** `rs1` and `rs2` of a fixed-point `FMA` must have a known format, because `S` depends on it. An unannotated `MOVI` or `LD.b32` result there is an error, even if another use has pinned its type. Integer registers and constants count as `i32`, with no fractional bits. `sr_zero` fits any shift. A `u32` value is rejected, because `FMA` is signed. (DEC-029, ISS-027)
 - **ISA-087** **Integer operands:** Addresses, shift amounts and sub-word store data accept `u32` or `i32`. Special registers and the small integer constants count as either, and `sr_zero` fits any type. `ST.b32` data and `BRA` conditions are not checked. (DEC-039)
 
 ---
 
 ## Changelog
+- **0.5** (2026.12.22): Applied DEC-046 and DEC-047. Added ISA-062. Encoded `FMA`, `MULHI` and `CVT`. The assembler checks `S` instead of computing it. Detailed ISA-086.
 - **0.4** (2026.12.22): Added ISA-087. Applied DEC-034 and DEC-039 to DEC-041.
 - **0.3** (2026.12.22): Added section 6 and memory element sizes in `spec/isa.yaml`. Applied DEC-029 to DEC-032.
 - **0.2** (2026.12.22): Added requirement IDs and generated tables. Applied DEC-001 to DEC-009, DEC-011, DEC-013, DEC-015 to DEC-017, DEC-020, DEC-024 and DEC-025.

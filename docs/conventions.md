@@ -15,7 +15,8 @@ Every requirement, decision and issue has a permanent ID, so code, tests and com
 1. The definition of an ID is in bold, once. Every other mention is plain text.
 2. IDs are never renumbered or reused. Gaps in the numbering are fine.
 3. A retired requirement stays in place, marked "Withdrawn" with the decision that withdrew it.
-4. An issue is closed by a decision. Move it to the Closed table in `docs/issues.md` and name the `DEC`.
+4. An issue is closed by a decision. Move it to the Closed table in `docs/issues.md` and name the `DEC`,
+   or the revision that completed it if it was a task.
 5. A decision is not edited after it is applied. A new decision supersedes it, and both say so.
 6. A spec change raises the revision and adds a changelog line that names its decisions.
 7. Tests name the requirement, decision or issue they check in a docstring or test ID.

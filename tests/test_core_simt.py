@@ -40,7 +40,7 @@ COMPARE = {"eq": np.equal, "ne": np.not_equal, "lt": np.less, "le": np.less_equa
 COMPARE |= {"gt": np.greater, "ge": np.greater_equal}
 
 
-@pytest.mark.parametrize("type_", ["u32", "i32"])
+@pytest.mark.parametrize("type_", ["u32", "i32", "q16_16", "q8_24"])  # DEC-008
 @pytest.mark.parametrize("name", COMPARE)
 def test_compare(name, type_):
     pairs = np.array([(a, b) for a in EDGE for b in EDGE], np.uint32)
@@ -51,12 +51,12 @@ def test_compare(name, type_):
     )
     c = start(f"MOVI s9, {BASE}\n{body}EXIT", size=4 * len(pairs))
     c.run()
-    typed = pairs.view(np.int32) if type_ == "i32" else pairs
+    typed = pairs.view(np.int32) if type_ != "u32" else pairs
     expected = COMPARE[name](typed[:, 0], typed[:, 1])
     assert words_at(c, len(pairs)) == expected.astype(int).tolist()
 
 
-@pytest.mark.parametrize("type_", ["u32", "i32"])
+@pytest.mark.parametrize("type_", ["u32", "i32", "q16_16", "q8_24"])  # DEC-008
 @pytest.mark.parametrize(("name", "reference"), [("MIN", np.minimum), ("MAX", np.maximum)])
 def test_min_max(name, reference, type_):
     pairs = np.array([(a, b) for a in EDGE for b in EDGE], np.uint32)
@@ -67,7 +67,7 @@ def test_min_max(name, reference, type_):
     )
     c = start(f"MOVI s9, {BASE}\n{body}EXIT", size=4 * len(pairs))
     c.run()
-    typed = pairs.view(np.int32) if type_ == "i32" else pairs
+    typed = pairs.view(np.int32) if type_ != "u32" else pairs
     expected = reference(typed[:, 0], typed[:, 1]).view(np.uint32)
     assert words_at(c, len(pairs)) == expected.tolist()
 
@@ -368,7 +368,7 @@ def test_atomics_never_race_with_each_other(seed):
 @pytest.mark.parametrize("shape", [{"block": (16, 1)}, {"grid": (2, 1)}])
 @pytest.mark.parametrize("seed", [None, 1, 2])
 def test_atomic_races_with_plain_access(plain, shape, seed):
-    """ISS-022."""
+    """DEC-045."""
     who = "sr_warp_id" if "block" in shape else "sr_bid_x"
     source = f"MOVI s0, {BASE}\nBRA.nz {who}, .plain\n{ATOMIC}EXIT\n.plain:\n{plain}\nEXIT"
     with pytest.raises(RaceError, match="atomic add"):

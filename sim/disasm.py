@@ -13,10 +13,12 @@ def pred_name(pred: int) -> str:
 
 def format_instr(isa: Isa, i: Instr) -> str:
     op = isa.by_name[i.name]
-    text = {}
+    text, source = {}, None
     for name, kind in op.used_operands(i.space).items():
         if kind in ("pdst", "psrc"):
             text[name] = pred_name(getattr(i, name))
+        elif kind == "format":
+            source = isa.source_type(i).name
         elif name == "imm32":
             text[name] = f"{i.imm:#010x}"
         elif name == "imm16":
@@ -25,7 +27,7 @@ def format_instr(isa: Isa, i: Instr) -> str:
             text[name] = isa.reg_name(getattr(i, name))
 
     space = i.space if i.space and not op.spaces[i.space].implicit else None
-    mnemonic = ".".join(part for part in (i.name, i.type, space) if part)
+    mnemonic = ".".join(part for part in (i.name, i.type, source, space) if part)
     operands = op.template(i.space).format(**text)
     guard = f"@{pred_name(i.pred)} " if i.pred else ""
     return f"{guard}{mnemonic} {operands}".rstrip()

@@ -35,6 +35,7 @@ EQUIVALENT = [
     ("@p0 ADD.u32 v0, v1, v2", "ADD.u32 v0, v1, v2"),
     ("ADD.b32 v0,v1,v2 // comment", "ADD.u32 v0, v1, v2"),
     ("LD.b32.glob v2,[s0+v0+16]", "LD.b32.glob v2, [s0 + v0 + 16]"),
+    ("FMA.i32 v0,v1,v2,v3,0x10", "FMA.i32 v0, v1, v2, v3, 16"),
     ("MOVI v0, -1", "MOVI v0, 0xffffffff"),
     ("MOVI:q16_16 v0, 65536", "MOVI v0, 0x00010000"),
     ("MOVI:q16.16 v0, 65536", "MOVI v0, 0x00010000"),
@@ -60,6 +61,11 @@ REJECTED = {
     "LD.glob.b32 v0, [s0 + s0 + 0]": "needs a type",
     "LD.b32 v0, [s0 + s0 + 0]": "needs one of",
     "ADD.u32.rnd v0, v1, v2": "does not take",
+    "FMA.i32.sat.rnd v0, v1, v2, v3, 0": "needs one of",
+    "CVT.i32 v0, v1": "needs a source type",
+    "CVT.i32.rnd v0, v1": "needs a source type",
+    "CVT.i32.i32 v0, v1": "illegal source format",
+    "FMA.i32 v0, v1, v2, v3, 12": "shift must be one of",
     "ADD.u32 v0, v1": "must look like",
     "ADD.u32 v0, v1, v2, v3": "must look like",
     "ADD.u32 v0, v1, v128": "no register",
@@ -115,6 +121,16 @@ def test_dsl_matches_text():
         BRA.nz s1, .loop
         EXIT
     """)
+
+
+def test_dsl_conversion():
+    k = Kernel()
+    x, y = k.vreg("q16_16"), k.vreg("i32")
+    k.MOVI(x, 0x18000)
+    k.CVT.i32.q16_16.rnd.sat(y, x)
+    program = k.program()
+    program.check()
+    assert program.words() == words("MOVI v0, 0x18000\nCVT.i32.q16_16.rnd.sat v1, v0")
 
 
 def test_warp_if_else():

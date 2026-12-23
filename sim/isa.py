@@ -15,7 +15,7 @@ MAX_STAGE = 3
 PRED_NEVER = 0b1000  # inverted p0
 
 REGISTER_KINDS = {"dst", "vdst", "sdst", "src"}
-OPERAND_KINDS = REGISTER_KINDS | {"pdst", "psrc", "s16", "rel16", "u32"}
+OPERAND_KINDS = REGISTER_KINDS | {"pdst", "psrc", "s16", "rel16", "shift", "format", "u32"}
 EXEC_CLASSES = {"by_rd", "vector", "control"}
 
 
@@ -56,6 +56,7 @@ class Type:
     load: str | None = None
     store: str | None = None
     bytes: int | None = None
+    frac: int | None = None
 
 
 @dataclass(frozen=True)
@@ -110,7 +111,9 @@ class Op:
 
     def template(self, space: str | None) -> str:
         """Operand text of the given sub-op, with a {field} placeholder for each operand."""
-        return self.syntax or ", ".join(f"{{{name}}}" for name in self.used_operands(space))
+        operands = self.used_operands(space).items()
+        # A source format is written in the mnemonic instead.
+        return self.syntax or ", ".join(f"{{{name}}}" for name, k in operands if k != "format")
 
 
 class Isa:
@@ -120,6 +123,7 @@ class Isa:
         self.overlays: dict[str, tuple[int, int]] = {
             k: tuple(v) for k, v in spec["overlays"].items()
         }
+        self.shifts: list[int] = spec["shifts"]
         self.type_tables = {
             table: {t["name"]: Type(**t) for t in spec[table]} for table in ("types", "mem_types")
         }
@@ -199,7 +203,7 @@ class Isa:
                 fits(f"{op.name}.{s.name}", s.code, "space")
                 if not set(s.unused) <= set(op.operands):
                     raise SpecError(f"{op.name}.{s.name}: drops an operand it does not have")
-            statics = {*self.type_tables["types"], "int", "any", "load", "store"}
+            statics = {*self.type_tables["types"], "int", "any", "fixed", "source", "load", "store"}
             if not set(op.operand_types) <= set(op.operands):
                 raise SpecError(f"{op.name}: types an operand it does not have")
             if not set(op.operand_types.values()) <= statics:
@@ -230,6 +234,11 @@ class Isa:
         """True if the instruction runs once per warp, ignoring EXEC."""
         exec_class = self.by_name[i.name].exec
         return exec_class == "control" or (exec_class == "by_rd" and i.rd in self.sgpr)
+
+    def source_type(self, i: Instr) -> Type | None:
+        """Source format of a conversion, or None if its code is not legal."""
+        types = self.by_name[i.name].types.values()
+        return next((t for t in types if t.code == i.imm), None)
 
     def check(self, i: Instr, stage: int = MAX_STAGE) -> None:
         """Raise IllegalInstruction unless `i` is legal at `stage`."""
@@ -278,10 +287,19 @@ class Isa:
             None: (0, 0),
             "s16": (-(1 << 15), (1 << 15) - 1),
             "rel16": (-(1 << 15), (1 << 15) - 1),
+            "shift": (0, max(self.shifts)),
+            "format": (0, (1 << 16) - 1),
             "u32": (0, (1 << 32) - 1),
         }[imm_kind]
         if not low <= i.imm <= high:
             raise bad(f"immediate {i.imm} outside {low}..{high}")
+        if imm_kind == "shift" and i.imm not in self.shifts:
+            raise bad(f"shift must be one of {', '.join(map(str, self.shifts))}")
+        if imm_kind == "format":
+            source = self.source_type(i)
+            if source is None or source.name == i.type:
+                raise bad(f"illegal source format code {i.imm} for {i.type}")
+            needed = max(needed, source.stage)
         if needed > stage:
             raise bad(f"needs stage {needed}, but the limit is {stage}")
 

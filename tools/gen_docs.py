@@ -39,7 +39,7 @@ def operand_text(op: Op) -> str:
         return PREFIX.get(kind, name[:2]) + (name[2:] if name.startswith("rs") else "")
 
     text = {n: n if n.startswith("imm") else label(n, k) for n, k in op.operands.items()}
-    rendered = op.syntax.format(**text) if op.syntax else ", ".join(text.values())
+    rendered = op.template(None).format(**text)
     return f"`{rendered}`" if rendered else "—"
 
 

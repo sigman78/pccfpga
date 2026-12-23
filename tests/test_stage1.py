@@ -15,7 +15,7 @@ from sim.sanitizers import RaceError
 SEEDS = [None, *range(1, 6)]
 
 
-def launch(k, memory, args, block, grid, seed, lds=0):
+def launch(k, memory, args, block, grid, seed, lds=0, stage=1):
     """Write `args` as words of CONST, then assemble and run."""
     data = np.array(args, np.uint32).tobytes()
     const_base = memory.alloc(len(data))
@@ -29,7 +29,7 @@ def launch(k, memory, args, block, grid, seed, lds=0):
         const_base=const_base,
         const_size=len(data),
     )
-    return run(read_hex(program.hex(stage=1)), kernel, memory, seed=seed)
+    return run(read_hex(program.hex(stage)), kernel, memory, seed=seed, stage=stage)
 
 
 def argument(k, index):

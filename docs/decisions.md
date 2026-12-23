@@ -50,3 +50,6 @@ name the issue they close.
 | **DEC-042** | ISS-019 | Two warps writing one byte race even if the values match. Conflicts between workgroups are reported too, with three guardrails: cross-workgroup checks cover `GLOB` only, because `LDS` is private per workgroup; `BAR` does not clear cross-workgroup `GLOB` conflicts; `ATOM_ADD` against `ATOM_ADD` stays race-free. | ARCH-043, ARCH-044, SIM-005 |
 | **DEC-043** | ISS-020 | Trace records include `workgroup`, and `issue_seq_id` counts per warp. | SIM-007 |
 | **DEC-044** | ISS-021 | Workgroups launch in row-major order, each as soon as it fits. `sr_clock` counts issued instructions when nothing is injected. | SIM-008, SIM-010 |
+| **DEC-045** | ISS-022 | An `ATOM_ADD` that overlaps a plain `LD` or `ST` without a `BAR` (same workgroup) or a kernel boundary (other workgroups) is a race. Atomic against atomic stays race-free everywhere. | SIM-005 |
+| **DEC-046** | ISS-025 | `CVT`: `type` is the destination, `imm16[2:0]` the source, `imm16[4:3]` is reserved for Stage 3 `f16` halves, and `space` rounds and saturates as on `FMA`. The shift follows from the formats, which must differ. The stage is the highest of 2 and both formats. | ISA-062 |
+| **DEC-047** | ISS-002 | Keep the current 16 inline constants. | ISA-012 |

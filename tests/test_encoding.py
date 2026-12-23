@@ -39,6 +39,8 @@ def random_instr(rng, op, type_, space):
         "psrc": range(16),
         "s16": range(-(1 << 15), 1 << 15),
         "rel16": range(-(1 << 15), 1 << 15),
+        "shift": ISA.shifts,
+        "format": [t.code for t in op.types.values() if t.name != type_],
         "u32": range(1 << 32),
     }
     values = {name: rng.choice(pools[kind]) for name, kind in used.items()}
@@ -56,6 +58,9 @@ GOLDEN = [
     (0x0600_00_00_00_00_FFFF, "BRA -1"),
     (0x0601_00_C9_00_00_0005, "BRA.z sr_exec, 5"),
     (0x4200_01_02_03_0A_0000, "SEL.u32 v1, v2, v3, ~p2"),
+    (0x2C0B_03_00_01_02_0018, "FMA.q16_16.rnd.sat v3, v0, v1, v2, 24"),
+    (0x2E07_01_00_00_00_0002, "CVT.i32.q16_16.rnd.sat v1, v0"),
+    (0x2600_01_02_03_00_0000, "MULHI.u32 v1, v2, v3"),
     (0x5006_03_00_80_00_0000, "CMP.i32.lt p3, v0, s0"),
 ]
 
@@ -107,6 +112,17 @@ def test_unused_bits_fault(variant):
                 ISA.decode(word | 1 << bit)
 
 
+def test_every_fma_shift_field():
+    """DEC-024: all 65536 values of imm16."""
+    word = ISA.encode(Instr("FMA", "i32", "plain"))
+    for imm in range(1 << 16):
+        if imm in (0, 8, 16, 24, 32):
+            assert ISA.decode(word | imm).imm == imm
+        else:
+            with pytest.raises(IllegalInstruction):
+                ISA.decode(word | imm)
+
+
 def test_illegal_opcodes_fault():
     for code in set(range(128)) - set(ISA.by_code):
         with pytest.raises(IllegalInstruction):
@@ -128,6 +144,14 @@ ILLEGAL = {
     "DEC-034 scalar SEL": Instr("SEL", "u32", rd=S, rs1=S, rs2=S),
     "DEC-031 signed SHL": Instr("SHL", "i32"),
     "DEC-031 signed ATOM_ADD": Instr("ATOM_ADD", "i32", "glob"),
+    "DEC-024 shift of 4": Instr("FMA", "i32", "plain", imm=4),
+    "DEC-024 shift above 32": Instr("FMA", "i32", "plain", imm=64),
+    "DEC-024 unsigned FMA": Instr("FMA", "u32", "plain"),
+    "DEC-046 same formats": Instr("CVT", "i32", "plain", imm=1),
+    "DEC-046 packed source": Instr("CVT", "i32", "plain", imm=5),
+    "DEC-046 reserved format": Instr("CVT", "i32", "plain", imm=7),
+    "DEC-046 half selector": Instr("CVT", "i32", "plain", imm=0b01000),
+    "fixed-point MULHI": Instr("MULHI", "q16_16"),
     "constant memory store": Instr("ST", "b32", "const"),
     "immediate out of range": Instr("BRA", space="always", imm=1 << 15),
 }
@@ -145,6 +169,11 @@ STAGES = [
     (1, Instr("CMP", "i32", "eq", rd=1)),
     (2, Instr("ADD", "q16_16")),
     (2, Instr("ADD", "u32", rs1=REG["c_q16_one"])),
+    (2, Instr("MULHI", "u32")),
+    (2, Instr("FMA", "i32", "plain")),
+    (2, Instr("CVT", "i32", "plain", imm=0)),
+    (3, Instr("CVT", "i32", "plain", imm=4)),
+    (3, Instr("CVT", "f16", "plain", imm=1)),
     (3, Instr("SEL", "f16x2")),
 ]
 
@@ -174,7 +203,7 @@ def _opcode_zero(spec):
 
 
 def _reserved_collision(spec):
-    spec["reserved_opcodes"]["FMA"] = spec["instructions"][0]["op"]
+    spec["reserved_opcodes"]["PACK"] = spec["instructions"][0]["op"]
 
 
 @pytest.mark.parametrize(

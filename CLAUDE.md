@@ -27,6 +27,7 @@ Do not break these without a new decision. The specs have the details.
 | `docs/architecture.md`, `docs/isa.md`, `docs/verification.md` | Specs (`ARCH`, `ISA`, `SIM` requirements) |
 | `docs/decisions.md`, `docs/issues.md` | Decision register (`DEC`) and open questions (`ISS`) |
 | `docs/conventions.md` | Rules for the IDs |
+| `docs/proposals/` | Drafts awaiting a decision, named after their `ISS` |
 | `sim/isa.py`, `sim/disasm.py` | Encode, decode, disassemble |
 | `sim/asm.py`, `sim/typecheck.py` | Python DSL, text assembler, `.hex` export, static types |
 | `sim/core.py`, `sim/memory.py`, `sim/sanitizers.py` | Interpreter, memory, fault checks, counters, trace |

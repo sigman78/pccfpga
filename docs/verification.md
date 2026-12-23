@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.4
+Rev: 0.5
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`.
@@ -20,7 +20,7 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 - **SIM-005** **Memory Race Detector:** Flag intra-warp write-write conflicts (two active lanes writing different values to the same address in one `ST`) and cross-warp `LDS` or `GLOB` hazards within a workgroup without an intervening `BAR`, even if the values match. Also flag `GLOB` conflicts between workgroups of one launch. (ARCH-043, ARCH-044, DEC-042)
   - Cross-workgroup checks cover `GLOB` only: `LDS` is private to each workgroup.
   - `BAR` does not clear cross-workgroup `GLOB` conflicts. They last until the launch ends.
-  - `ATOM_ADD` against `ATOM_ADD` is always race-free. Against `LD` or `ST` it counts as a conflict (ISS-022).
+  - `ATOM_ADD` against `ATOM_ADD` is always race-free. Against an unordered `LD` or `ST` of the same bytes it is a race (DEC-045).
 - **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique 64B cache lines per `GLOB` instruction), and LDS bank conflicts (`(addr >> 2) % 8`, ISS-024).
 - **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. (DEC-043)
 - **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation harness injects the RTL trace value into the functional model. Without one it counts instructions issued by the core. (DEC-026, DEC-044)
@@ -33,8 +33,7 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 
 | Requirement | State |
 | :--- | :--- |
-| SIM-001 to SIM-005 | Done for Stages 0 and 1 |
-| SIM-006 | Done for Stages 0 and 1 |
+| SIM-001 to SIM-006 | Done for every encoded instruction |
 | SIM-007 | JSONL done. CSV not implemented |
 | SIM-008 | Injection hook done. The harness comes with the RTL |
 | SIM-009 to SIM-011 | Done |
@@ -42,5 +41,6 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 ---
 
 ## Changelog
+- **0.5** (2026.12.22): Applied DEC-045.
 - **0.4** (2026.12.22): Added SIM-010 and SIM-011. Applied DEC-038 and DEC-041 to DEC-044. Beyond those decisions: SIM-007 now records predicate and `EXEC` writes, and SIM-006 counts every `GLOB` instruction, including `ATOM_ADD`.
 - **0.3** (2026.12.22): Moved here from the project handoff (DEC-033). Added SIM-009, `workgroup` in SIM-007 (DEC-043), and predicates and re-poisoning for each warp in SIM-002.

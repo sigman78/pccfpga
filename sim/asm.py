@@ -23,10 +23,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from sim.disasm import format_instr
-from sim.isa import MAX_STAGE, AsmError, IllegalInstruction, Instr, Isa, Op, load
+from sim.isa import MAX_STAGE, AsmError, IllegalInstruction, Instr, Isa, Op, Type, load
 from sim.typecheck import check_types
 
 WORD_MASK = 0xFFFFFFFF
+IMMEDIATE_KINDS = {"s16", "rel16", "shift", "u32"}
 
 
 @dataclass(frozen=True)
@@ -89,24 +90,30 @@ def _type_name(isa: Isa, text: str) -> str:
     raise AsmError(f"unknown type {text}")
 
 
-def _split_modifiers(op: Op, mods: list[str]) -> tuple[str | None, str | None]:
-    """Split `.type.space` into a type name and a sub-op or alias name."""
+def _split_modifiers(op: Op, mods: list[str]) -> tuple[str | None, str | None, int]:
+    """Split `.type[.source].space` into type name, sub-op or alias name, and source type code."""
     rest = list(mods)
-    type_ = space = None
-    if op.types:
-        found = [t.name for t in op.types.values() if rest and rest[0] in (t.name, t.alias)]
+    type_, space, source = None, None, 0
+
+    def take_type(what: str) -> Type:
+        found = [t for t in op.types.values() if rest and rest[0] in (t.name, t.alias)]
         if not found:
-            raise AsmError(f"{op.name} needs a type first: {', '.join(op.types)}")
-        type_ = found[0]
+            raise AsmError(f"{op.name} needs a {what}: {', '.join(op.types)}")
         del rest[0]
+        return found[0]
+
+    if op.types:
+        type_ = take_type("type first").name
+    if "format" in op.operands.values():
+        source = take_type("source type second").code
     if op.spaces:
         implicit = next((s.name for s in op.spaces.values() if s.implicit), None)
-        space = rest.pop(0) if rest else implicit
+        space = ".".join(rest) or implicit  # `rnd.sat` is one sub-op
         if space not in op.spaces and space not in op.aliases:
             raise AsmError(f"{op.name} needs one of: {', '.join([*op.spaces, *op.aliases])}")
-    if rest:
+    elif rest:
         raise AsmError(f"{op.name} does not take .{'.'.join(rest)}")
-    return type_, space
+    return type_, space, source
 
 
 def _operand_order(op: Op, space: str | None) -> list[str]:
@@ -129,7 +136,7 @@ def build_line(
     op = isa.by_name.get(name)
     if op is None:
         raise AsmError(f"unknown instruction {name}")
-    type_, space = _split_modifiers(op, mods)
+    type_, space, source = _split_modifiers(op, mods)
     order = _operand_order(op, space)
     if len(operands) != len(order):
         raise AsmError(f"{name} takes {len(order)} operands ({', '.join(order)})")
@@ -142,10 +149,10 @@ def build_line(
             a, b = alias.swap
             given[a], given[b] = given[b], given[a]
 
-    values, regs, target = {}, {}, None
+    values, regs, target = {"imm": source}, {}, None
     for operand, value in given.items():
         kind = op.operands[operand]
-        if kind in ("s16", "rel16", "u32"):
+        if kind in IMMEDIATE_KINDS:
             if kind == "rel16" and isinstance(value, str):
                 target, value = value, 0
             if not isinstance(value, int):
@@ -383,7 +390,7 @@ def _parse_reg(isa: Isa, text: str) -> Reg:
 def _parse_operand(isa: Isa, kind: str, text: str) -> Reg | Pred | int | str:
     if kind in ("pdst", "psrc"):
         return _parse_pred(text)
-    if kind in ("s16", "rel16", "u32"):
+    if kind in IMMEDIATE_KINDS:
         if kind == "rel16" and text.startswith("."):
             return text[1:]
         try:
@@ -402,7 +409,7 @@ def _parse_statement(isa: Isa, text: str, where: str) -> Line:
     if op is None:
         raise AsmError(f"unknown instruction {name}")
     mods = mods.split(".")[1:]
-    _, space = _split_modifiers(op, mods)
+    _, space, _ = _split_modifiers(op, mods)
     order = _operand_order(op, space)
 
     alias = op.aliases.get(space)

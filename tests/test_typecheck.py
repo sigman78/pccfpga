@@ -1,4 +1,4 @@
-"""Static type checker tests (DEC-029, ISA-082 to ISA-085)."""
+"""Static type checker tests (DEC-029, ISA-060, ISA-082 to ISA-087)."""
 
 import pytest
 
@@ -33,6 +33,22 @@ GOOD = {
         SETEXEC s0
         AND.u32 v3, v0, v0
     """,
+    "ISA-060 q16.16 squared": "MOVI:q16_16 v0, 1\nFMA.q16_16 v1, v0, v0, v0, 16",
+    "ISA-060 mixed formats": """
+        MOVI:q16_16 v0, 1
+        LD.b32.glob:q8_24 v1, [s0 + s0 + 0]
+        FMA.q16_16.rnd v2, v0, v1, v0, 24
+        FMA.q8_24.sat v3, v0, v1, v1, 16
+        FMA.q8_24 v4, v0, v0, v1, 8
+        FMA.q16_16 v5, v1, v1, v0, 32
+    """,
+    "ISA-060 integer factor": "ADD.i32 v0, v1, v1\nMOVI:q16_16 v2, 1\nFMA.q16_16 v3, v0, v2, v2, 0",
+    "ISA-021 saturating add": "MOVI:q16_16 v0, 1\nFMA.q16_16.sat v1, v0, c_one, v0, 0",
+    "ISA-086 typed constant": "FMA.q16_16 v1, c_q16_half, c_q16_one, sr_zero, 16",
+    "ISA-086 bitcast": "MOVI v0, 1\nFMA.q16_16 v1, v0:q8_24, v0:q8_24, sr_zero, 32",
+    "ISA-086 untyped addend": "MOVI v0, 1\nFMA.i32 v1, c_two, c_two, v0, 0",
+    "ISA-086 zero factor fits any shift": "FMA.i32 v1, sr_zero, c_two, sr_zero, 24",
+    "ISA-062 conversion": "MOVI v0, 1\nCVT.i32.q8_24 v1, v0\nADD.i32 v2, v1, v1",
     "ISA-087 either integer as address": """
         ADD.i32 v0, sr_tid_x, sr_lane_id
         LD.b32.glob v1, [s0 + v0 + 0]
@@ -104,6 +120,30 @@ BAD = {
     .f:
         ADD.i32 v0, v1, v1
         RET s0
+    """,
+    "ISA-060 wrong shift": "MOVI:q16_16 v0, 1\nFMA.q16_16 v1, v0, v0, v0, 24",
+    "ISA-060 shift that cannot exist": "FMA.q16_16 v1, c_two, c_two, sr_zero, 0",
+    "ISA-062 wrong source": "MOVI:q8_24 v0, 1\nCVT.i32.q16_16 v1, v0",
+    "ISA-062 result type": "MOVI v0, 1\nCVT.i32.q8_24 v1, v0\nADD.q8_24 v2, v1, v1",
+    "ISA-086 unannotated MOVI": "MOVI v0, 1\nFMA.q16_16 v1, v0, c_q16_one, sr_zero, 16",
+    "ISA-086 unannotated LD.b32": """
+        LD.b32.glob v0, [s0 + s0 + 0]
+        FMA.q16_16 v1, c_q16_one, v0, sr_zero, 16
+    """,
+    "ISA-086 pinned by an earlier use": """
+        MOVI v0, 1
+        ADD.q16_16 v1, v0, v0
+        FMA.q16_16 v2, v0, v0, v0, 16
+    """,
+    "ISA-086 format differs by path": """
+        MOVI:q16_16 v0, 1
+        @p1 MOVI:q8_24 v0, 1
+        FMA.q16_16 v1, v0, c_q16_one, sr_zero, 16
+    """,
+    "ISA-086 unsigned factor": "ADD.u32 v0, v1, v1\nFMA.i32 v2, v0, v0, sr_zero, 0",
+    "ISA-060 addend of another format": """
+        MOVI:q8_24 v0, 1
+        FMA.q16_16 v1, c_q16_one, c_q16_one, v0, 16
     """,
     "constant of another format": "ADD.q8_24 v0, v1, c_q16_one",
     "fixed-point address": "ADD.q16_16 v0, v1, v1\nLD.b32.glob v2, [s0 + v0 + 0]",

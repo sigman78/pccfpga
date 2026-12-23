@@ -1,4 +1,4 @@
-"""Functional SIMT warp interpreter for Stages 0 and 1.
+"""Functional SIMT warp interpreter for Stages 0 to 2.
 
 Each step runs one whole instruction of one warp, across all of its lanes. There is no timing.
 
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from sim.disasm import format_instr, pred_name
-from sim.isa import IllegalInstruction, Instr, load
+from sim.isa import IllegalInstruction, Instr, Type, load
 from sim.memory import Memory
 from sim.sanitizers import (
     ATOMIC,
@@ -38,7 +38,7 @@ from sim.sanitizers import (
     jsonl_sink,
 )
 
-IMPLEMENTED_STAGE = 1
+IMPLEMENTED_STAGE = 2
 WORD = 0xFFFFFFFF
 MAX_WARPS_PER_GROUP = 8  # ARCH-010
 MAX_LDS_BYTES = 16384  # ARCH-006
@@ -103,6 +103,7 @@ ALU: dict[str, Callable[[int, int, bool], int]] = {
     "ADD": lambda a, b, signed: a + b,
     "SUB": lambda a, b, signed: a - b,
     "MUL": lambda a, b, signed: a * b,
+    "MULHI": lambda a, b, signed: (_signed(a) * _signed(b) if signed else a * b) >> 32,
     "AND": lambda a, b, signed: a & b,
     "OR": lambda a, b, signed: a | b,
     "XOR": lambda a, b, signed: a ^ b,
@@ -111,6 +112,37 @@ ALU: dict[str, Callable[[int, int, bool], int]] = {
     "MIN": lambda a, b, signed: min(a, b, key=_signed if signed else None),
     "MAX": lambda a, b, signed: max(a, b, key=_signed if signed else None),
 }
+
+
+def fma(a: int, b: int, c: int, shift: int, rnd: bool, sat: bool) -> int:
+    """Fixed-point multiply-add on 32-bit words (ISA-061).
+
+    Python integers are exact, so clamping the shifted sum gives the same result as testing the top
+    bits of the 65-bit accumulator.
+    """
+    total = _signed(a) * _signed(b) + (_signed(c) << shift)
+    if rnd and shift:
+        total += 1 << shift - 1
+    result = total >> shift
+    if sat:
+        result = max(-(1 << 31), min((1 << 31) - 1, result))
+    return result & WORD
+
+
+def convert(x: int, source: Type, target: Type, rnd: bool, sat: bool) -> int:
+    """Convert a 32-bit word between integer and fixed-point formats (ISA-062)."""
+    value = x if source.name == "u32" else _signed(x)
+    shift = (target.frac or 0) - (source.frac or 0)
+    if shift >= 0:
+        value <<= shift
+    else:
+        value = value + ((1 << -shift - 1) if rnd else 0) >> -shift
+    if sat:
+        low, high = (0, WORD) if target.name == "u32" else (-(1 << 31), (1 << 31) - 1)
+        value = max(low, min(high, value))
+    return value & WORD
+
+
 COMPARE = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt, "le": operator.le}
 LOGIC = {"and": operator.and_, "or": operator.or_, "xor": operator.xor}
 
@@ -146,6 +178,7 @@ class Core:
         self.trace, self.core_id = trace, core_id
         self.counters = Counters(self.config.warp_size)
         self.clock = clock or (lambda: self.counters.instructions)
+        self._decoded: dict[int, Instr] = {}
         self._rng = random.Random(seed) if seed is not None else None
         self._check_kernel()
 
@@ -237,13 +270,20 @@ class Core:
                 )
             if not 0 <= warp.pc < len(self.words):
                 raise ControlFault("pc is outside the program")
-            instr = self.isa.decode(self.words[warp.pc], self.stage)
+            instr = self._fetch(warp.pc)
         except (SimError, IllegalInstruction) as e:
             raise _locate(e, place) from e
         try:
             self._execute(warp, instr)
         except SimError as e:
             raise _locate(e, f"{place} `{format_instr(self.isa, instr)}`") from e
+
+    def _fetch(self, pc: int) -> Instr:
+        """Decode when executed, not at load, so unreachable bad words do no harm."""
+        word = self.words[pc]
+        if word not in self._decoded:
+            self._decoded[word] = self.isa.decode(word, self.stage)
+        return self._decoded[word]
 
     def _execute(self, warp: Warp, i: Instr) -> None:
         scalar = self.isa.is_scalar(i)
@@ -276,6 +316,22 @@ class Core:
         values = {
             lane: op(self.read(warp, i.rs1, lane), self.read(warp, i.rs2, lane), signed) & WORD
             for lane in lanes
+        }
+        self._write(warp, i.rd, values, record)
+
+    def _fma(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        rnd, sat = _rounding(i)
+        values = {
+            lane: fma(*(self.read(warp, r, lane) for r in (i.rs1, i.rs2, i.rs3)), i.imm, rnd, sat)
+            for lane in lanes
+        }
+        self._write(warp, i.rd, values, record)
+
+    def _cvt(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        rnd, sat = _rounding(i)
+        source, target = self.isa.source_type(i), self.isa.type_tables["types"][i.type]
+        values = {
+            lane: convert(self.read(warp, i.rs1, lane), source, target, rnd, sat) for lane in lanes
         }
         self._write(warp, i.rd, values, record)
 
@@ -545,6 +601,8 @@ HANDLERS: dict[str, Handler] = dict.fromkeys(ALU, Core._alu) | {
     "BAR": Core._bar,
     "SAVEXEC": Core._savexec,
     "SETEXEC": Core._setexec,
+    "FMA": Core._fma,
+    "CVT": Core._cvt,
     "MOVI": Core._movi,
     "SEL": Core._sel,
     "CMP": Core._cmp,
@@ -554,6 +612,12 @@ HANDLERS: dict[str, Handler] = dict.fromkeys(ALU, Core._alu) | {
     "ST": Core._st,
     "ATOM_ADD": Core._atom_add,
 }
+
+
+def _rounding(i: Instr) -> tuple[bool, bool]:
+    """Whether the `.rnd` and `.sat` modifiers are present."""
+    modifiers = i.space.split(".")
+    return "rnd" in modifiers, "sat" in modifiers
 
 
 def _locate(e: Exception, place: str) -> Exception:
