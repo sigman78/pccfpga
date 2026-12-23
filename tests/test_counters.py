@@ -1,0 +1,184 @@
+"""The performance counters of the shader unit: their list, their values, and the tools for them."""
+
+import re
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from test_shader import needs_tools
+
+from shader import counters
+from shader.counters import BEATS, COUNT, EVENTS, FIRST, KINDS, STATES, parse
+from shader.gallery import SHADERS
+from shader.unit import Register, load_kernel
+from sim.asm import parse as assemble
+from sim.core import KernelDescriptor
+from tb import cosim, shader_sim, unit_run
+from tools import bench, measure, rtl_trace
+from tools.trace.reader import Trace
+
+RTL = Path(__file__).resolve().parent.parent / "rtl"
+
+
+def example(**changes: int) -> counters.Counts:
+    """10 cycles of each kind, and the wait for the memory unit in 3 of the states."""
+    words = dict.fromkeys((*KINDS, *STATES, *EVENTS), 0) | dict.fromkeys(KINDS, 10)
+    words |= {"stages": 10, "atomic": 15, "line": 5} | changes
+    return parse(list(words.values()), 10 * len(KINDS))
+
+
+def test_the_lists_are_those_of_the_hardware():
+    text = (RTL / "core_pkg.sv").read_text(encoding="utf-8")
+    bodies = {
+        name: body for body, name in re.findall(r"typedef enum [^{]*{(.*?)} (\w+);", text, re.S)
+    }
+
+    def names(enum: str) -> list[str]:
+        return re.findall(r"^\s*([A-Z]+_\w+)", bodies[enum], re.M)
+
+    assert [n.removeprefix("CYCLE_").lower() for n in names("cycle_e")] == list(KINDS)
+    states = [n.removeprefix("ACCESS_").lower() for n in names("access_state_e")]
+    assert [{"write": "gap"}.get(name, name) for name in states] == list(STATES)
+    unit = (RTL / "shader" / "perf_counters.sv").read_text(encoding="utf-8")
+    [events] = re.findall(r"assign counted = {(.*?)}", unit, re.S)
+    found = re.findall(r"events\.(\w+)", events)[::-1]
+    assert [name.rstrip("s") for name in EVENTS] == [name.rstrip("s") for name in found]
+    assert f"EVENTS = {len(EVENTS)};" in unit and f"FIRST = {FIRST}\n" in unit
+    assert max(Register) < FIRST and FIRST + COUNT <= 64
+
+
+def test_every_cycle_has_one_kind():
+    counts = example()
+    assert counts.busy == pytest.approx(len(BEATS) / len(KINDS))
+    assert sum(counts.share(*kinds) for kinds in counters.GROUPS.values()) == pytest.approx(1)
+    assert sorted(k for kinds in counters.GROUPS.values() for k in kinds) == sorted(KINDS)
+    with pytest.raises(ValueError, match="171 cycles, but the launch took 170"):
+        example(integer=11)
+    with pytest.raises(ValueError, match="31 idle cycles, but there are 30"):
+        example(line=6)
+    with pytest.raises(ValueError, match="33 counters"):
+        parse([0] * 33, 0)
+
+
+def test_sums_and_words():
+    counts = example()
+    both = counters.add([counts, counts])
+    assert both.cycles == 2 * counts.cycles and both.kinds["slots"] == 20
+    assert both.share("atomic") == counts.share("atomic")
+    assert counters.limit(counts) == "memory 18%, atomic 9%"
+    assert "beats 41%" in counters.describe(counts)
+    lanes = parse([100, *[0] * (COUNT - 1)], 100)
+    assert counters.limit(lanes) == "the lanes"
+    assert counters.describe(lanes) == "beats 100%, nothing else"
+
+
+@needs_tools
+def test_counters_are_those_of_the_probes(monkeypatch):
+    """The probes write what they see in each cycle, and the counters must have the same sums."""
+    launches = []
+    run = unit_run.run
+
+    def keep(*args, **options):
+        launches.append(run(*args, **options))
+        return launches[-1]
+
+    monkeypatch.setattr(unit_run, "run", keep)
+    shader_sim.build(*unit_run.UNIT)
+    for name in ("bfs", "scan_shuffle"):
+        rtl_trace.record(name, rtl_trace.Setup(), Path("build") / "trace" / "counters")
+    assert len(launches) == 6
+    for launch in launches:
+        counts, limits, end = launch.counts, launch.limits, launch.cycles + 1
+        beats = holds = 0
+        waits = dict.fromkeys(cosim.UNIT_STATES, 0)
+        stops = [*(state.cycle for state in launch.states[1:]), end]
+        for state, stop in zip(launch.states, stops, strict=True):
+            cycles = stop - max(state.cycle, 1)
+            beats += state.beat * cycles
+            holds += (state.hold and not state.beat) * cycles
+            waits[cosim.UNIT_STATES[state.unit]] += cycles
+        assert beats == sum(counts.kinds[name] for name in BEATS)
+        # A few cycles from the end of `hold` to the first beat count as well.
+        assert holds <= counts.kinds["write"] <= 1.5 * holds + 8
+        assert counts.states["atomic"] <= waits["adding"]
+        assert counts.states["line"] <= waits["arriving"]
+        assert counts.states["load"] + counts.states["store"] <= waits["serving"]
+        assert counts.events["instructions"] == len(launch.times)
+        assert counts.events["writes"] == limits["write_requests"]
+        assert counts.events["lines"] * 8 == limits["read_requests"]
+        assert counts.events["bus_busy"] == limits["bus"]
+
+
+@needs_tools
+def test_each_launch_starts_from_zero(tmp_path):
+    """After a long launch comes a very short one, and then the first one again."""
+    kernel = KernelDescriptor((8, 1), 1)
+    short = [("write", *write) for write in load_kernel(assemble("EXIT").words(), kernel)]
+    image = [("load", SHADERS["gradient"]), ("image",), ("counts",), ("counts",)]
+    result = shader_sim.run([*image, *short, ("launch",), ("counts",), *image], tmp_path)
+    assert not result.error, result.error  # it also compares the sums with the cycles
+    long, same, exits, *_, last = result.counts
+    assert long == same
+    assert all(long.events[n] == last.events[n] for n in EVENTS if n != "bus_busy")
+    assert exits.events == dict.fromkeys(EVENTS, 0) | {"instructions": 1, "scalar": 1}
+    assert exits.kinds["control"] == 1 and exits.cycles < 250 < long.cycles
+
+
+@needs_tools
+def test_a_trace_has_the_counters(tmp_path):
+    shader_sim.build(*unit_run.UNIT)
+    [recorded] = rtl_trace.record("scan_shuffle", rtl_trace.Setup(), tmp_path)
+    trace = Trace(recorded.path)
+    records = list(trace)
+    found = counters.Counts(**trace.counters)
+    assert found == recorded.counts
+    assert found.cycles == recorded.cycles
+    assert found.events["instructions"] == len(records)
+
+
+@needs_tools
+def test_measure(tmp_path, capsys):
+    """The counters are the same in each run, and tables show what has changed."""
+    path = tmp_path / "before.json"
+    assert measure.main(["bfs", "shader-gradient", "-o", str(path)]) == 0
+    assert "another order of the warps than in the simulator: bfs" in capsys.readouterr().out
+    before = measure.load(path)
+    [again] = measure.measure_all(["shader-gradient"])
+    assert again == before["shader-gradient"]
+    counts = again.counts
+    slower = replace(
+        counts,
+        cycles=counts.cycles * 2,
+        kinds=counts.kinds | {"slots": counts.kinds["slots"] + counts.cycles},
+    )
+    [_, row] = measure.changes_table([replace(again, counts=slower, programs="x")], before)
+    assert row[3:] == ["+100.0%", "ANOTHER PROGRAM, wait slot +100%"]
+
+
+@needs_tools
+def test_measure_finds_wrong_results():
+    shader_sim.build(*unit_run.UNIT)
+
+    def broken(words, kernel, base, image):
+        counts, result = measure.Simulated()(words, kernel, base, image)
+        return counts, bytes(len(result))
+
+    with pytest.raises(RuntimeError, match="is wrong"):
+        measure.measure("scan_shuffle", broken)
+    with pytest.raises(RuntimeError, match="not that of the simulator"):
+        measure.measure("shader-gradient", broken)
+
+    def lazy(words, kernel, base, image):
+        counts, result = measure.Simulated()(words, kernel, base, image)
+        return replace(counts, events=counts.events | {"stores": 1}), result
+
+    with pytest.raises(RuntimeError, match="1 stores, but 864 expected"):
+        measure.measure("shader-gradient", lazy)
+
+
+@needs_tools
+def test_bench_shows_measurements(tmp_path):
+    path = tmp_path / "bench.html"
+    assert bench.main(["--kernels", "scan_shuffle", "--measure", "-o", str(path)]) == 0
+    text = path.with_suffix(".md").read_text(encoding="utf-8")
+    assert "## Measured" in text and "limited by" in text

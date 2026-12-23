@@ -46,6 +46,7 @@ module gpu_core
     input logic [T.mem_bus_width-1:0] mem_resp_data,
     output logic fault_valid,  // until the next reset (ISS-043)
     output fault_t fault,
+    output events_t events,  // for performance counters
     output logic commit_valid,
     output commit_t commit
 );
@@ -200,6 +201,7 @@ module gpu_core
   logic choice_valid, issue, hold, memory_busy;
   logic [WARP_BITS-1:0] choice;
   logic [WARPS-1:0] is_memory, wrong;  // the next instruction of each warp
+  logic [WARPS-1:0] has_next, next_is_memory, waits_memory, waits_math, waits_other;
   logic [1:0] done;
   op_t [STAGES:1] x;  // stage registers, further below
   /* verilator lint_off UNUSEDSIGNAL */
@@ -628,6 +630,7 @@ module gpu_core
   logic [LANES-1:0][31:0] lsu_data;
   logic [WARP_SIZE-1:0][31:0] lsu_all_addr, lsu_all_data;
   access_t push_access;
+  lsu_events_t lsu_events;
   fault_e lsu_fault;
 
   assign x2 = x[2];
@@ -752,6 +755,22 @@ module gpu_core
 
   assign stop = write_valid && write.last && write.instr.op == OP_EXIT;
   assign stop_slot = write.warp;
+
+  // Performance counters ------------------------------------------------------------------------
+
+  event_unit #(
+      .WARPS(WARPS)
+  ) observer (
+      .running(!launch_ready),
+      .beat_extra(beat.extra),
+      .beat_op(beat.instr.op),
+      .beat_decoded(beat.decoded),
+      .blocked(lsu_valid && !lsu_take),
+      .decode_legal(legal),
+      .decode_op(decode_instr.op),
+      .decode_is_branch(decoded.is_branch),
+      .*
+  );
 
   // Commit port ---------------------------------------------------------------------------------
   //

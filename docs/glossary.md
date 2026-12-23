@@ -123,6 +123,8 @@ Two columns list other words for a term:
 | **Blocked** | A resident warp waits for a result, a branch or a barrier | Stalled | Queued, idle |
 | **Access pattern** | How the addresses of one memory instruction relate to its lanes, such as `consecutive` or `scattered` | | |
 | **Chain** | Instructions in which each result is read only by the next one, so that they could be one instruction | Idiom | N-gram |
+| **Performance counter** | A register of the hardware that counts cycles of one kind, or events, during a launch (DEC-086) | Hardware counter | Profile, which comes from a trace |
+| **Idle cycle** | A cycle of a launch in which no instruction has a beat | Stall cycle | |
 | **Lane utilization** | The share of lanes that `EXEC` leaves on, over all vector instructions (SIM-006) | Lane use, SIMD efficiency | Occupancy |
 | **Lost lanes** | The lanes that `EXEC` switched off in vector instructions | Idle lanes | Lost slots |
 | **Proof kernel** | A test kernel that proves a stage. An **example** is a kernel in `examples/` that draws an image | | Demo |

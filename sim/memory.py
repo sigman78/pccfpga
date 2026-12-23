@@ -83,6 +83,10 @@ class Memory:
         known = zip(ours, image, self._state, strict=False)
         return [n for n, (a, b, state) in enumerate(known, self.base) if state == VALID and a != b]
 
+    def replace(self, image: bytes) -> None:
+        """Take over the data of such a copy. Which bytes are initialized stays as it is."""
+        self._data[: len(image)] = image
+
     def differences(self, other: "Memory") -> list[int]:
         """Addresses of the bytes that differ between two copies of one memory.
 

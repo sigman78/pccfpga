@@ -793,6 +793,7 @@ class Core:
         races.access(group.id, group.epoch, warp.index, addr, size, kind)
 
     def _count(self, i: Instr, addresses: dict[int, int]) -> None:
+        self.counters.access(i.name, len(addresses))
         if i.space == "glob":
             self.counters.global_access(list(addresses.values()))
         elif i.space == "lds":

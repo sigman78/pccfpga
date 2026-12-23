@@ -59,6 +59,7 @@ module shader_unit
   logic [63:0] imem_data;
   kernel_t kernel;
   fault_t fault;
+  events_t events;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [11:0] imem_addr;
   logic [31:0] core_addr;  // memory repeats after 32 MB
@@ -90,7 +91,8 @@ module shader_unit
 
   logic reg_we;
   logic [5:0] reg_index;
-  logic [31:0] reg_data;
+  logic [31:0] reg_data, setting, count;
+  assign reg_data = setting | count;  // the one that does not have this register gives 0
   assign req_strobe[HOST] = '1;
   host_port #(
       .CLK_HZ(CORE_HZ),
@@ -121,6 +123,7 @@ module shader_unit
       .clk(clk_core),
       .rst(rst_core),
       .reg_in(req_data[HOST]),
+      .reg_data(setting),
       .buttons(buttons_core),
       .mem_valid(req_valid[SEQUENCER]),
       .mem_ready(req_ready[SEQUENCER]),
@@ -129,6 +132,13 @@ module shader_unit
       .launch_ready(launch_ready && !core_rst),
       .frame_end(frame_end_core),
       .late(late_core),
+      .*
+  );
+
+  perf_counters counters (
+      .clk(clk_core),
+      .rst(rst_core),
+      .reg_data(count),
       .*
   );
 

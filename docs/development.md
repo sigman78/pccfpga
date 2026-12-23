@@ -61,13 +61,14 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `sim/f16.py` | Bit-exact `f16` arithmetic and the `SFU` tables |
 | `sim/target.py` | Loads and validates target profiles |
 | `rtl/` | SystemVerilog. `tools/gen_sv_pkg.py` generates `isa_pkg.sv` and `target_pkg.sv` |
-| `rtl/core_pkg.sv` | Kernel descriptor and commit port of the core, written by hand |
+| `rtl/core_pkg.sv` | Kernel descriptor, commit port and events of the core, written by hand |
 | `rtl/gpu_core.sv` | The core: pipeline, fetch, register files and commit port. Its first comment lists the stages |
 | `rtl/dispatcher.sv`, `rtl/scoreboard.sv`, `rtl/round_robin.sv` | Which warp runs where and when: launches, dependencies and choice |
 | `rtl/execute_lane.sv`, `rtl/multiply_add.sv`, `rtl/f16_fma.sv`, `rtl/sfu.sv`, `rtl/shuffle.sv` | Arithmetic: everything in one lane, its two multiply-add units, and the parts that all lanes share. `tools/gen_sv_pkg.py` generates `sfu_pkg.sv` |
 | `rtl/lsu.sv` | All memory accesses, with the cache and `LDS` |
 | `rtl/decode_unit.sv`, `rtl/ram_1r1w.sv` | Decoder and block RAM |
-| `rtl/shader/` | The shader unit around the core: images, memory, display and host |
+| `rtl/event_unit.sv` | Says what the core does in each cycle, for the performance counters |
+| `rtl/shader/` | The shader unit around the core: images, memory, display, host and performance counters |
 | `rtl/pvrfpga/` | Copies from the project pvrfpga (MIT): SDRAM, display, serial port, clock crossings. The first line of each names its source and what was changed. Fix errors there first |
 | `synth/`, `tools/synth.py` | Places and routes the core alone for the ULX3S and reports its size and clock |
 | `synth/ulx3s_shader.sv`, `tools/bitstream.py` | The shader unit on the board, and its bitstream |
@@ -86,7 +87,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |
 | `tools/page.py`, `tools/page.css`, `tools/page.js` | Shared parts of the HTML pages, and their counterparts |
 | `tools/toolchain.py` | Installs and runs the hardware tools |
-| `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and measurements on the RTL: instructions (`study_instructions.py`), memory accesses (`study_memory.py`), loops (`study_timing.py`) and whole kernels (`rtl_trace.py`, `bottlenecks.py`, `study_limits.py`) |
+| `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and measurements on the RTL: instructions (`study_instructions.py`), memory accesses (`study_memory.py`), loops (`study_timing.py`) and whole kernels (`rtl_trace.py`, `measure.py`, `bottlenecks.py`, `study_limits.py`) |
 | `tests/` | Tests, including the proof kernels of each stage |
 
 `build/` holds generated files and `.tools/` the hardware tools. Neither is in git.
@@ -107,6 +108,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just bitstream --load` | Build the shader unit and load it into the board. Writes `report.md` and `report.json` to `build/shader/<name>/` |
 | `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 5 minutes |
 | `just shader --board PORT --check` | Compare the board with the simulator |
+| `just measure [NAME ...]` | Run kernels and shaders on the shader unit, and read from its performance counters what limited them. `--board PORT` does it on the board, `--against FILE` compares with an earlier run, and `--page` writes `docs/targets/ecp5/counters.md` from the two last full runs. Use this one first, before and after a change |
 | `just rtl-trace [KERNEL ...]` | Run kernels on the shader unit with its SDRAM, save traces with real times, and compare the cycles with the estimates. `--display` adds the reads of the display, and `--latency N` runs the core alone with a simple memory |
 | `just bottlenecks [NAME ...]` | Say what kernels and shaders wait for on the RTL. Without a name, all of them, and write `docs/targets/ecp5/bottlenecks.md`. Run it after a change to the core or the memory path: a test fails if the page is old |
 | `uv run python -m tools.study_limits [NAME ...]` | Measure what kernels gain if one limit of the core is relaxed, and without a name write `docs/targets/ecp5/limits.md`. The relaxed core is a copy with `tb/limits.patch`. If a change to the RTL no longer fits the patch, a test fails: change the patch as well, or remove it with its test when ISS-046 is closed |

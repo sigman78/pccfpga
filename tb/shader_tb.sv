@@ -31,14 +31,6 @@ module shader_tb;
   int unsigned from = 0, count = 0;  // halves of words
   int unsigned images = 0;  // that were shown completely
   int unsigned lates = 0;
-  // Where the cycles of the last launch went. Each cycle counts once, in the first line that fits.
-  int unsigned spent_scalar = 0;  // a beat of a scalar instruction was read
-  int unsigned spent_vector = 0;
-  int unsigned spent_extra = 0;  // the third operand was read in advance
-  int unsigned spent_hold = 0;  // results of the memory pipeline needed a gap
-  int unsigned spent_memory = 0;  // a warp was ready, but too many accesses were on their way
-  int unsigned spent_warps = 0;  // fewer than half of the warps were there
-  int unsigned spent_waiting = 0;  // every warp waited for its own results, or for a fetch
   /* verilator public_off */
   logic clk_core = 0, clk_memory = 0, clk_pixel = 0;
   always #(500_000_000.0 / CORE_HZ) clk_core = !clk_core;
@@ -64,22 +56,6 @@ module shader_tb;
       .rst_pixel(rst),
       .*
   );
-
-  always_ff @(posedge clk_core)
-    if (unit.launch_valid) begin
-      {spent_scalar, spent_vector, spent_extra, spent_hold} <= '0;
-      {spent_memory, spent_warps, spent_waiting} <= '0;
-    end else if (!unit.launch_ready) begin
-      if (unit.core.beat_valid && unit.core.beat.extra) spent_extra <= spent_extra + 1;
-      else if (unit.core.beat_valid && unit.core.beat.decoded.scalar)
-        spent_scalar <= spent_scalar + 1;
-      else if (unit.core.beat_valid) spent_vector <= spent_vector + 1;
-      else if (unit.core.hold) spent_hold <= spent_hold + 1;
-      else if (unit.core.memory_busy && unit.core.scores.free != '0)
-        spent_memory <= spent_memory + 1;
-      else if ($countones(unit.core.resident) < 4) spent_warps <= spent_warps + 1;
-      else spent_waiting <= spent_waiting + 1;
-    end
 
   typedef struct packed {
     logic [3:0] command;

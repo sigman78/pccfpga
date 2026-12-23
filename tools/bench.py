@@ -3,6 +3,8 @@
 just bench --open               run every kernel, then open the page
 just bench --kernels sad bfs    only these kernels
 just bench --profile four_lanes with other costs or hardware
+just bench --measure            also run them on the RTL, and show what limits them there
+just bench --board PORT         the same on the board
 
 Times and occupancy are estimates from the assumed costs in spec/costs.yaml (SIM-014). Next to the
 page, a .md file has the main results as tables, and a .json file has all data.
@@ -11,13 +13,14 @@ page, a .md file has the main results as tables, and a .json file has all data.
 import argparse
 import sys
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from math import ceil
 from pathlib import Path
 
+from shader.counters import limit
 from sim.isa import load
 from sim.target import DEFAULT_TARGET
-from tools import usage
+from tools import measure, usage
 from tools.page import markdown_table, open_page, write_page
 from tools.trace.cost import CostAnalysis, Issue, load_costs
 from tools.trace.listing import GROUP_OF, GROUPS
@@ -209,11 +212,39 @@ FIELDS = {
     "kernels[].memory.kinds": "space, op, pattern, count, different addresses, lines, hits, "
     "accesses to data that the launch never writes",
     "kernels[].memory.map": "spans: first and last byte per row; cells: row, column, loads, stores",
+    "measured": "with --measure or --board: counters of the hardware for each kernel, as in "
+    "shader/counters.py, and the tables of `just measure`",
     "ratios": "time relative to the first of `profiles`, per kernel, then the mean",
     "isa.features": "group, feature, share of beats per kernel, program words",
     "isa.chains": "chain, mean share of beats, saved, kernels, highest share, kernel with it",
     "isa.constants": "value, program words, kernels, name of the same inline constant",
 }
+
+
+def measured_data(names: list[str], board: str | None) -> dict:
+    """What the counters of the hardware say (tools/measure.py)."""
+    if board:
+        machine = measure.OnBoard(board)
+        found = [measure.measure(name, machine) for name in names]
+    else:
+        found = measure.measure_all(names)
+    return {
+        "where": "the board" if board else "the RTL in simulation",
+        "kernels": [asdict(m) | {"limit": limit(m.counts)} for m in found],
+        "kinds": measure.kinds_table(found),
+        "states": measure.states_table(found),
+    }
+
+
+def measured_text(measured: dict) -> list[str]:
+    tables = [measured[name] for name in ("kinds", "states")]
+    return [
+        "## Measured\n",
+        f"From the counters of the hardware, on {measured['where']}: 4 lanes at 75 MHz with the "
+        "SDRAM. Shares of all cycles. First what they are, then what the oldest access did in the "
+        "idle ones that belong to the memory unit.\n",
+        *(markdown_table(header, rows) for header, *rows in tables),
+    ]
 
 
 def summary(data: dict) -> str:
@@ -260,6 +291,7 @@ def summary(data: dict) -> str:
             ],
             overview,
         ),
+        *(measured_text(data["measured"]) if data["measured"] else []),
         "## What resident warps do\n",
         "Share of the time of all resident warps. queued: ready, but another warp issues. "
         "memory, math, barrier, control: what the warp waits for.\n",
@@ -309,7 +341,9 @@ def summary(data: dict) -> str:
     return "\n".join(parts)
 
 
-def bench_data(studies: list[tuple[Usage, dict]], profile: str) -> dict:
+def bench_data(
+    studies: list[tuple[Usage, dict]], profile: str, measured: dict | None = None
+) -> dict:
     """Everything the page shows."""
     kernels = [used for used, _ in studies]
     costs = load_costs()[profile]
@@ -323,6 +357,7 @@ def bench_data(studies: list[tuple[Usage, dict]], profile: str) -> dict:
         "sizes": f"The examples draw {EXAMPLE_SIZE[0]} x {EXAMPLE_SIZE[1]} images here, smaller "
         "than their default. stress/README.md has the sizes of the stress kernels.",
         "profile": profile,
+        "measured": measured,
         "target": costs.base,
         "mhz": costs.mhz,
         "costs": {"beats": costs.occupancy, "cycles until the result": costs.latency},
@@ -352,12 +387,15 @@ def main(argv: list[str] | None = None) -> int:
     known = usage.KERNELS
     parser.add_argument("--kernels", nargs="+", choices=known, metavar="NAME", default=known)
     parser.add_argument("--profile", default=DEFAULT_TARGET, choices=load_costs())
+    parser.add_argument("--measure", action="store_true", help="run them on the RTL as well")
+    parser.add_argument("--board", metavar="PORT", help="run them on the board as well")
     parser.add_argument("-o", "--output", type=Path, default=OUTPUT, help=f"default: {OUTPUT}")
     parser.add_argument("--open", action="store_true", help="open it in the browser")
     args = parser.parse_args(argv)
     names = usage.runnable(args.kernels, args.profile)
     studies = usage.in_parallel(study, [(name, args.profile) for name in names])
-    data = bench_data(studies, args.profile)
+    measured = measured_data(names, args.board) if args.measure or args.board else None
+    data = bench_data(studies, args.profile, measured)
     template = Path(__file__).with_name("bench.html")
     files = write_page(template, data, summary(data), args.output)
     print(f"{len(names)} kernels with the costs of {args.profile}")

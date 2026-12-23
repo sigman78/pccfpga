@@ -10,7 +10,6 @@ without that limit is another question (step 5 of ISS-046).
 """
 
 import argparse
-import struct
 import sys
 import tempfile
 from bisect import bisect_right
@@ -19,24 +18,21 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from shader.gallery import SHADERS
 from shader.toy import STAGE
-from shader.unit import SECOND, Layout
 from sim.core import KernelDescriptor
 from sim.memory import Memory
 from tb import cosim, unit_run
+from tools.measure import ALL, SHADER_SIZE, shader_launch
 from tools.rtl_trace import Setup, estimate, on_the_unit, record
 from tools.study_instructions import CORES, ROOT, TARGET
 from tools.trace.cost import CostModel, load_costs
 from tools.trace.reader import Program, Trace, WarpKey, warp_key
-from tools.usage import EXAMPLE_SIZE, KERNELS
+from tools.usage import EXAMPLE_SIZE
 
 PAGE = ROOT / "docs" / "targets" / "ecp5" / "bottlenecks.md"
 PROFILE = CORES[unit_run.LANES][1]  # of spec/costs.yaml
-SHADER_SIZE = (96, 72)
 DARK, LIT = Setup(), Setup(display=True)
 ENTRIES = DARK.entries
-ALL = [*KERNELS, *(f"shader-{name}" for name in SHADERS)]
 MEMORY = ("LD", "ST", "ATOM_ADD")
 JUMPS = ("BRA", "CALL", "RET", "SAVEXEC", "SETEXEC")
 # Why no instruction started. The first group has nothing to do with memory.
@@ -288,14 +284,7 @@ def run_program(
 
 
 def run_shader(name: str, setup: Setup) -> Launch:
-    """One image, but smaller than on the board."""
-    shader, layout = SHADERS[name], Layout(*SHADER_SIZE)
-    program = shader.program(*SHADER_SIZE)
-    memory = Memory(size=layout.bytes)
-    layout.allocate(memory)
-    const = [layout.buffers[0], 0, 3 * SECOND, 0, 0, 0, 0, 0, *shader.parameters]
-    memory.write(layout.const, struct.pack("<64I", *const, *[0] * (64 - len(const))))
-    words, kernel = program.words(STAGE), layout.descriptor(program.vgpr_count)
+    words, kernel, memory = shader_launch(name)
     return run_program(f"shader-{name}", words, kernel, memory, setup)
 
 

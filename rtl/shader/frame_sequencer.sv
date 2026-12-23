@@ -42,7 +42,7 @@ module frame_sequencer
     output logic show,
     output logic [22:0] show_word
 );
-  // Registers. shader/unit.py has the same list.
+  // Registers. shader/unit.py has the same list. Those behind the last one are in perf_counters.sv.
   typedef enum logic [5:0] {
     R_CONTROL,
     R_STATUS,

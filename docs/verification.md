@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.14
+Rev: 0.15
 Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.
@@ -21,7 +21,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - Cross-workgroup checks cover `GLOB` only: `LDS` is private to each workgroup.
   - `BAR` does not clear cross-workgroup `GLOB` conflicts. They last until the launch ends.
   - `ATOM_ADD` against `ATOM_ADD` is always race-free. Against an unordered `LD` or `ST` of the same bytes it is a race (DEC-045).
-- **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique lines of `COALESCE_LINE_BYTES` per `GLOB` instruction), and LDS bank conflicts. Lanes share a beat if `lane // PHYS_LANES` is equal; inactive lanes leave gaps, which assumes that the RTL does not compact them. In each beat, every access to a bank (`(addr >> 2) % LDS_BANKS`) beyond its first is a conflict. Lanes that share a word count once, except for `ATOM_ADD`. (DEC-051)
+- **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique lines of `COALESCE_LINE_BYTES` per `GLOB` instruction), and LDS bank conflicts. Lanes share a beat if `lane // PHYS_LANES` is equal; inactive lanes leave gaps, which assumes that the RTL does not compact them. In each beat, every access to a bank (`(addr >> 2) % LDS_BANKS`) beyond its first is a conflict. Lanes that share a word count once, except for `ATOM_ADD`. It also counts instructions, loads, stores, `ATOM_ADD`s and the lanes that accessed memory, in any address space. The performance counters of the hardware must have the same numbers (DEC-086), unless the result of the kernel depends on the order of its warps. (DEC-051)
 - **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. (DEC-043) An `f16` write is listed as `v0.l` or `v0.h` with 16-bit values, because the RTL does not know the other half. A copy of a half-written register lists both halves, with `null` where a lane has no value. (DEC-058)
 - **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation test bench injects the RTL trace value into the functional model. Without one it counts instructions issued by the core. (DEC-026, DEC-044)
 - **SIM-010** **Launch Order:** Workgroups launch in row-major order, each as soon as all its warps, registers and `LDS` fit, so several can be resident. Programs must not rely on it. (DEC-044)
@@ -30,7 +30,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 - **SIM-013** **Trace File:** A trace file is JSONL and can be read without any other file. (DEC-062)
   - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `stage`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits). It may also have `about`, a plain explanation of what the kernel does, and `rtl`, which says how the RTL was set up: `cost_profile` (SIM-014), `phys_lanes` and `memory`, which is the kind of memory or the cycles until it answers.
   - The records of SIM-007 follow in issue order.
-  - The last line has `end`: `exit`, `fault` or `interrupted`. A fault adds `message`, `workgroup`, `warp_id` and `pc`.
+  - The last line has `end`: `exit`, `fault` or `interrupted`. A fault adds `message`, `workgroup`, `warp_id` and `pc`. A trace of the shader unit adds `counters`, with the fields of `Counts` in `shader/counters.py` (DEC-086).
   - A trace of the RTL may give its records `cycles`: when the instruction passed each stage, counted from the launch. Its names are `enter` (it is in the scoreboard), `ready` (it is the next of its warp, and the results it needs are there), `issue` (it is chosen), `first` and `last` (beat), `done` (its results can be used) and `write` (its last write). Accesses may add `lane` (the memory unit begins), `request` (first one to memory), `line` (the last line is in the cache) and `result` (last lane finished). A name is absent if that never happened. The simulator never writes `cycles`, and comparisons ignore them. (DEC-085)
   - Tools must also accept files without the first and last lines, such as traces from RTL, if they are given the program.
 
@@ -63,6 +63,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 ---
 
 ## Changelog
+- **0.15** (2026.12.23): Applied DEC-086: more counters in SIM-006, and `counters` in SIM-013.
 - **0.14** (2026.12.23): SIM-013: `rtl` has `memory` instead of `memory_latency`, because kernels now run with the SDRAM.
 - **0.13** (2026.12.23): Applied DEC-085: `cycles` and `rtl` in SIM-013.
 - **0.12** (2026.12.23): Applied DEC-077, DEC-079 and DEC-081: added SIM-016, faults in SIM-015 and measured costs in SIM-014.

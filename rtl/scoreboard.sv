@@ -37,6 +37,12 @@ module scoreboard
     output logic [WARPS-1:0] ready,
     output logic [WARPS-1:0] is_memory,  // it accesses memory
     output logic [WARPS-1:0][ENTRY_BITS-1:0] next,
+    // For the performance counters: what the next instruction of each warp waits for, or its entry
+    output logic [WARPS-1:0] has_next,  // it is there
+    output logic [WARPS-1:0] next_is_memory,  // `is_memory` one cycle earlier
+    output logic [WARPS-1:0] waits_memory,
+    output logic [WARPS-1:0] waits_math,
+    output logic [WARPS-1:0] waits_other,
     output logic [WARPS-1:0] wrong,  // it is illegal, and all before it have finished
     input logic issue,
     input logic [WARP_BITS-1:0] issue_warp,
@@ -52,6 +58,7 @@ module scoreboard
     logic waiting;  // to be issued
     logic illegal;
     logic is_memory;
+    logic is_math;  // a product, an f16 or the SFU
     logic [ENTRIES-1:0] waits_for;  // entries of the same warp
   } entry_t;
 
@@ -69,12 +76,28 @@ module scoreboard
     for (int d = 0; d < 2; d++) if (done[d]) finished[done_warp[d]][done_entry[d]] = 1'b1;
   end
 
+  always_comb begin
+    {waits_memory, waits_math, waits_other} = '0;
+    for (int w = 0; w < WARPS; w++) begin
+      has_next[w] = entries[w][next[w]].waiting;
+      next_is_memory[w] = entries[w][next[w]].is_memory;
+      for (int e = 0; e < ENTRIES; e++)
+        // Without a next instruction, the entry for it may be in use. Then its owner has to finish.
+        if (has_next[w] ? entries[w][next[w]].waits_for[e]
+            : entries[w][e].used && next[w] == ENTRY_BITS'(e)) begin
+          if (entries[w][e].is_memory) waits_memory[w] = 1'b1;
+          else if (entries[w][e].is_math) waits_math[w] = 1'b1;
+          else waits_other[w] = 1'b1;
+        end
+    end
+  end
+
   // `free` comes from a register, because the choice among the warps takes most of a cycle. It is
   // late by one cycle, so a warp that has just issued must be left out.
   assign ready = free & ~(is_memory & {WARPS{memory_busy}});
   always_ff @(posedge clk)
     for (int w = 0; w < WARPS; w++) begin
-      is_memory[w] <= entries[w][next[w]].is_memory;
+      is_memory[w] <= next_is_memory[w];
       free[w] <= !rst && entries[w][next[w]].waiting && entries[w][next[w]].waits_for == '0
           && !(issue && issue_warp == WARP_BITS'(w));
       wrong[w] <= !rst && entries[w][next[w]].illegal && entries[w][next[w]].waits_for == '0;
@@ -125,6 +148,7 @@ module scoreboard
           waiting: add_legal,  // or it stays here for ever (ISS-043)
           illegal: !add_legal,
           is_memory: add_decoded.is_load || add_decoded.is_store || add_decoded.is_atomic,
+          is_math: add_decoded.unit inside {UNIT_MULTIPLY, UNIT_F16, UNIT_SFU},
           waits_for: conflicts
       };
       tail[add_warp] <= tail[add_warp] + 1;

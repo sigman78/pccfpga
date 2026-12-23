@@ -106,6 +106,73 @@ package core_pkg;
     logic [31:0] bid_y;
   } fault_t;
 
+  // What a launch does in each cycle, for the performance counters (rtl/event_unit.sv). Every cycle
+  // is of one kind. shader/counters.py has the same lists in the same order.
+  typedef enum logic [4:0] {
+    // An instruction has a beat, and this unit computes its result
+    CYCLE_INTEGER,
+    CYCLE_MULTIPLY,
+    CYCLE_F16,
+    CYCLE_SFU,  // or SHFL
+    CYCLE_CONTROL,  // branches, EXEC, BAR, EXIT
+    CYCLE_MEMORY,
+    CYCLE_OPERAND,  // the third operand is read in advance
+    // None has one
+    CYCLE_WRITE,  // the lanes are held, so that results of the memory unit can be written
+    CYCLE_WAIT_MATH,  // a warp waits for a product, an f16 or the SFU
+    CYCLE_WAIT_INTEGER,  // or for another result that does not come from memory
+    CYCLE_SLOTS,  // or for one of the SLOTS, to access memory
+    CYCLE_WAIT_BRANCH,  // or for the instruction behind a branch
+    CYCLE_WAIT_FETCH,  // or for its next instruction
+    CYCLE_WAIT_MEMORY,  // the warps wait for results of the memory unit
+    CYCLE_WAIT_BARRIER,  // or for each other
+    CYCLE_ISSUE,  // no warp had to wait, but it takes some cycles from the choice to the first beat
+    CYCLE_EMPTY  // no warp is there, or only such that have ended
+  } cycle_e;
+
+  // What the oldest access in the memory unit does
+  typedef enum logic [2:0] {
+    ACCESS_STAGES,  // it passes the stages before or after the unit, which take a fixed time
+    ACCESS_LOAD,  // it reads the data of a lane
+    ACCESS_STORE,  // it writes the data of a lane
+    ACCESS_ATOMIC,  // it is an ATOM_ADD
+    ACCESS_COPY,  // a word of its line is copied into the cache
+    ACCESS_LINE,  // it waits for the next word of its line
+    ACCESS_QUEUE,  // requests leave only as fast as memory takes them
+    ACCESS_WRITE  // its result is there, but the pipeline writes now
+  } access_state_e;
+
+  typedef struct packed {
+    logic atomic;
+    logic copying;
+    logic line_ready;  // the next word of the line is there
+    logic reading;
+    logic storing;
+    logic queue_full;
+    logic lane;  // a lane is served
+    logic line;  // a line is requested
+    logic write;  // a write is requested
+    logic bus_busy;  // a request waits, and the bus does not take it
+  } lsu_events_t;
+
+  typedef struct packed {
+    logic start;  // of a launch
+    logic running;
+    cycle_e kind;
+    logic in_memory;  // this cycle is idle because of the memory unit, and `state` says why
+    access_state_e state;
+    // These begin in this cycle
+    logic instruction;
+    logic scalar;  // one that runs once per warp
+    logic load;
+    logic store;
+    logic atomic;
+    logic lane;
+    logic line;
+    logic write;
+    logic bus_busy;
+  } events_t;
+
   // One finished instruction, for co-simulation only (SIM-015). A scalar instruction uses lane 0.
   // Fields of a group mean nothing unless its `_en` bit is set.
   typedef struct packed {

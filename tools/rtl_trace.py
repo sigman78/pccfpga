@@ -5,8 +5,9 @@ just trace times mandelbrot-rtl     where its instructions waited
 
 They run on the whole shader unit with its SDRAM: 4 lanes at 75 MHz. With --display, the display
 reads an image at the same time. With --latency, the core runs alone, and its memory answers after
-that many cycles. Either way, the results must be those of the simulator. The last columns compare
-the cycles with the estimate of `just trace cost`.
+that many cycles. Either way, the results must be those of the simulator. The estimate is that of
+`just trace cost`. The shader unit also counts what limited it (`just measure`), and that is in the
+last line of its traces.
 """
 
 import argparse
@@ -14,12 +15,13 @@ import json
 import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from unittest import mock
 
 import examples.host
 import stress.host
+from shader.counters import Counts, limit
 from sim.core import TRACES, KernelDescriptor, run_traced
 from sim.memory import Memory
 from sim.sanitizers import Counters
@@ -67,6 +69,14 @@ class Recorded:
     limits: dict[str, int]  # tb/memory_probe.sv
     sdram: dict[str, int]  # tb/sdram_probe.sv, if there is an SDRAM
     states: cosim.States  # the same
+    counts: Counts | None = None  # of the hardware, if it was the shader unit
+
+
+def add_counters(path: Path, counts: Counts) -> None:
+    """Into the last line (SIM-013)."""
+    start, last = path.read_text(encoding="utf-8").rstrip("\n").rsplit("\n", 1)
+    end = json.dumps(json.loads(last) | {"counters": asdict(counts)}, separators=(",", ":"))
+    path.write_text(f"{start}\n{end}\n", encoding="utf-8", newline="\n")
 
 
 def on_the_unit(
@@ -85,6 +95,7 @@ def on_the_unit(
     if wrong := memory.mismatches(launch.image):
         raise RuntimeError(f"{path.stem}: {len(wrong)} bytes differ, first at {wrong[0]:#x}")
     cosim.add_times(path, launch.times)
+    add_counters(path, launch.counts)
     return counters, launch
 
 
@@ -122,7 +133,8 @@ def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
     ) -> Counters:
         if setup.latency is None:
             counters, launch = on_the_unit(path, words, kernel, memory, about, setup, **options)
-            found.append(Recorded(path, launch.cycles, launch.limits, launch.sdram, launch.states))
+            probes = launch.limits, launch.sdram, launch.states
+            found.append(Recorded(path, launch.cycles, *probes, launch.counts))
         else:
             outcome = on_the_core(path, words, kernel, memory, setup, **options)
             counters = outcome.counters
@@ -155,10 +167,13 @@ def estimate(trace: Trace, profile: str) -> int:
     return analysis.estimate().cycles
 
 
-def rows(name: str, setup: Setup) -> list[tuple[Path, int, int]]:
-    """For each launch of a kernel: its trace, its cycles and the estimate."""
+def rows(name: str, setup: Setup) -> list[tuple[Path, int, int, str]]:
+    """For each launch of a kernel: its trace, its cycles, the estimate and what limited it."""
     profile = CORES[setup.lanes][1]
-    return [(r.path, r.cycles, estimate(Trace(r.path), profile)) for r in record(name, setup)]
+    return [
+        (r.path, r.cycles, estimate(Trace(r.path), profile), limit(r.counts) if r.counts else "")
+        for r in record(name, setup)
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -180,11 +195,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("the core alone has no display")
     setup = Setup(args.display, args.latency, args.lanes or unit_run.LANES)
     setup.build()
-    print(f"{'cycles':>9} {'estimate':>9} {'error':>6}  trace")
+    print(f"{'cycles':>9} {'estimate':>9} {'error':>6}  {'limited by':24}  trace")
     with ProcessPoolExecutor(12) as pool:
         for task in [pool.submit(rows, name, setup) for name in args.kernels or KERNELS]:
-            for path, cycles, estimated in task.result():
-                print(f"{cycles:9,} {estimated:9,} {estimated / cycles - 1:+6.0%}  {path}")
+            for path, cycles, estimated, why in task.result():
+                error = estimated / cycles - 1
+                print(f"{cycles:9,} {estimated:9,} {error:+6.0%}  {why:24}  {path}")
     return 0
 
 

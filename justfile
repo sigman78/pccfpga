@@ -70,6 +70,11 @@ stress *args:
 sim *args:
     @uv run python -m sim.core {{args}}
 
+# Count what limits kernels, with the counters of the hardware: just measure sobel, or --board PORT
+[no-exit-message]
+measure *args:
+    @uv run python -m tools.measure {{args}}
+
 # Run kernels on the RTL and save traces with real times: just rtl-trace sobel. Without arguments: all
 [no-exit-message]
 rtl-trace *args:

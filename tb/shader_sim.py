@@ -12,6 +12,7 @@ from pathlib import Path
 from cocotb_tools import config
 from cocotb_tools.runner import get_runner
 
+from shader.counters import Counts
 from tb.cosim import (
     BUILD,
     PACKAGES,
@@ -42,7 +43,7 @@ class Result:
     answers: list[list[int]] = field(default_factory=list)  # to the steps `read`
     faults: list[int] = field(default_factory=list)  # STATUS after each fault
     late: int = 0  # lines that did not arrive in time
-    spent: dict[str, int] = field(default_factory=dict)  # cycles by kind, see shader_tb.sv
+    counts: list[Counts] = field(default_factory=list)  # by the steps `counts`
     # With `times`, for each launch: tb/core_probe.sv, tb/memory_probe.sv and tb/sdram_probe.sv
     times: list[Times] = field(default_factory=list)
     limits: list[dict[str, int]] = field(default_factory=list)
@@ -59,6 +60,7 @@ class Result:
 #   read ADDRESS COUNT
 #   image                      draw one image, and copy it from memory
 #   launch                     run the loaded kernel once
+#   counts                     read the performance counters of the last image or launch
 #   refreshes N                wait for the display
 #   visible                    wait until the display is in the upper half of an image
 #   display                    wait until the last image is on the display from top to bottom

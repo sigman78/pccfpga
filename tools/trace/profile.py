@@ -34,6 +34,8 @@ class Profile:
         if not self.program.isa.is_scalar(instr):
             counters.vector(record["exec_mask"])
         addresses = {op["lane"] or 0: op["addr"] for op in record["mem_ops"]}
+        if instr.name in ("LD", "ST", "ATOM_ADD"):
+            counters.access(instr.name, len(addresses))
         if instr.space == "glob":
             counters.global_access(list(addresses.values()))
         elif instr.space == "lds":

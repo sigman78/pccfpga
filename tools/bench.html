@@ -96,6 +96,13 @@ tr.mean td { font-weight: 600; }
       <div class="legend" id="map-legend"></div>
     </div>
   </section>
+  <section id="measured-section">
+    <h2>Measured</h2>
+    <p id="measured-note"></p>
+    <div class="scroll"><table id="measured-kinds"></table></div>
+    <p>What the oldest access did in the idle cycles that belong to the memory unit:</p>
+    <div class="scroll"><table id="measured-states"></table></div>
+  </section>
   <section id="profiles-section">
     <h2>Cost profiles</h2>
     <p id="profiles-note"></p>
@@ -360,6 +367,17 @@ function choose(n) {
   drawKernel();
 }
 legend("map-legend", [["--load", "loads"], ["--store", "stores and atomics"]]);
+
+// Counters of the hardware
+$("measured-section").hidden = !D.measured;
+if (D.measured) {
+  $("measured-note").textContent = `Counted by the hardware, on ${D.measured.where}: 4 lanes at 75 MHz with the ` +
+    "SDRAM. Shares of all cycles.";
+  for (const name of ["kinds", "states"]) {
+    const [header, ...rows] = D.measured[name];
+    table("measured-" + name, header, rows, name === "states" ? [0, header.length - 1] : [0]);
+  }
+}
 
 // Cost profiles: blue is faster and red slower than the first one
 $("profiles-note").textContent = `Estimated time relative to ${D.profiles[0]}. Blue is faster, red is slower. ` +

@@ -144,6 +144,7 @@ class Trace:
     ):
         self.path = path
         self.end, self.message = "incomplete", ""
+        self.counters: dict | None = None  # of the hardware, from the last line (SIM-013)
         self.faulting: tuple[list[int], int] | None = None
         with open_trace(path, "r") as file:
             first = self._parse(file.readline(), 1)
@@ -180,6 +181,7 @@ class Trace:
                 record = self._parse(line, number)
                 if "end" in record:
                     self.end, self.message = record["end"], record.get("message", "")
+                    self.counters = record.get("counters")
                     if self.end == "fault":
                         self.faulting = record["workgroup"], record["warp_id"]
                 elif "trace" not in record:

@@ -114,8 +114,9 @@ Each step gives a result of its own, so we can stop after any of them.
 | **6. Better estimates** | Compare `just trace cost` with the RTL for all kernels. Then add what is missing to the model, the largest error first | A stated error for each kernel, checked by a test |
 | **7. Clock** | For the best candidates of step 5 only: `just bitstream --check`, because more cycles saved can cost MHz. The scripts that found the paths of DEC-083 and DEC-084 go into `tools/` | Gain in images per second, not only in cycles |
 
-**On the board:** at the end, run the memory cases and the shaders there, to see that the SDRAM model is right. The probe
-does not exist there, so only whole launches can be compared.
+**On the board:** at the end, run the kernels and the shaders there, to see that the SDRAM model is right. The probes of
+the simulation do not exist there. Performance counters in the hardware take their place (DEC-086), and `just measure`
+compares both.
 
 ## 5. Limits of the study
 - **Hardware:** the shader unit with 4 lanes at 75 MHz comes first, because that is what runs. `ecp5_85f` with 2 lanes gets

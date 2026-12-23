@@ -4,7 +4,8 @@ Usage: python -m shader NAME [--png FILE] [--size W H] [--time S]
        python -m shader NAME... --board PORT [--check | --seconds S] [--png FILE]
 
 Without `--board`, the simulator draws one image into `build/shader/NAME.png`. With it, each shader
-runs on the board and appears on its display. `--check` draws single images instead, reads them back
+runs on the board and appears on its display. The hardware counts what each cycle of an image was
+spent on. `--check` draws single images instead, reads them back
 and compares them with the simulator, bit for bit.
 """
 
@@ -13,6 +14,7 @@ import sys
 from pathlib import Path
 
 from examples.host import write_png
+from shader.counters import describe
 from shader.gallery import SHADERS
 from shader.toy import STAGE
 from shader.unit import SECOND, Control, simulate
@@ -35,11 +37,13 @@ def check(board, name: str, png: Path) -> bool:
         now = round(at * SECOND)
         board.load(SHADERS[name], frame, now)
         cycles = board.launch(Control.IMAGE)
+        counts = board.counts()
         pixels = board.image()
         wanted, _ = simulate(SHADERS[name], board.width, board.height, frame, now)
         wrong = sum(a != b for a, b in zip(pixels, wanted, strict=True))
         verdict = "equal to the simulator" if not wrong else f"{wrong} PIXELS ARE WRONG"
-        print(f"{name}, image {frame}: {verdict}, {cycles:,} cycles", flush=True)
+        print(f"{name}, image {frame}: {verdict}, {cycles:,} cycles")
+        print(f"  {describe(counts)}", flush=True)
         good &= not wrong
     write_png(png, board.width, board.height, pixels, scale=max(1, 640 // board.width))
     return good
@@ -90,9 +94,10 @@ def main() -> None:
                 print(
                     f"{name}: {seen.images_per_second:.1f} images/s, {least:,} to {most:,} cycles, "
                     f"enough for {board.clock / most:.1f} images/s at the slowest, "
-                    f"{'LINES WERE LATE' if seen.late else 'no line was late'}",
-                    flush=True,
+                    f"{'LINES WERE LATE' if seen.late else 'no line was late'}"
                 )
+                board.launch(Control.IMAGE)  # one image alone, for its counters
+                print(f"  {describe(board.counts())}", flush=True)
                 good &= not seen.late
     except BoardError as e:
         sys.exit(str(e))

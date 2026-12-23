@@ -13,6 +13,7 @@ from collections import deque
 from pathlib import Path
 from statistics import median
 
+from shader import counters
 from sim.isa import load
 from sim.target import load_targets
 from tools.page import open_page
@@ -224,7 +225,10 @@ def times_command(args: argparse.Namespace) -> int:
     print(f"{times.cycles} cycles, {times.beats / cycles:.0%} of them with a beat")
     totals = [sum(found.parts[name] for found in times.at.values()) for name in WARP_PARTS]
     parts = [f"{name} {n / whole:.0%}" for name, n in zip(WARP_PARTS, totals, strict=True)]
-    print(f"Time of the warps: {', '.join(parts)}\n")
+    print(f"Time of the warps: {', '.join(parts)}")
+    if trace.counters:
+        print(f"Counters of the hardware: {counters.describe(counters.Counts(**trace.counters))}")
+    print()
     pcs = sorted(times.at)
     if args.top:
         pcs = sorted(pcs, key=lambda pc: -times.at[pc].warp_cycles)[: args.top]
