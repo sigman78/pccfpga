@@ -12,7 +12,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from examples import EXAMPLES, gradient, mandelbrot, matmul, plasma
+from examples import EXAMPLES, gradient, mandelbrot, matmul, matmul_tuned, plasma
 from examples import host as host_module
 from examples.__main__ import main
 from examples.host import FRAMEBUFFER, Host, write_png
@@ -22,7 +22,13 @@ from sim.target import load_targets
 from tools import study_f16 as exact
 
 # Small, but wide enough for several workgroups in both directions.
-SIZES = {"gradient": (24, 16), "matmul": (16, 16), "mandelbrot": (32, 24), "plasma": (24, 16)}
+SIZES = {
+    "gradient": (24, 16),
+    "matmul": (16, 16),
+    "matmul_tuned": (16, 16),
+    "mandelbrot": (32, 24),
+    "plasma": (24, 16),
+}
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +53,8 @@ def test_matches_the_reference(name, target, seed, references):
 @pytest.mark.parametrize("name", EXAMPLES)
 def test_needs_its_stage(name, monkeypatch):
     """ISA-005: the stated stage is the lowest one that works."""
-    monkeypatch.setattr(EXAMPLES[name], "STAGE", EXAMPLES[name].STAGE - 1)
+    example = matmul if name == "matmul_tuned" else EXAMPLES[name]  # it launches for both
+    monkeypatch.setattr(example, "STAGE", example.STAGE - 1)
     with pytest.raises(AsmError, match="stage"):
         EXAMPLES[name].draw(Host(*SIZES[name]))
 
@@ -78,6 +85,17 @@ def test_matrix_product():
     product = np.array(result).reshape(n, n) / 2**16
     np.testing.assert_allclose(product, weights @ picture @ weights.T, atol=2 * n * 2**-16)
     assert np.ptp(product) > 0.3
+
+
+def test_tuned_matrix_product():
+    """The same words from 6 instead of 7 instructions per term, 3 of them vector instead of 5."""
+    n, plain, tuned = 16, Host(16, 16), Host(16, 16)
+    result = plain.download(matmul.blur(plain), n * n)
+    assert tuned.download(matmul.blur(tuned, matmul_tuned.multiply_kernel), n * n) == result
+    terms = n * n // 8 * n  # per launch and warp
+    for a, b in zip(plain.launches, tuned.launches, strict=True):
+        assert a.instructions - b.instructions >= terms
+        assert a.vector_instructions - b.vector_instructions >= 2 * terms
 
 
 def test_matrix_product_needs_a_square_image():
@@ -230,6 +248,7 @@ def test_app_and_targets(tmp_path, capsys, monkeypatch):
         "gradient",
         "mandelbrot",
         "matmul",
+        "matmul_tuned",
     ]
     assert main(["plasma", *small]) == 1
     assert "STAGE_MAX = 2" in capsys.readouterr().err

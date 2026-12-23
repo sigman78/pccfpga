@@ -176,10 +176,13 @@ def binning_kernel():
     return k
 
 
-def tile_kernel():
+def tile_kernel(tuned=False):
     """Pass 2: one workgroup per 16 x 16 tile, with its depth and owner buffers in LDS.
 
     Each thread owns 4 pixels: column tid_x, and rows tid_y, tid_y + 4, tid_y + 8 and tid_y + 12.
+
+    `tuned` computes a * px + c once per triangle instead of once per row. It also uses CMP with a
+    guard to narrow a predicate: `@p1 CMP p1` clears lanes of p1, so no PLOG is needed.
     """
     k = Kernel()
     s_triangles, s_counts, s_bins, s_capacity, s_color, s_depth = (argument(k, i) for i in range(6))
@@ -241,13 +244,21 @@ def tile_kernel():
     k.SUB.i32(dx, px, xs[0])
     k.FMA.q16_16.rnd(z_row, dx, dzdx, z0, 8)
     k.ADD.i32(py, origin_y, C.sr_zero)
+    columns = [k.vreg("i32") for _ in edges] if tuned else []
+    for column, (a, _, c) in zip(columns, edges, strict=False):
+        k.FMA.i32(column, a, px, c, 0)
     for row in range(4):
-        k.PLOG.and_(inside, P0, P0)
-        for a, b, c in edges:
-            k.FMA.i32(e, a, px, c, 0)
-            k.FMA.i32(e, b, py, e, 0)
-            k.CMP.i32.ge(test, e, C.sr_zero)
-            k.PLOG.and_(inside, inside, test)
+        if tuned:
+            for n, (column, (_, b, _)) in enumerate(zip(columns, edges, strict=True)):
+                k.FMA.i32(e, b, py, column, 0)
+                k.CMP.i32.ge(inside, e, C.sr_zero, guard=inside if n else P0)
+        else:
+            k.PLOG.and_(inside, P0, P0)
+            for a, b, c in edges:
+                k.FMA.i32(e, a, px, c, 0)
+                k.FMA.i32(e, b, py, e, 0)
+                k.CMP.i32.ge(test, e, C.sr_zero)
+                k.PLOG.and_(inside, inside, test)
         with k.warp_if(inside):
             k.SUB.i32(dy, py, ys[0])
             k.FMA.q16_16.rnd(z, dy, dzdy, z_row, 8)
@@ -255,8 +266,11 @@ def tile_kernel():
             k.LD.b32.lds(old_owner, local, C.sr_zero, 1024 + 256 * row)
             # Bin order depends on scheduling, so equal depths go to the lower triangle index.
             k.CMP.q16_16.eq(tie, z, old_z)
-            k.CMP.u32.lt(test, index, old_owner)
-            k.PLOG.and_(tie, tie, test)
+            if tuned:
+                k.CMP.u32.lt(tie, index, old_owner, guard=tie)
+            else:
+                k.CMP.u32.lt(test, index, old_owner)
+                k.PLOG.and_(tie, tie, test)
             k.CMP.q16_16.lt(test, z, old_z)
             k.PLOG.or_(test, test, tie)
             k.ST.b32.lds(local, C.sr_zero, 256 * row, z, guard=test)
@@ -290,8 +304,7 @@ def tile_kernel():
     return k
 
 
-@pytest.mark.parametrize("seed", SEEDS)
-def test_tile_rasterizer(seed):
+def rasterize(seed, tuned=False):
     """Two launches: tile lists built with ATOM_ADD, then read with LD (DEC-045)."""
     count = 24
     triangles = make_triangles(count)
@@ -304,7 +317,8 @@ def test_tile_rasterizer(seed):
     args = [source, counts, bins, count]
     launch(binning_kernel(), memory, args, (12, 2), (1, 1), seed, stage=2)
     args += [color, depth]
-    launch(tile_kernel(), memory, args, (16, 4), (TILES, TILES), seed, lds=2048, stage=2)
+    grid = (TILES, TILES)
+    counters = launch(tile_kernel(tuned), memory, args, (16, 4), grid, seed, lds=2048, stage=2)
 
     expected_color, expected_depth, owner = model_image(triangles)
     result = download(memory, color, SIZE * SIZE).reshape(SIZE, SIZE)
@@ -314,3 +328,14 @@ def test_tile_rasterizer(seed):
     # The scene must exercise overlap, background and the tie-break to prove anything.
     assert len(np.unique(owner)) > count // 4
     assert (owner == NO_TRIANGLE).any() and (owner == 0).any() and (owner != count - 1).all()
+    return counters
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_tile_rasterizer(seed):
+    rasterize(seed)
+
+
+@pytest.mark.parametrize("seed", [None, 1])
+def test_tuned_tile_rasterizer(seed):
+    rasterize(seed, tuned=True)

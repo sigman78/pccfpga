@@ -94,21 +94,21 @@ def transpose(matrix: list[int], n: int) -> list[int]:
     return [matrix[row * n + column] for column in range(n) for row in range(n)]
 
 
-def blur(host: Host) -> int:
-    """Run both products and return the address of the result."""
+def blur(host: Host, kernel=multiply_kernel) -> int:
+    """Run both products with a kernel like multiply_kernel and return the address of the result."""
     n = host.width
     if n != host.height:
         raise ValueError("matmul needs a square image")
     weights = blur_weights(n)
     image, left, right = (host.upload(m) for m in (picture(n), weights, transpose(weights, n)))
     columns, result = host.memory.alloc(4 * n * n), host.memory.alloc(4 * n * n)
-    host.launch(multiply_kernel("q8_24", "q16_16"), [left, image, columns, n], STAGE)
-    host.launch(multiply_kernel("q16_16", "q8_24"), [columns, right, result, n], STAGE)
+    host.launch(kernel("q8_24", "q16_16"), [left, image, columns, n], STAGE)
+    host.launch(kernel("q16_16", "q8_24"), [columns, right, result, n], STAGE)
     return result
 
 
-def draw(host: Host) -> None:
-    host.launch(show_kernel(), [blur(host), host.width], STAGE)
+def draw(host: Host, kernel=multiply_kernel) -> None:
+    host.launch(show_kernel(), [blur(host, kernel), host.width], STAGE)
 
 
 def multiply(a: list[int], b: list[int], n: int) -> list[int]:

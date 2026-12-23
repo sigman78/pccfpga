@@ -16,7 +16,7 @@ checks them on every target.
 | Level | Example | Stage |
 | :--- | :--- | :---: |
 | Basic | `gradient` | 1 |
-| Medium | `matmul`, a blur made of two matrix products | 2 |
+| Medium | `matmul`, a blur made of two matrix products, and `matmul_tuned` | 2 |
 | Advanced | `mandelbrot` in `q8.24` | 2 |
 | Advanced | `plasma` in `f16` | 3 |
 
