@@ -50,7 +50,7 @@ Nothing here is decided. These are the steps with the most to gain, with what is
 | Step | Why |
 | :--- | :--- |
 | A second core, or 8 physical lanes | Vector arithmetic fills more than 75% of the cycles of the shaders. The unit uses 28,521 of 83,640 LUTs and 24 of 156 multipliers. Workgroups are independent, so a second core needs only a shared dispatcher and memory port |
-| A faster clock | Three quarters of the slowest paths is routing. The scoreboard is on most of them |
+| A faster clock | ISS-045: a stage between the decision of a branch and `pc`, for 80 MHz instead of 75. The scoreboard and the dispatcher are close behind, and three quarters of these paths is routing |
 | Several lanes per cycle in memory | ISS-044. Matters for kernels that use `LDS` or load textures, not for the shaders so far |
 | Input from the last image | Shadertoy calls it a buffer. Framebuffers are ordinary memory, so it needs only a uniform with their address |
 

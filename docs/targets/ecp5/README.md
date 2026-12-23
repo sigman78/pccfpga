@@ -121,9 +121,12 @@ third is everything on the board (`just bitstream --seeds 16`), with the floorpl
 
 - **The board runs at 75 MHz.** All 16 placements of the shader unit reach every clock. After a change to the RTL,
   `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
+- **80 MHz is possible, but not reliable.** With `--mhz 80`, 4 of 8 placements reach every clock (core 73.6 / 80.1 / 82.4
+  MHz), and with `--mhz 83.3` none does (73.4 / 77.1 / 80.4). A higher goal did not make the placements faster. ISS-045
+  is the next step.
 - **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
-- **What limits the core now** is the way from a branch or shuffle to `pc`, and the bookkeeping of the scoreboard and the
-  dispatcher. Rounding an `f16` was among the slowest paths of every placement until it got a stage of its own
+- **What limits the core now** is the way from the decision of a branch to `pc` (ISS-045), and the bookkeeping of the
+  scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement until it got a stage of its own
   (DEC-084).
 - **Routing takes about three quarters of the slowest paths**, so fewer steps in one cycle help more than faster
   logic. Copies of control registers for each lane helped, too. Yosys merges equal registers, so `tools/synth.py` marks
