@@ -120,8 +120,9 @@ compares both.
 
 **Done on 2026-12-23** (`docs/targets/ecp5/counters.md`): all 15 kernels and 6 shaders gave the right results on the
 board, and 18 images of the shaders at full size were those of the simulator. The board and the simulation differ by less
-than 1% of the cycles, as two runs on the board do, so the model of the SDRAM is right for these kernels, with a dark display. The memory cases of step 3
-did not run there. The floorplan (DEC-083) and the 7th stage (DEC-084) work on the board.
+than 1% of the cycles, as two runs on the board do, so the model of the SDRAM is right for these kernels, with a dark
+display. The memory cases of step 3 did not run there. The floorplan (DEC-083) and the 7th stage (DEC-084) work on the
+board.
 
 ## 5. Limits of the study
 - **Hardware:** the shader unit with 4 lanes at 75 MHz comes first, because that is what runs. `ecp5_85f` with 2 lanes gets
