@@ -47,6 +47,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `spec/targets.yaml` | Only source for target parameters and profiles |
 | `spec/costs.yaml` | Costs per profile, for estimates by the trace tools. Measured for `ecp5_85f` |
 | `docs/architecture.md`, `docs/isa.md`, `docs/verification.md` | Specs (`ARCH`, `ISA`, `SIM` requirements) |
+| `docs/microarchitecture.md`, `docs/diagrams/` | Block structure of the RTL, with pictures. `tools/diagrams.py` draws them |
 | `docs/fpga_target_profiles.md` | Target profiles and launch limits (`TGT` requirements) |
 | `docs/decisions.md`, `docs/issues.md` | Decision register (`DEC`) and open questions (`ISS`) |
 | `docs/glossary.md` | The terms of the project, and words to avoid |
@@ -97,6 +98,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just test [pytest args]` | Tests only |
 | `just fmt` | Format, and apply safe lint fixes |
 | `just docs` | Regenerate the tables in the docs from `spec/` |
+| `just diagrams` | Draw `docs/diagrams/*.mmd` as SVG. Needs Firefox, and downloads Mermaid once |
 | `just rtl` | Regenerate the packages in `rtl/` from `spec/` |
 | `just toolchain` | Install the hardware tools into `.tools/`, or show their versions |
 | `just synth` | Place and route the core for the ULX3S. Writes `report.md` and `report.json` to `build/synth/`. Not part of `just check` |

@@ -1,0 +1,52 @@
+# Block Structure of the Core and the Shader Unit
+
+How the RTL is built, for work on its speed. The code is the source, and this page follows it: what the parts must do is
+in `docs/architecture.md`, and what they cost on the chip in `docs/targets/ecp5/README.md`. Numbers are those of the
+shader unit on the ULX3S: 4 physical lanes, a core at 75 MHz.
+
+The pictures come from `docs/diagrams/*.mmd` (Mermaid). After a change, `just diagrams` draws them again. In all of them,
+a thick line is a queue with its size, and a dotted line is a signal back.
+
+## Shader unit
+`rtl/shader/shader_unit.sv`. Three clocks without a fixed relation.
+
+![Blocks of the shader unit in three clock domains](diagrams/shader-unit.svg)
+
+## Core
+`rtl/gpu_core.sv`. Every instruction passes the same stages, and only memory instructions leave them.
+
+![Pipeline of the core](diagrams/core-pipeline.svg)
+
+- **Fetch** has one instruction of each warp at a time. The next one can start when decode knows the next `pc`.
+- **Issue** starts one instruction at a time, from any warp. It then has the lanes for its beats.
+- **A result** can be used 10 cycles after the last beat, whatever computed it. The scoreboard learns of it at x5, early
+  enough for the next reader to find it in the register.
+- **A branch**, or an instruction that writes `EXEC`, stops fetch for its warp until x1.
+- **Memory results** have no write port of their own. They wait for a cycle in which no other instruction writes.
+
+## Memory path
+`rtl/lsu.sv`, then `rtl/shader/memory_port.sv` and `rtl/shader/sdram_port.sv`.
+
+![From a memory instruction to the SDRAM and back](diagrams/memory-path.svg)
+
+- **All address spaces share one path**, in the order of issue. An `LDS` access waits behind a `GLOB` load that misses.
+- **One lane per cycle** passes, whatever the number of physical lanes (ISS-044). A vector access takes 8 cycles.
+- **A store to `GLOB`** sends a request for each active lane. Stores are not merged.
+
+## Limits
+Each of these can hold back the parts before it. The names are those in the RTL.
+
+| Where | Name | Size |
+| :--- | :--- | ---: |
+| Warp slots | `MAX_WARPS` | 8 |
+| Scoreboard, for each warp | `ENTRIES` | 4 instructions |
+| Memory instructions that are not finished, of all warps | `SLOTS` | 4 |
+| Lanes between check and tag | `WAITING` | 8 |
+| Lanes that wait for data | `QUEUE` | 16 |
+| Lines on their way | `FILLS` | 4 |
+| Requests that wait for the bus | `REQUESTS` | 16 |
+| Requests of the core without an answer | `ANSWERS` | 32 |
+| Requests of all users without an answer | `DEPTH` of `memory_port` | 64 |
+| Requests between the clocks | FIFO in `sdram_port` | 16 |
+
+What these limits cost real kernels is not known yet: ISS-046.

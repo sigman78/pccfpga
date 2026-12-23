@@ -26,6 +26,11 @@ fmt:
 docs:
     uv run python -m tools.gen_docs
 
+# Draw the diagrams in docs/diagrams/ as SVG. Needs Firefox
+[no-exit-message]
+diagrams:
+    @uv run python -m tools.diagrams
+
 # Regenerate the SystemVerilog packages from spec/isa.yaml and spec/targets.yaml
 rtl:
     uv run python -m tools.gen_sv_pkg

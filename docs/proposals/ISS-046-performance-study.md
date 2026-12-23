@@ -1,0 +1,68 @@
+# Proposal: Measure where the cycles go
+
+Issue: ISS-046
+Status: approved as DEC-085. The steps of section 4 are done one after the other.
+
+**Goal:** for any kernel, say which instruction, which block and which limit costs how many cycles, with numbers from the
+RTL. Then make the estimates of the trace tools agree with them.
+
+## 1. What we have, and what is missing
+| We have | It cannot say |
+| :--- | :--- |
+| `tools/study_timing.py`: 16 hand-written cases and 3 loops on the RTL | How the other opcodes and types behave. Its memory answers after 1 cycle. It measures how much longer a launch takes, so it cannot tell the parts of a delay apart |
+| `spent_*` in `tb/shader_tb.sv`: 7 sums for a launch | Which instruction or warp it was. Each cycle counts only for the first reason that fits |
+| `just trace cost`: an estimate for each instruction | Whether it is right for a real kernel. It was compared with the RTL on the 3 loops only: -9% to +18% |
+| `rtl.jsonl`, the trace of the RTL | When anything happened. It has no times |
+
+## 2. What to measure
+Three numbers describe an instruction, and they need different experiments:
+
+- **Occupancy:** beats in which nothing else can start.
+- **Latency:** cycles from the last beat until the result can be used.
+- **Fetch interval:** cycles until the same warp can issue again, even if it waits for no result.
+
+For the core as a whole, every cycle without a beat gets one reason, and a pc and warp that it belongs to.
+
+## 3. What to look for
+The measurements that exist, and the RTL, already suggest these limits. The study has to confirm or refute each one:
+
+| # | Suspect | Why |
+| :---: | :--- | :--- |
+| 1 | **Only 4 memory instructions at a time** (`SLOTS`) | With 8 warps, a scalar load that hits takes 5.5 cycles. That is the latency of 22 cycles divided by 4 |
+| 2 | **One lane per cycle in the memory unit** (ISS-044) | With 8 warps, a vector load that hits takes 8 cycles with 4 physical lanes and 8.75 with 2. More lanes do not help |
+| 3 | **Stores are not merged** | 8 lanes that store one line send 8 requests, or 16 halves. That is at least 12 cycles of the core for 32 bytes |
+| 4 | **A miss blocks the accesses behind it** | It sends its 8 requests one by one, and its line is copied before the first word can be used |
+| 5 | **Fetch with few warps** | One warp gets an instruction every 6 cycles at best, even if none depends on another |
+| 6 | **`hold`** | Memory results wait up to 8 cycles for a gap, and then stop the pipeline |
+| 7 | **`ATOM_ADD`** | Accesses behind it wait until the sum is stored, for each lane again |
+| 8 | **The display** | It goes first and takes about 9% of the 200 MB/s. It asks for whole lines, so a load may wait much longer than usual |
+
+## 4. Plan
+Each step gives a result of its own, so we can stop after any of them.
+
+| Step | Work | Result |
+| :---: | :--- | :--- |
+| **1. Times** | A probe in `tb/`, connected to the inside of the core, writes when each instruction enters, issues, has its first and last beat, is done and writes. For memory also: first lane, first request, last answer. The design itself does not change | Every kernel of the co-simulation gives a trace with real times |
+| **2. Instruction table** | Cases made from `spec/isa.yaml`: all 33 instructions with each type, scalar and vector, 2 and 4 physical lanes, 1 and 8 warps | A generated table of occupancy, latency and fetch interval. It replaces the hand-written cases and fails if `spec/costs.yaml` differs |
+| **3. Memory** | First the core alone, with memory of 1 to 100 cycles: this separates the memory unit from what is behind it. Then the shader unit with its SDRAM model, with and without the display. Load, store and `ATOM_ADD`; `GLOB`, `CONST` and `LDS`; 1 to 8 lanes; hit, miss, same line, other row | Latency and bytes per cycle for each kind of access, and which queue is full at the limit |
+| **4. Bottlenecks** | The probe also gives each idle cycle its reason: no warp resident, fetch, branch, register, barrier, `SLOTS`, `hold`. The memory path gets the same: tag, request, bus, SDRAM row, refresh, display. Run the 15 example and stress kernels and the 6 shaders | One page for each kernel: which block, which instructions, how many cycles |
+| **5. Proof** | For each large suspect, relax that one limit in simulation and run the kernels again. A reason in step 4 only shows where a cycle was lost, and this shows what we would gain | A ranked list: gain in cycles for each kernel. `SLOTS` has to become a parameter for this |
+| **6. Better estimates** | Compare `just trace cost` with the RTL for all kernels. Then add what is missing to the model, the largest error first | A stated error for each kernel, checked by a test |
+| **7. Clock** | For the best candidates of step 5 only: `just bitstream --check`, because more cycles saved can cost MHz. The scripts that found the paths of DEC-083 and DEC-084 go into `tools/` | Gain in images per second, not only in cycles |
+
+**On the board:** at the end, run the memory cases and the shaders there, to see that the SDRAM model is right. The probe
+does not exist there, so only whole launches can be compared.
+
+## 5. Limits of the study
+- **Hardware:** the shader unit with 4 lanes at 75 MHz comes first, because that is what runs. `ecp5_85f` with 2 lanes gets
+  steps 1 and 2. `reference` stays a guess, because it has no board.
+- **No repairs:** what we find becomes an issue with its numbers. Changes to the core come after the ranking.
+- **Not now:** a second core, 8 physical lanes, textures.
+
+## 6. Settled with the approval
+- **Times go into the trace**, as an optional field `cycles` of a record. This extends SIM-013. `diff` ignores it, and the
+  simulator never writes it.
+- **Estimates must be within 10%** of the RTL for each kernel. If one part of the model costs more work than it is worth,
+  the study says so and stops there.
+- **The board is used once**, after step 5 and with a lease. It is also the first run there of the floorplan (DEC-083) and
+  of the 7th stage (DEC-084).

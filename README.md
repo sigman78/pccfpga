@@ -59,6 +59,7 @@ just sim kernel.hex --target reference --block 8 1 --lds 256 --buffer in.bin --d
 ## Documentation
 - [`docs/isa.md`](docs/isa.md): the instruction set
 - [`docs/architecture.md`](docs/architecture.md): warps, registers, memory and how a kernel is launched
+- [`docs/microarchitecture.md`](docs/microarchitecture.md): pictures of the pipeline, the memory path and the shader unit
 - [`docs/fpga_target_profiles.md`](docs/fpga_target_profiles.md): how the design scales to different FPGAs
 - [`docs/verification.md`](docs/verification.md): what the simulator checks, and the trace format
 - [`docs/glossary.md`](docs/glossary.md): the terms used here
