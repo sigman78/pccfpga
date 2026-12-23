@@ -28,7 +28,7 @@ just compile stress/histogram.pcc                            the same for each k
 - One function `pixel u32 name(f16 x, f16 y)` computes the color of a pixel. `x` and `y` are 0 in the middle, and the
   image is 1 high.
 - Other functions, before or after it. Each call is inlined, so a function must not call itself. Every way through a
-  function must end with `return`.
+  function must end with `return`, unless it is `void`.
 - `param f16 zoom = 1.5;` is a shader parameter: a value that the host may change at any time.
 - A comment in the first line says what the shader shows.
 

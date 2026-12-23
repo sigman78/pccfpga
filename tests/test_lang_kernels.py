@@ -152,6 +152,40 @@ def test_every_part_of_an_address():
     assert output(body, data, parameters=", global u32 *data", before=before) == wanted
 
 
+@pytest.mark.parametrize(
+    "loop, sums",
+    [
+        ("for (i32 k = 0; k < workgroup_x - 1; k++)", (0, 0)),  # limits -1 and 0
+        ("for (u32 k = 0; k < u32(workgroup_x * 20); k++)", (0, 210)),
+        ("for (i32 k = 3; k < workgroup_x * 12; k++)", (0, 72)),
+        ("for (i32 k = 0; k <= workgroup_x * 12 - 1; k++)", (0, 78)),
+        ("for (i32 k = workgroup_x * 12 - 1; k >= 0; k--)", (0, 78)),
+    ],
+)
+def test_loops_whose_limit_is_known_only_at_run_time(loop, sums):
+    """Such a loop may have no round, also when its counter counts down to 0."""
+    data = np.arange(1, 41, dtype=np.uint32)
+    body = f"u32 total = 0; {loop} total += data[k]; out[i] = total;"
+    found = output(body, data, parameters=", global u32 *data")
+    assert found == [sums[i // 16 % 2] for i in range(THREADS)]
+
+
+def test_a_factor_with_the_bits_of_1_is_not_1():
+    body = "q16_16 a = q16_16.bits(u32(i) << 16); out[i] = u32.bits(a * q16_16.bits(1_u32));"
+    assert output(body) == list(range(THREADS))
+
+
+def test_no_load_if_no_thread_needs_it():
+    """The address is the same for all threads, so the load runs once for a warp or not at all."""
+    data = np.arange(10, dtype=np.uint32)
+    body = """
+        u32 a = 5;
+        if (i > 99) a = data[4000000];
+        for (i32 k = 0; k < 20; k++) if (i > 99) a += data[4000000 + k];
+        out[i] = a;"""
+    assert output(body, data, parameters=", global u32 *data") == [5] * THREADS
+
+
 def test_the_right_side_loads_only_if_it_decides():
     """`i < n && a[i]` is a common way to stay in range, so it must not load out of range."""
     data = np.arange(10, dtype=np.uint32)
@@ -273,16 +307,55 @@ class RandomKernel(RandomFlow):
     def __init__(self, seed: int):
         super().__init__(seed)
         self.names |= {"f16": ["h"], "u32": ["p"], "q16_16": ["s"]}
+        self.counters: list[str] = []  # from 0 to 20, of the loops around the current place
 
     def place(self) -> str:
         """An element that this thread may write, in the forms that the address pass looks for."""
         a = self.rng.choice(self.names["u32"])
         n = self.rng.randrange(4)
+        if self.counters and self.rng.random() < 0.5:
+            return f"wide[{self.rng.choice(self.counters)} * 64 + i]"
         return self.rng.choice([f"mine[i * 4 + {n}]", f"mine[(i + 1) * 4 - {4 - n}]"] * 2 + [
             f"mine[i * 4 + i32({a} & 3)]", f"mine[i32({a} & 3) + (i << 2)]"
         ])  # fmt: skip
 
+    def with_counter(self) -> str:
+        """An element whose address moves with one or two loops."""
+        rng, k, other = self.rng, *(self.rng.choice(self.counters) for _ in range(2))
+        by = rng.choice(["1", "3", "16", "workgroup_width", "(workgroup_x + 2)"])
+        n = rng.randrange(40)
+        return rng.choice(
+            [
+                f"data[{k} * {by} + {n}]",
+                f"data[{by} * {k} + {other} * 5 + {n}]",
+                f"data[({k} + i) * {by} + {n}]",
+                f"data[{n + 20} - {k}]",
+                f"data[i * 4 + {other} - {k} + 20]",
+            ]
+        )
+
+    def loop(self, depth: int, loops: int) -> str:
+        """Often a loop with too many rounds to write them out, so that its addresses move."""
+        rng, k = self.rng, self.new()
+        if rng.random() < 0.4:
+            return super().loop(depth, loops)
+        limits = ["12", "20", "workgroup_x * 12", "(workgroup_y + 9)", "(thread & 15)"]
+        limit = rng.choice([*limits, "(workgroup_x * 9 - 1)"])
+        self.counters.append(k)
+        body = self.block(depth - 1, loops + 1, inner=False)
+        self.counters.pop()
+        start = rng.randrange(3)
+        return rng.choice(
+            [
+                f"for (i32 {k} = {start}; {k} < {limit}; {k}++) {body}",
+                f"for (i32 {k} = {start}; {k} < {limit}; {k} += {rng.randrange(2, 4)}) {body}",
+                f"for (i32 {k} = {limit}; {k} > 0; {k}--) {body}",
+            ]
+        )
+
     def value(self, type_: str, depth: int) -> str:
+        if type_ == "u32" and self.counters and self.rng.random() < 0.5:
+            return self.with_counter()
         if type_ == "u32" and self.rng.random() < 0.3:
             a = self.rng.choice(self.names["u32"])
             forms = [f"data[{a} & 63]", f"data[({a} & 15) * 3 + {self.rng.randrange(16)}]"]
@@ -300,7 +373,7 @@ class RandomKernel(RandomFlow):
         return super().statement(depth, loops)
 
     def exit(self, loops: int) -> str:
-        return super().exit(loops) if loops else " return;"
+        return super().exit(loops) if loops and self.rng.random() < 0.8 else " return;"
 
     def body(self) -> str:
         start = "f16 h = f16(i) * 0.25 - 3.0; q8_24 q = -1.625; q16_16 s = 2.5; u32 p = 0x12345678;"
@@ -324,8 +397,9 @@ def test_random_kernels_with_few_registers(seed, monkeypatch):
 
 
 def check_random(seed: int) -> None:
-    data = np.random.default_rng(seed).integers(0, 1 << 32, 64, np.uint32)
+    data = np.random.default_rng(seed).integers(0, 1 << 32, 2048, np.uint32)
     mine, bins = np.zeros(4 * THREADS, np.uint32), np.zeros(8, np.uint32)
-    parameters = ", global u32 *data, global u32 *mine, global u32 *bins"
+    wide = np.arange(21 * THREADS, dtype=np.uint32)
+    parameters = ", global u32 *data, global u32 *mine, global u32 *bins, global u32 *wide"
     body = f"out[i] = 0; {RandomKernel(seed).body()}"
-    output(body, data, mine, bins, parameters=parameters)
+    output(body, data, mine, bins, wide, parameters=parameters)
