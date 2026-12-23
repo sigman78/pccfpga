@@ -92,6 +92,7 @@ Two columns list other words for a term:
 | **Ready** | A resident warp that may issue: it has not ended and does not wait at a barrier | Runnable, eligible | |
 | **Warp slot** | A place for one resident warp. There are `MAX_WARPS` | Warp context | Slot alone |
 | **Issue** | Sending the next instruction of a warp to execution | | Dispatch |
+| **Scoreboard** | The part of the core that holds back an instruction until older ones of its warp have written the registers it uses | | |
 | **Coalescer**, **LSU** | The part that merges `GLOB` accesses, and the load/store unit that contains it | | |
 | **SFU** | Special function unit: `rcp`, `rsq`, `sin` and `cos` by table (ISA-074) | | |
 | **EBR** | Embedded block RAM of the ECP5, 18 Kbit. Say **block RAM** (BRAM) for any FPGA | | |

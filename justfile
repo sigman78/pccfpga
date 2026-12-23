@@ -35,6 +35,11 @@ rtl:
 toolchain *args:
     @uv run python -m tools.toolchain {{args}}
 
+# Place and route the core for the ULX3S: just synth --seeds 4. Writes build/synth/
+[no-exit-message]
+synth *args:
+    @uv run python -m tools.synth {{args}}
+
 # Draw an example kernel: just example mandelbrot --report
 [no-exit-message]
 example *args:

@@ -61,8 +61,10 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `sim/target.py` | Loads and validates target profiles |
 | `rtl/` | SystemVerilog. `tools/gen_sv_pkg.py` generates `isa_pkg.sv` and `target_pkg.sv` |
 | `rtl/core_pkg.sv` | Kernel descriptor and commit port of the core, written by hand |
-| `rtl/gpu_core.sv` | The core: control, warp state, register files and commit port |
-| `rtl/decode_unit.sv`, `rtl/int_alu.sv`, `rtl/lsu_blocking.sv`, `rtl/ram_1r1w.sv` | Its parts: decoder, ALU of one lane, `GLOB` access and block RAM |
+| `rtl/gpu_core.sv` | The core: pipeline, fetch, register files and commit port. Its first comment lists the stages |
+| `rtl/dispatcher.sv`, `rtl/scoreboard.sv`, `rtl/round_robin.sv` | Which warp runs where and when: launches, dependencies and choice |
+| `rtl/decode_unit.sv`, `rtl/int_alu.sv`, `rtl/lsu_blocking.sv`, `rtl/ram_1r1w.sv` | Other parts: decoder, ALU of one lane, `GLOB` access and block RAM |
+| `synth/`, `tools/synth.py` | Places and routes the core for the ULX3S and reports its size and clock |
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
@@ -73,7 +75,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |
 | `tools/page.py`, `tools/page.css`, `tools/page.js` | Shared parts of the HTML pages, and their counterparts |
 | `tools/toolchain.py` | Installs and runs the hardware tools |
-| `tools/` | Doc table generator, ID checker, and exact `f16` reference (`study_f16.py`) |
+| `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and cycle measurements on the RTL (`study_timing.py`) |
 | `tests/` | Tests, including the proof kernels of each stage |
 
 `build/` holds generated files and `.tools/` the hardware tools. Neither is in git.
@@ -89,12 +91,16 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just docs` | Regenerate the tables in the docs from `spec/` |
 | `just rtl` | Regenerate the packages in `rtl/` from `spec/` |
 | `just toolchain` | Install the hardware tools into `.tools/`, or show their versions |
+| `just synth` | Place and route the core for the ULX3S. Writes `report.md` and `report.json` to `build/synth/`. Not part of `just check` |
 | `uv run python -m tools.check_ids` | Check the IDs in docs and code |
 
 ## Co-simulation
 `cosim` in `tb/cosim.py` runs one launch on a core in Verilator and in the simulator, and raises the first
 difference (SIM-015). `tests/test_gpu_core.py` shows how to use it.
 
+- **Block RAM:** in simulation, a read of the address that is being written returns a wrong value on purpose
+  (`rtl/ram_1r1w.sv`), because hardware returns an undefined one.
+- **Parameters** of the core other than the target: `parameters=(("SCALAR_BEATS", 4),)`.
 - **A core** is a module in `rtl/` with the ports of `tb/stub_core.sv` (ARCH-051). `core=` names it.
 - **Results** are in the given folder: `bench.log`, and `rtl.jsonl` with the trace of the RTL. `just trace` reads it, so
   `just trace diff sim.jsonl rtl.jsonl` shows the instructions before a difference.

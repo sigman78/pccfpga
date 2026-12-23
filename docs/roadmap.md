@@ -34,7 +34,7 @@ milestone is checked against the simulator (SIM-007, SIM-009).
 | M0 | SystemVerilog packages from `spec/`, and the hardware tools | **Done** |
 | M1 | Test bench that runs the RTL and the simulator in step (SIM-015), proven with a stub core | **Done** |
 | M2 | One warp, Stage 0. It runs the warps of a launch one after another | **Done** |
-| M3 | 8 warps, pipelined beats, scoreboard, first synthesis. ISS-037 is answered here | Next |
+| M3 | 8 warps, pipelined beats, scoreboard, first place and route: about 90 MHz. ISS-037 is measured and waits for a decision | **Done** |
 | M4 | Stage 1 and the memory system. ISS-039 to ISS-041 and ISS-043 are answered here | |
 | M5 | Stages 2 and 3 | |
 

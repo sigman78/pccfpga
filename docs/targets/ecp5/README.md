@@ -105,6 +105,24 @@ will be slower, and another seed changes the numbers.
 The last row is inside the target range of 60 to 90 MHz, but with little room. An inferred `FMA`
 multiplier would limit the clock.
 
+## Size and speed of the core
+`rtl/gpu_core.sv` after milestone M3 (Stage 0, 8 warps), placed and routed alone on the ULX3S between registers,
+which are not counted **[M]**. `just synth` repeats this.
+
+| | |
+| :--- | ---: |
+| Clock over 8 seeds | 86.5 to 95.4 MHz, median 90.8 |
+| LUTs, with those for carries and LUT memory | 6,386 (8%) |
+| Flip-flops | 2,621 (3%) |
+| EBRs | 22 (11%), as estimated above without `LDS` |
+| `18x18` multipliers | 6 (4%), for `MUL` |
+
+- **Routing takes about three quarters of the slowest paths**, so fewer steps in one cycle help more than faster
+  logic. Choosing a warp and using the choice in the same cycle limited the first version to 65 MHz.
+- **More features will cost speed.** Stages 1 to 3, the caches and an SDRAM controller are not in these numbers.
+- **The output register of the EBR was not needed.** `REG_RAM_OUTREG = 1` uses flip-flops behind the block, and
+  this path was never the slowest.
+
 ## Clocks
 | PLL limit **[D]** | From | To |
 | :--- | ---: | ---: |

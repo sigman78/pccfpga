@@ -30,6 +30,7 @@ class Bench:
     def __init__(self, dut, job: Job):
         self.dut, self.job = dut, job
         self.quiet = 0  # cycles since the last commit
+        self.cycles = 0  # since the last launch
         self.commit_signals = {name: getattr(dut, f"commit_{name}") for name in COMMIT_FIELDS}
 
     async def cycle(self) -> bool:
@@ -52,6 +53,7 @@ class Bench:
         if response is not None:
             taken = bool(dut.mem_resp_ready.value)
         self.quiet += 1
+        self.cycles += 1
         if dut.commit_valid.value:
             self.quiet = 0
             values = {name: int(signal.value) for name, signal in self.commit_signals.items()}
@@ -102,6 +104,7 @@ class Bench:
         while not await self.cycle():
             self.check_alive()
         dut.launch_valid.value = 0
+        self.cycles = 0
 
     async def finish(self) -> None:
         """Check the launch until the core is ready for another one."""
@@ -162,7 +165,7 @@ async def cosim(dut) -> None:
         error = BusError(f"{e}. In the simulator: {bench.lockstep.progress()}")
     except Exception as e:
         error = e
-    outcome = Outcome(error, core.counters, bench.dram.memory)
+    outcome = Outcome(error, core.counters, bench.dram.memory, bench.cycles)
     (folder / "outcome.pickle").write_bytes(pickle.dumps(outcome))
     if error:
         raise error

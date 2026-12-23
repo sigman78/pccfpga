@@ -18,6 +18,27 @@ package core_pkg;
     logic [31:0] const_size;
   } kernel_t;
 
+  // Where the third operand comes from: a read port that the first two leave free, or an extra read
+  // before them (TGT-004).
+  typedef enum logic [1:0] {
+    RS3_PORT_A,
+    RS3_PORT_B,
+    RS3_EXTRA
+  } rs3_source_e;
+
+  // What the core has to know about an instruction besides its fields
+  typedef struct packed {
+    logic implemented;
+    logic scalar;  // runs once per warp
+    logic writes_rd;
+    logic [2:0] reads;  // {rs3, rs2, rs1}
+    logic is_load;
+    logic is_store;
+    logic is_branch;
+    logic is_exit;
+    rs3_source_e rs3_source;
+  } decoded_t;
+
   // One finished instruction, for co-simulation only (SIM-015). A scalar instruction uses lane 0.
   // Fields of a group mean nothing unless its `_en` bit is set.
   typedef struct packed {

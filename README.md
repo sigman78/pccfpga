@@ -5,8 +5,8 @@ rasterization in tiles done purely in compute. It is a clean-sheet design with a
 around block RAM and hardware multipliers, not a desktop GPU clone or a RISC-V extension.
 
 **Status:** the ISA is final, with an assembler and a functional simulator in Python. All four
-ISA stages work there. The RTL has started: a first core runs Stage 0 with one warp at a time, checked
-against the simulator instruction by instruction. The main target is the Lattice ECP5-85F. See
+ISA stages work there. The RTL has started: a first core runs Stage 0 with 8 warps at about 90 MHz
+(place and route for an ECP5-85F), checked against the simulator instruction by instruction. The main target is the Lattice ECP5-85F. See
 [`docs/roadmap.md`](docs/roadmap.md) for what is done and what is next.
 
 ## Getting started

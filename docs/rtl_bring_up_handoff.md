@@ -1,6 +1,6 @@
 # RTL Bring-Up Handoff: FPGA SIMT GPU Core
 
-**Status:** In progress. M0 to M2 are done  
+**Status:** In progress. M0 to M3 are done  
 **Upstream Sources of Truth:** `spec/isa.yaml`, `spec/targets.yaml`, `docs/architecture.md`, `docs/isa.md`, `docs/fpga_target_profiles.md`, `sim/core.py`  
 **Objective:** Translate the verified 64-bit SIMT ISA and target profiles into clean, synthesizable SystemVerilog RTL, verified bit-for-bit against `sim/core.py` via step-on-commit Verilator co-simulation.
 
@@ -23,12 +23,14 @@ Hardware multithreading across 8 resident warps replaces classic out-of-order CP
 ## 2. Target Microarchitecture Specification
 
 ### 2.1 Pipeline Stages (Primitive-Driven)
+**Built in M3 (DEC-076), with 12 stages.** The comment at the top of `rtl/gpu_core.sv` lists them. There are no handshakes between the stages behind issue, because nothing there ever stops. The text below is the first plan, for what is still to come.
+
 Let FPGA BRAM output registers and DSP pipeline stages dictate depth (~6–7 stages). **All inter-stage boundaries (Fetch/Decode, Issue/Execute, LSU/DRAM) must use explicit `valid`/`ready` handshakes** so adding pipeline registers for Fmax never breaks control FSMs.
 
 1. **Fetch (1–2 cycles):** Round-robin picker selects a ready warp with a free slot in its 1- or 2-entry `IBuffer` and `branch_pending == 0`. Reads 64-bit word from BRAM IRAM (enable BRAM output register).
 2. **Decode (1 cycle):** Direct bit-slice of fixed 64-bit word (`op`, `pred`, `type`, `space`, `rd`, `rs1`, `rs2`, `rs3`, `imm16`). Classify scalar vs. vector (`rd` bank per A4), resolve inline constants/special regs, and compute physical register addresses (`warp_base + reg_idx`).
 3. **Issue & Scoreboard (1 cycle):** Check per-warp scoreboard for RAW/WAW hazards and check target execution pipe readiness. For pumped warps (`warp_size > physical_lanes`), an Issue FSM emits one beat per cycle (`beat = 0 .. (warp_size/physical_lanes)-1`).
-   *Goal:* a scalar instruction takes 1 beat, not `warp_size / phys_lanes`. This is unproven until M3 (ISS-037).
+   *Goal:* a scalar instruction takes 1 beat, not `warp_size / phys_lanes`. M3 has shown that it works and costs no clock speed (ISS-037).
 4. **Operand Read (2 cycles):** Read `vGPR` and `sGPR` BRAMs with built-in output registers enabled.
 5. **Execute (variable latency):**
    * Scalar/Vector INT ALU, `SEL`, `CMP`, `PLOG`, `VOTE`: **1 cycle**
@@ -38,6 +40,8 @@ Let FPGA BRAM output registers and DSP pipeline stages dictate depth (~6–7 sta
 6. **Writeback / Commit (1 cycle):** Write results to `vGPR`/`sGPR`/predicates using native BRAM byte-enables (`BE[3:0]`), clear the scoreboard entry, and emit the co-sim commit tap event.
 
 ### 2.2 Per-Warp Scoreboard (Pending-Destination CAM)
+**Built in M3, with one change (DEC-076):** decode compares the registers once and stores the entries to wait for, instead of comparing all warps in every cycle.
+
 Avoid 128-bit raw bitmasks per warp. Use a compact **4- or 6-entry Pending-Destination CAM** per warp:
 * **Entry format:** `{valid, reg_id[7:0], is_pred}` (~450 FFs total for an 8-warp core).
 * **Hazard check at Issue:** Compare incoming `rs1`, `rs2`, `rs3`, `rd`, and `pred` against all valid entries for `warp_id`. Any match stalls that warp (handles RAW and WAW across variable-latency pipes; WAR cannot occur due to in-order operand read).
@@ -45,7 +49,7 @@ Avoid 128-bit raw bitmasks per warp. Use a compact **4- or 6-entry Pending-Desti
 
 ### 2.3 Register File & Read-Port Topology
 Xilinx 36 Kb BRAMs and Lattice ECP5 18 Kb EBRs natively provide **1R1W** in simple dual-port mode. Parameterize the register file per `spec/targets.yaml`:
-* **2R1W Mode (both targets):** Duplicate each `vGPR` bank once (both copies receive every writeback; Copy A reads `rs1`, Copy B reads `rs2`). Instructions needing ≤2 distinct `vGPR`s issue at full rate. When an instruction requires **3 distinct `vGPR`s** (`FMA`, indexed `ST`, `PACK`), the Issue FSM inserts 1 pre-read cycle to latch `rs3` before launching the beat.
+* **2R1W Mode (both targets):** Duplicate each `vGPR` bank once (both copies receive every writeback; Copy A reads `rs1`, Copy B reads `rs2`). Instructions needing ≤2 distinct `vGPR`s issue at full rate. When an instruction requires **3 distinct `vGPR`s** (`FMA`, indexed `ST`, `PACK`), the Issue FSM first reads `rs3` through both ports, two beats per cycle: 2 extra cycles on `ecp5_85f` and 1 on `reference`.
 * **Half-Word Write Enables:** Drive native BRAM `BE[1:0]` / `BE[3:2]` for Stage 3 scalar `f16` writes so the untouched half of the register is preserved with zero read-modify-write overhead.
 
 ### 2.4 Memory Subsystem
@@ -85,8 +89,8 @@ Build strictly in vertical slices. **Run a synthesis check (Yosys + `nextpnr-ecp
 | **M0: Spec Codegen** | **Done.** `tools/gen_sv_pkg.py` reads `spec/isa.yaml` and `spec/targets.yaml` and writes `rtl/isa_pkg.sv` (opcodes, bitfield structs, `type`/`space` enums, special reg IDs, inline constant ROM) and `rtl/target_pkg.sv` (the targets as structs). | The packages pass `verilator --lint-only -Wall`, load in Yosys, match the assembler word for word, and stay 100% driven by YAML (`tests/test_rtl.py`). |
 | **M1: Co-Sim Harness** | **Done.** `tb/` has the Verilator + `cocotb` testbench, behavioral DRAM model, `.hex` loader, and step-on-commit bridge to `sim/core.py`. | The stub core passes, and planted errors in every part of a commit are found (`tests/test_cosim.py`). |
 | **M2: 1-Warp Stage 0 Core** | **Done.** IRAM, Decoder, 1 warp context, 2R1W `vGPR`/`sGPR` BRAMs, 1-cycle INT ALU, `MOVI`, `BRA`, `EXIT`, and simple blocking global `LD`/`ST` (no scoreboard, no coalescer, no cache). The datapath is already `PHYS_LANES` wide and takes one beat after another, so that M3 keeps the layout of the register files. | Existing Stage 0 `.hex` kernels (vector add, array fill, 2D gradient) pass bit-exact tandem co-sim, and so do random Stage 0 programs (`tests/test_gpu_core.py`). |
-| **M3: 8 Warps + Beats + Scoreboard** | Add 8-warp table, round-robin scheduler, 4-entry Pending-Destination CAM scoreboard, BRAM output registers, and beat-pumping FSM (`phys_lanes` = 4 or 2). | Stage 0 kernels pass with 8 warps and pumped beats; **first synthesis pass confirms BRAM/EBR inference and baseline Fmax**. |
-| **M4: Stage 1 SIMT + Memory** | Add `EXEC`, predicates (`p1–p7`), `CMP`/`PLOG`/`SEL`/`VOTE`/`SAVEXEC`/`SETEXEC`/`CALL`/`RET`, banked LDS with conflict replay, `BAR`, `ATOM_ADD`, coalescer + 4–8 entry MSHR, and FIFO write buffer. | Stage 1 kernels (Mandelbrot, histogram, parallel reduction, tile binner) pass tandem co-sim under randomized DRAM latency; synthesis check passes. |
+| **M3: 8 Warps + Beats + Scoreboard** | **Done.** 8-warp table, round-robin scheduler, 4-entry Pending-Destination CAM scoreboard, BRAM output registers, and beat-pumping FSM (`phys_lanes` = 4 or 2). | Stage 0 kernels pass with 8 warps and pumped beats; **first synthesis pass confirms BRAM/EBR inference and baseline Fmax**. Both hold: 22 EBRs as estimated, and 87 to 95 MHz on the ULX3S. |
+| **M4: Stage 1 SIMT + Memory** | The dispatcher must also limit the resident workgroups by `lds_bytes`. Add `EXEC`, predicates (`p1–p7`), `CMP`/`PLOG`/`SEL`/`VOTE`/`SAVEXEC`/`SETEXEC`/`CALL`/`RET`, banked LDS with conflict replay, `BAR`, `ATOM_ADD`, coalescer + 4–8 entry MSHR, and FIFO write buffer. | Stage 1 kernels (Mandelbrot, histogram, parallel reduction, tile binner) pass tandem co-sim under randomized DRAM latency; synthesis check passes. |
 | **M5: Stage 2 & 3 Exec Pipes** | Plug pipelined 65-bit fixed-point `FMA`, `MULHI`, `CVT`, `PACK`/`UNPACK` into the Issue/Commit bus. Add optional 2–4 KB write-through L1D. Later plug Stage 3 `FP16`/`SFU`/`SHFL`. | Stage 2 GEMM and 16×16 tiled compute rasterizer match Python oracle bit-for-bit; synthesis meets target FPGA LUT/EBR/DSP budget. |
 
 ---
@@ -100,22 +104,20 @@ rtl/
   isa_pkg.sv             # Auto-generated; never hand-edit (done)
   target_pkg.sv          # Auto-generated; never hand-edit (done)
   core_pkg.sv            # Kernel descriptor and commit port, by hand (done)
-  gpu_core.sv            # Top-level single SIMT core (M2: Stage 0, one warp)
-  fetch_unit.sv          # Warp picker, IBuffer, IRAM interface
-  decode_unit.sv         # 64-bit decoder, scalar/vector classifier (M2: Stage 0)
+  gpu_core.sv            # Top-level single SIMT core: pipeline, fetch, register files (M3: Stage 0)
+  dispatcher.sv          # Launches, warp slots and thread positions (done, except for LDS)
+  scoreboard.sv          # Order of the instructions of each warp (done)
+  round_robin.sv         # Choice among warps (done)
+  decode_unit.sv         # 64-bit decoder, scalar/vector classifier (M3: Stage 0)
   ram_1r1w.sv            # Block RAM template for the register files (done)
-  int_alu.sv             # Integer ALU of one lane, to become part of alu_pipe.sv (M2)
-  lsu_blocking.sv        # One GLOB access at a time, until lsu_global.sv replaces it (M2)
-  scoreboard.sv          # Per-warp 4-6 entry Pending-Destination CAM
-  regfile_vgpr.sv        # Parameterized 2R1W windowed BRAM bank
-  regfile_sgpr.sv        # Shared scalar BRAM bank
-  alu_pipe.sv            # 1-cycle INT ALU, CMP, PLOG, SEL, VOTE
+  int_alu.sv             # Integer ALU of one lane, 2 stages (M3: Stage 0)
+  lsu_blocking.sv        # One GLOB access at a time, until lsu_global.sv replaces it
   fma_pipe.sv            # Stage 2 pipelined 65-bit fixed-point FMA
   lds_unit.sv            # Banked scratchpad + conflict replay crossbar
   lsu_global.sv          # Coalescer, MSHR table, FIFO write buffer
 tb/                      # Test bench (done), see docs/development.md
-synth/
-  ecp5_85f.ys            # Yosys + nextpnr-ecp5 area/Fmax check script
+synth/                   # Wrapper and pins to place and route the core on the ULX3S (done)
+tools/synth.py           # Yosys + nextpnr-ecp5 area/Fmax report: `just synth` (done)
 ```
 
 ---

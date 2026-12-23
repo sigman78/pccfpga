@@ -1,5 +1,9 @@
 // Gives every port of the core a name that tb/bench.py can reach. The macros CORE and TARGET select
-// the module and its target.
+// the module and its target, and PARAMETERS can set more parameters: `, .NAME(1)`.
+
+`ifndef PARAMETERS
+`define PARAMETERS
+`endif
 
 module tb_top;
   import core_pkg::*, target_pkg::*;
@@ -72,5 +76,5 @@ module tb_top;
   assign commit_mem_addr = commit.mem_addr;
   assign commit_mem_data = commit.mem_data;
 
-  `CORE #(.T(T)) core (.*);
+  `CORE #(.T(T) `PARAMETERS) core (.*);
 endmodule

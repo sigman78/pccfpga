@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "cosim"
 PACKAGES = [ROOT / "rtl" / f"{name}_pkg.sv" for name in ("isa", "target", "core")]
 STUB = "stub_core"
+Parameters = tuple[tuple[str, int], ...]  # of the core, apart from the target
 
 
 @dataclass
@@ -43,6 +44,7 @@ class Outcome:
     error: Exception | None
     counters: Counters
     memory: Memory  # as the RTL left it
+    cycles: int  # of the last launch, from its start until the core was ready again
 
 
 def available() -> bool:
@@ -60,15 +62,16 @@ def sources(core: str) -> list[Path]:
     return [*PACKAGES, *design, ROOT / "tb" / "tb_top.sv"]
 
 
-def verilator_options(core: str, target: str) -> list[str]:
+def verilator_options(core: str, target: str, parameters: Parameters = ()) -> list[str]:
     macros = [f"-DCORE={core}", f"-DTARGET=target_pkg::{target.upper()}"]
-    return ["-Wall", "--top-module", "tb_top", *macros]
+    values = "".join(f",.{name}({value})" for name, value in parameters)
+    return ["-Wall", "--top-module", "tb_top", *macros, f"-DPARAMETERS={values}"]
 
 
 @cache
-def build(core: str, target: str) -> Path:
+def build(core: str, target: str, parameters: Parameters = ()) -> Path:
     """Compile the test bench and return its folder. Verilator skips what is up to date."""
-    folder = BUILD / f"{core}-{target}"
+    folder = BUILD / "-".join([core, target, *(f"{name}{value}" for name, value in parameters)])
     folder.mkdir(parents=True, exist_ok=True)
     libraries = config.libs_dir
     # cocotb's own build step would take Verilator from the PATH (DEC-072).
@@ -77,7 +80,7 @@ def build(core: str, target: str) -> Path:
         *("--cc", "--exe", "--build", "-j", "0", "--vpi", "--prefix", "Vtop", "-o", "tb_top"),
         *("--Mdir", folder),
         *("-LDFLAGS", f"-Wl,-rpath,{libraries} -L{libraries} -lcocotbvpi_verilator"),
-        *verilator_options(core, target),
+        *verilator_options(core, target, parameters),
         config.share_dir / "lib" / "verilator" / "verilator.cpp",
         *sources(core),
     )
@@ -101,6 +104,7 @@ def cosim(
     timeout: int = 10_000,
     launches: int = 1,
     reset_after: int = 0,
+    parameters: Parameters = (),
     plusargs: tuple[str, ...] = (),
 ) -> Outcome:
     """Run one launch on the RTL and the simulator, and raise the first difference.
@@ -111,7 +115,7 @@ def cosim(
     each on the memory that the one before left. With `reset_after`, a launch before these is ended
     by a reset after that many cycles. The trace and the counters are those of the last launch.
     """
-    binary, folder = build(core, target), folder.resolve()
+    binary, folder = build(core, target, parameters), folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     outcome_file, log = folder / "outcome.pickle", folder / "bench.log"
     outcome_file.unlink(missing_ok=True)
