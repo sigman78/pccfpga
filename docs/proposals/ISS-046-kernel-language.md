@@ -57,6 +57,8 @@ A suffix gives a literal its type. The user asked for this on 2026-12-23.
   `x * 1.5` needs no suffix.
 - **Without a context,** as in `u32.bits(1.5)`, a missing suffix is an error. There is no default type to remember. The
   factors of `T.mul` and `T.fma` are such a place, because their formats may differ.
+- **Constants without a type are exact** until they get one: `1.0 / 3.0` is a third, and `width` and `height` are such
+  constants. So `7 / 2` is 3.5 and not 3 as in C. `floor(7 / 2)` is 3.
 - **Rounding:** the exact decimal value is rounded once, to the nearest value of the type. A value out of range is an
   error, and so are a fraction in an integer (`1.5_i32`) and a value that is not 0 but would become 0.
 - **A minus sign** in front counts for the range, so `-128_q8` is legal although `128_q8` is not.
@@ -249,7 +251,7 @@ Measured on 2026-12-23 at `a5b528c`: one image of 320 × 240 pixels, image 60 at
 | Milestone | Content | Proven by |
 | :---: | :--- | :--- |
 | L1 | Parser, types, straight-line code, `FMA`, simple allocation, the interpreter | `gradient`, `plasma` |
-| L2 | Work per row, common subexpressions | `plasma` and `blobs` within 10% |
+| L2 | Work per row, common subexpressions. Done with L1, because both are simple without control flow | `plasma` and `blobs` within 10% |
 | L3 | `if`, loops, `break`, `continue`, `return`, and the random programs | `julia`, `ball`, `lattice` |
 | L4 | Short `if`, reloading of constants, vectors, `just compile` | All six within 10%, and on the board |
 | L5 | General kernels (part F) | `matmul`, `histogram` and `sobel` |

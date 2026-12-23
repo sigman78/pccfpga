@@ -1,0 +1,29 @@
+// Functions that every shader can use, in the kernel language itself.
+
+// The time in turns, from 0 to 1 again and again: `speed` turns per second.
+f16 phase(uniform q16_16 speed) {
+    u32 per_256_seconds = (u32.bits(speed) + 128) >> 8;
+    u32 turns = u32.bits(time) * per_256_seconds;  // only bits 8 to 23 count, so it may wrap
+    return f16(q16_16.bits(turns >> 8 & 0xFFFF));
+}
+
+// A value that swings with the time: middle + size * sin(...). It starts at `turn`.
+f16 wave(uniform q16_16 speed, f16 size, f16 middle, f16 turn) {
+    return sin(phase(speed) + turn) * size + middle;
+}
+
+// A color from three values between 0 and 255. Values outside are cut off.
+u32 levels(f16 red, f16 green, f16 blue) {
+    return rgb8(i32.rnd(red), i32.rnd(green), i32.rnd(blue));
+}
+
+// A color whose channels are cosines of `turns`, each with its own phase.
+u32 palette(f16 turns, f16 red, f16 green, f16 blue) {
+    return levels(cos(turns + red) * 127.5 + 127.5,
+                  cos(turns + green) * 127.5 + 127.5,
+                  cos(turns + blue) * 127.5 + 127.5);
+}
+
+u32 rainbow(f16 turns) {
+    return palette(turns, 0.0, 1.0 / 3.0, 2.0 / 3.0);
+}

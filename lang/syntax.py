@@ -1,0 +1,314 @@
+"""Lexer and parser: source text to a tree. Nothing here knows about types or instructions."""
+
+import re
+from dataclasses import dataclass
+from fractions import Fraction
+
+from lang.source import CompileError, Position, Source
+
+TYPES = ("u32", "i32", "q16_16", "q8_24", "f16")
+SUFFIXES = {name: name for name in TYPES} | {
+    "q16": "q16_16",
+    "q16.16": "q16_16",
+    "q8": "q8_24",
+    "q8.24": "q8_24",
+}
+LATER = {"if", "else", "for", "while", "do", "break", "continue", "bool", "vec2", "vec3", "vec4"}
+LATER |= {"kernel", "global", "shared", "barrier", "void"}
+NEVER = {"goto", "switch", "struct", "float", "double", "int", "unsigned"}
+KEYWORDS = {"uniform", "varying", "param", "pixel", "return", *TYPES, *LATER, *NEVER}
+LATER_OPERATORS = {"?", ":", "&&", "||", "!", "==", "!=", "<", "<=", ">", ">="}
+# From loose to tight, as in C
+BINARY = [["|"], ["^"], ["&"], ["<<", ">>"], ["+", "-"], ["*", "/", "%"]]
+ASSIGN = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
+
+TOKEN = re.compile(
+    r"(?P<space>\s+|//[^\n]*|/\*.*?\*/)"
+    r"|(?P<number>(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"(?:_(?P<suffix>[A-Za-z]\w*(?:\.\d+)?))?)"
+    r"|(?P<name>[A-Za-z_]\w*)"
+    r"|(?P<symbol><<=|>>=|\+\+|--|&&|\|\||<<|>>|[-+*/%&|^=!<>]=|[-+*/%&|^~!<>=?:;,.(){}\[\]])",
+    re.DOTALL,
+)
+
+
+@dataclass(frozen=True)
+class Token:
+    kind: str  # number, name, symbol or end
+    text: str
+    at: Position
+
+
+@dataclass(frozen=True)
+class Number:
+    at: Position
+    value: Fraction
+    type: str | None
+
+
+@dataclass(frozen=True)
+class Name:
+    at: Position
+    name: str
+
+
+@dataclass(frozen=True)
+class Unary:
+    at: Position
+    op: str
+    value: "Expression"
+
+
+@dataclass(frozen=True)
+class Binary:
+    at: Position
+    op: str
+    left: "Expression"
+    right: "Expression"
+
+
+@dataclass(frozen=True)
+class Call:
+    """`name(...)`, or with suffixes: `i32.mul.rnd(...)`."""
+
+    at: Position
+    name: str
+    suffixes: tuple[str, ...]
+    arguments: tuple["Expression", ...]
+
+
+Expression = Number | Name | Unary | Binary | Call
+
+
+@dataclass(frozen=True)
+class Variable:
+    """A declaration, a function parameter without `value`, or a shader parameter."""
+
+    at: Position
+    uniform: bool
+    type: str
+    name: str
+    value: Expression | None = None
+
+
+@dataclass(frozen=True)
+class Assign:
+    at: Position
+    name: str
+    value: Expression
+
+
+@dataclass(frozen=True)
+class Return:
+    at: Position
+    value: Expression
+
+
+@dataclass(frozen=True)
+class Block:
+    at: Position
+    statements: tuple["Statement", ...]
+
+
+Statement = Variable | Assign | Return | Block
+
+
+@dataclass(frozen=True)
+class Function:
+    at: Position
+    pixel: bool
+    type: str
+    name: str
+    parameters: tuple[Variable, ...]
+    body: Block
+
+
+@dataclass(frozen=True)
+class Module:
+    functions: tuple[Function, ...]
+    parameters: tuple[Variable, ...]
+
+
+def tokens(source: Source) -> list[Token]:
+    found, offset, text = [], 0, source.text
+    while offset < len(text):
+        at, m = Position(source, offset), TOKEN.match(text, offset)
+        if not m:
+            raise CompileError("unknown sign", at)
+        if m[0] == "/" and text.startswith("/*", offset):
+            raise CompileError("this comment has no end", at)
+        offset = m.end()
+        if m["number"]:
+            _check_number(m, text[offset : offset + 1], at)
+        if m.lastgroup != "space" and not m["space"]:
+            kind = "number" if m["number"] else "name" if m["name"] else "symbol"
+            found.append(Token(kind, m[0], at))
+    return [*found, Token("end", "end of file", Position(source, max(len(text.rstrip()) - 1, 0)))]
+
+
+def _check_number(m: re.Match, after: str, at: Position) -> None:
+    if re.match(r"\w", after):
+        raise CompileError(
+            "a number may only end with a type, such as 1.5_f16, 2_u32 or 0.5_q16. "
+            "`_` does not group digits",
+            at,
+        )
+    if m["suffix"] and m["suffix"] not in SUFFIXES:
+        raise CompileError(f"unknown type {m['suffix']}; use one of {', '.join(SUFFIXES)}", at)
+
+
+class Parser:
+    def __init__(self, source: Source):
+        self.tokens, self.index = tokens(source), 0
+
+    @property
+    def next(self) -> Token:
+        return self.tokens[self.index]
+
+    def advance(self) -> Token:
+        token = self.next
+        self.index += token.kind != "end"
+        return token
+
+    def accept(self, *texts: str) -> Token | None:
+        return self.advance() if self.next.text in texts else None
+
+    def error(self, wanted: str) -> CompileError:
+        token = self.next
+        if token.text in LATER | LATER_OPERATORS:
+            return CompileError(f"`{token.text}` is not supported yet", token.at)
+        if token.text in NEVER:
+            return CompileError(f"the language has no `{token.text}`", token.at)
+        shown = token.text if token.kind == "end" else f"`{token.text}`"
+        return CompileError(f"expected {wanted} but found {shown}", token.at)
+
+    def expect(self, text: str) -> Token:
+        if token := self.accept(text):
+            return token
+        raise self.error(f"`{text}`")
+
+    def name(self, what: str) -> Token:
+        if self.next.kind != "name" or self.next.text in KEYWORDS:
+            raise self.error(what)
+        return self.advance()
+
+    def type(self) -> str:
+        if token := self.accept(*TYPES):
+            return token.text
+        raise self.error("a type")
+
+    # Declarations -------------------------------------------------------------------------------
+
+    def module(self) -> Module:
+        functions, parameters = [], []
+        while self.next.kind != "end":
+            if self.accept("param"):
+                kind, name = self.type(), self.name("a name")
+                self.expect("=")
+                parameters.append(Variable(name.at, True, kind, name.text, self.expression()))
+                self.expect(";")
+            else:
+                functions.append(self.function())
+        return Module(tuple(functions), tuple(parameters))
+
+    def function(self) -> Function:
+        pixel = bool(self.accept("pixel"))
+        kind, name = self.type(), self.name("the name of a function")
+        self.expect("(")
+        parameters = []
+        while not self.accept(")"):
+            if parameters:
+                self.expect(",")
+            uniform = bool(self.accept("uniform"))
+            of, called = self.type(), self.name("a name")
+            parameters.append(Variable(called.at, uniform, of, called.text))
+        return Function(name.at, pixel, kind, name.text, tuple(parameters), self.block())
+
+    def block(self) -> Block:
+        at, statements = self.expect("{").at, []
+        while not self.accept("}"):
+            statements.append(self.statement())
+        return Block(at, tuple(statements))
+
+    def statement(self) -> Statement:
+        if self.next.text == "{":
+            return self.block()
+        if token := self.accept("return"):
+            found = Return(token.at, self.expression())
+        elif self.next.text in ("uniform", *TYPES):
+            uniform = bool(self.accept("uniform"))
+            kind, name = self.type(), self.name("a name")
+            value = self.expression() if self.accept("=") else None
+            found = Variable(name.at, uniform, kind, name.text, value)
+        else:
+            found = self.assignment()
+        self.expect(";")
+        return found
+
+    def assignment(self) -> Assign:
+        name = self.name("a statement")
+        old = Name(name.at, name.text)
+        if step := self.accept("++", "--"):
+            return Assign(name.at, name.text, Binary(step.at, step.text[0], old, _one(step.at)))
+        if self.next.text not in ASSIGN:
+            raise self.error("`=`")
+        op = self.advance()
+        value = self.expression()
+        if op.text != "=":
+            value = Binary(op.at, op.text[:-1], old, value)
+        return Assign(name.at, name.text, value)
+
+    # Expressions --------------------------------------------------------------------------------
+
+    def expression(self, level: int = 0) -> Expression:
+        if level == len(BINARY):
+            return self.unary()
+        left = self.expression(level + 1)
+        while op := self.accept(*BINARY[level]):
+            left = Binary(op.at, op.text, left, self.expression(level + 1))
+        if level == 0 and self.next.text in LATER_OPERATORS:
+            raise self.error("")
+        return left
+
+    def unary(self) -> Expression:
+        if op := self.accept("-", "~", "+"):
+            return Unary(op.at, op.text, self.unary())
+        return self.primary()
+
+    def primary(self) -> Expression:
+        token = self.next
+        if self.accept("("):
+            inner = self.expression()
+            self.expect(")")
+            return inner
+        if token.kind == "number":
+            self.advance()
+            digits, _, suffix = token.text.partition("_")
+            hexadecimal = digits[:2] in ("0x", "0X")
+            value = Fraction(int(digits, 16)) if hexadecimal else Fraction(digits)
+            return Number(token.at, value, SUFFIXES[suffix] if suffix else None)
+        if token.kind != "name" or token.text in KEYWORDS - set(TYPES):
+            raise self.error("a value")
+        self.advance()
+        suffixes = []
+        while self.accept("."):
+            if self.next.kind != "name":
+                raise self.error("a name")
+            suffixes.append(self.advance().text)
+        if not suffixes and token.text not in TYPES and self.next.text != "(":
+            return Name(token.at, token.text)
+        self.expect("(")
+        arguments = []
+        while not self.accept(")"):
+            if arguments:
+                self.expect(",")
+            arguments.append(self.expression())
+        return Call(token.at, token.text, tuple(suffixes), tuple(arguments))
+
+
+def _one(at: Position) -> Number:
+    return Number(at, Fraction(1), None)
+
+
+def parse(source: Source) -> Module:
+    return Parser(source).module()

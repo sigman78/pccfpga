@@ -71,11 +71,12 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `synth/`, `tools/synth.py` | Places and routes the core alone for the ULX3S and reports its size and clock |
 | `synth/ulx3s_shader.sv`, `tools/bitstream.py` | The shader unit on the board, and its bitstream |
 | `synth/floorplan.py` | Where its block RAMs go. A renamed RAM stops the build until its name is changed here too |
-| `shader/` | Shaders, the DSL around them, and the host of the board. `shader/README.md` |
+| `shader/` | Shaders in Python (`gallery.py`) and in the kernel language (`*.pcc`), the DSL around them, and the host of the board. `shader/README.md` |
 | `tb/shader_tb.sv`, `tb/shader_sim.py`, `tb/shader_bench.py`, `tb/sdram_model.sv` | The whole shader unit in simulation, driven by a list of host steps |
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
+| `lang/` | The kernel language and its compiler (DEC-085). `lang/README.md` describes the language. Steps: `syntax.py` (parser), `check.py` (types, inlining), `ir.py` (values and their interpreter), `emit.py` (registers and instructions). `prelude.pcc` has the functions written in the language |
 | `examples/` | Kernels that draw into a framebuffer, with plain Python references |
 | `stress/` | Stress kernels with NumPy references, and what they revealed about the ISA |
 | `tools/trace/` | Trace analysis: profile, costs, memory, warps, show, state, diff, HTML report |

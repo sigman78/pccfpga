@@ -44,6 +44,18 @@ the six shaders keep up with the 59.5 images per second of the display, the frac
 marcher 9 (DEC-081, DEC-082). Every image that
 was read back from the board equals the simulator's.
 
+## Kernel language: in progress
+A language with a syntax like C, and its compiler (DEC-085). `lang/README.md` describes what works today, and
+`docs/proposals/ISS-046-kernel-language.md` the plan.
+
+| Milestone | Content | State |
+| :---: | :--- | :--- |
+| L1 | Parser, types, straight-line code, `FMA`, registers, interpreter | **Done**: `gradient` and `plasma` equal those written by hand, bit for bit |
+| L2 | Work per row, common subexpressions | **Done**: so does `blobs` |
+| L3 | `if`, loops, `break`, `continue`, `return` | Next |
+| L4 | Short `if`, reloading of constants, vectors, `just compile` | |
+| L5 | General kernels with buffers, `LDS` and barriers | |
+
 ## Next
 Nothing here is decided. These are the steps with the most to gain, with what is known about them:
 
