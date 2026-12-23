@@ -1,5 +1,6 @@
-// Holds back an instruction until the earlier ones of its warp have written the registers that it
-// reads or writes.
+// Holds back an instruction until the earlier ones of its warp have written the registers and
+// predicates that it reads or writes. EXEC needs no entry: a warp fetches nothing behind an instruction
+// that writes it until that is done.
 //
 // Each warp has ENTRIES entries. An instruction owns one from decode until its last write. Decoding
 // compares its registers with the destinations of the other entries, once, and stores for which of
@@ -16,12 +17,19 @@ module scoreboard
     input logic clk,
     input logic rst,
     output logic [WARPS-1:0] has_room,  // for one more instruction
-    // An instruction arrives. Its warp must have room.
+    // An instruction arrives. Its warp must have room. One cycle before `add`, `early_warp` and
+    // `early_instr` say what comes, because comparing its registers takes most of a cycle.
+    input logic [WARP_BITS-1:0] early_warp,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input instr_t early_instr,
+    input logic [2:0] early_pred_a,  // `pred_a` of what it is decoded to
+    /* verilator lint_on UNUSEDSIGNAL */
     input logic add,
     input logic [WARP_BITS-1:0] add_warp,
     /* verilator lint_off UNUSEDSIGNAL */
     input instr_t add_instr,
     input decoded_t add_decoded,
+    input logic add_legal,
     /* verilator lint_on UNUSEDSIGNAL */
     output logic [ENTRY_BITS-1:0] add_entry,
     // The next instruction of each warp, in program order
@@ -32,7 +40,8 @@ module scoreboard
     input logic issue,
     input logic [WARP_BITS-1:0] issue_warp,
     // Instructions finish: one in the pipeline, and one that accessed memory. The earliest read by
-    // another one is 4 cycles after `done`, so the last write may come up to 3 cycles after it.
+    // another one is 4 cycles after `done`, so the last write may come up to 3 cycles after it. The
+    // same holds for predicates.
     input logic [1:0] done,
     input logic [1:0][WARP_BITS-1:0] done_warp,
     input logic [1:0][ENTRY_BITS-1:0] done_entry
@@ -69,19 +78,30 @@ module scoreboard
     end
 
   for (genvar e = 0; e < ENTRIES; e++) begin : g_entry
-    logic [8:0] destinations[WARPS];
-    logic writes, hit;
+    logic [9:0] destinations[WARPS];
+    logic writes_rd, writes_pd, hit, early_rd, early_pd;
     logic [7:0] rd;
+    logic [3:0] same;  // register as rs1, rs2, rs3 or rd of the other instruction
+    // The same for predicates. Two writes of one need no check: only the pipeline writes them, in order.
+    logic same_guard, same_a, same_b;
     always_ff @(posedge clk)
       if (add && add_entry == ENTRY_BITS'(e))
-        destinations[add_warp] <= {add_decoded.writes_rd, add_instr.rd};
-    assign {writes, rd} = destinations[add_warp];
-    assign hit = writes && (add_decoded.reads[0] && add_instr.rs1 == rd
-        || add_decoded.reads[1] && add_instr.rs2 == rd
-        || add_decoded.reads[2] && add_instr.rs3 == rd
-        || add_decoded.writes_rd && add_instr.rd == rd);
-    // EXIT is the last of its warp to finish (SIM-015).
-    assign conflicts[e] = entries[add_warp][e].used && (hit || add_decoded.is_exit)
+        destinations[add_warp] <= {add_decoded.writes_rd, add_decoded.writes_pd, add_instr.rd};
+    assign {early_rd, early_pd, rd} = destinations[early_warp];
+    always_ff @(posedge clk) begin
+      {writes_rd, writes_pd} <= {early_rd, early_pd};
+      same <= {
+        early_instr.rd == rd, early_instr.rs3 == rd, early_instr.rs2 == rd, early_instr.rs1 == rd
+      };
+      same_guard <= early_instr.pred[2:0] == rd[2:0];
+      same_a <= early_pred_a == rd[2:0];
+      same_b <= early_instr.rs2[2:0] == rd[2:0];
+    end
+    assign hit = writes_rd && ({add_decoded.writes_rd, add_decoded.reads} & same) != '0
+        || writes_pd && (add_decoded.preds[0] && same_guard || add_decoded.preds[1] && same_a
+        || add_decoded.preds[2] && same_b);
+    // EXIT and BAR are the last of their warp to finish (SIM-015).
+    assign conflicts[e] = entries[add_warp][e].used && (hit || add_decoded.is_last)
         && !finished[add_warp][e];
   end
 
@@ -98,8 +118,8 @@ module scoreboard
     if (add) begin
       entries[add_warp][add_entry] <= '{
           used: 1'b1,
-          waiting: add_decoded.implemented,  // or it stays here for ever (ISS-043)
-          is_memory: add_decoded.is_load || add_decoded.is_store,
+          waiting: add_legal,  // or it stays here for ever (ISS-043)
+          is_memory: add_decoded.is_load || add_decoded.is_store || add_decoded.is_atomic,
           waits_for: conflicts
       };
       tail[add_warp] <= tail[add_warp] + 1;

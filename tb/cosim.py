@@ -18,7 +18,7 @@ from tools import toolchain
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "cosim"
-PACKAGES = [ROOT / "rtl" / f"{name}_pkg.sv" for name in ("isa", "target", "core")]
+PACKAGES = [ROOT / "rtl" / f"{name}_pkg.sv" for name in ("isa", "target", "sfu", "core")]
 STUB = "stub_core"
 Parameters = tuple[tuple[str, int], ...]  # of the core, apart from the target
 

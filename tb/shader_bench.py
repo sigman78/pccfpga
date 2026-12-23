@@ -1,0 +1,160 @@
+"""The cocotb test of the shader unit: the host at the serial port. tb/shader_sim.py starts it."""
+
+import os
+import pickle
+import struct
+import traceback
+from pathlib import Path
+
+import cocotb
+from cocotb.triggers import FallingEdge, First, RisingEdge, Timer
+
+from shader.toy import Shader
+from shader.unit import (
+    BAUD,
+    Control,
+    Layout,
+    Register,
+    Status,
+    Words,
+    load_shader,
+    read_command,
+    write_command,
+)
+from tb.shader_sim import Result
+
+BIT = round(1e12 / BAUD)  # ps
+MICROSECOND = 1_000_000
+SPENT = ("scalar", "vector", "extra", "hold", "memory", "warps", "waiting")
+
+
+class Host:
+    def __init__(self, dut):
+        self.dut = dut
+
+    async def send(self, data: bytes) -> None:
+        line = self.dut.rxd
+        for byte in data:
+            for bit in (0, *(byte >> n & 1 for n in range(8)), 1):
+                line.value = bit
+                await Timer(BIT, "ps")
+
+    async def receive(self, count: int) -> bytes:
+        line, data = self.dut.txd, bytearray()
+        for _ in range(count):
+            if line.value:
+                late = Timer(200 * MICROSECOND, "ps")
+                if await First(FallingEdge(line), late) is late:
+                    raise TimeoutError(f"the unit sent {len(data)} of {count} bytes")
+            await Timer(BIT + BIT // 2, "ps")
+            byte = 0
+            for n in range(8):
+                byte |= int(line.value) << n
+                await Timer(BIT, "ps")
+            assert line.value, "a byte without its stop bit"
+            data.append(byte)
+        return bytes(data)
+
+    async def write(self, address: int, words: Words) -> None:
+        answer = cocotb.start_soon(self.receive_late(1))
+        await self.send(write_command(address, words))
+        assert await answer == b"K"
+
+    async def receive_late(self, count: int) -> bytes:
+        await FallingEdge(self.dut.txd)
+        return await self.receive(count)
+
+    async def read(self, address: int, count: int = 1) -> Words:
+        answer = cocotb.start_soon(self.receive_late(4 * count))
+        await self.send(read_command(address, count))
+        return list(struct.unpack(f"<{count}I", await answer))
+
+
+async def save(dut, address: int, size: int) -> Words:
+    """Read memory at once, and not over the serial port."""
+    getattr(dut, "from").value = address // 2
+    dut.count.value = size // 2
+    await Timer(1, "ns")
+    dut.save.value = 1
+    await Timer(1, "ns")
+    dut.save.value = 0
+    await Timer(1, "ns")
+    text = Path("save.hex").read_text().split()
+    halves = [int(half, 16) for half in text if half[0] not in "/@"]
+    return [low | high << 16 for low, high in zip(halves[::2], halves[1::2], strict=True)]
+
+
+class Session:
+    def __init__(self, dut, scale: int, result: Result):
+        self.dut, self.host, self.result = dut, Host(dut), result
+        self.layout = Layout(640 // scale, 480 // scale)
+
+    async def start(self, buttons: int) -> None:
+        await Timer(300, "ns")
+        self.dut.rst.value = 0
+        self.dut.buttons.value = buttons
+        while not await self.get(Register.STATUS) & Status.READY:
+            pass
+
+    async def get(self, register: Register) -> int:
+        return (await self.host.read(register.address))[0]
+
+    async def load(self, shader: Shader, frame: int = 0, time: int = 0) -> None:
+        for address, words in load_shader(shader, self.layout, frame, time):
+            await self.host.write(address, words)
+
+    async def write(self, address: int, words: Words) -> None:
+        await self.host.write(address, words)
+
+    async def read(self, address: int, count: int) -> None:
+        self.result.answers.append(await self.host.read(address, count))
+
+    async def launch(self, command: Control = Control.LAUNCH) -> bool:
+        """Returns whether it went well."""
+        await self.host.write(Register.CONTROL.address, [command])
+        while True:
+            status = await self.get(Register.STATUS)
+            if status & Status.FAULT:
+                self.result.faults.append(status)
+                return False
+            if not status & Status.BUSY and not await self.get(Register.CONTROL) & command:
+                break
+            await Timer(50, "us")
+        self.result.cycles.append(await self.get(Register.CYCLES))
+        for name in SPENT:
+            self.result.spent[name] = int(getattr(self.dut, f"spent_{name}").value)
+        return True
+
+    async def image(self) -> None:
+        if await self.launch(Control.IMAGE):
+            address = self.layout.buffers[await self.get(Register.FINISHED)]
+            size = 4 * self.layout.width * self.layout.height
+            self.result.images.append(await save(self.dut, address, size))
+
+    async def refreshes(self, count: int) -> None:
+        for _ in range(count):
+            await RisingEdge(self.dut.vsync)
+
+    async def display(self) -> None:
+        await self.refreshes(4)
+        await Timer(1, "us")
+        text = Path("display.hex").read_text().split()
+        self.result.display = [int(pixel, 16) for pixel in text if pixel[0] not in "/@"]
+
+
+@cocotb.test()
+async def bench(dut) -> None:
+    folder = Path(os.environ["SHADER_FOLDER"])
+    os.chdir(folder)
+    steps, scale, buttons = pickle.loads((folder / "job.pickle").read_bytes())
+    result = Result()
+    try:
+        session = Session(dut, scale, result)
+        await session.start(buttons)
+        for name, *arguments in steps:
+            await getattr(session, name)(*arguments)
+        result.late = int(dut.lates.value)
+        assert not dut.model_errors.value, "the SDRAM reports errors, see the log"
+    except Exception:
+        result.error = traceback.format_exc()
+    (folder / "result.pickle").write_bytes(pickle.dumps(result))

@@ -20,6 +20,7 @@ from tb.cosim import Job, Outcome
 from tb.dram_model import BusError, DramModel, Request
 from tb.lockstep import Commit, Lockstep, Mismatch
 
+SETTLE = 300  # cycles without a commit after which a fault counts as the end
 COMMIT_FIELDS = [f.name for f in fields(Commit)]
 
 
@@ -114,6 +115,10 @@ class Bench:
         self.check_memory()
 
     def check_alive(self) -> None:
+        fault_valid = self.dut.fault_valid.value.is_resolvable and self.dut.fault_valid.value
+        if fault_valid and self.quiet > SETTLE + 10 * self.job.latency[1]:
+            names = ("cause", "bid_x", "bid_y", "warp_id", "pc")
+            self.lockstep.fault(*(int(getattr(self.dut, f"fault_{name}").value) for name in names))
         if self.quiet > self.job.timeout:
             state = self.lockstep.progress()
             raise Mismatch(f"no commit for {self.job.timeout} cycles: {state}", ("timeout",))

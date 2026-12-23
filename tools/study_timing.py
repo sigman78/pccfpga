@@ -2,12 +2,14 @@
 
 Usage: python -m tools.study_timing
 
-First come cycles counted on the RTL in co-simulation, for small programs and several variants of
-the core. Then come estimates (SIM-014) for the larger kernels, which need stages that the RTL does
-not have yet, with the measured latencies in place of the guessed ones.
+First come cycles counted on the RTL in co-simulation, for single instructions, small loops and
+several variants of the core. Then come estimates (SIM-014) for the larger kernels, with the costs
+in spec/costs.yaml and with changed ones. The command fails if that file does not have the measured
+latencies.
 """
 
 import json
+import struct
 import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
@@ -16,6 +18,7 @@ from pathlib import Path
 from sim.asm import parse
 from sim.core import KernelDescriptor
 from sim.memory import Memory
+from sim.target import load_target
 from tb import cosim
 from tools.trace.cost import CostAnalysis, Costs, estimate_all, load_costs
 from tools.trace.reader import Trace
@@ -23,23 +26,33 @@ from tools.usage import KERNELS, measure
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "ecp5_85f"
-VARIANTS: dict[str, cosim.Parameters] = {
-    "default": (),
-    "scalar takes 4 beats": (("SCALAR_BEATS", 4),),
-    "jumps wait like branches": (("EARLY_JUMP", 0),),
-    "2 scoreboard entries": (("ENTRIES", 2),),
-    "8 scoreboard entries": (("ENTRIES", 8),),
+VARIANTS: dict[str, tuple[str, cosim.Parameters]] = {
+    "default": (TARGET, ()),
+    "4 lanes (`reference`)": ("reference", ()),
+    "2 scoreboard entries": (TARGET, (("ENTRIES", 2),)),
+    "8 scoreboard entries": (TARGET, (("ENTRIES", 8),)),
 }
 # One instruction, repeated. {n} counts, {r} is one of 8 registers in turn.
+ALU, BRANCH, EXEC = "scalar, each needs the one before", "BRA.z, taken", "SETEXEC"
+THIRD = "vector, 3 different vGPRs"
+LOADS = {"lds": "LD.lds, each needs the one before", "const": "LD.const, the same"}
+LOADS |= {"l1_hit": "LD.glob that hits, the same"}
 REPEATED = {
     "scalar, independent": "ADD.u32 s{r}, s0, c_one",
-    "scalar, each needs the one before": "ADD.u32 s1, s1, c_one",
-    "scalar MUL, each needs the one before": "MUL.u32 s1, s1, s1",
+    ALU: "ADD.u32 s1, s1, c_one",
+    "scalar SFU, each needs the one before": "SFU.f16.sin s1, s1",
     "vector, independent": "ADD.u32 v{r}, v0, c_one",
     "vector, each needs the one before": "ADD.u32 v1, v1, c_one",
-    "BRA.z, taken": "BRA.z sr_zero, .l{n}\n.l{n}:",
+    THIRD: "FMA.f16 v{r}, v0, v9, v10",
+    BRANCH: "BRA.z sr_zero, .l{n}\n.l{n}:",
     "BRA.nz, not taken": "BRA.nz sr_zero, .l{n}\n.l{n}:",
     "BRA": "BRA .l{n}\n.l{n}:",
+    EXEC: "SETEXEC s9",
+    "BAR": "BAR",
+    LOADS["lds"]: "LD.b32.lds s10, [s10 + sr_zero + 0]",
+    LOADS["const"]: "LD.b32.const s10, [s10 + sr_zero + 0]",
+    LOADS["l1_hit"]: "LD.b32.glob s11, [s11 + sr_zero + 0]",
+    "vector LD.glob that hits, independent": "LD.b32.glob v{r}, [s11 + v11 + 0]",
 }
 LOOP_END = "ADD.u32 s0, s0, c_neg_one\nBRA.nz s0, .loop\nEXIT"
 # Loops of 40 rounds
@@ -49,23 +62,32 @@ LOOPS = {
     "loop, scalar only": "ADD.u32 s1, s1, s0\nMUL.u32 s2, s1, s1\nXOR.u32 s3, s2, s1\n",
     "loop with a jump": "ADD.u32 v1, v1, s0\nBRA .on\nNOP\n.on:\nADD.u32 v2, v1, v1\n",
 }
-SETUP = "MOVI s0, 40\n" + "".join(f"MOVI v{n}, 1\nMOVI s{n + 1}, 1\n" for n in range(9))
+BASE = 0x1000  # memory that holds 0, except for its own address at the start
+SETUP = "MOVI s0, 40\n" + "".join(f"MOVI v{n}, 1\nMOVI s{n + 1}, 1\n" for n in range(11))
+SETUP += f"MOVI s9, 255\nMOVI s10, 32\nMOVI s11, {BASE}\nMOVI v11, 0\nMOVI v12, 0\n"
+SETUP += "ST.b32.lds [s10 + sr_zero + 0], s10\n"
 
 
 def count(variant: str, source: str, warps: int) -> tuple[int, int]:
     """Cycles of a launch on the RTL, and what the cost model says with the measured costs."""
     with tempfile.TemporaryDirectory() as folder:
-        kernel = KernelDescriptor((8, 1), 9, (warps, 1))
+        target, parameters = VARIANTS[variant]
+        kernel = KernelDescriptor(
+            (8, 1), 13, (warps, 1), lds_bytes=64, const_base=BASE + 64, const_size=64
+        )
+        memory = Memory(size=2 * BASE)
+        words = [BASE] + [0] * 23 + [32] + [0] * 7
+        memory.write(memory.alloc(4 * len(words)), struct.pack("<32I", *words))
         outcome = cosim.cosim(
-            parse(source).hex(0),
+            parse(source).hex(),
             kernel,
-            Memory(size=4096),
+            memory,
             Path(folder),
-            target=TARGET,
-            parameters=VARIANTS[variant],
+            target=target,
+            parameters=parameters,
         )
         trace = Trace(Path(folder) / "rtl.jsonl")
-        analysis = CostAnalysis(trace.program, measured_costs(), trace.header.get("kernel"))
+        analysis = CostAnalysis(trace.program, load_costs()[target], trace.header.get("kernel"))
         for record in trace:
             analysis.add(record)
         return outcome.cycles, analysis.estimate().cycles
@@ -84,33 +106,18 @@ def loop(variant: str, body: str, warps: int) -> tuple[int, int]:
     return count(variant, f"{SETUP}.loop:\n{body}{LOOP_END}", warps)
 
 
-def measured_costs(alu: int = 5, branch: int = 10, **changes: int) -> Costs:
-    """The profile of the target with what the RTL showed. `main` checks the two latencies.
-
-    Nothing in the shared pipeline is faster than the ALU, so only slower guesses stay.
-    """
-    costs = load_costs()[TARGET]
-    for name in ("alu", "multiply", "f16", "sfu", "lds", "const", "l1_hit", "exec"):
-        costs = costs.change(name, max(alu, costs.latency[name]))
-    values = {
-        "branch": branch,
-        "third_vgpr": costs.target.warp_size // costs.target.phys_lanes // 2,
-    }
-    for name, value in (values | changes).items():
-        costs = costs.change(name, value)
-    return costs
-
-
 def options() -> dict[str, Costs]:
-    measured = measured_costs()
-    branch = measured.latency["branch"]
+    base = load_costs()[TARGET]
+    alu, branch = base.latency["alu"], base.latency["branch"]
+    shorter = base
+    for name in ("alu", "multiply", "f16", "sfu"):
+        shorter = shorter.change(name, alu - 3)
     return {
-        "guessed costs": load_costs()[TARGET],
-        "measured": measured,
-        "scalar takes 4 beats": measured_costs(scalar=4),
-        "EXEC always pauses fetch": measured_costs(exec=branch),
-        "ALU 2 cycles faster": measured_costs(alu=measured.latency["alu"] - 2),
-        "branches 3 cycles faster": measured_costs(branch=branch - 3),
+        "as built": base,
+        "scalar takes 4 beats": base.change("scalar", 4),
+        "arithmetic 3 cycles faster": shorter,
+        "branches 3 cycles faster": base.change("branch", branch - 3),
+        "`EXEC` pauses no fetch": base.change("exec", alu),
     }
 
 
@@ -140,13 +147,13 @@ def table(title: str, columns: list[str], rows: dict[str, list[str]]) -> None:
 def main() -> None:
     names = list(VARIANTS)
     with ProcessPoolExecutor(5) as pool:
-        for task in [pool.submit(cosim.build, "gpu_core", TARGET, p) for p in VARIANTS.values()]:
+        for task in [pool.submit(cosim.build, "gpu_core", *v) for v in VARIANTS.values()]:
             task.result()
     with ProcessPoolExecutor(12) as pool:
         repeated = {
             (line, v, w): pool.submit(per_instruction, v, REPEATED[line], w)
             for line in REPEATED
-            for v in names[:3]
+            for v in names[:2]
             for w in (1, 8)
         }
         loops = {
@@ -161,8 +168,8 @@ def main() -> None:
         estimates = {kernel: task.result() for kernel, task in large.items()}
 
     for warps in (1, 8):
-        rows = {n: [f"{cycles[n, v, warps]:.2f}" for v in names[:3]] for n in REPEATED}
-        table(f"RTL: cycles for one more instruction in each of {warps} warps", names[:3], rows)
+        rows = {n: [f"{cycles[n, v, warps]:.2f}" for v in names[:2]] for n in REPEATED}
+        table(f"RTL: cycles for one more instruction in each of {warps} warps", names[:2], rows)
     for body in LOOPS:
         rows = {f"{w} warps": [f"{rounds[body, v, w][0]:,}" for v in names] for w in (1, 2, 4, 8)}
         table(f"RTL: cycles of `{body}`", names, rows)
@@ -171,23 +178,24 @@ def main() -> None:
         for (body, variant, w), (rtl, model) in rounds.items()
         if variant == "default"
     }
-    table("Check of the cost model with the measured costs", ["RTL", "estimate", "error"], rows)
+    table("Check of the cost model", ["RTL", "estimate", "error"], rows)
 
-    base = "measured"
+    base = "as built"
     shown = [name for name in options() if name != base]
     ratios = {k: [e[name] / e[base] for name in shown] for k, e in estimates.items()}
     ratios["**mean**"] = [
         sum(column) / len(ratios) for column in zip(*ratios.values(), strict=True)
     ]
     rows = {k: [f"{ratio:.2f}" for ratio in r] for k, r in ratios.items()}
-    table("ESTIMATES: time relative to the measured costs", shown, rows)
+    table("ESTIMATES: time relative to the core as built", shown, rows)
 
-    alu = cycles["scalar, each needs the one before", "default", 1] - 1
-    branch = cycles["BRA.z, taken", "default", 1] - 1
-    used = measured_costs().latency
-    print(f"\nmeasured latency: {alu:g} for the ALU, {branch:g} for a branch")
-    if (alu, branch) != (used["alu"], used["branch"]):
-        sys.exit("the estimates used other latencies; correct `measured_costs`")
+    used, target = load_costs()[TARGET], load_target(TARGET)
+    beats = target.warp_size // target.phys_lanes
+    found = {"alu": ALU, "branch": BRANCH, "exec": EXEC, "barrier": "BAR", **LOADS}
+    measured = {name: round(cycles[line, "default", 1]) - 1 for name, line in found.items()}
+    measured["third_vgpr"] = round(cycles[THIRD, "default", 8] / 8) - beats
+    wanted = {name: {**used.latency, **used.occupancy}[name] for name in measured}
+    print(f"\nmeasured: {measured}\nin spec/costs.yaml: {wanted}")
     data = {
         "cycles_per_instruction": [[*key, value] for key, value in cycles.items()],
         "loops": [[*key, *value] for key, value in rounds.items()],
@@ -195,6 +203,7 @@ def main() -> None:
     }
     path = ROOT / "build" / "timing.json"
     path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
+    sys.exit(measured != wanted)
 
 
 if __name__ == "__main__":

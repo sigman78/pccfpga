@@ -106,22 +106,29 @@ The last row is inside the target range of 60 to 90 MHz, but with little room. A
 multiplier would limit the clock.
 
 ## Size and speed of the core
-`rtl/gpu_core.sv` after milestone M3 (Stage 0, 8 warps), placed and routed alone on the ULX3S between registers,
-which are not counted **[M]**. `just synth` repeats this.
+The whole core, with all stages, 8 warps, caches and `LDS` **[M]**. The first two columns are `rtl/gpu_core.sv` placed
+and routed alone between registers, which are not counted (`just synth`, and `--set PHYS_LANES=4 --name lanes4`). The
+third is everything on the board (`just bitstream --seeds 12`).
 
-| | |
-| :--- | ---: |
-| Clock over 8 seeds | 86.5 to 95.4 MHz, median 90.8 |
-| LUTs, with those for carries and LUT memory | 6,386 (8%) |
-| Flip-flops | 2,621 (3%) |
-| EBRs | 22 (11%), as estimated above without `LDS` |
-| `18x18` multipliers | 6 (4%), for `MUL` |
+| | 2 lanes (`ecp5_85f`) | 4 lanes | Shader unit, 4 lanes |
+| :--- | ---: | ---: | ---: |
+| Clock of the core, all seeds | 80.2 to 85.8 MHz | 72.3 to 82.0 MHz | 66.2 to 79.6 MHz |
+| Median | 83.5 MHz | 76.5 MHz | about 75 MHz |
+| LUTs, with those for carries and LUT memory | 15,950 (19%) | 25,681 (31%) | 28,521 (34%) |
+| Flip-flops | 7,549 (9%) | 11,241 (13%) | 13,152 (16%) |
+| EBRs | 36 (17%) | 40 (19%) | 43 (21%) |
+| `18x18` multipliers | 12 (8%) | 24 (15%) | 24 (15%) |
 
+- **The board runs at 75 MHz.** 4 of 12 placements of the shader unit reached all clocks, and the best one is used. At
+  80 MHz none of 8 did, so a change to the RTL needs several seeds.
+- **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
 - **Routing takes about three quarters of the slowest paths**, so fewer steps in one cycle help more than faster
-  logic. Choosing a warp and using the choice in the same cycle limited the first version to 65 MHz.
-- **More features will cost speed.** Stages 1 to 3, the caches and an SDRAM controller are not in these numbers.
+  logic. Copies of control registers for each lane helped, too. Yosys merges equal registers, so `tools/synth.py` marks
+  them to be kept.
 - **The output register of the EBR was not needed.** `REG_RAM_OUTREG = 1` uses flip-flops behind the block, and
   this path was never the slowest.
+- **The router sometimes does not finish.** The tools stop it after 900 s and go on with the other seeds.
+- **The first core** (milestone M3, Stage 0 only) had 6,386 LUTs and reached 91 MHz.
 
 ## Clocks
 | PLL limit **[D]** | From | To |
@@ -155,6 +162,14 @@ A ULX3S (DEC-074). Its files are at [emard/ulx3s](https://github.com/emard/ulx3s
 | FPGA | LFE5U-85F-6BG381C: `--85k --package CABGA381 --speed 6` |
 | Oscillator | 25 MHz, on pin G2 |
 | SDRAM | IS42S16160G-7, 32 MB, 16-bit bus, single data rate |
+| Serial port | FTDI chip, tested at 3 Mbaud |
+| Display | GPDI connector with DVI signals, 640 x 480 |
+
+Clocks of the shader unit, from two PLLs: 100 MHz for the SDRAM, 25 and 125 MHz for the display, and one of its own for
+the core. In simulation at 75 MHz, a load that misses the cache takes about 53 cycles of the core, and long runs of
+loads or stores move about 1.8 bytes per cycle, or 130 MB/s, of the 200 MB/s of the SDRAM.
+
+**Loading:** `just bitstream --load` writes only the memory of the FPGA. After a power cycle the board has its old content.
 
 The figures above are for speed grade 6, so they apply to this board.
 

@@ -8,15 +8,24 @@
 module ulx3s_top
   import core_pkg::*, target_pkg::*;
 #(
-    parameter target_t T = DEFAULT_TARGET,
-    parameter int unsigned SCALAR_BEATS = 1,
-    parameter int unsigned EARLY_JUMP = 1,
+    parameter target_t TARGET = DEFAULT_TARGET,
+    parameter int unsigned PHYS_LANES = 0,  // instead of that of the target, if it is not 0
     parameter int unsigned ENTRIES = 4
 ) (
     input logic clk_25mhz,
     input logic [2:0] btn,
     output logic led
 );
+  function automatic target_t build(target_t t, int unsigned lanes);
+    if (lanes != 0) begin
+      t.phys_lanes = lanes;
+      t.fma_units  = lanes;
+    end
+    return t;
+  endfunction
+
+  localparam target_t T = build(TARGET, PHYS_LANES);
+
   logic clk;
   assign clk = clk_25mhz;  // no PLL: only the timing report matters here
 
@@ -40,6 +49,8 @@ module ulx3s_top
     logic [T.mem_bus_width-1:0] mem_req_data;
     logic [T.mem_bus_width/8-1:0] mem_req_strobe;
     logic mem_resp_ready;
+    logic fault_valid;
+    fault_t fault;
   } outputs_t;
 
   inputs_t shift_in, in;
@@ -56,8 +67,6 @@ module ulx3s_top
 
   gpu_core #(
       .T(T),
-      .SCALAR_BEATS(SCALAR_BEATS),
-      .EARLY_JUMP(EARLY_JUMP),
       .ENTRIES(ENTRIES)
   ) core (
       .clk,
@@ -77,6 +86,8 @@ module ulx3s_top
       .mem_resp_valid(in.mem_resp_valid),
       .mem_resp_ready(out.mem_resp_ready),
       .mem_resp_data(in.mem_resp_data),
+      .fault_valid(out.fault_valid),
+      .fault(out.fault),
       .commit_valid(),
       .commit()
   );

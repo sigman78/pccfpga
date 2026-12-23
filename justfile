@@ -40,6 +40,16 @@ toolchain *args:
 synth *args:
     @uv run python -m tools.synth {{args}}
 
+# Build the shader unit for the ULX3S: just bitstream --load. Writes build/shader/
+[no-exit-message]
+bitstream *args:
+    @uv run python -m tools.bitstream {{args}}
+
+# Draw a pixel shader: just shader ball, or on the board: just shader ball --board /dev/ttyUSB0
+[no-exit-message]
+shader *args:
+    @uv run python -m shader {{args}}
+
 # Draw an example kernel: just example mandelbrot --report
 [no-exit-message]
 example *args:

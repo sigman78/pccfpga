@@ -1,7 +1,7 @@
 """GLOB and CONST accesses: their pattern, the lines they need and what an L1 cache would hold.
 
-The specs do not say how the caches treat stores (ISS-039). This model assumes a write-through L1
-that does not allocate on a store, atomics that bypass it, and a CONST cache that never evicts.
+The cache is the one of the RTL (DEC-078): write-through, a store does not fetch a line, an
+`ATOM_ADD` reads one like a load, and CONST has a part of its own.
 """
 
 from collections import Counter
@@ -46,10 +46,6 @@ class LineCache:
         self._line[line % self.sets] = line
         return hit
 
-    def drop(self, line: int) -> None:
-        if self.sets and self._line.get(line % self.sets) == line:
-            del self._line[line % self.sets]
-
 
 @dataclass
 class Access:
@@ -65,7 +61,7 @@ class Access:
     addresses: dict[int | None, int]
     size: int
     lines: int
-    hits: int  # lines found in a cache; always 0 for ST and ATOM_ADD
+    hits: int  # lines found in a cache; always 0 for ST
 
 
 @dataclass
@@ -104,8 +100,8 @@ class MemoryAnalysis:
         self.accesses: list[Access] = []
         self.written: set[int] = set()  # bytes of GLOB
         self.records = 0
-        self._l1 = LineCache(L1_BYTES[self.target.l1_mode], self.target.coalesce_line_bytes)
-        self._const: set[int] = set()
+        size, line = L1_BYTES[self.target.l1_mode], self.target.coalesce_line_bytes
+        self._l1, self._const = LineCache(size, line), LineCache(max(size, 2048), line)
 
     def add(self, record: dict) -> Access | None:
         """Take a trace record. Returns None if it does not touch GLOB or CONST."""
@@ -117,17 +113,12 @@ class MemoryAnalysis:
         addresses = {o["lane"]: o["addr"] for o in ops}
         lines = sorted({a // self.target.coalesce_line_bytes for a in addresses.values()})
         hits = 0
-        if space == "const":
-            hits = sum(line in self._const for line in lines)
-            self._const.update(lines)
-        elif op == "LD":
-            hits = sum([self._l1.load(line) for line in lines])
-        else:
+        if op != "ST":
+            cache = self._const if space == "const" else self._l1
+            hits = sum([cache.load(line) for line in lines])
+        if op != "LD":
             for a in set(addresses.values()):
                 self.written.update(range(a, a + size))
-            if op == "ATOM_ADD":
-                for line in lines:
-                    self._l1.drop(line)
         found = Access(
             warp_key(record),
             self.records - 1,

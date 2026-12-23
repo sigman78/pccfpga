@@ -1,6 +1,6 @@
 # Architecture Specification
 
-Rev: 0.9
+Rev: 0.10
 Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.
@@ -92,7 +92,7 @@ Without an `else` block, step 1 branches to `.end` and step 2 is left out. ISA-0
 - `const_base`: Global address of the kernel arguments and constants (multiple of 4).
 - `const_size`: Size of the constant region in bytes.
 
-The target refuses a launch that exceeds its limits (TGT-002).
+A launch that exceeds the limits of the target is refused (TGT-002). The host has to check this before it launches, because the core does not (DEC-079).
 
 **ARCH-051** **Host port:** The host controls the core through these signals. (DEC-075)
 - It writes the program into the instruction memory, one 64-bit word per cycle, while no launch runs.
@@ -100,9 +100,15 @@ The target refuses a launch that exceeds its limits (TGT-002).
 - `launch_ready` is 0 from the next cycle until every warp has exited and global memory has answered every request. So it also tells the host that the results are in memory.
 - `rst` is synchronous. It ends a launch at once and keeps the instruction memory. What is behind the memory bus must be reset with it, so that no answer to an old request is left.
 
+**ARCH-052** **Faults:** `fault_valid` is 1 from the first fault until `rst`. `fault` then has its cause, pc, workgroup and `sr_warp_id`. (DEC-079)
+- Causes are an illegal instruction word (ISA-003), a misaligned address (ARCH-042), and an access outside `CONST` (ARCH-041) or outside the `LDS` of the workgroup (ARCH-045). If an access is both misaligned and outside, the second counts.
+- The wrong instruction writes no register, and its warp stops. In a store, the lanes before the wrong one may have stored already. Other warps go on, so memory may still change. The launch does not end, and the host has to use `rst`.
+- Hardware does not find other program errors, such as a register number above `vgpr_count` or an address that nobody allocated. The simulator does.
+
 ---
 
 ## Changelog
+- **0.10** (2026.12.23): Applied DEC-079: added ARCH-052, and said who checks the launch limits.
 - **0.9** (2026.12.23): Applied DEC-075: added ARCH-051.
 - **0.8** (2026.12.23): Applied DEC-068: `if/else` uses the branches of `SAVEXEC` and `SETEXEC.xor`.
 - **0.7** (2026.12.22): Applied DEC-064: added ARCH-046. Wording follows `docs/glossary.md` (DEC-065).

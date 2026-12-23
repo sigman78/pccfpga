@@ -61,8 +61,9 @@ just trace memory --space glob --pattern scalar --pattern uniform
 - Lane 0 is on the left in text, and at the top in the report.
 
 ## Estimated cycles
-`cost` replays the trace on a simple core with the costs in `spec/costs.yaml` (SIM-014). These costs are
-guesses until there is RTL (ISS-037). Use estimates to compare kernels, targets and ideas, not as a speed.
+`cost` replays the trace on a simple core with the costs in `spec/costs.yaml` (SIM-014). Those of `ecp5_85f`
+are measured on the RTL (DEC-077). Small loops without memory come out within about 10% of the RTL, or 20% with
+`BRA`. Use estimates to compare kernels, targets and ideas, not as a speed.
 
 - **The model:** one pipeline takes one instruction at a time, from the warp that is ready first. A warp waits
   for the registers, predicates and `EXEC` that its next instruction reads. Workgroups launch as space becomes
@@ -72,7 +73,8 @@ guesses until there is RTL (ISS-037). Use estimates to compare kernels, targets 
 - **Waits** are cycles in which no warp could issue. They are charged to the instruction whose result was
   late. Latency that other warps hide does not appear.
 - **Not modeled:** instruction fetch, the time to launch a workgroup, and loads that hit a line which is still
-  on its way. A second pipeline can be tried only as `scalar_pipe`, which is its best case.
+  on its way. The memory unit of the RTL serves one lane per cycle, and the model does not know that
+  (ISS-044). A second pipeline can be tried only as `scalar_pipe`, which is its best case.
 - **Your own idea:** add a profile to `spec/costs.yaml`. It may change costs and target parameters.
 
 ## Memory accesses
@@ -87,8 +89,8 @@ guesses until there is RTL (ISS-037). Use estimates to compare kernels, targets 
 
 - **Read-only** is the share of loads whose bytes the launch never writes. If such a load is scalar or
   uniform, `CONST` could hold its data.
-- **Hits** come from a direct-mapped L1 of the target (`L1_MODE`), in the order of the trace. ISS-039 lists what
-  this assumes.
+- **Hits** come from a direct-mapped L1 of the target (`L1_MODE`), in the order of the trace, as DEC-078
+  describes it.
 - **Addresses** counts different ones. Many loads of few addresses mean that warps repeat each other.
 - **Step** is the usual distance between two executions by one warp.
 

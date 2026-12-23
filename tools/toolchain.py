@@ -40,6 +40,7 @@ ARCHIVES = {
 SUITE = ROOT / ".tools" / f"oss-cad-suite-{STAMP}"
 TOOLS = {"verilator": "verilator_bin", "iverilog": "iverilog", "vvp": "vvp", "yosys": "yosys"}
 TOOLS |= {"nextpnr-ecp5": "nextpnr-ecp5", "ecppack": "ecppack"}
+TOOLS |= {"openFPGALoader": "openFPGALoader"}
 
 
 class ToolError(RuntimeError):

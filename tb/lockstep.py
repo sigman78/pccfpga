@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 from sim.core import WORD, Core, Warp
 from sim.disasm import format_instr, pred_name
-from sim.isa import Instr, Isa
-from sim.sanitizers import TraceSink
+from sim.isa import IllegalInstruction, Instr, Isa
+from sim.sanitizers import SimError, TraceSink
 from tools.trace.diff import differing_fields
 from tools.trace.reader import WarpKey, warp_key, warp_name
 
@@ -199,6 +199,22 @@ class Lockstep:
                 )
         if self.core.ready:
             raise Mismatch(f"the launch ended too early: {self.progress()}", ("warp",))
+
+    def fault(self, cause: int, bid_x: int, bid_y: int, warp_id: int, pc: int) -> None:
+        """The RTL has stopped at an instruction that it calls wrong (ISS-043). It must be the next
+        one of its warp, and the simulator must refuse it too. Always raises an error."""
+        key = self.core.core_id, bid_y, bid_x, warp_id
+        where = f"{warp_name(key)} pc {pc}"
+        warp = self._ready_warp(key, Commit(pc=pc))
+        if warp.pc == pc:
+            try:
+                self.core.advance(warp)
+            except (SimError, IllegalInstruction) as e:
+                e.add_note(f"The RTL reports it too, as fault {cause}.")
+                raise
+        raise Mismatch(
+            f"the RTL reports fault {cause} at {where}, but the simulator does not", ("fault",), key
+        )
 
     def progress(self) -> str:
         """The next instruction of each warp that can run, for reports about a stop."""

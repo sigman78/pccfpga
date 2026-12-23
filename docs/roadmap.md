@@ -25,8 +25,8 @@ Requested by the user on 2026-12-22. `tools/trace/README.md` describes them: pro
 analysis, register history and state, comparison of two runs, and an HTML report. `diff` is meant to
 become the comparison between RTL and simulator. SIM-013 defines the file format.
 
-## RTL: started
-The plan is `docs/rtl_bring_up_handoff.md`, in milestones M0 to M5. The ISA is final for it (DEC-071). Each
+## RTL: done for one core
+The plan was `docs/rtl_bring_up_handoff.md`, in milestones M0 to M5. The ISA is final for it (DEC-071). Each
 milestone is checked against the simulator (SIM-007, SIM-009).
 
 | Milestone | Content | State |
@@ -34,8 +34,24 @@ milestone is checked against the simulator (SIM-007, SIM-009).
 | M0 | SystemVerilog packages from `spec/`, and the hardware tools | **Done** |
 | M1 | Test bench that runs the RTL and the simulator in step (SIM-015), proven with a stub core | **Done** |
 | M2 | One warp, Stage 0. It runs the warps of a launch one after another | **Done** |
-| M3 | 8 warps, pipelined beats, scoreboard, first place and route: about 90 MHz. ISS-037 is measured and waits for a decision | **Done** |
-| M4 | Stage 1 and the memory system. ISS-039 to ISS-041 and ISS-043 are answered here | |
-| M5 | Stages 2 and 3 | |
+| M3 | 8 warps, pipelined beats, scoreboard, first place and route | **Done** |
+| M4 | Stage 1 and the memory system (DEC-078, DEC-079) | **Done**, but `LDS` serves one lane per cycle (ISS-044) |
+| M5 | Stages 2 and 3 (DEC-080) | **Done** |
+
+## Shader unit: done
+A complete system on the ULX3S, in the way of Shadertoy: `shader/README.md`. It draws 320 × 240 pixels. Four of
+the six shaders keep up with the 59.5 images per second of the display, the fractal reaches 34 to 59.5, and the ray
+marcher 9 (DEC-081, DEC-082). Every image that
+was read back from the board equals the simulator's.
+
+## Next
+Nothing here is decided. These are the steps with the most to gain, with what is known about them:
+
+| Step | Why |
+| :--- | :--- |
+| A second core, or 8 physical lanes | Vector arithmetic fills more than 75% of the cycles of the shaders. The unit uses 28,521 of 83,640 LUTs and 24 of 156 multipliers. Workgroups are independent, so a second core needs only a shared dispatcher and memory port |
+| A faster clock | Three quarters of the slowest paths is routing. The scoreboard is on most of them |
+| Several lanes per cycle in memory | ISS-044. Matters for kernels that use `LDS` or load textures, not for the shaders so far |
+| Input from the last image | Shadertoy calls it a buffer. Framebuffers are ordinary memory, so it needs only a uniform with their address |
 
 Open issues that block a stage are listed in `docs/issues.md`.

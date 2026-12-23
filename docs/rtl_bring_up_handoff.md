@@ -1,6 +1,6 @@
 # RTL Bring-Up Handoff: FPGA SIMT GPU Core
 
-**Status:** In progress. M0 to M3 are done  
+**Status:** Done. This is the first plan, with notes on what was built instead. The comments in `rtl/` describe the result  
 **Upstream Sources of Truth:** `spec/isa.yaml`, `spec/targets.yaml`, `docs/architecture.md`, `docs/isa.md`, `docs/fpga_target_profiles.md`, `sim/core.py`  
 **Objective:** Translate the verified 64-bit SIMT ISA and target profiles into clean, synthesizable SystemVerilog RTL, verified bit-for-bit against `sim/core.py` via step-on-commit Verilator co-simulation.
 
@@ -10,7 +10,7 @@
 
 Hardware multithreading across 8 resident warps replaces classic out-of-order CPU machinery. **Do not implement** any of the following in v1:
 
-* **No Branch Predictor (BHT/BTB) or Speculation:** On `BRA`/`CALL`/`RET`, set a per-warp `branch_pending` flag to pause fetch for that warp only until the target resolves (2–3 cycles). Whether `SAVEXEC` and `SETEXEC`, which can also branch (DEC-068), need the same pause is open (ISS-037). Other resident warps fill the cycles. No pipeline flushes or speculative state.
+* **No Branch Predictor (BHT/BTB) or Speculation:** On `BRA`/`CALL`/`RET`, set a per-warp `branch_pending` flag to pause fetch for that warp only until the target resolves (2–3 cycles). Whether `SAVEXEC` and `SETEXEC`, which can also branch (DEC-068), need the same pause was open: they do, and `BRA` without a condition does not (DEC-077). Other resident warps fill the cycles. No pipeline flushes or speculative state.
 * **No Register Renaming (RAT/ROB):** Warps execute strictly in program order into their windowed physical BRAM slices (`warp_base + reg_idx`).
 * **No Register-Bypass / Forwarding Muxes (v1):** Round-robin warp interleaving spaces same-warp instructions beyond ALU latency. Rare back-to-back intra-warp hazards stall cleanly on the scoreboard.
 * **No Hardware IPDOM Stack:** Divergence uses `SAVEXEC`/`SETEXEC` into `sGPR`s per the ISA spec.
@@ -23,7 +23,7 @@ Hardware multithreading across 8 resident warps replaces classic out-of-order CP
 ## 2. Target Microarchitecture Specification
 
 ### 2.1 Pipeline Stages (Primitive-Driven)
-**Built in M3 (DEC-076), with 12 stages.** The comment at the top of `rtl/gpu_core.sv` lists them. There are no handshakes between the stages behind issue, because nothing there ever stops. The text below is the first plan, for what is still to come.
+**Built in M3 and M5 (DEC-076, DEC-080).** The comment at the top of `rtl/gpu_core.sv` lists them. There are no handshakes between the stages behind issue, because nothing there ever stops. All instructions pass the same 6 execute stages, and only memory accesses finish outside. The text below is the first plan.
 
 Let FPGA BRAM output registers and DSP pipeline stages dictate depth (~6–7 stages). **All inter-stage boundaries (Fetch/Decode, Issue/Execute, LSU/DRAM) must use explicit `valid`/`ready` handshakes** so adding pipeline registers for Fmax never breaks control FSMs.
 
@@ -53,13 +53,15 @@ Xilinx 36 Kb BRAMs and Lattice ECP5 18 Kb EBRs natively provide **1R1W** in simp
 * **Half-Word Write Enables:** Drive native BRAM `BE[1:0]` / `BE[3:2]` for Stage 3 scalar `f16` writes so the untouched half of the register is preserved with zero read-modify-write overhead.
 
 ### 2.4 Memory Subsystem
+**Built in M4, but simpler (DEC-078):** one memory unit in strict order, one lane per cycle, for all three address spaces. There is no coalescer, MSHR table or snooping, because the order makes them unnecessary: loads that miss request their lines at once and wait in a queue. Banks for `LDS` are open (ISS-044).
+
 * **IRAM:** Flat 64-bit dual-port BRAM/EBR.
 * **LDS (Shared Memory):** `lds_banks` (power of 2, `>= physical_lanes`) independent 1R1W BRAMs behind a `physical_lanes × lds_banks` crossbar. Detect bank collisions per beat among active lanes; serve one lane per bank and replay colliding lanes on subsequent cycles.
 * **Global LSU & Coalescer:** Group active lane addresses hitting the same aligned bus/cache line into a single bus transaction. Track pending loads in a **4–8 entry MSHR** (`warp_id`, `rd`, `lane_offsets`, `subword_type`).
 * **Write Buffer:** **4–8 entry FIFO** between LSU and DRAM/AXI master so stores retire in 1 cycle.
   * *Load snooping:* If an incoming `LD` matches an address in the write buffer, stall the `LD` until that write drains (no byte-level store-to-load forwarding needed).
   * *Barrier drain:* `BAR` must not release until the write buffer is empty and all outstanding global writes are acknowledged.
-* **L1D Cache (Stage 2+ only, optional):** Direct-mapped, 2–4 KB, write-through, no-write-allocate. How it treats `ATOM_ADD`, and the size of the `CONST` cache, are postponed to M4 (ISS-039).
+* **L1D Cache (Stage 2+ only, optional):** Direct-mapped, 2–4 KB, write-through, no-write-allocate. `CONST` has one of the same size, and `ATOM_ADD` reads its line like a load.
 
 ---
 
@@ -90,35 +92,13 @@ Build strictly in vertical slices. **Run a synthesis check (Yosys + `nextpnr-ecp
 | **M1: Co-Sim Harness** | **Done.** `tb/` has the Verilator + `cocotb` testbench, behavioral DRAM model, `.hex` loader, and step-on-commit bridge to `sim/core.py`. | The stub core passes, and planted errors in every part of a commit are found (`tests/test_cosim.py`). |
 | **M2: 1-Warp Stage 0 Core** | **Done.** IRAM, Decoder, 1 warp context, 2R1W `vGPR`/`sGPR` BRAMs, 1-cycle INT ALU, `MOVI`, `BRA`, `EXIT`, and simple blocking global `LD`/`ST` (no scoreboard, no coalescer, no cache). The datapath is already `PHYS_LANES` wide and takes one beat after another, so that M3 keeps the layout of the register files. | Existing Stage 0 `.hex` kernels (vector add, array fill, 2D gradient) pass bit-exact tandem co-sim, and so do random Stage 0 programs (`tests/test_gpu_core.py`). |
 | **M3: 8 Warps + Beats + Scoreboard** | **Done.** 8-warp table, round-robin scheduler, 4-entry Pending-Destination CAM scoreboard, BRAM output registers, and beat-pumping FSM (`phys_lanes` = 4 or 2). | Stage 0 kernels pass with 8 warps and pumped beats; **first synthesis pass confirms BRAM/EBR inference and baseline Fmax**. Both hold: 22 EBRs as estimated, and 87 to 95 MHz on the ULX3S. |
-| **M4: Stage 1 SIMT + Memory** | The dispatcher must also limit the resident workgroups by `lds_bytes`. Add `EXEC`, predicates (`p1–p7`), `CMP`/`PLOG`/`SEL`/`VOTE`/`SAVEXEC`/`SETEXEC`/`CALL`/`RET`, banked LDS with conflict replay, `BAR`, `ATOM_ADD`, coalescer + 4–8 entry MSHR, and FIFO write buffer. | Stage 1 kernels (Mandelbrot, histogram, parallel reduction, tile binner) pass tandem co-sim under randomized DRAM latency; synthesis check passes. |
-| **M5: Stage 2 & 3 Exec Pipes** | Plug pipelined 65-bit fixed-point `FMA`, `MULHI`, `CVT`, `PACK`/`UNPACK` into the Issue/Commit bus. Add optional 2–4 KB write-through L1D. Later plug Stage 3 `FP16`/`SFU`/`SHFL`. | Stage 2 GEMM and 16×16 tiled compute rasterizer match Python oracle bit-for-bit; synthesis meets target FPGA LUT/EBR/DSP budget. |
+| **M4: Stage 1 SIMT + Memory** | **Done**, with the memory unit of DEC-078. The dispatcher must also limit the resident workgroups by `lds_bytes`. Add `EXEC`, predicates (`p1–p7`), `CMP`/`PLOG`/`SEL`/`VOTE`/`SAVEXEC`/`SETEXEC`/`CALL`/`RET`, banked LDS with conflict replay, `BAR`, `ATOM_ADD`, coalescer + 4–8 entry MSHR, and FIFO write buffer. | Stage 1 kernels (Mandelbrot, histogram, parallel reduction, tile binner) pass tandem co-sim under randomized DRAM latency; synthesis check passes. |
+| **M5: Stage 2 & 3 Exec Pipes** | **Done**, in one pipeline (DEC-080). Plug pipelined 65-bit fixed-point `FMA`, `MULHI`, `CVT`, `PACK`/`UNPACK` into the Issue/Commit bus. Add optional 2–4 KB write-through L1D. Later plug Stage 3 `FP16`/`SFU`/`SHFL`. | Stage 2 GEMM and 16×16 tiled compute rasterizer match Python oracle bit-for-bit; synthesis meets target FPGA LUT/EBR/DSP budget. |
 
 ---
 
-## 5. Recommended Repository Additions
-
-```text
-tools/
-  gen_sv_pkg.py          # spec/isa.yaml + targets.yaml -> rtl/*_pkg.sv (done)
-rtl/
-  isa_pkg.sv             # Auto-generated; never hand-edit (done)
-  target_pkg.sv          # Auto-generated; never hand-edit (done)
-  core_pkg.sv            # Kernel descriptor and commit port, by hand (done)
-  gpu_core.sv            # Top-level single SIMT core: pipeline, fetch, register files (M3: Stage 0)
-  dispatcher.sv          # Launches, warp slots and thread positions (done, except for LDS)
-  scoreboard.sv          # Order of the instructions of each warp (done)
-  round_robin.sv         # Choice among warps (done)
-  decode_unit.sv         # 64-bit decoder, scalar/vector classifier (M3: Stage 0)
-  ram_1r1w.sv            # Block RAM template for the register files (done)
-  int_alu.sv             # Integer ALU of one lane, 2 stages (M3: Stage 0)
-  lsu_blocking.sv        # One GLOB access at a time, until lsu_global.sv replaces it
-  fma_pipe.sv            # Stage 2 pipelined 65-bit fixed-point FMA
-  lds_unit.sv            # Banked scratchpad + conflict replay crossbar
-  lsu_global.sv          # Coalescer, MSHR table, FIFO write buffer
-tb/                      # Test bench (done), see docs/development.md
-synth/                   # Wrapper and pins to place and route the core on the ULX3S (done)
-tools/synth.py           # Yosys + nextpnr-ecp5 area/Fmax report: `just synth` (done)
-```
+## 5. Repository
+`docs/development.md` lists the files.
 
 ---
 

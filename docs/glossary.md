@@ -75,11 +75,13 @@ Two columns list other words for a term:
 | **Bank conflict** | Two lanes need one bank in the same beat (SIM-006) | Bank collision | |
 | **Race** | Two accesses to the same bytes whose order is not fixed, at least one a write (SIM-005) | Data race | Hazard, which is about registers in a pipeline |
 | **Framebuffer** | The buffer in `GLOB` that holds an image | Render target | |
+| **Shader parameter** | A word in `CONST` that is the same for the whole image. The shader unit writes some itself, such as the time | Shader uniform; `Uniform` in `shader/` | Uniform alone, which is about lanes |
 | **Tile** | A square of pixels handled together by the rasterizer | Screen tile | Block, workgroup |
 
 ## Hardware
 | Term | Meaning | Also | Avoid |
 | :--- | :--- | :--- | :--- |
+| **Shader unit** | The system around a core that draws one image after another and shows them (DEC-081) | | Shader core |
 | **Core** | One complete processor with its warps, registers and `LDS` | Compute unit, shader core | |
 | **Target** | A hardware configuration, described by a **profile** in `spec/targets.yaml`. Write "branch target" for the other meaning | Hardware profile | Device, which is the FPGA chip |
 | **Target parameter** | A named value of a profile, such as `PHYS_LANES` | Hardware parameter | |
@@ -104,7 +106,7 @@ Two columns list other words for a term:
 | **Simulator** | `sim/core.py`. It defines the correct result of a program | Interpreter, functional simulator | Emulator |
 | **Step** | One instruction of one warp in the simulator | Executed instruction | Cycle, tick |
 | **Reference** | The plain Python version of an example that its output must equal. The target of this name is always written `reference` | Golden reference, golden image | |
-| **Fault** | The spec forbids executing the instruction, and the run stops. Examples are illegal encodings and misaligned addresses | Trap, exception | |
+| **Fault** | The spec forbids executing the instruction, and the run stops. Examples are illegal encodings and misaligned addresses. Hardware reports it to the host (ARCH-052) | Trap, exception | |
 | **Program error** | The program broke a rule that hardware need not notice, such as a race. The simulator reports it and stops, and a trace then ends with `fault` | | Undefined behavior, simulator error |
 | **Poison** | The state of a value that was never written. Reading it is a program error (SIM-002) | Uninitialized value | Garbage |
 | **Commit** | The report of the core that one instruction is finished, with all that it changed (SIM-015) | Retirement | Writeback, which is a pipeline stage |

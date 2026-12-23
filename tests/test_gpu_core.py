@@ -1,26 +1,31 @@
 """The RTL core computes what the simulator does, instruction by instruction (SIM-015).
 
-Milestone M3: Stage 0 with 8 warps. Only this file builds `gpu_core`, so test files can run in
-parallel.
+Only this file builds `gpu_core`, so test files can run in parallel.
 """
 
 import copy
+import dataclasses
 import json
 import random
 import shutil
+import subprocess
 
 import pytest
 
+import examples.host
+import stress.host
 from sim.asm import parse
 from sim.core import Core, KernelDescriptor
-from sim.isa import load
+from sim.disasm import disasm
+from sim.isa import IllegalInstruction, load
 from sim.memory import Memory
-from sim.sanitizers import MemoryFault
+from sim.sanitizers import SimError
 from sim.target import load_target
+from stress.__main__ import differences
 from tb import cosim
 from tb.dram_model import BusError
-from tb.lockstep import Mismatch
-from tests import test_stage0
+from tests import test_stage0, test_stage1, test_stage2, test_stage3
+from tests.test_encoding import VARIANTS, random_instr
 from tools import toolchain
 
 pytestmark = pytest.mark.skipif(
@@ -36,15 +41,16 @@ def run_rtl(words, kernel, memory, folder, target=TARGETS[0], **options):
     """Co-simulate, and give `memory` what the RTL wrote.
 
     The counters must be those of the simulator alone, unless the program reads sr_clock: then it
-    may take other branches (SIM-008).
+    may take other branches (SIM-008), or adds atomically: then the order of the warps matters.
     """
     isa = load()
     sr_clock = isa.named_by_name["sr_clock"].id
-    clock = any(sr_clock in (i.rs1, i.rs2, i.rs3) for i in map(isa.decode, words))
+    instrs = [isa.decode(word) for word in words]
+    varies = any(sr_clock in (i.rs1, i.rs2, i.rs3) or i.name == "ATOM_ADD" for i in instrs)
     simulated = Core(words, kernel, copy.deepcopy(memory), target=target).run()
     program = "\n".join(f"{word:016x}" for word in words)
     outcome = cosim.cosim(program, kernel, memory, folder, target=target, **options)
-    assert clock or outcome.counters == simulated
+    assert varies or outcome.counters == simulated
     memory.__dict__.update(outcome.memory.__dict__)
     return outcome.counters
 
@@ -68,15 +74,16 @@ def test_lint(target):
 @pytest.mark.parametrize("target", TARGETS)
 def test_yosys_accepts_the_core(tmp_path, target):
     """Synthesis reads the same sources. The memories are 2 copies of the vGPRs for each physical
-    lane, 2 of the sGPRs and the program."""
-    memories = 2 * load_target(target).phys_lanes + 2 + 1
+    lane, 2 of the sGPRs, the program, the cache, the LDS and the SFU tables for each two lanes."""
+    lanes = load_target(target).phys_lanes
+    memories = 2 * lanes + 2 + 1 + 2 + lanes // 2
     files = cosim.sources("gpu_core")[:-1]
     for path in files:  # relative names, because `read_slang` cannot read quoted ones
         shutil.copy(path, tmp_path)
     names = " ".join(path.name for path in files)
     script = f"read_slang --top gpu_core -G T=target_pkg::{target.upper()} {names}; proc; opt; "
     script += "check -assert; flatten; select -assert-count 0 t:$dlatch; "
-    script += f"memory -nomap; select -assert-count {memories} t:$mem_v2 n:*mem %i"
+    script += f"memory -nomap; select -assert-count {memories} t:$mem_v2 n:*mem n:*rom %u %i"
     result = toolchain.run("yosys", "-p", script, cwd=tmp_path)
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr
 
@@ -298,14 +305,16 @@ def test_warps_overlap(target, tmp_path):
     assert cycles(2, load, **slow) < cycles(2, source) + 2 * 300 + 50
 
 
-def test_a_finished_load_is_not_starved(tmp_path):
-    """Vector code of a single warp fills the pipeline. The loads of the others get through."""
-    body = "\n".join(f"ADD.u32 v{n}, sr_lane_id, s0" for n in range(8))
-    source = f"MOVI s2, {BASE}\nLD.b32.glob s1, [s2 + sr_zero + 0]\n" + loop(body)
-    run_source(source, tmp_path, grid=(8, 1), vgprs=8)
+@pytest.mark.parametrize("target", TARGETS)
+def test_a_finished_load_is_not_starved(target, tmp_path):
+    """Seven warps fill the pipeline without a gap. The load of the other one still gets through."""
+    busy = "\n".join(f"ADD.u32 v{n % 8}, sr_lane_id, s0" for n in range(60))
+    source = f"MOVI s2, {BASE}\nMOVI s0, 1\nSUB.u32 s3, sr_bid_x, c_three\nBRA.nz s3, .busy\n"
+    source += f"LD.b32.glob s1, [s2 + sr_zero + 0]\nEXIT\n.busy:\n{busy}\nEXIT"
+    run_source(source, tmp_path, target=target, grid=(8, 1), vgprs=8)
     lines = (tmp_path / "rtl.jsonl").read_text(encoding="utf-8").splitlines()
-    loads = [n for n, line in enumerate(lines) if json.loads(line).get("mem_ops")]
-    assert len(loads) == 8 and loads[-1] < len(lines) / 10
+    (load,) = [n for n, line in enumerate(lines) if json.loads(line).get("mem_ops")]
+    assert load < len(lines) / 3
 
 
 INCREMENT = f"""
@@ -339,28 +348,414 @@ def test_reset_ends_a_launch(cycles, tmp_path):
     assert outcome.memory.read(BASE, 64) == bytes([1, 0, 0, 0]) * 16
 
 
-def test_a_program_error_is_reported_by_the_simulator(tmp_path):
-    """The core does not check addresses (ISS-043)."""
-    program = "\n".join(
-        f"{w:016x}" for w in parse("LD.b32.glob s0, [c_one + c_four + 0]\nEXIT").words()
-    )
-    kernel = KernelDescriptor((8, 1), 1)
+FAULTS = {
+    "misaligned": (f"MOVI s0, {BASE + 2}\nLD.b32.glob s1, [s0 + sr_zero + 0]", "misaligned", 2),
+    "misaligned store": (
+        f"MOVI s0, {BASE + 33}\nST.u16.glob [s0 + sr_zero + 0], s0",
+        "misaligned",
+        2,
+    ),
+    "const": ("LD.b32.const s1, [sr_zero + sr_zero + 32]", "outside the 32 bytes of CONST", 3),
+    "const, across the end": ("LD.b32.const s1, [sr_zero + sr_zero + 29]", "outside the 32", 3),
+    "const, far behind": ("MOVI s0, -4\nLD.b32.const s1, [s0 + sr_zero + 0]", "outside the 32", 3),
+    "lds": ("MOVI v0, 1\nST.b32.lds [sr_zero + sr_zero + 16], v0", "16", 4),
+    "opcode": (".word", "illegal opcode", 1),
+    "reserved bit": (".bit", "NOP", 1),
+}
+
+
+@pytest.mark.parametrize("name", FAULTS)
+def test_faults(name, tmp_path):
+    """ISS-043: the core stops at a wrong instruction and names it, and the simulator agrees."""
+    source, message, cause = FAULTS[name]
+    words = parse("NOP\nEXIT").words()
+    if source.startswith("."):
+        words[0] = 0 if source == ".word" else words[0] | 1
+    else:
+        words = parse(source + "\nEXIT").words()
+    memory = Memory(size=4096)
+    memory.write(memory.alloc(64), bytes(64))
+    kernel = KernelDescriptor((8, 1), 1, lds_bytes=16, const_base=BASE, const_size=32)
+    program = "\n".join(f"{word:016x}" for word in words)
+    with pytest.raises((SimError, IllegalInstruction), match=message) as error:
+        cosim.cosim(program, kernel, memory, tmp_path, timeout=2000)
+    # Without this note, the core went on and only the simulator has seen it.
+    assert error.value.__notes__ == [f"The RTL reports it too, as fault {cause}."]
+
+
+@pytest.mark.parametrize("space", ["const", "lds"])
+def test_regions_smaller_than_an_access(space, tmp_path):
+    """Most kernels have no LDS at all. The limit minus the size must not wrap around."""
+    program = parse(f"LD.b32.{space} s1, [sr_zero + sr_zero + 0]\nEXIT").hex()
+    memory = Memory(size=4096)
+    memory.write(memory.alloc(64), bytes(64))
+    kernel = KernelDescriptor((8, 1), 1, lds_bytes=0, const_base=BASE, const_size=2)
+    with pytest.raises(SimError, match="outside") as error:
+        cosim.cosim(program, kernel, memory, tmp_path, timeout=2000)
+    assert "The RTL reports it too" in error.value.__notes__[0]
+
+
+def test_unmapped_memory_is_reported(tmp_path):
+    """No hardware knows which addresses the host has allocated, so the bus model checks them."""
+    program = parse("LD.b32.glob s0, [c_eight + sr_zero + 0]\nEXIT").hex(0)
     memory = Memory(size=4096)
     memory.alloc(4)
     with pytest.raises(BusError, match="no buffer.*warp 0/0/0 at instruction 0, pc 0"):
-        cosim.cosim(program, kernel, memory, tmp_path)
-    source = f"MOVI s0, {BASE + 2}\nLD.b32.glob s0, [s0 + sr_zero + 0]\nEXIT"
-    program = "\n".join(f"{w:016x}" for w in parse(source).words())
-    memory.write(BASE, bytes(4))
-    with pytest.raises(MemoryFault, match="misaligned"):
-        cosim.cosim(program, kernel, memory, tmp_path)
+        cosim.cosim(program, KernelDescriptor((8, 1), 1), memory, tmp_path)
 
 
-@pytest.mark.parametrize("source", ["CMP.u32.eq p1, sr_zero, sr_zero", "LD.b32.lds s0, [s0+s0+0]"])
-def test_the_core_stops_at_what_it_does_not_implement(source, tmp_path):
-    """ISS-043. Stage 1 comes with M4."""
-    words = parse(f"MOVI s0, 0\n{source.replace('+', ' + ')}\nEXIT").words()
-    program = "\n".join(f"{w:016x}" for w in words)
-    kernel = KernelDescriptor((8, 1), 1, lds_bytes=16)
-    with pytest.raises(Mismatch, match="no commit for 200 cycles: warp 0/0/0 at instruction 1"):
-        cosim.cosim(program, kernel, Memory(size=4096), tmp_path, timeout=200)
+DECODE_BENCH = """
+module tb;
+  import isa_pkg::*, core_pkg::*;
+  logic [63:0] words[{count}];
+  instr_t instr;
+  decoded_t decoded;
+  logic legal;
+  decode_unit unit (.*);
+  initial begin
+    $readmemh("words.hex", words);
+    for (int n = 0; n < {count}; n++) begin
+      instr = words[n];
+      #1 $display("%b", legal);
+    end
+    $finish;
+  end
+endmodule
+"""
+
+
+def test_decoder_knows_every_legal_word(tmp_path):
+    """ISA-003: legal words of every variant, and the same with one bit flipped."""
+    isa, rng = load(), random.Random(1)
+    words = []
+    for variant in VARIANTS:
+        for _ in range(12):
+            word = isa.encode(random_instr(rng, *variant))
+            words += [word, *(word ^ 1 << bit for bit in range(64))]
+    words += [rng.getrandbits(64) for _ in range(2000)]
+
+    def legal(word):
+        try:
+            isa.decode(word)
+        except IllegalInstruction:
+            return False
+        return True
+
+    (tmp_path / "words.hex").write_text("\n".join(f"{word:016x}" for word in words))
+    (tmp_path / "tb.sv").write_text(DECODE_BENCH.format(count=len(words)))
+    files = [*cosim.PACKAGES, cosim.ROOT / "rtl" / "decode_unit.sv", tmp_path / "tb.sv"]
+    options = [
+        "--binary",
+        "-Wno-fatal",
+        "-Wno-lint",
+        "--top-module",
+        "tb",
+        "--Mdir",
+        tmp_path / "o",
+    ]
+    built = toolchain.run("verilator", *options, *files, cwd=tmp_path)
+    assert built.returncode == 0, built.stderr
+    run = subprocess.run([tmp_path / "o" / "Vtb"], cwd=tmp_path, capture_output=True, text=True)
+    lines = [line for line in run.stdout.splitlines() if line in ("0", "1")]
+    assert len(lines) == len(words)
+    wrong = [
+        f"{word:016x} {word >> 57:#x}: RTL {line}"
+        for word, line in zip(words, lines, strict=True)
+        if (line == "1") != legal(word)
+    ]
+    assert not wrong, wrong[:20]
+
+
+# Stages 1 to 3 -----------------------------------------------------------------------------------
+
+F16_EDGE = [0x0000, 0x8000, 0x0001, 0x83FF, 0x0400, 0x8400, 0x3BFF, 0x3C00, 0xBC00, 0x3C01, 0x3555]
+F16_EDGE += [0x7BFF, 0xFBFF, 0x7C00, 0xFC00, 0x7E00, 0xFD01, 0x4248, 0xC000, 0x1400, 0x9400, 0x6400]
+SKIPPED = {"NOP", "EXIT", "BRA", "CALL", "RET", "BAR", "SAVEXEC", "SETEXEC", "LD", "ST", "ATOM_ADD"}
+ARITHMETIC = [variant for variant in VARIANTS if variant[0].name not in SKIPPED]
+
+
+PREDICATES = {("CMP", "rd"), ("PLOG", "rd"), ("PLOG", "rs1"), ("PLOG", "rs2"), ("VOTE", "rs1")}
+PREDICATES |= {("SEL", "rs3")}
+
+
+def random_word(rng: random.Random) -> int:
+    kind = rng.random()
+    if kind < 0.35:
+        return rng.choice(F16_EDGE) << 16 | rng.choice(F16_EDGE)
+    if kind < 0.6:  # f16 numbers close to 1, whose sums cancel
+        return rng.randrange(0x3400, 0x4400) << 16 | rng.randrange(0xB400, 0xC400)
+    if kind < 0.75:
+        return rng.choice(EDGE)
+    return rng.getrandbits(32) >> rng.randrange(0, 32, 4)
+
+
+def random_arithmetic(rng: random.Random, count: int) -> str:
+    """Every instruction without memory accesses, on few registers, under changing EXEC masks."""
+    isa = load()
+    sgpr, named = isa.sgpr.start, isa.named_by_name
+    lines = [
+        f"MOVI s14, {BASE:#x}",
+        "SHL.u32 v14, sr_lane_id, c_two",
+        "SHL.u32 v13, sr_warp_id, c_eight",
+    ]
+    lines.append("ADD.u32 v14, v14, v13")
+    for n in range(12):
+        lines.append(f"LD.b32.glob v{n}, [s14 + v14 + {64 * n}]")
+        lines.append(f"LD.b32.glob s{n}, [s14 + sr_zero + {4 * rng.randrange(256)}]")
+    lines += [f"CMP.u32.lt p{n}, v{n}, v{n + 1}" for n in range(1, 8)]
+
+    def renamed(instr):
+        """The same instruction on v0 to v11 and s0 to s11."""
+
+        def register(name, reg):
+            if name not in isa.by_name[instr.name].used_operands(instr.space, instr.type):
+                return reg
+            if (instr.name, name) in PREDICATES:
+                return reg
+            if reg in isa.sgpr:
+                return sgpr + reg % 12
+            return reg % 12 if reg in isa.vgpr else reg
+
+        fields = {
+            name: register(name, getattr(instr, name)) for name in ("rd", "rs1", "rs2", "rs3")
+        }
+        return dataclasses.replace(instr, **fields)
+
+    def some(n):
+        for _ in range(n):
+            instr = renamed(random_instr(rng, *rng.choice(ARITHMETIC)))
+            if named["sr_clock"].id in (instr.rs1, instr.rs2, instr.rs3):
+                continue
+            lines.append(disasm(isa, isa.encode(instr)))
+
+    def predicate():
+        return rng.choice(["", "~"]) + f"p{rng.randrange(1, 8)}"
+
+    some(count // 4)
+    for block in range(count // 16):
+        kind = rng.random()
+        if kind < 0.6:  # if and else, sometimes with another one inside
+            lines.append(f"SAVEXEC s12, {predicate()}, .else{block}")
+            some(rng.randrange(1, 8))
+            if rng.random() < 0.5:
+                lines.append(f"SAVEXEC s13, {predicate()}")
+                some(rng.randrange(0, 4))
+                lines.append("SETEXEC s13")
+            lines.append(f".else{block}:")
+            lines.append(f"SETEXEC.xor s12, .end{block}")
+            some(rng.randrange(1, 6))
+            lines += [f".end{block}:", "SETEXEC s12"]
+        elif kind < 0.8:
+            lines += [f"CALL s15, .sub{block}", f"BRA .after{block}", f".sub{block}:"]
+            some(rng.randrange(1, 5))
+            lines += ["RET s15", f".after{block}:"]
+        else:
+            lines += [f"VOTE.any s12, {predicate()}", f"BRA.z s12, .on{block}"]
+            some(rng.randrange(1, 5))
+            lines += [f".on{block}:", "BAR"]
+        some(rng.randrange(0, 8))
+    return "\n".join([*lines, "EXIT"])
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("seed", range(12))
+def test_random_arithmetic(target, seed, tmp_path):
+    rng = random.Random(seed)
+    block, grid, vgprs = [((8, 1), (1, 1), 16), ((16, 1), (3, 1), 16), ((64, 1), (1, 1), 16)][
+        seed % 3
+    ]
+    data = b"".join(random_word(rng).to_bytes(4, "little") for _ in range(1024))
+    source = random_arithmetic(rng, 400)
+    run_source(source, tmp_path, block, grid, 4096, data, vgprs, target=target, seed=seed)
+
+
+def test_every_f16_pair_of_edges(tmp_path):
+    """ADD, MIN, MAX, FMA and CMP on all pairs of special numbers, and SFU and CVT on many."""
+    rng = random.Random(3)
+    pairs = [(a, b) for a in F16_EDGE for b in F16_EDGE]
+    pairs += [(rng.getrandbits(16), rng.getrandbits(16)) for _ in range(1024 - len(pairs))]
+    data = b"".join((a | b << 16).to_bytes(4, "little") for a, b in pairs)
+    source = f"""
+        MOVI s0, {BASE}
+        SHL.u32 v0, sr_tid_x, c_two
+        SHL.u32 v1, sr_bid_x, c_eight
+        ADD.u32 v0, v0, v1
+        LD.b32.glob v2, [s0 + v0 + 0]
+        ADD.f16 v3, v2, v2.h
+        SUB.f16 v3.h, v2, v2.h
+        FMA.f16 v4, v2, v2.h, v2
+        FMA.f16 v4.h, v2, v2, v2.h
+        FMA.f16x2 v5, v2, v4, v3
+        MIN.f16 v6, v2, v2.h
+        MAX.f16 v6.h, v2, v2.h
+        CMP.f16.eq p1, v2, v2.h
+        CMP.f16.ne p2, v2, v2.h
+        CMP.f16.lt p3, v2, v2.h
+        CMP.f16.le p4, v2, v2.h
+        """
+    for number, fn in enumerate(("rcp", "rsq", "sin", "cos")):
+        source += f"SFU.f16.{fn} v{7 + number}, v2\nSFU.f16.{fn} v{7 + number}.h, v2.h\n"
+    for kind in ("i32", "u32", "q16_16", "q8_24"):
+        for mode in ("", ".rnd", ".sat", ".rnd.sat"):
+            source += f"CVT.{kind}.f16{mode} v11, v2\n"
+        source += f"CVT.f16.{kind} v12, v2\nCVT.f16.{kind} v12.h, v11\n"
+    run_source(source + "EXIT", tmp_path, (64, 1), (16, 1), 4096, data)
+
+
+def random_memory(rng: random.Random) -> str:
+    """Loads and stores of all spaces and sizes. Each thread has 32 bytes of its own in GLOB and in
+    LDS, and all threads share 64 bytes that only ATOM_ADD changes."""
+    lines = [f"MOVI s0, {BASE:#x}", f"MOVI s1, {BASE + 1024:#x}", "MUL.u32 v0, sr_bid_x, sr_bdim_x"]
+    lines += ["ADD.u32 v0, v0, sr_tid_x", "SHL.u32 v0, v0, c_four", "ADD.u32 v0, v0, v0"]
+    lines += [
+        "SHL.u32 v1, sr_tid_x, c_four",
+        "ADD.u32 v1, v1, v1",
+        "MUL.u32 v2, sr_lane_id, c_four",
+    ]
+    lines += ["AND.u32 v3, sr_lane_id, c_three", "CMP.u32.lt p1, v3, c_two"]
+    lines += [f"ST.b32.lds [v1 + sr_zero + {offset}], v0" for offset in range(0, 32, 4)]
+    lines += ["MOVI v4, 5", "MOVI v5, 7", "MOVI v6, 9", "MOVI v7, 11", "MOVI s4, 13"]
+    sizes = {"b32": 4, "u8": 1, "i8": 1, "u16": 2, "i16": 2}
+    epoch = 0
+    for _ in range(70):
+        guard = rng.choice(["", "", "", "@p1 ", "@~p1 "])
+        reg = f"v{rng.randrange(4, 8)}"
+        kind = rng.choice(sorted(sizes))
+        offset = rng.randrange(0, 32, sizes[kind])
+        space, base = rng.choice([("glob", "s1 + v0"), ("lds", "v1 + sr_zero")])
+        what = rng.random()
+        if what < 0.35:
+            lines.append(f"{guard}LD.{kind}.{space} {reg}, [{base} + {offset}]")
+        elif what < 0.65:
+            kind = {"i8": "u8", "i16": "u16"}.get(kind, kind)
+            lines.append(f"{guard}ST.{kind}.{space} [{base} + {offset}], {reg}")
+        elif what < 0.75:
+            lines.append(f"{guard}LD.{kind}.const {reg}, [v2 + sr_zero + {offset}]")
+        elif what < 0.8:
+            lines.append(f"LD.b32.const s4, [sr_zero + sr_zero + {4 * rng.randrange(64)}]")
+        elif what < 0.9:
+            place = rng.choice(["s0 + v2 + 256", "s0 + sr_zero + 256", "s0 + v3 + 252"])
+            if "v3" in place:
+                lines.append("SHL.u32 v3, sr_lane_id, c_two")
+                place = "s0 + v3 + 256"
+            rd = rng.choice([reg, "s5", "sr_zero"])
+            place, value = ("s0 + sr_zero + 260", "s4") if rd == "s5" else (place, reg)
+            guard = "" if rd == "s5" else guard
+            lines.append(f"{guard}ATOM_ADD.u32.glob {rd}, [{place}], {value}")
+        elif what < 0.95:
+            lines.append(f"{guard}ATOM_ADD.u32.lds {reg}, [v1 + sr_zero + {offset & ~3}], v6")
+        else:
+            epoch += 1
+            lines.append("BAR")
+        lines.append(f"ADD.u32 v{rng.randrange(4, 8)}, {reg}, sr_lane_id")
+    return "\n".join([*lines, "EXIT"])
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("seed", range(10))
+def test_random_memory(target, seed, tmp_path):
+    """Results of ATOM_ADD depend on the order of the warps, so the counters are not compared."""
+    rng = random.Random(seed)
+    memory = Memory(size=16384)
+    memory.write(memory.alloc(1024 + 32 * 64), rng.randbytes(1024 + 32 * 64))
+    block, grid = [((8, 1), (1, 1)), ((16, 1), (4, 1)), ((64, 1), (1, 1)), ((8, 1), (8, 1))][
+        seed % 4
+    ]
+    kernel = KernelDescriptor(
+        block, 8, grid, lds_bytes=32 * block[0], const_base=BASE, const_size=256
+    )
+    options = SLOW if seed % 2 else {"latency": (8, 12)}
+    words = parse(random_memory(rng)).words()
+    program = "\n".join(f"{word:016x}" for word in words)
+    cosim.cosim(program, kernel, memory, tmp_path, target=target, seed=seed, **options)
+
+
+def test_lds_limits_the_resident_workgroups(tmp_path):
+    """ARCH-045: 4 warp slots are free, but the LDS has room for 2 workgroups of 8000 bytes only."""
+    source = "SHL.u32 v0, sr_lane_id, c_two\nST.b32.lds [v0 + sr_zero + 7968], sr_bid_x\nBAR\n"
+    source += "NOP\n" * 40 + "LD.b32.lds v1, [v0 + sr_zero + 7968]\n"
+    source += f"MOVI s0, {BASE}\nSHL.u32 s1, sr_bid_x, c_two\nSHL.u32 s1, s1, c_three\n"
+    source += "ADD.u32 s0, s0, s1\nST.b32.glob [s0 + v0 + 0], v1\nEXIT"
+    memory = Memory(size=4096)
+    memory.alloc(256)
+    kernel = KernelDescriptor((8, 1), 2, (8, 1), lds_bytes=8000)
+    run_rtl(parse(source).words(), kernel, memory, tmp_path)
+    assert memory.read(BASE, 256) == b"".join(n.to_bytes(4, "little") * 8 for n in range(8))
+
+
+def test_constants_are_fresh_in_every_launch(tmp_path):
+    """ARCH-046: each launch reads what the one before has written elsewhere, through one cache."""
+    source = f"""
+        MOVI s0, {BASE}
+        LD.b32.const s1, [sr_zero + sr_zero + 0]
+        LD.b32.glob s2, [s0 + sr_zero + 64]
+        ADD.u32 s2, s2, s1
+        CMP.u32.eq p1, sr_lane_id, sr_zero
+        @p1 ST.b32.glob [s0 + sr_zero + 64], s2
+        EXIT"""
+    memory = Memory(size=4096)
+    memory.write(memory.alloc(256), (5).to_bytes(4, "little") * 64)
+    kernel = KernelDescriptor((8, 1), 2, const_base=BASE, const_size=4)
+    outcome = cosim.cosim(parse(source).hex(1), kernel, memory, tmp_path, launches=3)
+    assert outcome.memory.read(BASE + 64, 4) == (20).to_bytes(4, "little")
+
+
+KERNEL_TESTS = [
+    (test_stage1, "divergent_if_else"),
+    (test_stage1, "parallel_reduction"),
+    (test_stage1, "tile_binner"),
+    (test_stage2, "gemm"),
+    (test_stage3, "packed_matrix_multiply"),
+    (test_stage3, "quad_derivatives_and_warp_sums"),
+]
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("timing", [{"latency": (8, 12)}, SLOW], ids=["fast", "slow"])
+@pytest.mark.parametrize(("module", "name"), KERNEL_TESTS, ids=[name for _, name in KERNEL_TESTS])
+def test_proof_kernels_of_higher_stages(module, name, timing, target, tmp_path, monkeypatch):
+    """The exit criteria of M4 and M5, with the checks of the simulator tests."""
+
+    def run(words, kernel, memory, seed, stage):
+        return run_rtl(words, kernel, memory, tmp_path, target=target, stage=stage, **timing)
+
+    monkeypatch.setattr(test_stage1, "run", run)
+    getattr(module, f"test_{name}")(seed=None)
+
+
+EXAMPLE_SIZES = {"gradient": (24, 16), "matmul_tuned": (16, 16), "mandelbrot": (24, 16)}
+EXAMPLE_SIZES |= {"plasma": (24, 16)}
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("name", EXAMPLE_SIZES)
+def test_examples(name, target, tmp_path, monkeypatch):
+    """The example shaders draw the image of their plain Python reference."""
+
+    def run(words, kernel, memory, seed, stage, target):
+        options = {"target": target, "stage": stage, "latency": (8, 12)}
+        return run_rtl(words, kernel, memory, tmp_path, **options)
+
+    monkeypatch.setattr(examples.host, "run", run)
+    host = examples.host.Host(*EXAMPLE_SIZES[name], target)
+    examples.EXAMPLES[name].draw(host)
+    assert host.pixels() == examples.EXAMPLES[name].reference(*EXAMPLE_SIZES[name])
+
+
+STRESS = ["histogram", "scan_shuffle", "bitonic_shuffle", "sphere_trace"]
+
+
+@pytest.mark.parametrize("name", STRESS)
+def test_stress_kernels(name, tmp_path, monkeypatch):
+    """Shared memory, atomics, shuffles and f16 in larger kernels."""
+
+    def run(words, kernel, memory, stage, target, **_):
+        program = "\n".join(f"{word:016x}" for word in words)
+        options = {"target": target, "stage": stage, "latency": (8, 12)}
+        outcome = cosim.cosim(program, kernel, memory, tmp_path, **options)
+        memory.__dict__.update(outcome.memory.__dict__)
+        return outcome.counters
+
+    monkeypatch.setattr(stress.host, "run", run)
+    module = stress.KERNELS[name]
+    assert differences(module.run(stress.host.Host(module.STAGE)), module.reference()) == []

@@ -45,7 +45,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | :--- | :--- |
 | `spec/isa.yaml` | Only source for opcodes, bitfields, legal modifiers, stages and static types |
 | `spec/targets.yaml` | Only source for target parameters and profiles |
-| `spec/costs.yaml` | Assumed costs per profile, for estimates by the trace tools |
+| `spec/costs.yaml` | Costs per profile, for estimates by the trace tools. Measured for `ecp5_85f` |
 | `docs/architecture.md`, `docs/isa.md`, `docs/verification.md` | Specs (`ARCH`, `ISA`, `SIM` requirements) |
 | `docs/fpga_target_profiles.md` | Target profiles and launch limits (`TGT` requirements) |
 | `docs/decisions.md`, `docs/issues.md` | Decision register (`DEC`) and open questions (`ISS`) |
@@ -63,8 +63,15 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `rtl/core_pkg.sv` | Kernel descriptor and commit port of the core, written by hand |
 | `rtl/gpu_core.sv` | The core: pipeline, fetch, register files and commit port. Its first comment lists the stages |
 | `rtl/dispatcher.sv`, `rtl/scoreboard.sv`, `rtl/round_robin.sv` | Which warp runs where and when: launches, dependencies and choice |
-| `rtl/decode_unit.sv`, `rtl/int_alu.sv`, `rtl/lsu_blocking.sv`, `rtl/ram_1r1w.sv` | Other parts: decoder, ALU of one lane, `GLOB` access and block RAM |
-| `synth/`, `tools/synth.py` | Places and routes the core for the ULX3S and reports its size and clock |
+| `rtl/execute_lane.sv`, `rtl/multiply_add.sv`, `rtl/f16_fma.sv`, `rtl/sfu.sv`, `rtl/shuffle.sv` | Arithmetic: everything in one lane, its two multiply-add units, and the parts that all lanes share. `tools/gen_sv_pkg.py` generates `sfu_pkg.sv` |
+| `rtl/lsu.sv` | All memory accesses, with the cache and `LDS` |
+| `rtl/decode_unit.sv`, `rtl/ram_1r1w.sv` | Decoder and block RAM |
+| `rtl/shader/` | The shader unit around the core: images, memory, display and host |
+| `rtl/pvrfpga/` | Copies from the project pvrfpga (MIT): SDRAM, display, serial port, clock crossings. The first line of each names its source and what was changed. Fix errors there first |
+| `synth/`, `tools/synth.py` | Places and routes the core alone for the ULX3S and reports its size and clock |
+| `synth/ulx3s_shader.sv`, `tools/bitstream.py` | The shader unit on the board, and its bitstream |
+| `shader/` | Shaders, the DSL around them, and the host of the board. `shader/README.md` |
+| `tb/shader_tb.sv`, `tb/shader_sim.py`, `tb/shader_bench.py`, `tb/sdram_model.sv` | The whole shader unit in simulation, driven by a list of host steps |
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
@@ -92,6 +99,9 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just rtl` | Regenerate the packages in `rtl/` from `spec/` |
 | `just toolchain` | Install the hardware tools into `.tools/`, or show their versions |
 | `just synth` | Place and route the core for the ULX3S. Writes `report.md` and `report.json` to `build/synth/`. Not part of `just check` |
+| `just bitstream --load` | Build the shader unit and load it into the board. Writes `report.md` and `report.json` to `build/shader/<name>/` |
+| `just shader --board PORT --check` | Compare the board with the simulator |
+| `uv run python -m tools.study_timing` | Measure latencies on the RTL and compare them with `spec/costs.yaml`. Run it after a change to the pipeline |
 | `uv run python -m tools.check_ids` | Check the IDs in docs and code |
 
 ## Co-simulation
@@ -100,7 +110,7 @@ difference (SIM-015). `tests/test_gpu_core.py` shows how to use it.
 
 - **Block RAM:** in simulation, a read of the address that is being written returns a wrong value on purpose
   (`rtl/ram_1r1w.sv`), because hardware returns an undefined one.
-- **Parameters** of the core other than the target: `parameters=(("SCALAR_BEATS", 4),)`.
+- **Parameters** of the core other than the target: `parameters=(("ENTRIES", 8),)`.
 - **A core** is a module in `rtl/` with the ports of `tb/stub_core.sv` (ARCH-051). `core=` names it.
 - **Results** are in the given folder: `bench.log`, and `rtl.jsonl` with the trace of the RTL. `just trace` reads it, so
   `just trace diff sim.jsonl rtl.jsonl` shows the instructions before a difference.

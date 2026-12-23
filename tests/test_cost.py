@@ -208,10 +208,7 @@ def test_patterns(addresses, expected):
 def test_direct_mapped_cache():
     cache = LineCache(2048, 32)  # 64 lines
     assert [cache.load(n) for n in (0, 0, 64, 0, 1, 1)] == [False, True, False, False, False, True]
-    cache.drop(65)  # not present, so line 1 stays
-    assert cache.load(1)
-    cache.drop(1)
-    assert not cache.load(1)
+
     assert not any(LineCache(0, 32).load(0) for _ in range(3))  # BYPASS
 
 
@@ -248,8 +245,8 @@ def test_memory_analysis(accesses):
         ("LD", "uniform", 1, 1),
         ("LD", "consecutive", 1, 0),
         ("LD", "uniform", 1, 0),
-        ("ATOM_ADD", "uniform", 1, 0),
-        ("LD", "scalar", 1, 0),  # the atomic removed the line
+        ("ATOM_ADD", "uniform", 1, 1),
+        ("LD", "scalar", 1, 1),  # the atomic wrote the line in the cache too
         ("ST", "consecutive", 1, 0),
     ]
     groups = analysis.groups(analysis.accesses, lambda a: a.pc)

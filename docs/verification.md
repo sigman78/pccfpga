@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.11
+Rev: 0.12
 Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.
@@ -37,7 +37,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 - **SIM-014** **Cost Estimates:** Tools may estimate cycles from a finished trace, using the assumed costs in `spec/costs.yaml`. The file has profiles for the targets of interest, and made-up profiles that change costs or target parameters. (DEC-069)
   - The simulator does not read the costs, and traces do not contain them, so an estimate never changes a result or the comparison with RTL.
   - Time lines and occupancy views are estimates too.
-  - Every estimate names its profile and says that it is an estimate. The costs are guesses until ISS-037 is answered.
+  - Every estimate names its profile and says that it is an estimate. The costs of `ecp5_85f` are measured on the RTL, and those of other profiles are guesses. (DEC-077)
 - **SIM-015** **Co-Simulation:** The core has a commit port, `commit_t` in `rtl/core_pkg.sv`. For each commit, the test bench runs the next instruction of the same warp in the simulator and compares the two bit for bit. (DEC-073)
   - A commit describes one whole instruction, whatever its number of beats. It has the contents of a SIM-007 record, plus the instruction word and the value of `sr_clock` that the instruction saw (SIM-008).
   - It names the warp by workgroup and `sr_warp_id`, not by warp slot. The dispatcher may choose slots as it likes.
@@ -46,6 +46,8 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - The half of a register that the simulator calls uninitialized is not compared. Hardware copies it without knowing.
   - After the launch, every warp must have exited, and global memory must be the same byte for byte. This finds stores that the commit port shows but the bus does not, or the reverse.
   - The simulator runs with all its checks, so a program error is reported as such and not as a difference.
+  - If the core reports a fault (ARCH-052), the simulator must refuse the same instruction, and its error says that the RTL found it too. (DEC-079)
+- **SIM-016** **System Test:** The shader unit runs as a whole in simulation, with models of the SDRAM and of the host at the serial port. Every pixel must equal the simulator's, in memory and as the display gets it. The same comparison runs on the board. (DEC-081)
 
 ## 3. Coverage
 
@@ -54,11 +56,13 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 | SIM-001 to SIM-006 | Done for every encoded instruction |
 | SIM-007 | JSONL done, analyzed by `tools/trace`. CSV not implemented |
 | SIM-008 to SIM-014 | Done |
-| SIM-015 | Test bench done. `rtl/gpu_core.sv` passes for Stage 0 with 8 warps |
+| SIM-015 | Done for every instruction, on both targets: random programs, `f16` edge cases, faults, and all proof, example and stress kernels (`tests/test_gpu_core.py`) |
+| SIM-016 | Done (`tests/test_shader.py`). On the board: `just shader --board PORT --check` |
 
 ---
 
 ## Changelog
+- **0.12** (2026.12.23): Applied DEC-077, DEC-079 and DEC-081: added SIM-016, faults in SIM-015 and measured costs in SIM-014.
 - **0.11** (2026.12.23): Applied DEC-073: added SIM-015.
 - **0.10** (2026.12.23): Applied DEC-069: added SIM-014. SIM-013 allows an explanation in the first line.
 - **0.9** (2026.12.22): Wording follows `docs/glossary.md` (DEC-065).

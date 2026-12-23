@@ -1,7 +1,7 @@
 // Takes a launch and gives its warps to the warp slots: whole workgroups, in row-major order, as soon
-// as there are enough free slots (SIM-010). Slot n owns the vGPRs from n * vgpr_count (ARCH-023).
-//
-// `lds_bytes` does not limit the resident workgroups yet. That comes with the LDS in M4.
+// as there are enough free slots (SIM-010). Slot n owns the vGPRs from n * vgpr_count (ARCH-023). In
+// the same way, resident workgroup n owns the LDS from n * lds_bytes (ARCH-045). The dispatcher also
+// counts the warps that wait at a barrier (ARCH-043).
 
 module dispatcher
   import core_pkg::*, target_pkg::*;
@@ -10,7 +10,8 @@ module dispatcher
     localparam int unsigned LANES = T.phys_lanes,
     localparam int unsigned BEATS = WARP_SIZE / LANES,
     localparam int unsigned SLOT_BITS = $clog2(T.max_warps),
-    localparam int unsigned BASE_BITS = $clog2(T.vgpr_pool_per_lane)
+    localparam int unsigned BASE_BITS = $clog2(T.vgpr_pool_per_lane),
+    localparam int unsigned LDS_BITS = $clog2(T.lds_bytes)
 ) (
     input logic clk,
     input logic rst,
@@ -22,6 +23,9 @@ module dispatcher
     output logic [6:0] block_x,
     output logic [6:0] block_y,
     output logic [T.max_warps-1:0][BASE_BITS-1:0] vgpr_base,
+    input logic [SLOT_BITS-1:0] lds_slot,
+    output logic [LDS_BITS-1:0] lds_base,  // of the warp in `lds_slot`
+    input logic memory_idle,
     // A warp starts
     output logic start,
     output logic [SLOT_BITS-1:0] start_slot,
@@ -33,12 +37,18 @@ module dispatcher
     input logic stop,
     input logic [SLOT_BITS-1:0] stop_slot,
     output logic [T.max_warps-1:0] resident,
+    // A warp waits at a barrier, and all warps of its workgroup have come
+    input logic arrive,
+    input logic [SLOT_BITS-1:0] arrive_slot,
+    output logic release_group,
+    output logic [T.max_warps-1:0] release_slots,
     // Thread positions of the lanes in one beat. They are the same in every workgroup (ARCH-012).
     input logic [2:0] tid_warp_id,
     input logic [2:0] tid_beat,
     output logic [LANES-1:0][5:0] tid_x,
     output logic [LANES-1:0][5:0] tid_y
 );
+  localparam int unsigned WARPS = T.max_warps;
   localparam int unsigned THREADS = 64;  // at most in a workgroup (ARCH-010)
 
   typedef enum logic [1:0] {
@@ -59,13 +69,39 @@ module dispatcher
   logic numbered, last_thread;
   logic [SLOT_BITS:0] slot;  // T.max_warps when all are done
   logic [BASE_BITS+4:0] base, base_end;
-  logic [T.max_warps-1:0] usable, free;
+  logic [WARPS-1:0] usable, free;
+
+  // Resident workgroups
+  logic [LDS_BITS:0] lds_bytes;  // a multiple of 4
+  logic [LDS_BITS+4:0] lds_next, lds_end;
+  logic [WARPS-1:0][LDS_BITS-1:0] group_lds;
+  logic [WARPS-1:0] group_usable, group_busy;
+  logic [WARPS-1:0][2:0] group_left, group_arrived;  // warps that run, minus 1, and that wait
+  logic [WARPS-1:0][SLOT_BITS-1:0] group_of;  // each warp slot
+  logic [SLOT_BITS-1:0] free_group, group, stop_group, arrive_group;
+  logic group_found;
 
   assign launch_ready = state == IDLE;
   assign last_thread = x + 1 == block_x && y + 1 == block_y;
   assign base_end = base + (BASE_BITS + 5)'(vgpr_count);
   assign free = usable & ~resident;
   assign start = state == START;
+  assign lds_end = lds_next + (LDS_BITS + 5)'(lds_bytes);
+  assign stop_group = group_of[stop_slot];
+  assign arrive_group = group_of[arrive_slot];
+  assign lds_base = group_lds[group_of[lds_slot]];
+
+  always_comb begin
+    group_found = 1'b0;
+    free_group  = '0;
+    for (int n = WARPS - 1; n >= 0; n--)
+      if (group_usable[n] && !group_busy[n]) begin
+        group_found = 1'b1;
+        free_group  = SLOT_BITS'(n);
+      end
+    for (int n = 0; n < WARPS; n++) release_slots[n] = group_of[n] == arrive_group;
+    release_group = arrive && group_arrived[arrive_group] == last_warp;
+  end
 
   logic [SLOT_BITS:0] free_count;
   always_comb begin
@@ -79,7 +115,12 @@ module dispatcher
   end
 
   always_ff @(posedge clk) begin
-    if (stop) resident[stop_slot] <= 1'b0;
+    if (stop) begin
+      resident[stop_slot] <= 1'b0;
+      group_left[stop_group] <= group_left[stop_group] - 1;
+      if (group_left[stop_group] == '0) group_busy[stop_group] <= 1'b0;
+    end
+    if (arrive) group_arrived[arrive_group] <= release_group ? '0 : group_arrived[arrive_group] + 1;
     case (state)
       IDLE:
       if (launch_valid) begin
@@ -89,6 +130,9 @@ module dispatcher
         block_x <= 7'(kernel.block_x);
         block_y <= 7'(kernel.block_y);
         vgpr_count <= 8'(kernel.vgpr_count);
+        lds_bytes <= {kernel.lds_bytes[LDS_BITS:2] + (LDS_BITS - 1)'(kernel.lds_bytes[1:0] != '0),
+                      2'b00};
+        lds_next <= '0;
         start_bid_x <= '0;
         start_bid_y <= '0;
         start_warp_id <= '0;
@@ -115,16 +159,26 @@ module dispatcher
         if (32'(slot) != T.max_warps) begin
           vgpr_base[SLOT_BITS'(slot)] <= BASE_BITS'(base);
           usable[SLOT_BITS'(slot)] <= 32'(base_end) <= T.vgpr_pool_per_lane;
+          group_lds[SLOT_BITS'(slot)] <= LDS_BITS'(lds_next);
+          group_usable[SLOT_BITS'(slot)] <= 32'(lds_end) <= T.lds_bytes;
+          lds_next <= lds_end;
           base <= base_end;
           slot <= slot + 1;
         end else if (numbered) state <= WAIT;
       end
       WAIT:
       if (all_started) begin
-        if (resident == '0) state <= IDLE;
-      end else if (free_count > (SLOT_BITS + 1)'(last_warp)) state <= START;
+        if (resident == '0 && memory_idle) state <= IDLE;
+      end else if (free_count > (SLOT_BITS + 1)'(last_warp) && group_found) begin
+        group <= free_group;
+        group_busy[free_group] <= 1'b1;
+        group_left[free_group] <= last_warp;
+        group_arrived[free_group] <= '0;
+        state <= START;
+      end
       START: begin
         resident[start_slot] <= 1'b1;
+        group_of[start_slot] <= group;
         start_warp_id <= start_warp_id + 1;
         if (start_warp_id == last_warp) begin
           start_warp_id <= '0;
@@ -141,6 +195,7 @@ module dispatcher
     if (rst) begin
       state <= IDLE;
       resident <= '0;
+      group_busy <= '0;
     end
   end
 

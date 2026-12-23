@@ -1,0 +1,105 @@
+"""Draw shaders with the simulator or on the board.
+
+Usage: python -m shader NAME [--png FILE] [--size W H] [--time S]
+       python -m shader NAME... --board PORT [--check | --seconds S] [--png FILE]
+
+Without `--board`, the simulator draws one image into `build/shader/NAME.png`. With it, each shader
+runs on the board and appears on its display. `--check` draws single images instead, reads them back
+and compares them with the simulator, bit for bit.
+"""
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+from examples.host import write_png
+from shader.gallery import SHADERS
+from shader.toy import STAGE
+from shader.unit import SECOND, Control, simulate
+
+ROOT = Path(__file__).resolve().parent.parent
+CHECKED = ((0, 0.0), (61, 1.0), (1234, 20.6))  # number and time of the images for --check
+
+
+def draw(name: str, size: tuple[int, int], at: float, png: Path) -> None:
+    frame = round(at * 59.5)
+    pixels, counters = simulate(SHADERS[name], *size, frame, round(at * SECOND))
+    write_png(png, *size, pixels, scale=max(1, 640 // size[0]))
+    each = counters.instructions * 8 / (size[0] * size[1])
+    print(f"{name}: {each:.0f} instructions for 8 pixels, {png}")
+
+
+def check(board, name: str, png: Path) -> bool:
+    good = True
+    for frame, at in CHECKED:
+        now = round(at * SECOND)
+        board.load(SHADERS[name], frame, now)
+        cycles = board.launch(Control.IMAGE)
+        pixels = board.image()
+        wanted, _ = simulate(SHADERS[name], board.width, board.height, frame, now)
+        wrong = sum(a != b for a, b in zip(pixels, wanted, strict=True))
+        verdict = "equal to the simulator" if not wrong else f"{wrong} PIXELS ARE WRONG"
+        print(f"{name}, image {frame}: {verdict}, {cycles:,} cycles", flush=True)
+        good &= not wrong
+    write_png(png, board.width, board.height, pixels, scale=max(1, 640 // board.width))
+    return good
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
+    parser.add_argument("names", nargs="*", metavar="NAME", help="default: all")
+    parser.add_argument("--list", action="store_true", help="show the shaders")
+    parser.add_argument("--png", type=Path, help="default: build/shader/NAME.png")
+    parser.add_argument("--size", type=int, nargs=2, default=(320, 240), metavar=("W", "H"))
+    parser.add_argument("--time", type=float, default=0.0, help="in seconds")
+    parser.add_argument("--board", metavar="PORT", help="serial port, such as /dev/ttyUSB0")
+    parser.add_argument("--check", action="store_true", help="compare with the simulator")
+    parser.add_argument("--seconds", type=float, default=2.0, help="for each shader (default 2)")
+    args = parser.parse_args()
+    unknown = set(args.names) - set(SHADERS)
+    if unknown:
+        parser.error(f"unknown shader {', '.join(sorted(unknown))}; see --list")
+    names = args.names or list(SHADERS)
+    if args.list:
+        for name, shader in SHADERS.items():
+            count = len(shader.program(320, 240).words(STAGE))
+            print(f"{name:12} {count:4} instructions. {shader.about}")
+        return
+
+    def picture(name: str) -> Path:
+        return args.png or ROOT / "build" / "shader" / f"{name}.png"
+
+    if not args.board:
+        for name in names:
+            draw(name, tuple(args.size), args.time, picture(name))
+        return
+    from shader.board import Board, BoardError  # needs pyserial
+
+    good = True
+    try:
+        with Board(args.board) as board:
+            print(f"{board.width} x {board.height} pixels, core at {board.clock / 1e6:.2f} MHz")
+            for name in names:
+                if args.check:
+                    good &= check(board, name, picture(name))
+                    continue
+                board.load(SHADERS[name])
+                board.run()
+                time.sleep(0.2)
+                seen = board.watch(args.seconds)
+                least, most = seen.fewest_cycles, seen.most_cycles
+                print(
+                    f"{name}: {seen.images_per_second:.1f} images/s, {least:,} to {most:,} cycles, "
+                    f"enough for {board.clock / most:.1f} images/s at the slowest, "
+                    f"{'LINES WERE LATE' if seen.late else 'no line was late'}",
+                    flush=True,
+                )
+                good &= not seen.late
+    except BoardError as e:
+        sys.exit(str(e))
+    sys.exit(not good)
+
+
+if __name__ == "__main__":
+    main()

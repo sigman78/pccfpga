@@ -1,29 +1,30 @@
-// One SIMT core. This version (milestone M3) runs Stage 0 with up to MAX_WARPS resident warps.
+// One SIMT core with up to MAX_WARPS resident warps, for all stages of the ISA.
 //
 // Every instruction passes the same stages, so results leave in the order of issue. Only accesses to
-// global memory finish later, in cycles in which no other instruction writes.
+// memory finish later, in cycles in which no other instruction writes (rtl/lsu.sv).
 //
-//   select  a warp that can fetch                    beat   one beat per cycle: register addresses
-//   fetch   read the word at its pc                  read1  read the register files
-//   word    register behind the instruction memory   read2  select the operands
-//   decode  enter it into the scoreboard             x1     add, shift, multiply, resolve branches
-//   choose  a warp whose next instruction can run    x2     select or add up the result
+//   select  a warp that can fetch                    read1  read the register files
+//   fetch   read the word at its pc                  read2  read predicates, select the operands
+//   word    register behind the instruction memory   x1     add, shift, multiply, resolve branches
+//   decode  what the instruction does                x2     address to memory; x2 to x6 finish what
+//   enter   put it into the scoreboard                      takes longer (rtl/execute_lane.sv)
+//   choose  a warp whose next instruction can run    x6     round or saturate, select the result
 //   load    read that instruction from its buffer    write  write the registers, commit
+//   beat    one beat per cycle: register addresses
 //
-// Between decode and choose, the scoreboard needs one more cycle to see that a warp is ready.
+// Between enter and choose, the scoreboard needs one more cycle to see that a warp is ready.
 //
-// A warp has one instruction between fetch and decode, and none while a branch is unresolved. So
-// nothing is ever fetched in vain, and no stage has to be flushed.
+// A warp has one instruction between fetch and enter, and none while a branch is unresolved. So
+// nothing is ever fetched in vain, and no stage has to be flushed. An instruction that writes EXEC
+// counts as a branch (ISA-044), so everything behind it sees the new value.
 //
-// Fixed for now: REG_RAM_OUTREG = 1 and VGPR_READ_PORTS = 2.
+// Fixed for now: REG_RAM_OUTREG = 1, VGPR_READ_PORTS = 2, FMA_MODE = PIPE, a multiplier in each lane,
+// and an LDS that serves one lane per cycle whatever LDS_BANKS says (ISS-044).
 
 module gpu_core
   import isa_pkg::*, core_pkg::*, target_pkg::*;
 #(
     parameter target_t T = DEFAULT_TARGET,
-    // To measure the choices of ISS-037
-    parameter int unsigned SCALAR_BEATS = 1,  // cycles that a scalar instruction occupies
-    parameter int unsigned EARLY_JUMP = 1,  // BRA without a condition is resolved in decode
     parameter int unsigned ENTRIES = 4  // of each warp in the scoreboard
 ) (
     input logic clk,
@@ -43,6 +44,8 @@ module gpu_core
     input logic mem_resp_valid,
     output logic mem_resp_ready,
     input logic [T.mem_bus_width-1:0] mem_resp_data,
+    output logic fault_valid,  // until the next reset (ISS-043)
+    output fault_t fault,
     output logic commit_valid,
     output commit_t commit
 );
@@ -57,7 +60,12 @@ module gpu_core
   localparam int unsigned VGPR_BITS = $clog2(VGPR_WORDS);
   localparam int unsigned SGPR_BITS = $clog2(32'(SGPR_LAST) - 32'(SGPR_FIRST) + 1);
 
-  if (T.reg_ram_outreg != 1 || T.vgpr_read_ports != 2) begin : g_unsupported
+  localparam int unsigned STAGES = 6;  // x1 to x6
+  localparam int unsigned SLOTS = 4;  // memory instructions that are issued and not finished
+  localparam int unsigned SLOT_BITS = $clog2(SLOTS);
+
+  if (T.reg_ram_outreg != 1 || T.vgpr_read_ports != 2 || T.fma_mode != FMA_MODE_PIPE
+      || BEATS > 4) begin : g_unsupported
     $error("gpu_core: unsupported target");
   end
 
@@ -74,6 +82,9 @@ module gpu_core
     logic last;  // beat
     logic [31:0] clock;  // sr_clock as this instruction sees it, in all lanes
     logic [31:0] seq;
+    logic [WARP_SIZE-1:0] exec;
+    logic [WARP_SIZE-1:0] lanes;  // that take part: EXEC and the guard, or lane 0
+    logic [WARP_SIZE-1:0] exec_next;  // what SAVEXEC and SETEXEC write
   } op_t;
 
   logic [31:0] cycle;  // sr_clock
@@ -92,8 +103,22 @@ module gpu_core
   logic [WARPS-1:0][BASE_BITS-1:0] vgpr_base;
   logic [WARPS-1:0] resident;
   logic [LANES-1:0][5:0] tid_x, tid_y;
+  logic [$clog2(T.lds_bytes)-1:0] lds_base;
+  logic arrive, release_group, memory_idle;
+  logic [WARP_BITS-1:0] arrive_slot, lds_slot;
+  logic [WARPS-1:0] release_slots;
 
   dispatcher #(.T(T)) dispatch (.*);
+
+  logic launched;
+  logic [31:0] const_base, const_size, lds_bytes;
+  assign launched = launch_valid && launch_ready;
+  always_ff @(posedge clk)
+    if (launched) begin
+      const_base <= kernel.const_base;
+      const_size <= kernel.const_size;
+      lds_bytes  <= kernel.lds_bytes;
+    end
 
   typedef struct packed {
     logic [2:0] warp_id;
@@ -102,37 +127,44 @@ module gpu_core
   } position_t;
 
   position_t positions[WARPS];
-  logic [WARPS-1:0][WARP_SIZE-1:0] exec;
   always_ff @(posedge clk)
-    if (start) begin
+    if (start)
       positions[start_slot] <= '{warp_id: start_warp_id, bid_x: start_bid_x, bid_y: start_bid_y};
-      exec[start_slot] <= '1;
-    end
 
   // Fetch and decode ----------------------------------------------------------------------------
 
   logic [WARPS-1:0][PC_BITS-1:0] pc;
   logic [WARPS-1:0] paused;  // an instruction is on its way, or a branch or EXIT was fetched
-  logic [WARPS-1:0] has_room;
+  logic [WARPS-1:0] has_room, can_fetch;
   logic select_valid, fetch_valid, word_valid, decode_valid;
   logic [WARP_BITS-1:0] select_warp, fetch_warp, word_warp, decode_warp;
   logic [PC_BITS-1:0] word_pc, decode_pc;
   logic [63:0] word;
   instr_t decode_instr;
-  decoded_t decoded;
-  logic jump;
+  decoded_t decoded, raw_decoded;
+  logic legal, raw_legal;
+  logic raw_valid;
+  logic [WARP_BITS-1:0] raw_warp;
+  logic [PC_BITS-1:0] raw_pc;
+  instr_t raw_instr;
 
   (* no_rw_check *) logic [63:0] imem[T.imem_depth];
 
   round_robin #(
       .N(WARPS)
   ) fetch_choice (
-      .requests(resident & ~paused & has_room),
+      .requests(can_fetch),
       .take(1'b1),
       .valid(select_valid),
       .choice(select_warp),
       .*
   );
+
+  // From a register, like `ready` of the scoreboard, and late by one cycle in the same way.
+  always_ff @(posedge clk)
+    for (int w = 0; w < WARPS; w++)
+      can_fetch[w] <= resident[w] && !paused[w] && has_room[w] && !rst
+          && !(select_valid && select_warp == WARP_BITS'(w));
 
   always_ff @(posedge clk) begin
     if (imem_we) imem[imem_addr] <= imem_data;
@@ -140,19 +172,25 @@ module gpu_core
     word <= imem[pc[fetch_warp]];
     word_warp <= fetch_warp;
     word_pc <= pc[fetch_warp];
-    decode_instr <= word;
-    decode_warp <= word_warp;
-    decode_pc <= word_pc;
+    raw_instr <= word;
+    raw_warp <= word_warp;
+    raw_pc <= word_pc;
+    decode_instr <= raw_instr;
+    decode_warp <= raw_warp;
+    decode_pc <= raw_pc;
+    decoded <= raw_decoded;
+    legal <= raw_legal;
     fetch_valid <= select_valid && !rst;
     word_valid <= fetch_valid && !rst;
-    decode_valid <= word_valid && !rst;
+    raw_valid <= word_valid && !rst;
+    decode_valid <= raw_valid && !rst;
   end
 
   decode_unit decoder (
-      .instr(decode_instr),
-      .decoded
+      .instr(raw_instr),
+      .decoded(raw_decoded),
+      .legal(raw_legal)
   );
-  assign jump = EARLY_JUMP != 0 && decoded.is_branch && decode_instr.space == BRA_ALWAYS;
 
   // Issue ---------------------------------------------------------------------------------------
 
@@ -163,21 +201,27 @@ module gpu_core
   logic [WARP_BITS-1:0] choice;
   logic [WARPS-1:0] is_memory;  // the next instruction of each warp
   logic [1:0] done;
-  op_t read2;  // stage register, further below
-  op_t written;  // `write` in the next cycle
+  op_t [STAGES:1] x;  // stage registers, further below
+  /* verilator lint_off UNUSEDSIGNAL */
+  op_t written, write;  // `written` is `write` in the next cycle
+  /* verilator lint_on UNUSEDSIGNAL */
 
   scoreboard #(
       .WARPS(WARPS),
       .ENTRIES(ENTRIES)
   ) scores (
+      .early_warp(raw_warp),
+      .early_instr(raw_instr),
+      .early_pred_a(raw_decoded.pred_a),
       .add(decode_valid),
       .add_warp(decode_warp),
       .add_instr(decode_instr),
       .add_decoded(decoded),
+      .add_legal(legal),
       .add_entry(decode_entry),
       .issue_warp(choice),
-      .done_warp({written.warp, read2.warp}),
-      .done_entry({written.entry, read2.entry}),
+      .done_warp({write.warp, x[STAGES-2].warp}),
+      .done_entry({write.entry, x[STAGES-2].entry}),
       .*
   );
 
@@ -221,20 +265,25 @@ module gpu_core
     loaded.seq = seq[load_warp];
   end
 
-  logic [2:0] final_beat;
-  assign final_beat = beat.extra ? (beat.decoded.scalar || BEATS == 1 ? '0 : 3'(BEATS / 2 - 1))
-      : beat.decoded.scalar ? 3'(SCALAR_BEATS - 1) : 3'(BEATS - 1);
-  assign beat_last = beat.beat == final_beat && !beat.extra;
+  // `beat_last` comes from a register, because the choice of the next instruction waits for it.
+  localparam logic [2:0] LAST_EXTRA = BEATS == 1 ? 3'd0 : 3'(BEATS / 2 - 1);
+  logic extra_ends;
+  assign extra_ends = beat.decoded.scalar || beat.beat == LAST_EXTRA;
   assign load = load_valid && !hold && (!beat_valid || beat_last);
 
   always_ff @(posedge clk) begin
     if (load) begin
       beat <= loaded;
       seq[load_warp] <= seq[load_warp] + 1;
-    end else if (beat.beat == final_beat) begin
-      beat.beat  <= '0;
-      beat.extra <= 1'b0;
-    end else beat.beat <= beat.beat + 1;
+      beat_last <= !loaded.extra && (loaded.decoded.scalar || BEATS == 1);
+    end else if (beat.extra) begin
+      beat.beat  <= extra_ends ? '0 : beat.beat + 1;
+      beat.extra <= !extra_ends;
+      beat_last  <= extra_ends && (beat.decoded.scalar || BEATS == 1);
+    end else begin
+      beat.beat <= beat.beat + 1;
+      beat_last <= beat.beat + 1 == 3'(BEATS - 1);
+    end
     beat_valid <= !rst && (load || beat_valid && !beat_last);
     if (start) seq[start_slot] <= '0;
   end
@@ -263,41 +312,76 @@ module gpu_core
   end
 
   // Stage registers
-  logic read1_valid, read2_valid, x1_valid, x2_valid;
-  op_t read1, x1, x2;
+  logic read1_valid, read2_valid;
+  logic [STAGES:1] x_valid;
+  /* verilator lint_off UNUSEDSIGNAL */
+  op_t read1, read2, x1;
+  /* verilator lint_on UNUSEDSIGNAL */
   position_t read1_position;
-  logic [WARP_SIZE-1:0] read1_exec;
+  logic [WARPS-1:0][WARP_SIZE-1:0] exec;
+  logic [WARP_SIZE-1:0] exec_next, guard;
+  logic x2_is_memory;
 
+  assign x1 = x[1];
   always_ff @(posedge clk) begin
     read1_valid <= beat_valid && !rst;
     read1 <= beat;
     read1.last <= beat_last;
+    read1.exec <= exec[beat.warp];
     read1_position <= positions[beat.warp];
-    read1_exec <= exec[beat.warp];
     read2_valid <= read1_valid && !rst;
     read2 <= read1;
-    x1_valid <= read2_valid && !read2.extra && !rst;
-    x1 <= read2;
-    x2_valid <= x1_valid && !rst;
-    x2 <= x1;
+    read2.lanes <= read1.decoded.scalar ? WARP_SIZE'(1) : read1.exec & guard;
+    x_valid[1] <= read2_valid && !read2.extra && !rst;
+    x[1] <= read2;
+    for (int n = 2; n <= STAGES; n++) begin
+      x_valid[n] <= x_valid[n-1] && !rst && !(n == 3 && x2_is_memory);
+      x[n] <= x[n-1];
+    end
+    x[2].exec_next <= exec_next;
+  end
+
+  // Predicates, one memory for each lane and read port. p0 is true, so nobody writes it.
+  logic [WARP_SIZE-1:0] source_a, source_b, read2_a, read2_b, x1_a, x1_b;
+  logic [WARP_SIZE-1:0] pred_we, pred_data;
+  logic [WARP_BITS+2:0] pred_waddr;
+
+  for (genvar n = 0; n < WARP_SIZE; n++) begin : g_preds
+    logic guards[WARPS*8], first[WARPS*8], second[WARPS*8];
+    always_ff @(posedge clk)
+      if (pred_we[n]) begin
+        guards[pred_waddr] <= pred_data[n];
+        first[pred_waddr]  <= pred_data[n];
+        second[pred_waddr] <= pred_data[n];
+      end
+    assign guard[n] = read1.instr.pred[2:0] == '0
+        || guards[{read1.warp, read1.instr.pred[2:0]}] != read1.instr.pred[3];
+    assign source_a[n] = (read1.decoded.pred_a == '0 || first[{read1.warp, read1.decoded.pred_a}])
+        != (read1.instr.op == OP_SEL ? read1.instr.rs3[3] : read1.instr.rs1[3]);
+    assign source_b[n] = (read1.instr.rs2[2:0] == '0 || second[{read1.warp, read1.instr.rs2[2:0]}])
+        != read1.instr.rs2[3];
+  end
+  always_ff @(posedge clk) begin
+    {read2_a, read2_b} <= {source_a, source_b};
+    {x1_a, x1_b} <= {read2_a, read2_b};
   end
 
   assign tid_warp_id = read1_position.warp_id;
   assign tid_beat = read1.beat;
 
   // Value of an operand that is in no register file
-  function automatic logic [31:0] special(logic [7:0] id, logic [2:0] lane, logic [5:0] x,
-                                          logic [5:0] y);
+  function automatic logic [31:0] special(logic [7:0] id, logic [2:0] lane, logic [5:0] tx,
+                                          logic [5:0] ty);
     case (id)
       SR_LANE_ID: return 32'(lane);
       SR_WARP_ID: return 32'(read1_position.warp_id);
-      SR_TID_X: return 32'(x);
-      SR_TID_Y: return 32'(y);
+      SR_TID_X: return 32'(tx);
+      SR_TID_Y: return 32'(ty);
       SR_BID_X: return read1_position.bid_x;
       SR_BID_Y: return read1_position.bid_y;
       SR_BDIM_X: return 32'(block_x);
       SR_BDIM_Y: return 32'(block_y);
-      SR_EXEC: return 32'(read1_exec);
+      SR_EXEC: return 32'(read1.exec);
       SR_CLOCK: return read1.clock;
       default: return constant_bits(id);  // also 0 for sr_zero
     endcase
@@ -309,32 +393,36 @@ module gpu_core
   endfunction
 
   // Lanes that take part in a beat
-  function automatic logic [LANES-1:0] active(logic scalar, logic [2:0] at_beat,
-                                                 logic [WARP_SIZE-1:0] mask);
-    if (scalar) return LANES'(at_beat == '0);
+  function automatic logic [LANES-1:0] of_beat(logic [WARP_SIZE-1:0] mask, logic [2:0] at_beat);
     return LANES'(mask >> 32'(at_beat) * LANES);
   endfunction
 
-  logic [LANES-1:0][31:0] result, address, store_data;
-  logic first_is_zero;  // rs1 of lane 0
+  // With `high`, the high half of a register takes the place of its low half (ISA-070).
+  function automatic logic [31:0] swap(logic [31:0] value, logic high);
+    return high ? {value[31:16], value[31:16]} : value;
+  endfunction
+
+  logic [LANES-1:0][31:0] result, address, store_data, x1_a_data, x1_b_data, shuffled;
+  logic [LANES-1:0] pred_result;
+  logic [LANES-1:0][15:0] looked_up;
+  logic [31:0] warp_value;  // the result of VOTE and SAVEXEC
 
   // Writeback, further below
-  /* verilator lint_off UNUSEDSIGNAL */
-  op_t write;
-  /* verilator lint_on UNUSEDSIGNAL */
   logic write_valid;
-  logic [LANES-1:0] write_lanes;
+  logic [3:0] write_bytes;
+  logic [LANES-1:0] write_lanes, write_preds;
   logic [LANES-1:0][31:0] write_data;
   logic [31:0] sgpr_data_a, sgpr_data_b;
 
   for (genvar n = 0; n < LANES; n++) begin : g_lane
-    logic [31:0] data_a, data_b, a, b, c, extra_data, other_a, other_b, other_c;
+    logic [31:0] data_a, data_b, a, b, c, third, extra_data, other_a, other_b, other_c;
 
     always_ff @(posedge clk) begin
       other_a <= special(read1.instr.rs1, 3'(32'(read1.beat) * LANES + n), tid_x[n], tid_y[n]);
       other_b <= special(read1.instr.rs2, 3'(32'(read1.beat) * LANES + n), tid_x[n], tid_y[n]);
       other_c <= special(read1.instr.rs3, 3'(32'(read1.beat) * LANES + n), tid_x[n], tid_y[n]);
       if (read1.instr.op == OP_MOVI) other_b <= imm32(read1.instr);
+      if (read1.instr.op == OP_CALL) other_b <= 32'(read1.pc) + 1;
     end
 
     // rs3 of two beats is read at once, and used in the order of the beats.
@@ -346,33 +434,54 @@ module gpu_core
       end
     assign extra_data = read2.beat[0] ? extra_odd[read2.beat[2:1]] : extra_even[read2.beat[2:1]];
 
-    always_ff @(posedge clk) begin
-      a <= operand(read2.instr.rs1, data_a, sgpr_data_a, other_a);
-      b <= read2.instr.op == OP_MOVI ? other_b
-          : operand(read2.instr.rs2, data_b, sgpr_data_b, other_b);
+    always_comb
       case (read2.decoded.rs3_source)
-        RS3_PORT_A: c <= operand(read2.instr.rs3, data_a, sgpr_data_a, other_c);
-        RS3_PORT_B: c <= operand(read2.instr.rs3, data_b, sgpr_data_b, other_c);
-        default: c <= extra_data;
+        RS3_PORT_A: third = operand(read2.instr.rs3, data_a, sgpr_data_a, other_c);
+        RS3_PORT_B: third = operand(read2.instr.rs3, data_b, sgpr_data_b, other_c);
+        default: third = extra_data;
       endcase
+
+    always_ff @(posedge clk) begin
+      a <= swap(operand(read2.instr.rs1, data_a, sgpr_data_a, other_a), read2.decoded.high[0]);
+      b <= read2.instr.op inside {OP_MOVI, OP_CALL} ? other_b
+          : swap(operand(read2.instr.rs2, data_b, sgpr_data_b, other_b), read2.decoded.high[1]);
+      c <= swap(third, read2.decoded.high[2]);
       address[n] <= a + b + 32'(signed'(x1.instr.imm16));  // ISA-030
       store_data[n] <= c;
     end
-    if (n == 0) begin : g_first
-      assign first_is_zero = a == '0;
+    assign x1_a_data[n] = a;
+    assign x1_b_data[n] = b;
+
+    // Copies of x1 for this lane alone. One register for all lanes would need the longest wires.
+    // tools/synth.py tells Yosys not to merge them.
+    /* verilator lint_off UNUSEDSIGNAL */
+    (* keep *) instr_t lane_instr;
+    (* keep *) decoded_t lane_decoded;
+    /* verilator lint_on UNUSEDSIGNAL */
+    always_ff @(posedge clk) begin
+      lane_instr <= read2.instr;
+      lane_decoded <= read2.decoded;
     end
 
-    int_alu alu (
-        .op(x1.instr.op),
-        .is_signed(x1.instr.type_code == TYPE_I32),
+    execute_lane #(
+        .HAS_FP16(T.has_fp16)
+    ) lane (
+        .instr(lane_instr),
+        .decoded(lane_decoded),
+        .preds({x1_b[3'(32'(x1.beat)*LANES+n)], x1_a[3'(32'(x1.beat)*LANES+n)]}),
+        .use_other(n == 0 && x1.instr.op inside {OP_VOTE, OP_SAVEXEC}),
+        .other(warp_value),
+        .last_decoded(x[STAGES].decoded),
+        .looked_up(looked_up[n]),
+        .shuffled(shuffled[n]),
         .result(result[n]),
+        .pred_result(pred_result[n]),
         .*
     );
 
     // Two copies give two read ports (TGT-004).
     logic [3:0] we;
-    assign we = {4{write_valid && write.decoded.writes_rd && is_vgpr(write.instr.rd)
-        && write_lanes[n]}};
+    assign we = write_bytes & {4{is_vgpr(write.instr.rd) && write_lanes[n]}};
     ram_1r1w #(
         .DEPTH(VGPR_WORDS)
     ) vgprs_a (
@@ -394,8 +503,9 @@ module gpu_core
   end
 
   logic [3:0] sgpr_we;
-  assign sgpr_we = {4{write_valid && write.decoded.writes_rd && is_sgpr(write.instr.rd)
-      && write_lanes[0]}};
+  assign write_bytes = {4{write_valid && write.decoded.writes_rd}}
+      & {{2{write.decoded.halves[1]}}, {2{write.decoded.halves[0]}}};
+  assign sgpr_we = write_bytes & {4{is_sgpr(write.instr.rd) && write_lanes[0]}};
   ram_1r1w #(
       .DEPTH(WARPS << SGPR_BITS)
   ) sgprs_a (
@@ -417,104 +527,223 @@ module gpu_core
       .*
   );
 
-  // Program counters and branches (ISA-040, ISA-041) ---------------------------------------------
+  if (T.has_sfu != 0) begin : g_sfu
+    logic [LANES-1:0][15:0] angles;
+    for (genvar n = 0; n < LANES; n++) begin : g_angle
+      assign angles[n] = 16'(x1_a_data[n]);
+    end
+    sfu #(
+        .LANES(LANES)
+    ) functions (
+        .clk,
+        .fn(sfu_space_e'(x1.instr.space)),
+        .x(angles),
+        .result(looked_up)
+    );
+  end else begin : g_no_sfu
+    assign looked_up = '0;
+  end
 
-  logic resolve, taken;
-  assign resolve = x1_valid && x1.last && x1.decoded.is_branch;
-  assign taken = x1.instr.space == BRA_ALWAYS || first_is_zero == (x1.instr.space == BRA_Z);
+  shuffle #(
+      .LANES(LANES)
+  ) exchange (
+      .put(x_valid[1] && x1.instr.op == OP_SHFL),
+      .put_beat(x1.beat),
+      .put_last(x1.last),
+      .put_data(x1_a_data),
+      .put_choice(x1_b_data),
+      .put_xor(x1.instr.space == SHFL_XOR),
+      .result(shuffled),
+      .*
+  );
+
+  // Program counters, branches and EXEC (ISA-040 to ISA-044) -------------------------------------
+
+  logic resolve, taken, first_is_zero;
+  logic [WARP_SIZE-1:0] ballot;
+  assign resolve = x_valid[1] && x1.last && x1.decoded.is_branch;
+  assign first_is_zero = x1_a_data[0] == '0;
+  assign ballot = x1.exec & x1_a;
+
+  always_comb begin
+    case (x1.instr.op)
+      OP_SAVEXEC: exec_next = ballot;
+      OP_SETEXEC: exec_next = 8'(x1_a_data[0]) ^ (x1.instr.space == SETEXEC_XOR ? x1.exec : '0);
+      default: exec_next = x1.exec;
+    endcase
+    case (x1.instr.op)
+      OP_SAVEXEC, OP_SETEXEC: taken = exec_next == '0;
+      OP_BRA: taken = first_is_zero == (x1.instr.space == BRA_Z);
+      default: taken = 1'b0;
+    endcase
+    warp_value = 32'(x1.exec);
+    if (x1.instr.op == OP_VOTE)
+      case (x1.instr.space)
+        VOTE_BALLOT: warp_value = 32'(ballot);
+        VOTE_ANY: warp_value = 32'(ballot != '0);
+        default: warp_value = 32'(ballot == x1.exec);
+      endcase
+  end
 
   always_ff @(posedge clk) begin
+    arrive <= resolve && x1.instr.op == OP_BAR && !rst;
+    arrive_slot <= x1.warp;
     if (select_valid) paused[select_warp] <= 1'b1;
     if (decode_valid) begin
-      pc[decode_warp] <= decode_pc + 1 + (jump ? PC_BITS'(decode_instr.imm16) : '0);
-      if (decoded.implemented && !decoded.is_exit && (!decoded.is_branch || jump))
+      pc[decode_warp] <= decode_pc + 1 + (decoded.is_jump ? PC_BITS'(decode_instr.imm16) : '0);
+      if (legal && !decoded.is_branch && decode_instr.op != OP_EXIT)
         paused[decode_warp] <= 1'b0;
     end
-    if (resolve && !(EARLY_JUMP != 0 && x1.instr.space == BRA_ALWAYS)) begin
-      paused[x1.warp] <= 1'b0;
-      if (taken) pc[x1.warp] <= x1.pc + 1 + PC_BITS'(x1.instr.imm16);
+    if (resolve) begin
+      if (x1.instr.op != OP_BAR) paused[x1.warp] <= 1'b0;
+      if (x1.instr.op == OP_RET) pc[x1.warp] <= PC_BITS'(x1_a_data[0]);
+      else if (taken) pc[x1.warp] <= x1.pc + 1 + PC_BITS'(x1.instr.imm16);
+      exec[x1.warp] <= exec_next;
     end
+    for (int n = 0; n < WARPS; n++) if (release_group && release_slots[n]) paused[n] <= 1'b0;
     if (start) begin
       pc[start_slot] <= PC_BITS'(start_pc);
       paused[start_slot] <= 1'b0;
+      exec[start_slot] <= '1;
     end
   end
 
-  // Global memory -------------------------------------------------------------------------------
+  // Memory --------------------------------------------------------------------------------------
   //
-  // One instruction at a time. Its finished beats are written when the pipeline leaves a gap. If
-  // none comes for 8 cycles, `hold` makes one.
+  // Finished beats are written when the pipeline leaves a gap. If none comes for 8 cycles, `hold`
+  // makes one.
 
-  logic x2_is_memory, lsu_valid, lsu_take;
-  op_t access;
-  logic [2:0] access_beat;
+  op_t accesses[SLOTS];
+  /* verilator lint_off UNUSEDSIGNAL */
+  op_t x2, access, failed;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [SLOT_BITS-1:0] push_slot, lsu_slot, lsu_fault_slot;
+  logic [SLOT_BITS:0] issued, next_issued;  // memory instructions that are not finished
+  logic lsu_valid, lsu_take, lsu_last, x2_push;
+  logic [2:0] lsu_beat;
   logic [3:0] lsu_age;
-  logic [LANES-1:0] lsu_lanes, x2_lanes;
-  logic [LANES-1:0][31:0] lsu_addr, lsu_data;
+  logic [WARP_SIZE-1:0] lsu_lanes;
+  logic [LANES-1:0][31:0] lsu_data;
+  logic [WARP_SIZE-1:0][31:0] lsu_all_addr, lsu_all_data;
+  access_t push_access;
+  fault_e lsu_fault;
 
-  assign x2_is_memory = x2.decoded.is_load || x2.decoded.is_store;
-  assign x2_lanes = active(x2.decoded.scalar, x2.beat, exec[x2.warp]);
+  assign x2 = x[2];
+  assign x2_is_memory = x2.decoded.is_load || x2.decoded.is_store || x2.decoded.is_atomic;
+  assign x2_push = x_valid[2] && x2_is_memory;
+  assign next_issued = issued + (SLOT_BITS + 1)'(issue && is_memory[choice])
+      - (SLOT_BITS + 1)'(done[1]);
   assign hold = lsu_age[3];
-  assign lsu_take = lsu_valid && !(x2_valid && !x2_is_memory);
+  assign lsu_take = lsu_valid && !x_valid[STAGES];
+  assign lds_slot = x2.warp;
+  assign push_access = '{
+      store: x2.decoded.is_store,
+      atomic: x2.decoded.is_atomic,
+      wide: x2.decoded.writes_rd && !x2.decoded.scalar,
+      space: ld_space_e'(x2.instr.space),
+      element: mem_type_e'(x2.instr.type_code),
+      lds_base: 16'(lds_base)
+  };
 
-  lsu_blocking #(
-      .LANES(LANES),
-      .BEATS(SCALAR_BEATS > BEATS ? SCALAR_BEATS : BEATS),
-      .BUS_WIDTH(T.mem_bus_width)
-  ) lsu (
-      .write(access.decoded.is_store),
-      .element(mem_type_e'(access.instr.type_code)),
-      .push(x2_valid && x2_is_memory),
-      .push_lanes(x2_lanes),
+  lsu #(
+      .T(T),
+      .SLOTS(SLOTS)
+  ) memory (
+      .flush(launched),
+      .push(x2_push),
+      .push_beat(x2.beat),
+      .push_last(x2.last),
+      .push_lanes(x2.lanes),
       .push_addr(address),
       .push_data(store_data),
       .valid(lsu_valid),
       .take(lsu_take),
+      .slot(lsu_slot),
+      .beat(lsu_beat),
+      .last(lsu_last),
       .lanes(lsu_lanes),
-      .addr(lsu_addr),
       .data(lsu_data),
+      .all_addr(lsu_all_addr),
+      .all_data(lsu_all_data),
+      .fault(lsu_fault),
+      .fault_slot(lsu_fault_slot),
+      .idle(memory_idle),
       .*
   );
 
+  assign access = accesses[lsu_slot];
+  assign failed = accesses[lsu_fault_slot];
+
   always_ff @(posedge clk) begin
-    if (x2_valid && x2_is_memory && x2.beat == '0) begin
-      access <= x2;
-      access_beat <= '0;
-    end
-    if (lsu_take) access_beat <= access_beat + 1;
+    if (x2_push && x2.beat == '0) accesses[push_slot] <= x2;
+    if (x2_push && x2.last) push_slot <= push_slot + 1;
+    issued <= next_issued;
+    memory_busy <= next_issued == (SLOT_BITS + 1)'(SLOTS) && !rst;
     lsu_age <= !lsu_valid || lsu_take ? '0 : hold ? lsu_age : lsu_age + 1;
-    if (issue && is_memory[choice]) memory_busy <= 1'b1;
-    if (lsu_take && written.last) memory_busy <= 1'b0;
     if (rst) begin
+      push_slot <= '0;
+      issued <= '0;
       lsu_age <= '0;
-      memory_busy <= 1'b0;
     end
+  end
+
+  // Faults --------------------------------------------------------------------------------------
+  //
+  // The warp of a wrong instruction stops, and so does the memory pipeline at a wrong access. The
+  // launch then never ends, and only a reset helps.
+
+  logic illegal;
+  logic [WARP_BITS-1:0] illegal_warp, fault_warp;
+  logic [PC_BITS-1:0] illegal_pc;
+  assign fault_warp = lsu_fault != FAULT_NONE ? failed.warp : illegal_warp;
+
+  always_ff @(posedge clk) begin
+    illegal <= decode_valid && !legal && !rst;
+    illegal_warp <= decode_warp;
+    illegal_pc <= decode_pc;
+    if (!fault_valid) begin
+      fault_valid <= illegal || lsu_fault != FAULT_NONE;
+      fault <= '{
+          cause: lsu_fault != FAULT_NONE ? lsu_fault : FAULT_ILLEGAL,
+          pc: 32'(lsu_fault != FAULT_NONE ? failed.pc : illegal_pc),
+          warp_id: positions[fault_warp].warp_id,
+          bid_x: positions[fault_warp].bid_x,
+          bid_y: positions[fault_warp].bid_y
+      };
+    end
+    if (rst) fault_valid <= 1'b0;
   end
 
   // Writeback -----------------------------------------------------------------------------------
 
-  logic written_valid;
-  assign written_valid = lsu_take || x2_valid && !x2_is_memory;
-  assign done[0] = read2_valid && read2.last && !(read2.decoded.is_load || read2.decoded.is_store);
-  assign done[1] = lsu_take && written.last;
+  assign done[0] = x_valid[STAGES-2] && x[STAGES-2].last;
 
   always_comb begin
-    written = x2;
+    written = x[STAGES];
     if (lsu_take) begin
       written = access;
-      written.beat = access_beat;
-      written.last = access_beat == (access.decoded.scalar ? 3'(SCALAR_BEATS - 1) : 3'(BEATS - 1));
+      written.beat = lsu_beat;
+      written.last = lsu_last;
     end
   end
 
   always_ff @(posedge clk) begin
     write <= written;
-    write_valid <= written_valid && !rst;
-    write_lanes <= lsu_take ? lsu_lanes : x2_lanes;
+    done[1] <= lsu_take && lsu_last && !rst;  // one cycle late, because `lsu_last` is
+    write_valid <= (lsu_take || x_valid[STAGES]) && !rst;
+    write_lanes <= of_beat(lsu_take ? lsu_lanes : x[STAGES].lanes, written.beat);
     write_data <= lsu_take ? lsu_data : result;
+    write_preds <= pred_result;
   end
 
-  assign stop = write_valid && write.last && write.decoded.is_exit;
+  assign pred_waddr = {write.warp, write.instr.rd[2:0]};
+  for (genvar n = 0; n < WARP_SIZE; n++) begin : g_pred_write
+    assign pred_we[n] = write_valid && write.decoded.writes_pd && write_lanes[n%LANES]
+        && 32'(write.beat) == n / LANES;
+    assign pred_data[n] = write_preds[n%LANES];
+  end
+
+  assign stop = write_valid && write.last && write.instr.op == OP_EXIT;
   assign stop_slot = write.warp;
 
   // Commit port ---------------------------------------------------------------------------------
@@ -525,7 +754,8 @@ module gpu_core
   commit_t [1:0] partial;
   commit_t record;
   logic write_is_access;
-  logic [LANES-1:0][31:0] write_addr;
+  logic [WARP_SIZE-1:0] access_lanes;
+  logic [WARP_SIZE-1:0][31:0] access_addr, access_data;
 
   always_comb begin
     record = partial[write_is_access];
@@ -537,11 +767,15 @@ module gpu_core
       record.seq = write.seq;
       record.pc = 32'(write.pc);
       record.instr = write.instr;
-      record.exec_mask = exec[write.warp];
+      record.exec_mask = write.exec;
       record.clock = write.clock;
       record.rd_en = write.decoded.writes_rd;
       record.rd_id = write.instr.rd;
-      record.rd_halves = '1;
+      record.rd_halves = write.decoded.halves;
+      record.pd_en = write.decoded.writes_pd;
+      record.pd_id = write.instr.rd[2:0];
+      record.exec_en = write.instr.op inside {OP_SAVEXEC, OP_SETEXEC};
+      record.exec_data = write.exec_next;
     end
     for (int n = 0; n < LANES; n++)
       if (write_lanes[n]) begin
@@ -549,17 +783,23 @@ module gpu_core
           record.rd_lanes[3'(32'(write.beat)*LANES+n)] = 1'b1;
           record.rd_data[3'(32'(write.beat)*LANES+n)]  = write_data[n];
         end
-        if (write_is_access) begin
-          record.mem_lanes[3'(32'(write.beat)*LANES+n)] = 1'b1;
-          record.mem_addr[3'(32'(write.beat)*LANES+n)]  = write_addr[n];
-          record.mem_data[3'(32'(write.beat)*LANES+n)]  = write_data[n];
+        if (write.decoded.writes_pd) begin
+          record.pd_lanes[3'(32'(write.beat)*LANES+n)] = 1'b1;
+          record.pd_data[3'(32'(write.beat)*LANES+n)]  = write_preds[n];
         end
       end
+    if (write_is_access) begin
+      record.mem_lanes = access_lanes;
+      record.mem_addr = access_addr;
+      record.mem_data = access_data;
+    end
   end
 
   always_ff @(posedge clk) begin
     write_is_access <= lsu_take;
-    write_addr <= lsu_addr;
+    access_lanes <= lsu_lanes;
+    access_addr <= lsu_all_addr;
+    access_data <= lsu_all_data;
     if (write_valid) partial[write_is_access] <= record;
     commit <= record;
     commit_valid <= write_valid && write.last && !rst;

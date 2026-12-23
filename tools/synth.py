@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +27,10 @@ BUILD = ROOT / "build" / "synth"
 TARGET = "ecp5_85f"  # the board has this one
 TOP = "ulx3s_top"
 BOARD = ["--85k", "--package", "CABGA381", "--speed", "6"]  # DEC-074
-PACKAGES = ["isa_pkg.sv", "target_pkg.sv", "core_pkg.sv"]
+PACKAGES = ["isa_pkg.sv", "target_pkg.sv", "sfu_pkg.sv", "core_pkg.sv"]
+# The registers behind these wires are equal copies, one for each lane, and must stay so.
+KEEP_COPIES = "setattr -set keep 1 w:*lane_instr w:*lane_decoded %u %ci1 c:* %i; "
+LIMIT = 900  # seconds for a placement. The router sometimes never ends.
 CELLS = {
     "TRELLIS_COMB": "LUTs, with those for carries and LUT memory",
     "TRELLIS_FF": "Flip-flops",
@@ -87,9 +91,9 @@ class Report:
         return "\n".join(lines) + "\n"
 
 
-def run_tool(log: Path, tool: str, *args: str | Path) -> None:
+def run_tool(log: Path, tool: str, *args: str | Path, timeout: float | None = None) -> None:
     """Run a tool in the folder of its log."""
-    result = toolchain.run(tool, *args, cwd=log.parent)
+    result = toolchain.run(tool, *args, cwd=log.parent, timeout=timeout)
     log.write_text(result.stdout + result.stderr, encoding="utf-8")
     if result.returncode:
         tail = "\n".join((result.stdout + result.stderr).splitlines()[-15:])
@@ -103,9 +107,9 @@ def synthesize(folder: Path, parameters: dict[str, int]) -> None:
     for name in names:  # relative names, because `read_slang` cannot read quoted ones
         shutil.copy(ROOT / "rtl" / name, folder)
     shutil.copy(ROOT / "synth" / f"{TOP}.sv", folder)
-    values = {"T": f"target_pkg::{TARGET.upper()}"} | parameters
+    values = {"TARGET": f"target_pkg::{TARGET.upper()}"} | parameters
     options = " ".join(f"-G {name}={value}" for name, value in values.items())
-    script = f"read_slang --top {TOP} {options} {' '.join(names)} {TOP}.sv; "
+    script = f"read_slang --top {TOP} {options} {' '.join(names)} {TOP}.sv; {KEEP_COPIES}"
     script += f"synth_ecp5 -abc9 -top {TOP} -json netlist.json"
     run_tool(folder / "yosys.log", "yosys", "-p", script)
 
@@ -123,15 +127,20 @@ def location(name: str) -> str:
     return re.split(r"_(?:TRELLIS|LUT4|CCU2C|PFUMX|L6MUX21|DP16KD|MULT18X18D)|\.0\.\d", name)[0]
 
 
-def place(folder: Path, seed: int, mhz: float) -> tuple[Run, dict]:
+def place(folder: Path, seed: int, mhz: float) -> tuple[Run, dict] | None:
+    """Place and route once. Returns None if it took too long."""
     result = folder / f"seed{seed}.json"
-    run_tool(
-        folder / f"seed{seed}.log",
-        "nextpnr-ecp5",
-        *BOARD,
-        *("--json", "netlist.json", "--lpf", ROOT / "synth" / "ulx3s.lpf"),
-        *("--freq", str(mhz), "--timing-allow-fail", "--seed", str(seed), "--report", result.name),
-    )
+    try:
+        run_tool(
+            folder / f"seed{seed}.log",
+            "nextpnr-ecp5",
+            *BOARD,
+            *("--json", "netlist.json", "--lpf", ROOT / "synth" / "ulx3s.lpf", "--freq", str(mhz)),
+            *("--timing-allow-fail", "--seed", str(seed), "--report", result.name),
+            timeout=LIMIT,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     data = json.loads(result.read_text(encoding="utf-8"))
     (clock,) = data["fmax"].values()
     path = next(p for p in data["critical_paths"] if p["from"] == p["to"])["path"]
@@ -148,7 +157,10 @@ def measure(name: str, parameters: dict[str, int], seeds: Sequence[int], mhz: fl
     folder.mkdir(parents=True, exist_ok=True)
     synthesize(folder, parameters)
     with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
-        results = list(pool.map(lambda seed: place(folder, seed, mhz), seeds))
+        placed = pool.map(lambda seed: place(folder, seed, mhz), seeds)
+        results = [result for result in placed if result]
+    if not results:
+        raise toolchain.ToolError(f"no placement was done after {LIMIT} s")
     used = results[0][1]
     wrapper = wrapper_cells(json.loads((folder / "netlist.json").read_text(encoding="utf-8")))
     cells = {cell: used[cell]["used"] - wrapper.get(cell, 0) for cell in CELLS}

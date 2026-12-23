@@ -25,6 +25,10 @@ module tb_top;
   logic mem_resp_valid, mem_resp_ready;
   logic [T.mem_bus_width-1:0] mem_resp_data;
 
+  logic fault_valid;
+  logic [31:0] fault_pc, fault_bid_x, fault_bid_y;
+  logic [2:0] fault_cause, fault_warp_id;
+
   logic commit_valid;
   logic [31:0] commit_bid_x, commit_bid_y, commit_seq, commit_pc, commit_clock;
   logic [2:0] commit_warp_id;
@@ -51,6 +55,13 @@ module tb_top;
       const_base: const_base,
       const_size: const_size
   };
+
+  fault_t fault;
+  assign fault_cause = fault.cause;
+  assign fault_pc = fault.pc;
+  assign fault_warp_id = fault.warp_id;
+  assign fault_bid_x = fault.bid_x;
+  assign fault_bid_y = fault.bid_y;
 
   commit_t commit;
   assign commit_bid_x = commit.bid_x;

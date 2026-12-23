@@ -27,6 +27,8 @@ module stub_core
     input logic mem_resp_valid,
     output logic mem_resp_ready,
     input logic [T.mem_bus_width-1:0] mem_resp_data,
+    output logic fault_valid,
+    output fault_t fault,
     output logic commit_valid,
     output commit_t commit
 );
@@ -67,6 +69,8 @@ module stub_core
   end
 
   assign launch_ready = state == IDLE;
+  assign fault_valid = 1'b0;
+  assign fault = '0;
   assign mem_req_valid = state == REQUEST && commit.mem_lanes[lane];
   assign mem_req_write = is_store;
   assign mem_req_addr = {addr[31:OFFSET_BITS], OFFSET_BITS'(0)};

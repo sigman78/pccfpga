@@ -1,4 +1,4 @@
-"""Write the SystemVerilog packages in rtl/ from spec/isa.yaml and spec/targets.yaml.
+"""Write the SystemVerilog packages in rtl/ from spec/ and sim/f16.py.
 
 Usage: python -m tools.gen_sv_pkg [--check]
 """
@@ -8,6 +8,7 @@ import sys
 from dataclasses import fields
 from pathlib import Path
 
+from sim import f16
 from sim.isa import Isa, SpecError, load
 from sim.target import DEFAULT_TARGET, Target, load_targets, read_spec
 
@@ -165,10 +166,24 @@ def target_package(spec: dict, targets: dict[str, Target]) -> str:
     return package("target_pkg", "spec/targets.yaml", parts)
 
 
+def sfu_package() -> str:
+    """The tables of ISA-074 in one memory: rcp, rsq for even and odd exponents, and sin."""
+    tables = [f16.rcp_table(), f16.rsq_table(0), f16.rsq_table(1), f16.sin_table()[: f16.STEPS]]
+    entries = [f"16'h{entry:04X}" for table in tables for entry in table]
+    lines = [", ".join(entries[n : n + 8]) for n in range(0, len(entries), 8)]
+    text = (
+        f"  localparam logic [15:0] SFU_TABLES[{len(entries)}] = '{{\n    "
+        + ",\n    ".join(lines)
+        + "\n  };\n"
+    )
+    return package("sfu_pkg", "sim/f16.py", [text])
+
+
 def packages() -> dict[Path, str]:
     return {
         RTL / "isa_pkg.sv": isa_package(load()),
         RTL / "target_pkg.sv": target_package(read_spec(), load_targets()),
+        RTL / "sfu_pkg.sv": sfu_package(),
     }
 
 

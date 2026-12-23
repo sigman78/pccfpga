@@ -1,0 +1,4 @@
+`verilator_config
+// Resets reach the FIFOs between two clocks without a clock, and everything else with one.
+lint_off -rule SYNCASYNCNET
+lint_off -rule UNUSEDSIGNAL -file "*/sdram_model.sv"

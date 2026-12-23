@@ -5,9 +5,9 @@ rasterization in tiles done purely in compute. It is a clean-sheet design with a
 around block RAM and hardware multipliers, not a desktop GPU clone or a RISC-V extension.
 
 **Status:** the ISA is final, with an assembler and a functional simulator in Python. All four
-ISA stages work there. The RTL has started: a first core runs Stage 0 with 8 warps at about 90 MHz
-(place and route for an ECP5-85F), checked against the simulator instruction by instruction. The main target is the Lattice ECP5-85F. See
-[`docs/roadmap.md`](docs/roadmap.md) for what is done and what is next.
+ISA stages work there and in the RTL, which is checked against the simulator instruction by instruction. On a
+ULX3S board with a Lattice ECP5-85F, the core draws pixel shaders of 320 × 240 pixels at 75 MHz, up to the 59.5 images per
+second of the display: [`shader/README.md`](shader/README.md). See [`docs/roadmap.md`](docs/roadmap.md) for what is done and what is next.
 
 ## Getting started
 You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/).
@@ -43,6 +43,7 @@ just trace show squares
 | :--- | :--- |
 | `just example NAME` | Draw an example into `build/`; `all` draws every one. See [`examples/README.md`](examples/README.md) |
 | `just stress` | Run small real workloads that stress the ISA. See [`stress/README.md`](stress/README.md) |
+| `just shader NAME` | Draw a pixel shader with the simulator or on a ULX3S board. See [`shader/README.md`](shader/README.md) |
 | `just sim FILE` | Run a `.s` or `.hex` kernel. `--trace` records it in `build/trace` |
 | `just bench --open` | Compare all these kernels on one page: estimated time lines, occupancy, memory and use of the ISA. Also writes `build/bench.md` and `build/bench.json` for scripts and language models |
 | `just usage` | Show which parts of the ISA all these kernels use, and what they are missing |

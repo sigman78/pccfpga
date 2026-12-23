@@ -1,7 +1,9 @@
 # Proposal: Timing of scalar, branch and `EXEC` instructions
 
 Issue: ISS-037
-Status: waits for the user's decision. Nothing here is decided yet, and `spec/costs.yaml` is unchanged.
+Status: accepted as recommended (DEC-077). The numbers below are from milestone M3, a core with Stage 0 and 2
+execute stages. The full core has 6, so its latencies are longer: `spec/costs.yaml` has them, and
+`uv run python -m tools.study_timing` measures them. The parameters `SCALAR_BEATS` and `EARLY_JUMP` are gone.
 
 ## 1. Recommendations
 | # | Question | Evidence | Recommendation |
@@ -81,6 +83,6 @@ So extra hardware for shorter latencies, such as forwarding, is not worth it wit
   need this. `FMA` will be the important case.
 - **The effect is small:** with these values the estimates rise by 3% in the mean, and by 18% in `bfs`.
 
-## 5. What is still unproven
-`SAVEXEC` and `SETEXEC` with a target branch on the `EXEC` that they compute. It should resolve in the same stage as
-`BRA.z`, because that test is on 8 bits instead of 32. M4 has to confirm it.
+## 5. What was unproven, and is now built
+`SAVEXEC` and `SETEXEC` with a target branch on the `EXEC` that they compute. They resolve in the same stage as
+`BRA.z`, as expected, and a warp waits 12 cycles at each of the three.

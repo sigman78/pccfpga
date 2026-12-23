@@ -2,7 +2,7 @@
 
 Requests and responses each use a valid/ready handshake. A request moves one bus word. Every request
 gets one response, in the order of the requests, and that of a write only says that it is done.
-ISS-040 asks what the final bus looks like.
+That is the bus of the core (DEC-078).
 """
 
 import copy
