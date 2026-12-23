@@ -5,8 +5,9 @@ rasterization in tiles done purely in compute. It is a clean-sheet design with a
 around block RAM and hardware multipliers, not a desktop GPU clone or a RISC-V extension.
 
 **Status:** the ISA is final, with an assembler and a functional simulator in Python. All four
-ISA stages work. The RTL has just started and will be checked against the simulator. The main target is the Lattice
-ECP5-85F. See [`docs/roadmap.md`](docs/roadmap.md) for what is done and what is next.
+ISA stages work there. The RTL has started: a first core runs Stage 0 with one warp at a time, checked
+against the simulator instruction by instruction. The main target is the Lattice ECP5-85F. See
+[`docs/roadmap.md`](docs/roadmap.md) for what is done and what is next.
 
 ## Getting started
 You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/).

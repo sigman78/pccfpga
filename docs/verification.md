@@ -54,7 +54,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 | SIM-001 to SIM-006 | Done for every encoded instruction |
 | SIM-007 | JSONL done, analyzed by `tools/trace`. CSV not implemented |
 | SIM-008 to SIM-014 | Done |
-| SIM-015 | Test bench done, and tested with a stub core. There is no real core yet |
+| SIM-015 | Test bench done. `rtl/gpu_core.sv` passes for Stage 0 |
 
 ---
 

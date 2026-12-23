@@ -1,6 +1,6 @@
 # RTL Bring-Up Handoff: FPGA SIMT GPU Core
 
-**Status:** In progress. M0 and M1 are done  
+**Status:** In progress. M0 to M2 are done  
 **Upstream Sources of Truth:** `spec/isa.yaml`, `spec/targets.yaml`, `docs/architecture.md`, `docs/isa.md`, `docs/fpga_target_profiles.md`, `sim/core.py`  
 **Objective:** Translate the verified 64-bit SIMT ISA and target profiles into clean, synthesizable SystemVerilog RTL, verified bit-for-bit against `sim/core.py` via step-on-commit Verilator co-simulation.
 
@@ -84,7 +84,7 @@ Build strictly in vertical slices. **Run a synthesis check (Yosys + `nextpnr-ecp
 | :--- | :--- | :--- |
 | **M0: Spec Codegen** | **Done.** `tools/gen_sv_pkg.py` reads `spec/isa.yaml` and `spec/targets.yaml` and writes `rtl/isa_pkg.sv` (opcodes, bitfield structs, `type`/`space` enums, special reg IDs, inline constant ROM) and `rtl/target_pkg.sv` (the targets as structs). | The packages pass `verilator --lint-only -Wall`, load in Yosys, match the assembler word for word, and stay 100% driven by YAML (`tests/test_rtl.py`). |
 | **M1: Co-Sim Harness** | **Done.** `tb/` has the Verilator + `cocotb` testbench, behavioral DRAM model, `.hex` loader, and step-on-commit bridge to `sim/core.py`. | The stub core passes, and planted errors in every part of a commit are found (`tests/test_cosim.py`). |
-| **M2: 1-Warp Stage 0 Core** | Implement IRAM, Decoder, 1 warp context, 2R1W `vGPR`/`sGPR` BRAMs, 1-cycle INT ALU, `MOVI`, `BRA`, `EXIT`, and simple blocking global `LD`/`ST` (no scoreboard, no coalescer, no cache). | Existing Stage 0 `.hex` kernels (vector add, array fill, 2D gradient) pass bit-exact tandem co-sim. |
+| **M2: 1-Warp Stage 0 Core** | **Done.** IRAM, Decoder, 1 warp context, 2R1W `vGPR`/`sGPR` BRAMs, 1-cycle INT ALU, `MOVI`, `BRA`, `EXIT`, and simple blocking global `LD`/`ST` (no scoreboard, no coalescer, no cache). The datapath is already `PHYS_LANES` wide and takes one beat after another, so that M3 keeps the layout of the register files. | Existing Stage 0 `.hex` kernels (vector add, array fill, 2D gradient) pass bit-exact tandem co-sim, and so do random Stage 0 programs (`tests/test_gpu_core.py`). |
 | **M3: 8 Warps + Beats + Scoreboard** | Add 8-warp table, round-robin scheduler, 4-entry Pending-Destination CAM scoreboard, BRAM output registers, and beat-pumping FSM (`phys_lanes` = 4 or 2). | Stage 0 kernels pass with 8 warps and pumped beats; **first synthesis pass confirms BRAM/EBR inference and baseline Fmax**. |
 | **M4: Stage 1 SIMT + Memory** | Add `EXEC`, predicates (`p1–p7`), `CMP`/`PLOG`/`SEL`/`VOTE`/`SAVEXEC`/`SETEXEC`/`CALL`/`RET`, banked LDS with conflict replay, `BAR`, `ATOM_ADD`, coalescer + 4–8 entry MSHR, and FIFO write buffer. | Stage 1 kernels (Mandelbrot, histogram, parallel reduction, tile binner) pass tandem co-sim under randomized DRAM latency; synthesis check passes. |
 | **M5: Stage 2 & 3 Exec Pipes** | Plug pipelined 65-bit fixed-point `FMA`, `MULHI`, `CVT`, `PACK`/`UNPACK` into the Issue/Commit bus. Add optional 2–4 KB write-through L1D. Later plug Stage 3 `FP16`/`SFU`/`SHFL`. | Stage 2 GEMM and 16×16 tiled compute rasterizer match Python oracle bit-for-bit; synthesis meets target FPGA LUT/EBR/DSP budget. |
@@ -100,9 +100,12 @@ rtl/
   isa_pkg.sv             # Auto-generated; never hand-edit (done)
   target_pkg.sv          # Auto-generated; never hand-edit (done)
   core_pkg.sv            # Kernel descriptor and commit port, by hand (done)
-  gpu_core.sv            # Top-level single SIMT core
+  gpu_core.sv            # Top-level single SIMT core (M2: Stage 0, one warp)
   fetch_unit.sv          # Warp picker, IBuffer, IRAM interface
-  decode_unit.sv         # 64-bit decoder, scalar/vector classifier
+  decode_unit.sv         # 64-bit decoder, scalar/vector classifier (M2: Stage 0)
+  ram_1r1w.sv            # Block RAM template for the register files (done)
+  int_alu.sv             # Integer ALU of one lane, to become part of alu_pipe.sv (M2)
+  lsu_blocking.sv        # One GLOB access at a time, until lsu_global.sv replaces it (M2)
   scoreboard.sv          # Per-warp 4-6 entry Pending-Destination CAM
   regfile_vgpr.sv        # Parameterized 2R1W windowed BRAM bank
   regfile_sgpr.sv        # Shared scalar BRAM bank

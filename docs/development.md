@@ -61,6 +61,8 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `sim/target.py` | Loads and validates target profiles |
 | `rtl/` | SystemVerilog. `tools/gen_sv_pkg.py` generates `isa_pkg.sv` and `target_pkg.sv` |
 | `rtl/core_pkg.sv` | Kernel descriptor and commit port of the core, written by hand |
+| `rtl/gpu_core.sv` | The core: control, warp state, register files and commit port |
+| `rtl/decode_unit.sv`, `rtl/int_alu.sv`, `rtl/lsu_blocking.sv`, `rtl/ram_1r1w.sv` | Its parts: decoder, ALU of one lane, `GLOB` access and block RAM |
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
@@ -91,7 +93,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 
 ## Co-simulation
 `cosim` in `tb/cosim.py` runs one launch on a core in Verilator and in the simulator, and raises the first
-difference (SIM-015). `tests/test_cosim.py` shows how to use it.
+difference (SIM-015). `tests/test_gpu_core.py` shows how to use it.
 
 - **A core** is a module in `rtl/` with the ports of `tb/stub_core.sv` (ARCH-051). `core=` names it.
 - **Results** are in the given folder: `bench.log`, and `rtl.jsonl` with the trace of the RTL. `just trace` reads it, so
