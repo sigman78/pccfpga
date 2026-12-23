@@ -4,8 +4,7 @@
 // once, for different warps. Then the first one in the order of cycle_e counts: what ends soonest
 // comes first, because the first warp that can go on ends the idle time.
 //
-// Nothing in the core waits for this unit. Its inputs go into registers first, so that it does not
-// make a path of the core longer, and all of them are late by the same number of cycles.
+// Nothing in the core waits for this unit. All its inputs are late by the same number of cycles.
 
 module event_unit
   import isa_pkg::*, core_pkg::*;
@@ -49,6 +48,67 @@ module event_unit
     input lsu_events_t lsu_events,
     output events_t events
 );
+  // All inputs of one cycle, from registers. This stage gives the placer room: without it, the unit
+  // pulled the parts of the core that it watches towards each other, which made the core slower.
+  typedef struct packed {
+    logic launched;
+    logic running;
+    logic load;
+    logic beat_valid;
+    logic beat_extra;
+    op_e beat_op;
+    decoded_t beat_decoded;
+    logic hold;
+    logic load_valid;
+    logic [WARP_BITS-1:0] load_warp;
+    logic memory_busy;
+    logic [WARPS-1:0] has_next;
+    logic [WARPS-1:0] next_is_memory;
+    logic [WARPS-1:0] waits_memory;
+    logic [WARPS-1:0] waits_math;
+    logic [WARPS-1:0] waits_other;
+    logic [WARPS-1:0] resident;
+    logic start;
+    logic [WARP_BITS-1:0] start_slot;
+    logic decode_valid;
+    logic decode_legal;
+    logic [WARP_BITS-1:0] decode_warp;
+    op_e decode_op;
+    logic decode_is_branch;
+    logic blocked;
+    lsu_events_t lsu_events;
+  } seen_t;
+  seen_t seen;
+  always_ff @(posedge clk)
+    seen <= '{
+        launched: launched,
+        running: running,
+        load: load,
+        beat_valid: beat_valid,
+        beat_extra: beat_extra,
+        beat_op: beat_op,
+        beat_decoded: beat_decoded,
+        hold: hold,
+        load_valid: load_valid,
+        load_warp: load_warp,
+        memory_busy: memory_busy,
+        has_next: has_next,
+        next_is_memory: next_is_memory,
+        waits_memory: waits_memory,
+        waits_math: waits_math,
+        waits_other: waits_other,
+        resident: resident,
+        start: start,
+        start_slot: start_slot,
+        decode_valid: decode_valid,
+        decode_legal: decode_legal,
+        decode_warp: decode_warp,
+        decode_op: decode_op,
+        decode_is_branch: decode_is_branch,
+        blocked: blocked,
+        lsu_events: lsu_events
+    };
+
   // What each warp has decoded last. It says why there is no next instruction.
   typedef enum logic [1:0] {
     AFTER_OTHER,
@@ -58,13 +118,13 @@ module event_unit
   } last_e;
   last_e [WARPS-1:0] last;
   always_ff @(posedge clk) begin
-    if (decode_valid && decode_legal)
-      case (decode_op)
-        OP_BAR: last[decode_warp] <= AFTER_BARRIER;
-        OP_EXIT: last[decode_warp] <= AFTER_EXIT;
-        default: last[decode_warp] <= decode_is_branch ? AFTER_BRANCH : AFTER_OTHER;
+    if (seen.decode_valid && seen.decode_legal)
+      case (seen.decode_op)
+        OP_BAR: last[seen.decode_warp] <= AFTER_BARRIER;
+        OP_EXIT: last[seen.decode_warp] <= AFTER_EXIT;
+        default: last[seen.decode_warp] <= seen.decode_is_branch ? AFTER_BRANCH : AFTER_OTHER;
       endcase
-    if (start) last[start_slot] <= AFTER_OTHER;
+    if (seen.start) last[seen.start_slot] <= AFTER_OTHER;
   end
 
   // What the next instruction of each warp waits for, or has waited for if it can run now. It takes a
@@ -89,50 +149,50 @@ module event_unit
   access_state_e state_1;
   logic lane_1, line_1, write_1, bus_busy_1;
   cycle_e unit_1;
-  // An instruction was issued in the cycle before, so `load_warp` is new.
-  assign was_issued = load_valid && (loaded || !was_on_its_way);
+  // An instruction was issued in the cycle before, so `seen.load_warp` is new.
+  assign was_issued = seen.load_valid && (loaded || !was_on_its_way);
   always_ff @(posedge clk) begin
-    start_1 <= launched && !rst;
-    running_1 <= running && !rst;
-    loaded <= load;
-    was_on_its_way <= load_valid && !rst;
-    beat_1 <= beat_valid;
-    hold_1 <= hold;
-    on_its_way_1 <= load_valid;
-    if (was_issued) issued_1 <= reason_1[load_warp];
+    start_1 <= seen.launched && !rst;
+    running_1 <= seen.running && !rst;
+    loaded <= seen.load;
+    was_on_its_way <= seen.load_valid && !rst;
+    beat_1 <= seen.beat_valid;
+    hold_1 <= seen.hold;
+    on_its_way_1 <= seen.load_valid;
+    if (was_issued) issued_1 <= reason_1[seen.load_warp];
     for (int w = 0; w < WARPS; w++) begin
       can_run_1[w] <= 1'b0;
-      waiting_1[w] <= resident[w];
-      if (was_issued && load_warp == WARP_BITS'(w)) reason_1[w] <= FOR_NOTHING;
-      if (!has_next[w] && last[w] == AFTER_EXIT) waiting_1[w] <= 1'b0;
-      else if (!has_next[w] && last[w] == AFTER_BRANCH) reason_1[w] <= FOR_BRANCH;
-      else if (!has_next[w] && last[w] == AFTER_BARRIER) reason_1[w] <= FOR_BARRIER;
-      else if (waits_memory[w]) reason_1[w] <= FOR_MEMORY;
-      else if (waits_math[w]) reason_1[w] <= FOR_MATH;
-      else if (waits_other[w]) reason_1[w] <= FOR_INTEGER;
-      else if (!has_next[w]) reason_1[w] <= FOR_FETCH;
-      else if (next_is_memory[w] && memory_busy) reason_1[w] <= FOR_SLOT;
+      waiting_1[w] <= seen.resident[w];
+      if (was_issued && seen.load_warp == WARP_BITS'(w)) reason_1[w] <= FOR_NOTHING;
+      if (!seen.has_next[w] && last[w] == AFTER_EXIT) waiting_1[w] <= 1'b0;
+      else if (!seen.has_next[w] && last[w] == AFTER_BRANCH) reason_1[w] <= FOR_BRANCH;
+      else if (!seen.has_next[w] && last[w] == AFTER_BARRIER) reason_1[w] <= FOR_BARRIER;
+      else if (seen.waits_memory[w]) reason_1[w] <= FOR_MEMORY;
+      else if (seen.waits_math[w]) reason_1[w] <= FOR_MATH;
+      else if (seen.waits_other[w]) reason_1[w] <= FOR_INTEGER;
+      else if (!seen.has_next[w]) reason_1[w] <= FOR_FETCH;
+      else if (seen.next_is_memory[w] && seen.memory_busy) reason_1[w] <= FOR_SLOT;
       else can_run_1[w] <= 1'b1;
     end
 
-    if (blocked) state_1 <= ACCESS_WRITE;
-    else if (lsu_events.atomic) state_1 <= ACCESS_ATOMIC;
-    else if (lsu_events.copying) state_1 <= lsu_events.line_ready ? ACCESS_COPY : ACCESS_LINE;
-    else if (lsu_events.queue_full) state_1 <= ACCESS_QUEUE;
-    else if (lsu_events.reading) state_1 <= lsu_events.storing ? ACCESS_STORE : ACCESS_LOAD;
+    if (seen.blocked) state_1 <= ACCESS_WRITE;
+    else if (seen.lsu_events.atomic) state_1 <= ACCESS_ATOMIC;
+    else if (seen.lsu_events.copying) state_1 <= seen.lsu_events.line_ready ? ACCESS_COPY : ACCESS_LINE;
+    else if (seen.lsu_events.queue_full) state_1 <= ACCESS_QUEUE;
+    else if (seen.lsu_events.reading) state_1 <= seen.lsu_events.storing ? ACCESS_STORE : ACCESS_LOAD;
     else state_1 <= ACCESS_STAGES;
-    lane_1 <= lsu_events.lane;
-    line_1 <= lsu_events.line;
-    write_1 <= lsu_events.write;
-    bus_busy_1 <= lsu_events.bus_busy;
+    lane_1 <= seen.lsu_events.lane;
+    line_1 <= seen.lsu_events.line;
+    write_1 <= seen.lsu_events.write;
+    bus_busy_1 <= seen.lsu_events.bus_busy;
 
-    if (beat_extra) unit_1 <= CYCLE_OPERAND;
-    else if (beat_decoded.is_load || beat_decoded.is_store || beat_decoded.is_atomic)
+    if (seen.beat_extra) unit_1 <= CYCLE_OPERAND;
+    else if (seen.beat_decoded.is_load || seen.beat_decoded.is_store || seen.beat_decoded.is_atomic)
       unit_1 <= CYCLE_MEMORY;
-    else if (beat_decoded.is_branch || beat_decoded.is_jump || beat_op == OP_EXIT)
+    else if (seen.beat_decoded.is_branch || seen.beat_decoded.is_jump || seen.beat_op == OP_EXIT)
       unit_1 <= CYCLE_CONTROL;
     else
-      case (beat_decoded.unit)
+      case (seen.beat_decoded.unit)
         UNIT_INTEGER: unit_1 <= CYCLE_INTEGER;
         UNIT_MULTIPLY: unit_1 <= CYCLE_MULTIPLY;
         UNIT_F16: unit_1 <= CYCLE_F16;
@@ -140,18 +200,18 @@ module event_unit
       endcase
   end
 
-  // The first beat comes one cycle after `load`.
+  // The first beat comes one cycle after `seen.load`.
   logic instruction_1, scalar_1, load_1, store_1, atomic_1;
   always_ff @(posedge clk) begin
     instruction_1 <= loaded;
-    scalar_1 <= beat_decoded.scalar;
-    load_1 <= beat_decoded.is_load;
-    store_1 <= beat_decoded.is_store;
-    atomic_1 <= beat_decoded.is_atomic;
+    scalar_1 <= seen.beat_decoded.scalar;
+    load_1 <= seen.beat_decoded.is_load;
+    store_1 <= seen.beat_decoded.is_store;
+    atomic_1 <= seen.beat_decoded.is_atomic;
   end
 
   // Second step: the reasons of all warps that could go on next
-  logic stopped, held;  // by `hold`, up to the next beat
+  logic stopped, held;  // by `seen.hold`, up to the next beat
   assign stopped = !beat_1 && (hold_1 || held && on_its_way_1);
   logic [REASONS-1:0] found, found_2;
   logic beat_2, hold_2;
