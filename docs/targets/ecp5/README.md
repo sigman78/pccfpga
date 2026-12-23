@@ -112,16 +112,18 @@ third is everything on the board (`just bitstream --seeds 16`), with the floorpl
 
 | | 2 lanes (`ecp5_85f`) | 4 lanes | Shader unit, 4 lanes |
 | :--- | ---: | ---: | ---: |
-| Clock of the core, all seeds | 80.2 to 85.8 MHz | 72.3 to 82.0 MHz | 78.7 to 84.4 MHz |
-| Median | 83.5 MHz | 76.5 MHz | 81.4 MHz |
-| LUTs, with those for carries and LUT memory | 15,950 (19%) | 25,681 (31%) | 28,510 (34%) |
-| Flip-flops | 7,549 (9%) | 11,241 (13%) | 13,192 (16%) |
+| Clock of the core, all seeds | 78.0 to 88.9 MHz | 73.1 to 87.8 MHz | 76.5 to 86.4 MHz |
+| Median | 85.3 MHz | 84.1 MHz | 82.2 MHz |
+| LUTs, with those for carries and LUT memory | 16,109 (19%) | 25,786 (31%) | 28,521 (34%) |
+| Flip-flops | 7,767 (9%) | 11,589 (14%) | 13,500 (16%) |
 | EBRs | 36 (17%) | 40 (19%) | 43 (21%) |
 | `18x18` multipliers | 12 (8%) | 24 (15%) | 24 (15%) |
 
 - **The board runs at 75 MHz.** All 16 placements of the shader unit reach every clock. After a change to the RTL,
   `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
 - **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
+- **What limits the core now** is the way from a branch or shuffle to `pc`, and the bookkeeping of the scoreboard and the
+  dispatcher. Rounding an `f16` was the slowest path of most placements until it got a stage of its own (DEC-084).
 - **Routing takes about three quarters of the slowest paths**, so fewer steps in one cycle help more than faster
   logic. Copies of control registers for each lane helped, too. Yosys merges equal registers, so `tools/synth.py` marks
   them to be kept.
@@ -132,7 +134,7 @@ third is everything on the board (`just bitstream --seeds 16`), with the floorpl
 
 ## Floorplan of the shader unit
 `synth/floorplan.py` gives 19 of the 43 EBRs their places before nextpnr starts **[M]** (DEC-083). The idea comes from the
-projects vgafpga and pvrfpga. All rows are the same netlist, for a core at 75 MHz and memory at 100 MHz. MHz are those of
+projects vgafpga and pvrfpga. All rows are the same netlist, from before DEC-084, for a core at 75 MHz and memory at 100 MHz. MHz are those of
 the worst, the middle and the best seed.
 
 | Placed by hand | Seeds that reach every clock | Core | Memory |

@@ -6,11 +6,11 @@
 //   select  a warp that can fetch                    read1  read the register files
 //   fetch   read the word at its pc                  read2  read predicates, select the operands
 //   word    register behind the instruction memory   x1     add, shift, multiply, resolve branches
-//   decode  what the instruction does                x2     address to memory; x2 to x6 finish what
+//   decode  what the instruction does                x2     address to memory; x2 to x5 finish what
 //   enter   put it into the scoreboard                      takes longer (rtl/execute_lane.sv)
-//   choose  a warp whose next instruction can run    x6     round or saturate, select the result
-//   load    read that instruction from its buffer    write  write the registers, commit
-//   beat    one beat per cycle: register addresses
+//   choose  a warp whose next instruction can run    x6     round or saturate
+//   load    read that instruction from its buffer    x7     select the result
+//   beat    one beat per cycle: register addresses   write  write the registers, commit
 //
 // Between enter and choose, the scoreboard needs one more cycle to see that a warp is ready.
 //
@@ -60,7 +60,7 @@ module gpu_core
   localparam int unsigned VGPR_BITS = $clog2(VGPR_WORDS);
   localparam int unsigned SGPR_BITS = $clog2(32'(SGPR_LAST) - 32'(SGPR_FIRST) + 1);
 
-  localparam int unsigned STAGES = 6;  // x1 to x6
+  localparam int unsigned STAGES = 7;  // x1 to x7
   localparam int unsigned SLOTS = 4;  // memory instructions that are issued and not finished
   localparam int unsigned SLOT_BITS = $clog2(SLOTS);
 
@@ -471,7 +471,7 @@ module gpu_core
         .preds({x1_b[3'(32'(x1.beat)*LANES+n)], x1_a[3'(32'(x1.beat)*LANES+n)]}),
         .use_other(n == 0 && x1.instr.op inside {OP_VOTE, OP_SAVEXEC}),
         .other(warp_value),
-        .last_decoded(x[STAGES].decoded),
+        .s6_decoded(x[STAGES-1].decoded),
         .looked_up(looked_up[n]),
         .shuffled(shuffled[n]),
         .result(result[n]),

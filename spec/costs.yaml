@@ -29,10 +29,10 @@ occupancy:  # beats that an instruction keeps the pipeline busy
 
 latency:  # cycles after the last beat until the result can be used
   # All arithmetic passes the same pipeline (DEC-076), so its latencies are equal.
-  alu: 9          # integer, compare, select, move, predicates, SHFL
-  multiply: 9     # MUL, MULHI and fixed-point FMA
-  f16: 9          # f16 and f16x2 arithmetic, and CVT to or from f16
-  sfu: 9
+  alu: 10         # integer, compare, select, move, predicates, SHFL
+  multiply: 10    # MUL, MULHI and fixed-point FMA
+  f16: 10         # f16 and f16x2 arithmetic, and CVT to or from f16
+  sfu: 10
   lds: 22         # for one lane. The memory unit serves one lane per cycle, which is not modeled
   const: 22       # hit in the CONST cache
   l1_hit: 22

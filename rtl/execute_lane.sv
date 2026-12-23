@@ -1,5 +1,6 @@
-// All arithmetic of one physical lane, in 6 stages with the same latency for every operation. The last
-// stage is behind the last register, so `result` still has to be registered.
+// All arithmetic of one physical lane, in 7 stages with the same latency for every operation. The last
+// stage is behind the last register, so `result` still has to be registered. It only chooses, because
+// the caller adds the results of memory, and the registers of the warps are far away.
 
 module execute_lane
   import isa_pkg::*, core_pkg::*;
@@ -20,10 +21,11 @@ module execute_lane
     input logic [31:0] other,  // in place of the result of UNIT_INTEGER
     // Stage 6
     /* verilator lint_off UNUSEDSIGNAL */
-    input decoded_t last_decoded,
+    input decoded_t s6_decoded,
     /* verilator lint_on UNUSEDSIGNAL */
     input logic [15:0] looked_up,  // by the SFU
     input logic [31:0] shuffled,
+    // Stage 7
     output logic [31:0] result,
     output logic pred_result
 );
@@ -102,7 +104,7 @@ module execute_lane
   op_e s2_op;
   cmp_space_e s2_form;
   logic [31:0] s2_a, s2_b;
-  logic s2_less, s2_equal, s2_f16, s2_both_zero, s2_pred, s3_pred, s4_pred, s5_pred, s6_pred;
+  logic s2_less, s2_equal, s2_f16, s2_both_zero, s2_pred, s3_pred, s4_pred, s5_pred, s6_pred, s7_pred;
   logic s2_low_equal;
   logic [1:0] s2_half_less, s2_a_nan, s2_b_nan;
 
@@ -156,6 +158,7 @@ module execute_lane
     s4_pred <= s3_pred;
     s5_pred <= s4_pred;
     s6_pred <= s5_pred;
+    s7_pred <= s6_pred;
   end
 
   // Multiplication and f16 ------------------------------------------------------------------------
@@ -193,17 +196,32 @@ module execute_lane
   end
 
   // Stage 6 ---------------------------------------------------------------------------------------
+  //
+  // Rounding an f16 takes most of the cycle, so it does not join the other results here.
+
+  logic [31:0] other_result, s7_other, s7_f16;
+  logic s7_is_f16, s7_only_high;
+  always_comb
+    case (s6_decoded.unit)
+      UNIT_MULTIPLY: other_result = product;
+      UNIT_SFU: other_result = 32'(looked_up);
+      UNIT_SHUFFLE: other_result = shuffled;
+      default: other_result = s6_simple;
+    endcase
+
+  always_ff @(posedge clk) begin
+    s7_other <= other_result;
+    s7_f16 <= f16_result;
+    s7_is_f16 <= s6_decoded.unit == UNIT_F16;
+    s7_only_high <= s6_decoded.halves == 2'b10;
+  end
+
+  // Stage 7 ---------------------------------------------------------------------------------------
 
   always_comb begin
-    case (last_decoded.unit)
-      UNIT_MULTIPLY: result = product;
-      UNIT_F16: result = f16_result;
-      UNIT_SFU: result = 32'(looked_up);
-      UNIT_SHUFFLE: result = shuffled;
-      default: result = s6_simple;
-    endcase
+    result = s7_is_f16 ? s7_f16 : s7_other;
     // One half goes to both, and the byte enables choose.
-    if (last_decoded.halves == 2'b10) result[31:16] = result[15:0];
+    if (s7_only_high) result[31:16] = result[15:0];
   end
-  assign pred_result = s6_pred;
+  assign pred_result = s7_pred;
 endmodule
