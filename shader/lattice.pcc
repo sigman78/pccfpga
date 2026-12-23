@@ -1,0 +1,36 @@
+// Flies through an endless lattice of balls, one step at a time along each ray.
+//
+// Positions are q16_16, so the pattern can repeat every 2 units by cutting off bits.
+
+// The distance to the middle of a cell, along one axis.
+f16 offset(q16_16 way) {
+    return f16(q16_16.bits(u32.bits(way) & 0x1FFFF) - 1.0);
+}
+
+pixel u32 lattice(f16 x, f16 y) {
+    f16 way_x = x + wave(0.04, 0.35, 0.0, 0.0);
+    f16 way_y = y + wave(0.06, 0.25, 0.0, 0.0);
+    f16 inverse = rsq(way_x*way_x + (way_y*way_y + 0.8));
+    q16_16 ray_x = q16_16(way_x * inverse);
+    q16_16 ray_y = q16_16(way_y * inverse);
+    q16_16 ray_z = q16_16(0.894427191 * inverse);
+    uniform q16_16 forward = q16_16.bits(u32.bits(time) >> 1);
+
+    q16_16 travelled = 0.0;
+    u32 count = 0;
+    while (count < 20) {
+        f16 dx = offset(ray_x * travelled);
+        f16 dy = offset(ray_y * travelled);
+        f16 dz = offset(ray_z * travelled + forward);
+        f16 square = dz*dz + (dy*dy + dx*dx);
+        f16 gap = square * rsq(square) - 0.45;
+        if (gap <= 0.02) break;
+        travelled += q16_16(gap);
+        count++;
+    }
+
+    // Darker with the distance and with the number of steps
+    f16 distance = f16(travelled);
+    f16 light = rcp(distance*distance + 6.0) * (f16(count) * (-1.0 / 24) + 1.05);
+    return levels(light * 1500.0, light * 1050.0 + 8.0, light * 700.0 + 24.0);
+}

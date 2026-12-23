@@ -1,44 +1,86 @@
-"""From the tree to values: names, types, literals and built-in functions. Every call is inlined."""
+"""From source to the tree of `ir.py`: names, types, literals and built-in functions.
+
+Every call is inlined. A variable is only a name for its present value, so a statement that changes
+one creates no instruction. Where paths meet with different values, a PHI joins them.
+"""
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 from math import floor
 
 from lang import syntax
-from lang.ir import FRACTIONS, INTEGERS, Graph, Value
+from lang.ir import FRACTIONS, INTEGERS, Block, Graph, If, Leave, Loop, Scope, Set, Value
 from lang.source import CompileError, Position
-from lang.syntax import Assign, Binary, Block, Call, Function, Module, Name, Number, Return, Unary
+from lang.syntax import Assign, Binary, Call, Function, Module, Name, Number, Return, Unary
 from sim import f16
 
 SHORT = {"q16_16": "q16", "q8_24": "q8"}
+COMPARE = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
 ALU = {"+": "ADD", "-": "SUB", "&": "AND", "|": "OR", "^": "XOR", "<<": "SHL", ">>": "SHR"}
 SHIFTS = (0, 8, 16, 24, 32)  # of a fixed-point FMA (ISA-060)
 MAX_DEPTH = 100
 
 
-@dataclass(frozen=True)
-class Product:
-    """`a * b` that has not been computed yet, because a sum around it may become one FMA."""
+@dataclass(eq=False)
+class Local:
+    """A variable. `value` is None as long as it has none on some way to this place."""
 
-    a: Value
-    b: Value
+    name: str
     type: str
+    uniform: bool
+    value: Value | None = None
 
-    @property
-    def varying(self) -> bool:
-        return self.a.varying or self.b.varying
+
+@dataclass(frozen=True)
+class Promise:
+    """A value that was declared as `uniform`. Loops decide late whether it is."""
+
+    value: Value
+    error: CompileError
+
+
+State = dict[Local, Value | None]
 
 
 @dataclass
-class Local:
-    type: str
-    uniform: bool
-    value: Value | None
+class Exit:
+    """A place that a scope is left from: the values there, and the item that gives them on."""
+
+    set: Set
+    state: State
+    loops: int
+
+
+@dataclass
+class Open:
+    """A scope that is being built."""
+
+    scope: Scope
+    loops: int
+    exits: list[Exit]
+    outer: Block
+    before: State
 
 
 # A Fraction is an exact constant without a type.
-Result = Value | Fraction
+
+
+@dataclass(frozen=True)
+class Either:
+    """`condition ? 1 : 0`: its type comes from where it is used, as for a constant."""
+
+    condition: Value
+    first: "Fraction | Either"
+    second: "Fraction | Either"
+
+    def __neg__(self) -> "Either":
+        return Either(self.condition, -self.first, -self.second)
+
+
+Exact = Fraction | Either  # what adapts to the type that is needed
+Result = Value | Exact
 
 
 class Checker:
@@ -49,7 +91,13 @@ class Checker:
         self.calls: list[Position] = []
         self.stack: list[str] = []
         self.used: set[str] = set()
-        self.scopes: list[dict[str, Local]] = []
+        self.names: list[dict[str, Local]] = []
+        self.loops = 0  # around the current place
+        self.breaks: list[tuple[Open, Open]] = []  # for `break` and `continue`
+        self.returns: list[tuple[Open, Local]] = []
+        self.dead: str | None = None  # the statement that ended this path
+        self.promises: list[Promise] = []
+        self.spare: list[Block] = []  # code that never runs, but must be correct
         for function in module.functions:
             if function.name in self.functions or function.name in BUILT_IN:
                 raise self.error(f"there already is a function `{function.name}`", function.at)
@@ -83,14 +131,23 @@ class Checker:
 
     def typed(self, value: Result, type_: str, at: Position, what: str = "this") -> Value:
         """`value` where `type_` is needed. Only constants without a type adapt."""
-        if isinstance(value, Fraction):
+        if isinstance(value, Either) and type_ != "bool":
+            a, b = (self.typed(v, type_, at, what) for v in (value.first, value.second))
+            return self.graph.value("SEL", type_, a, b, value.condition, mods=(type_,))
+        if isinstance(value, Fraction) and type_ != "bool":
             return self.graph.constant(type_, self.literal_bits(value, type_, at))
+        if isinstance(value, Exact):
+            raise self.error(f"{what} must be bool but is a number; compare it, such as a != 0", at)
         if value.type != type_:
             hint = f"convert it with {type_}(...)"
+            if "bool" in (type_, value.type):
+                hint = "compare it, such as a != 0" if type_ == "bool" else "write a ? 1 : 0"
             raise self.error(f"{what} must be {type_} but is {value.type}; {hint}", at)
         return value
 
     def need_type(self, value: Result, at: Position) -> Value:
+        while isinstance(value, Either):
+            value = value.first
         if isinstance(value, Fraction):
             example = "i32" if value.denominator == 1 else "f16"
             raise self.error(
@@ -102,9 +159,9 @@ class Checker:
 
     def pair(self, op: str, a: Result, b: Result, at: Position) -> tuple[Value, Value]:
         """Both sides of an operator. A constant takes the type of the other side."""
-        if isinstance(a, Fraction):
+        if isinstance(a, Exact):
             a = self.typed(a, self.need_type(b, at).type, at)
-        b = self.typed(b, a.type, at) if isinstance(b, Fraction) else b
+        b = self.typed(b, a.type, at) if isinstance(b, Exact) else b
         if a.type != b.type:
             raise self.error(
                 f"`{op}` needs one type on both sides, not {a.type} and {b.type}; "
@@ -116,10 +173,6 @@ class Checker:
     # Expressions --------------------------------------------------------------------------------
 
     def expression(self, node: syntax.Expression) -> Result:
-        return self.finish(self.term(node), node.at)
-
-    def term(self, node: syntax.Expression) -> Result | Product:
-        """Like `expression`, but a product may stay open for the sum around it."""
         match node:
             case Number():
                 if node.type is None:
@@ -135,19 +188,47 @@ class Checker:
                 return self.operator(node)
             case Call():
                 return self.call(node)
+            case syntax.Choice():
+                return self.choice(node)
+            case syntax.Truth():
+                return self.graph.constant("bool", node.value)
+
+    def condition(self, node: syntax.Expression) -> Value:
+        value = self.typed(self.expression(node), "bool", node.at, "a condition")
+        self.graph.at = node.at
+        return value
+
+    def choice(self, node: syntax.Choice) -> Result:
+        condition = self.condition(node.condition)
+        a, b = self.expression(node.first), self.expression(node.second)
+        self.graph.at = node.at
+        if isinstance(a, Exact) and isinstance(b, Exact):
+            if condition.op == "CONST":
+                return a if condition.imm else b
+            return Either(condition, a, b)
+        a, b = self.pair("?", a, b, node.at)
+        if condition.op == "CONST":
+            return a if condition.imm else b
+        if a.type == "bool":
+            g = self.graph
+            first = g.logic("and", condition, a)
+            return g.logic("or", first, g.logic("and", g.opposite(condition), b))
+        return self.graph.value("SEL", a.type, a, b, condition, mods=(a.type,))
 
     def read(self, node: Name) -> Result:
-        for scope in reversed(self.scopes):
-            if local := scope.get(node.name):
+        for names in reversed(self.names):
+            if local := names.get(node.name):
                 if local.value is None:
-                    raise self.error(f"`{node.name}` has no value yet", node.at)
+                    raise self.error(f"`{node.name}` has no value yet on some way here", node.at)
                 return local.value
         if node.name in self.built_in:
             return self.built_in[node.name]
         raise self.error(f"unknown name `{node.name}`", node.at)
 
-    def unary(self, node: Unary) -> Result | Product:
+    def unary(self, node: Unary) -> Result:
         inner = node.value
+        if node.op == "!":
+            return self.graph.opposite(self.condition(inner))
         if node.op == "-" and isinstance(inner, Number) and inner.type:
             # The sign counts for the range: -128_q8 is legal and 128_q8 is not.
             self.graph.at = node.at
@@ -156,15 +237,16 @@ class Checker:
             )
         value = self.expression(inner)
         self.graph.at = node.at
+        if isinstance(value, Value) and value.type == "bool":
+            raise self.error(f"`{node.op}` needs a number, not bool", node.at)
         if node.op == "+":
             return value
         if node.op == "~":
-            if isinstance(value, Fraction):
-                self.need_type(value, node.at)
+            value = self.need_type(value, node.at)
             if value.type not in INTEGERS:
                 raise self.error(f"`~` needs an integer, not {value.type}", node.at)
             return self.graph.binary("XOR", value, self.graph.constant(value.type, 0xFFFFFFFF))
-        if isinstance(value, Fraction):
+        if isinstance(value, Exact):
             return -value
         return self.negated(value, node.at)
 
@@ -173,32 +255,54 @@ class Checker:
             raise self.error("a u32 has no negative values; convert it with i32(...)", at)
         return self.graph.binary("SUB", self.graph.constant(value.type, 0), value)
 
-    def operator(self, node: Binary) -> Result | Product:
+    def operator(self, node: Binary) -> Result:
         op, at = node.op, node.at
-        left, right = self.term(node.left), self.term(node.right)
+        if op in ("&&", "||"):
+            a, b = self.condition(node.left), self.condition(node.right)
+            self.graph.at = at
+            return self.graph.logic("and" if op == "&&" else "or", a, b)
+        left, right = self.expression(node.left), self.expression(node.right)
         self.graph.at = at
+        if op in COMPARE:
+            return self.compare(op, left, right, at)
+        for side in (left, right):
+            if isinstance(side, Value) and side.type == "bool":
+                raise self.error(f"`{op}` needs numbers, not bool", at)
         if isinstance(left, Fraction) and isinstance(right, Fraction):
             return self.exact(op, left, right, at)
-        if op in "+-":
-            return self.sum(op, left, right, at)
-        left, right = self.finish(left, node.left.at), self.finish(right, node.right.at)
-        self.graph.at = at
         if op == "*":
             return self.product(left, right, at)
         if op in ("<<", ">>"):
             left = self.need_type(left, node.left.at)
-            if isinstance(right, Fraction):
+            if isinstance(right, Exact):
                 right = self.typed(right, "u32", node.right.at)
             for side in (left, right):
                 if side.type not in INTEGERS:
                     raise self.error(f"`{op}` needs integers, not {side.type}", at)
             return self.graph.binary(ALU[op], left, right)
         left, right = self.pair(op, left, right, at)
+        if op in "+-":
+            products = (is_product(node.left, left), is_product(node.right, right))
+            return self.graph.binary(ALU[op], left, right, products)
         if op in "/%":
             return self.divide(op, left, right, at)
         if left.type not in INTEGERS:
             raise self.error(f"`{op}` needs integers, not {left.type}", at)
         return self.graph.binary(ALU[op], left, right)
+
+    def compare(self, op: str, a: Result, b: Result, at: Position) -> Value:
+        form = COMPARE[op]
+        if isinstance(a, Fraction) and isinstance(b, Fraction):
+            holds = {"eq": a == b, "ne": a != b, "lt": a < b, "le": a <= b}
+            holds |= {"gt": a > b, "ge": a >= b}
+            return self.graph.constant("bool", holds[form])
+        a, b = self.pair(op, a, b, at)
+        if a.type != "bool":
+            return self.graph.compare(form, a, b)
+        if form not in ("eq", "ne"):
+            raise self.error(f"`{op}` needs numbers, not bool", at)
+        differ = self.graph.logic("xor", a, b)
+        return differ if form == "ne" else self.graph.opposite(differ)
 
     def exact(self, op: str, a: Fraction, b: Fraction, at: Position) -> Fraction:
         """Constants without a type are exact, so 1 / 3 is a third."""
@@ -221,11 +325,11 @@ class Checker:
             return Fraction(x % y)
         return Fraction({"&": x & y, "|": x | y, "^": x ^ y}[op])
 
-    def product(self, a: Result, b: Result, at: Position) -> Value | Product:
+    def product(self, a: Result, b: Result, at: Position) -> Value:
         if isinstance(a, Value) and isinstance(b, Value) and a.type != b.type:
             types = {a.type, b.type}
             if "i32" in types and types <= FRACTIONS.keys():
-                return Product(a, b, (types - {"i32"}).pop())
+                return self.multiply(a, b, (types - {"i32"}).pop())
             if types <= FRACTIONS.keys():
                 raise self.error(
                     f"`*` cannot tell the type of the result of {a.type} and {b.type}; "
@@ -233,69 +337,27 @@ class Checker:
                     at,
                 )
         a, b = self.pair("*", a, b, at)
-        if a.type == "u32":
+        return self.multiply(a, b, a.type)
+
+    def multiply(self, a: Value, b: Value, type_: str) -> Value:
+        if type_ in INTEGERS:
             return self.graph.binary("MUL", a, b)
-        return Product(a, b, a.type)
+        return self.multiply_add(a, b, self.graph.constant(type_, 0))
 
-    def finish(self, value: Result | Product, at: Position) -> Result:
-        if not isinstance(value, Product):
-            return value
-        self.graph.at = at
-        if value.type == "i32":
-            return self.graph.binary("MUL", value.a, value.b)
-        return self.multiply_add(value, self.graph.constant(value.type, 0))
-
-    def multiply_add(self, p: Product, c: Value) -> Value:
-        """`p + c`. For fixed-point it equals the rounded product plus `c`, bit for bit."""
-        if p.type == "f16":
-            return self.graph.value("FMA", "f16", p.a, p.b, c, mods=("f16",))
-        shift = FRACTIONS[p.a.type] + FRACTIONS[p.b.type] - FRACTIONS[p.type]
-        mods = (p.type, "rnd") if shift else (p.type,)
-        return self.graph.value("FMA", p.type, p.a, p.b, c, mods=mods, imm=shift)
-
-    def sum(self, op: str, a: Result | Product, b: Result | Product, at: Position) -> Value:
-        """An FMA, if a side is a product and nothing has to be negated for it.
-
-        If both are products, the varying one goes into the FMA, so that the other can move out of
-        the loop. A uniform product is computed on its own if the other side is varying.
-        """
-        minus = op == "-"
-        if isinstance(a, Product) and isinstance(b, Product):
-            if minus or a.varying or not b.varying:
-                b = self.finish(b, at)
-            else:
-                a = self.finish(a, at)
-        self.graph.at = at
-        if isinstance(a, Product):
-            c = self.typed(b, a.type, at, "the other side of the sum")
-            if minus and c.op == "CONST":
-                c = self.negative_constant(c)
-                minus = False
-            if not minus and (a.varying or not c.varying):
-                return self.multiply_add(a, c)
-            a, b = self.finish(a, at), b if minus else c
-        elif isinstance(b, Product):
-            c = self.typed(a, b.type, at, "the other side of the sum")
-            exact = b.type in ("f16", "i32")  # rounding half up is not symmetric
-            if minus and exact and "CONST" in (b.a.op, b.b.op):
-                first, second = (b.b, b.a) if b.a.op == "CONST" else (b.a, b.b)
-                b, minus = Product(first, self.negative_constant(second), b.type), False
-            if not minus and (b.varying or not c.varying):
-                return self.multiply_add(b, c)
-            a, b = c, self.finish(b, at)
-            return self.graph.binary("SUB" if minus else "ADD", a, b)
-        a, b = self.pair(op, a, b, at)
-        return self.graph.binary("SUB" if minus else "ADD", a, b)
-
-    def negative_constant(self, c: Value) -> Value:
-        return self.graph.constant(c.type, c.imm ^ 0x8000 if c.type == "f16" else -c.imm)
+    def multiply_add(self, a: Value, b: Value, c: Value) -> Value:
+        """`a * b + c`. For fixed-point it equals the rounded product plus `c`, bit for bit."""
+        if c.type == "f16":
+            return self.graph.value("FMA", "f16", a, b, c, mods=("f16",))
+        shift = FRACTIONS[a.type] + FRACTIONS[b.type] - FRACTIONS[c.type]
+        mods = (c.type, "rnd") if shift else (c.type,)
+        return self.graph.value("FMA", c.type, a, b, c, mods=mods, imm=shift)
 
     def divide(self, op: str, a: Value, b: Value, at: Position) -> Value:
         if op == "/" and a.type == "f16":
             inverse = self.graph.sfu("rcp", b)
             if a.op == "CONST" and a.imm == f16.ONE:
                 return inverse
-            return self.finish(Product(a, inverse, "f16"), at)
+            return self.multiply(a, inverse, "f16")
         if a.type != "u32" or b.op != "CONST":
             hint = " or >> for a power of 2" if a.type in INTEGERS else ""
             raise self.error(
@@ -338,7 +400,7 @@ class Checker:
         if built_in := BUILT_IN.get(node.name):
             count, function = built_in
             self.count(node, count)
-            values = [self.expression(a) for a in node.arguments]
+            values = self.numbers(node)
             self.graph.at = node.at
             return function(self, node, values)
         if node.name not in self.functions:
@@ -352,6 +414,15 @@ class Checker:
         finally:
             self.calls.pop()
 
+    def numbers(self, node: Call) -> list[Result]:
+        """The arguments of a function that takes no bool."""
+        values = [self.expression(a) for a in node.arguments]
+        for value, argument in zip(values, node.arguments, strict=True):
+            if isinstance(value, Value) and value.type == "bool":
+                message = f"`{node.name}` needs a number, not bool; write a ? 1 : 0"
+                raise self.error(message, argument.at)
+        return values
+
     def count(self, node: Call, count: int) -> None:
         if len(node.arguments) != count:
             what = "value" if count == 1 else "values"
@@ -363,70 +434,244 @@ class Checker:
         if function.name in self.stack or len(self.stack) > MAX_DEPTH:
             raise self.error(f"`{function.name}` calls itself, but there is no stack", function.at)
         self.used.add(function.name)
-        scope: dict[str, Local] = {}
+        names: dict[str, Local] = {}
         for p, value, place in zip(function.parameters, values, at, strict=True):
-            if p.name in scope:
+            if p.name in names:
                 raise self.error(f"there already is a `{p.name}`", p.at)
             value = self.typed(value, p.type, place, f"`{p.name}`")
-            scope[p.name] = self.local(p, value, place)
-        outer, self.scopes = self.scopes, [scope]
+            names[p.name] = Local(p.name, p.type, p.uniform)
+            self.change(names[p.name], value, place)
+        result = Local("result", function.type, False)
+        outer, self.names = self.names, [{"return": result}, names]  # no name is a keyword
+        breaks, self.breaks = self.breaks, []
         self.stack.append(function.name)
-        try:
-            result = self.block(function.body, function)
-        finally:
-            self.scopes = outer
-            self.stack.pop()
-        if result is None:
-            raise self.error(f"`{function.name}` must end with `return`", function.at)
-        return result
+        scope = self.open()
+        self.returns.append((scope, result))
+        self.block(function.body)
+        if self.dead is None:
+            raise self.error(f"`{function.name}` must end with `return` on every way", function.at)
+        self.close(scope)
+        self.returns.pop()
+        self.stack.pop()
+        self.names, self.breaks = outer, breaks
+        if result.value is None:
+            raise self.error(f"`{function.name}` never ends", function.at)
+        return result.value
 
-    def local(self, variable: syntax.Variable, value: Value | None, at: Position) -> Local:
-        if variable.uniform and value and value.varying:
-            raise self.error(f"`{variable.name}` is uniform, but this value is varying", at)
-        return Local(variable.type, variable.uniform, value)
+    def change(self, local: Local, value: Value, at: Position) -> None:
+        if local.uniform:
+            message = f"`{local.name}` is uniform, but this value is varying"
+            self.promises.append(Promise(value, self.error(message, at)))
+        local.value = value
+
+    # Paths --------------------------------------------------------------------------------------
+
+    def state(self) -> State:
+        return {local: local.value for names in self.names for local in names.values()}
+
+    def restore(self, state: State) -> None:
+        for local, value in state.items():
+            local.value = value
+
+    def into(self, block: Block) -> Block:
+        """New values go into `block` from now on. Returns the block before."""
+        old, self.graph.block = self.graph.block, block
+        return old
+
+    def join(self, item: If | Scope, exits: list[Exit], before: State) -> None:
+        """Go on after `item`, with the values that the exits have. The others are dead."""
+        self.dead = None if exits else self.dead or "this"
+        for local, old in before.items():
+            values = [e.state[local] for e in exits]
+            if not values or any(v is None for v in values):
+                local.value = None
+                continue
+            # Lanes may leave a loop in different rounds, so even one value can differ between them.
+            again = isinstance(item, Scope) and any(e.loops > self.loops for e in exits)
+            first = values[0]
+            if all(v is first for v in values) and (not again or first is old or not _moves(first)):
+                local.value = first
+                continue
+            local.value = phi = self.graph.phi(local.type, item)
+            phi.rounds = again
+            for e, value in zip(exits, values, strict=True):
+                e.set.moves.append((phi, value))
+            if local.uniform:
+                message = f"`{local.name}` is uniform, but lanes may set it differently before this"
+                self.promises.append(Promise(phi, self.error(message, self.graph.at)))
+
+    def open(self) -> Open:
+        """Start a scope. What follows goes into it."""
+        scope = Scope(Block())
+        found = Open(scope, self.loops, [], self.graph.block, self.state())
+        self.graph.add(scope)
+        self.into(scope.body)
+        return found
+
+    def leave(self, target: Open, what: str) -> None:
+        target.exits.append(Exit(self.graph.add(Set()), self.state(), self.loops))
+        self.graph.add(Leave(target.scope))
+        self.dead = what
+
+    def close(self, scope: Open) -> None:
+        if self.dead is None:
+            scope.exits.append(Exit(self.graph.add(Set()), self.state(), self.loops))
+        self.into(scope.outer)
+        self.join(scope.scope, scope.exits, scope.before)
+
+    def apart(self, build: Callable[[], None]) -> None:
+        """Check code that never runs."""
+        state, dead, block = self.state(), self.dead, Block()
+        old = self.into(block)
+        exits = [len(s.exits) for s in self.opened()]
+        build()
+        for s, count in zip(self.opened(), exits, strict=True):
+            del s.exits[count:]
+        self.into(old)
+        self.spare.append(block)
+        self.restore(state)
+        self.dead = dead
+
+    def opened(self) -> list[Open]:
+        return [s for pair in self.breaks for s in pair] + [s for s, _ in self.returns]
 
     # Statements ---------------------------------------------------------------------------------
 
-    def block(self, block: Block, function: Function) -> Value | None:
-        """Returns the value of `return`, which must be the last statement."""
-        self.scopes.append({})
-        result = None
+    def block(self, block: syntax.Block) -> None:
+        self.names.append({})
         for statement in block.statements:
-            if result is not None:
-                raise self.error("nothing runs after `return`", statement.at)
-            match statement:
-                case Block():
-                    result = self.block(statement, function)
-                case Return():
-                    value, at = self.expression(statement.value), statement.value.at
-                    result = self.typed(value, function.type, at, "the result")
-                case Assign():
-                    self.assign(statement)
-                case syntax.Variable():
-                    self.declare(statement)
-        self.scopes.pop()
-        return result
+            if self.dead is not None:
+                raise self.error(f"nothing runs after `{self.dead}`", statement.at)
+            self.statement(statement)
+        self.names.pop()
+
+    def statement(self, node: syntax.Statement) -> None:
+        match node:
+            case syntax.Block():
+                self.block(node)
+            case Return():
+                scope, result = self.returns[-1]
+                value = self.expression(node.value)
+                self.graph.at = node.at
+                result.value = self.typed(value, result.type, node.value.at, "the result")
+                self.leave(scope, "return")
+            case Assign():
+                self.assign(node)
+            case syntax.Variable():
+                self.declare(node)
+            case syntax.Condition():
+                self.if_(node)
+            case syntax.Repeat():
+                self.repeat(node)
+            case syntax.Jump():
+                if not self.breaks:
+                    raise self.error(f"`{node.kind}` is not in a loop", node.at)
+                self.leave(self.breaks[-1][node.kind == "continue"], node.kind)
+
+    def if_(self, node: syntax.Condition) -> None:
+        """A constant condition is no special case here, so that it changes no error."""
+        condition = self.condition(node.condition)
+        item, before, exits, dead = If(condition, Block(), Block()), self.state(), [], None
+        self.graph.add(item)
+        for source, block in ((node.then, item.then), (node.other, item.other)):
+            old = self.into(block)
+            self.restore(before)
+            self.block(source)
+            if self.dead is None:
+                exits.append(Exit(self.graph.add(Set()), self.state(), self.loops))
+            dead, self.dead = self.dead or dead, None
+            self.into(old)
+        self.graph.at = node.at
+        self.dead = dead
+        self.join(item, exits, before)
+
+    def repeat(self, node: syntax.Repeat) -> None:
+        """A loop. If it surely runs once, the condition is tested only at the end of each round."""
+        test_first = node.first and node.condition is not None
+        if test_first:
+            found: list[Value] = []
+            self.apart(lambda: found.append(self.condition(node.condition)))
+            if found[0].op == "CONST":
+                test_first = False
+                if not found[0].imm:
+                    self.apart(lambda: self.rounds(node, False))
+                    return
+        self.rounds(node, test_first)
+
+    def rounds(self, node: syntax.Repeat, test_first: bool) -> None:
+        self.graph.at = node.at
+        around = self.open()
+        start, end, loop = self.graph.add(Set()), Set(), Loop(Block())
+        phis: list[tuple[Local, Value]] = []
+        for name in sorted(changed_names(node)):
+            local = self.find(name)
+            if local and local.value is not None and all(local is not p for p, _ in phis):
+                phi = self.graph.phi(local.type)
+                start.moves.append((phi, local.value))
+                phis.append((local, phi))
+                if local.uniform:
+                    message = f"`{name}` is uniform, but it changes differently in this loop"
+                    self.promises.append(Promise(phi, self.error(message, node.at)))
+                local.value = phi
+        self.graph.add(loop)
+        old = self.into(loop.body)
+        self.loops += 1
+        if test_first:
+            self.leave_unless(node.condition, around)
+        body = self.open()
+        self.breaks.append((around, body))
+        self.block(node.body)
+        self.breaks.pop()
+        self.close(body)
+        if self.dead is None:
+            if node.step:
+                self.assign(node.step)
+            if node.condition is not None and not test_first:
+                self.leave_unless(node.condition, around)
+        if self.dead is None:
+            end.moves = [(phi, local.value) for local, phi in phis if local.value is not None]
+            self.graph.add(end)
+        self.loops -= 1
+        self.into(old)
+        self.dead = "a loop without end"
+        self.graph.at = node.at
+        self.close(around)
+
+    def leave_unless(self, node: syntax.Expression, scope: Open) -> None:
+        condition = self.condition(node)
+        if condition.op == "CONST":
+            if not condition.imm:
+                self.leave(scope, "this")
+            return
+        item = If(condition, Block(), Block(), inverted=True)
+        self.graph.add(item)
+        old = self.into(item.then)
+        self.leave(scope, "this")
+        self.dead = None
+        self.into(old)
+
+    def find(self, name: str) -> Local | None:
+        return next((n[name] for n in reversed(self.names) if name in n), None)
 
     def declare(self, node: syntax.Variable) -> None:
-        if node.name in self.scopes[-1]:
+        if node.name in self.names[-1]:
             raise self.error(f"there already is a `{node.name}`", node.at)
-        value = None
+        local = Local(node.name, node.type, node.uniform)
         if node.value is not None:
             at = node.value.at
             value = self.typed(self.expression(node.value), node.type, at, f"`{node.name}`")
-        self.scopes[-1][node.name] = self.local(node, value, node.value.at if value else node.at)
+            self.change(local, value, at)
+        self.names[-1][node.name] = local
 
     def assign(self, node: Assign) -> None:
-        local = next((s[node.name] for s in reversed(self.scopes) if node.name in s), None)
+        local = self.find(node.name)
         if local is None:
             known = node.name in self.built_in
             why = "cannot be changed" if known else "is not a variable"
             raise self.error(f"`{node.name}` {why}", node.at)
         at = node.value.at
         value = self.typed(self.expression(node.value), local.type, at, f"`{node.name}`")
-        if local.uniform and value.varying:
-            raise self.error(f"`{node.name}` is uniform, but this value is varying", at)
-        local.value = value
+        self.change(local, value, at)
 
     # Built-in functions -------------------------------------------------------------------------
 
@@ -438,7 +683,7 @@ class Checker:
             allowed = "bits, mul, fma, rnd, sat or rnd.sat"
             raise self.error(f"{type_} has no .{'.'.join(node.suffixes)}, only {allowed}", at)
         self.count(node, {"mul": 2, "fma": 3}.get(kind, 1))
-        values = [self.expression(a) for a in node.arguments]
+        values = self.numbers(node)
         places = [a.at for a in node.arguments]
         self.graph.at = at
         if kind == "bits":
@@ -448,7 +693,7 @@ class Checker:
         if kind:
             return self.mixed(type_, tuple(suffixes), values, places, at)
         value = values[0]
-        if isinstance(value, Fraction) and not suffixes:
+        if isinstance(value, Exact) and not suffixes:
             return self.typed(value, type_, places[0])
         value = self.need_type(value, places[0])
         if type_ == "f16" and suffixes:
@@ -487,10 +732,38 @@ class Checker:
         for name, function in self.functions.items():
             if name not in self.used and not function.pixel:
                 values = [
-                    self.graph.value("ARGUMENT", p.type, imm=n, varying=not p.uniform)
+                    self.graph.argument(n, p.type, not p.uniform)
                     for n, p in enumerate(function.parameters)
                 ]
-                self.inline(function, values, [p.at for p in function.parameters])
+                places = [p.at for p in function.parameters]
+                self.apart(partial(self.inline, function, values, places))
+
+
+def is_product(node: syntax.Expression, value: Value) -> bool:
+    """Is this side of a sum a product that may become one FMA with it?"""
+    written = isinstance(node, Binary) and node.op == "*"
+    return written and value.op in ("FMA", "MUL") and value.type != "u32"
+
+
+def _moves(value: Value) -> bool:
+    """Can this value be another one in the next round of a loop?"""
+    return value.op not in ("CONST", "SPECIAL", "ARGUMENT")
+
+
+def changed_names(node: object) -> set[str]:
+    """Names that are assigned anywhere in a piece of source."""
+    if isinstance(node, tuple):
+        return set().union(*map(changed_names, node))
+    match node:
+        case Assign():
+            return {node.name}
+        case syntax.Block():
+            return changed_names(node.statements)
+        case syntax.Condition():
+            return changed_names((node.then, node.other))
+        case syntax.Repeat():
+            return changed_names((node.step, node.body))
+    return set()
 
 
 def show(value: Fraction) -> str:
@@ -529,13 +802,14 @@ def _abs(c: Checker, node: Call, values: list[Result]) -> Result:
     value = values[0]
     if isinstance(value, Fraction):
         return abs(value)
+    value = c.need_type(value, node.at)
     return c.graph.binary("MAX", value, c.negated(value, node.at))
 
 
 def _sqrt(c: Checker, node: Call, values: list[Result]) -> Result:
     """At 0 the product is NaN, and MAX makes it 0 (ISA-072)."""
     value = c.typed(values[0], "f16", node.arguments[0].at)
-    root = c.finish(Product(value, c.graph.sfu("rsq", value), "f16"), node.at)
+    root = c.multiply(value, c.graph.sfu("rsq", value), "f16")
     return c.graph.binary("MAX", root, c.graph.constant("f16", 0))
 
 
@@ -543,6 +817,7 @@ def _floor(c: Checker, node: Call, values: list[Result]) -> Result:
     value, g = values[0], c.graph
     if isinstance(value, Fraction):
         return Fraction(floor(value))
+    value = c.need_type(value, node.at)
     if value.type == "f16":
         return g.convert(g.convert(value, "i32", ("sat",)), "f16")
     if value.type in INTEGERS:
@@ -560,12 +835,12 @@ def _fract(c: Checker, node: Call, values: list[Result]) -> Result:
 
 def _mix(c: Checker, node: Call, values: list[Result]) -> Result:
     a, b, t = (c.typed(v, "f16", n.at) for v, n in zip(values, node.arguments, strict=True))
-    return c.multiply_add(Product(t, c.graph.binary("SUB", b, a), "f16"), a)
+    return c.multiply_add(t, c.graph.binary("SUB", b, a), a)
 
 
 def _fma(c: Checker, node: Call, values: list[Result]) -> Result:
     a, b, d = (c.typed(v, "f16", n.at) for v, n in zip(values, node.arguments, strict=True))
-    return c.multiply_add(Product(a, b, "f16"), d)
+    return c.multiply_add(a, b, d)
 
 
 def _rgb8(c: Checker, node: Call, values: list[Result]) -> Result:

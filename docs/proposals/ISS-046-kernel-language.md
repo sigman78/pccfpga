@@ -157,8 +157,8 @@ Conditions are uniform or varying, and that decides everything:
   `SUB` alone does the same for `==` and `!=`. This was tried on the simulator for all four types at the limits of their
   ranges.
 - **`f16`:** `CMP`, `VOTE.any` and `BRA.nz`.
-- **Loops with a known number of rounds** get a counter that ends at 0. It needs only `SUB` and `BRA.nz`, as the
-  hand-written shaders do.
+- **Loops with a known number of rounds** test their counter with `!=`, if it cannot jump over the limit. That needs
+  only `SUB` and `BRA.nz`.
 
 **`break`, `continue` and `return` below a varying condition.** Each enclosing `if`, loop round, loop and function has an
 sGPR with the lanes that it will restore. The lanes that leave are taken out of all of them, up to the construct they
@@ -196,8 +196,9 @@ It is written in Python, without new dependencies, and has these steps:
 depend on `x` moves in front of it, by the same step that empties any other loop. This replaces `with t.setup():`.
 
 **Register allocation:**
-- **Limits:** 64 vGPRs, so that 8 warps fit (`VGPR_POOL_PER_LANE / MAX_WARPS`), 64 sGPRs and 7 predicates. Running out is
-  an error that names the source line with the highest demand.
+- **Limits:** 64 vGPRs, so that 8 warps fit (`VGPR_POOL_PER_LANE / MAX_WARPS`), 64 sGPRs and 7 predicates. If there are
+  more conditions than predicates, some are kept as 0 or 1 in a vGPR. Running out of vGPRs or sGPRs is an error that
+  names a source line.
 - **vGPRs and predicates** are written only in active lanes. So the two sides of a varying `if` may use the same
   registers, and lanes that left a loop keep their values while others go on.
 - **sGPRs** have no lanes. Both sides of a varying `if` run one after the other, so for sGPRs the `else` side follows
@@ -215,7 +216,8 @@ may still be there (ISA-085), and reports a wrong type. Options:
 
 **Two traps for the instruction selection,** both seen on the simulator:
 - An `f16` result leaves the high half unwritten, so a copy or `abs` with `OR.u32` or `AND.u32` reads poison. Copies use
-  `SEL.f16` with `p0`, or `MAX.f16 s, a, a` for an sGPR. `abs` takes `SUB` and `MAX`.
+  `SEL.f16` with `p0`, or `UNPACK.u16` for an sGPR. `MAX.f16 s, a, a` is no copy, because it turns subnormal numbers
+  into 0. `abs` takes `SUB` and `MAX`.
 - `sqrt(a)` is `a * rsq(a)`, which is NaN at 0. A `MAX` with 0 repairs it, as in `Toy.length`.
 
 ## Part D: how it fits in

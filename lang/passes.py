@@ -1,0 +1,581 @@
+"""Changes of the tree of `ir.py` between checking and choosing registers.
+
+`prepare` must run: it finds what is uniform, forms FMAs and gives uniform conditions a form that
+BRA can test. After it, no pass changes a result. `optimize` only makes the program faster.
+"""
+
+from collections import defaultdict
+
+from lang.ir import (
+    EFFECTS,
+    FLOATING,
+    FRACTIONS,
+    Block,
+    Graph,
+    If,
+    Item,
+    Leave,
+    Loop,
+    Scope,
+    Set,
+    Value,
+    blocks_of,
+    walk,
+)
+
+# Uniform and varying ------------------------------------------------------------------------------
+
+
+def _meets_apart(block: Block) -> set[int]:
+    """The ids of scopes at whose end lanes may arrive at different times.
+
+    That is so if a varying condition inside it decides about a `Leave` to it. It is also so if
+    lanes arrive at different times at a scope inside it that can be left past its end.
+    """
+    found: set[int] = set()
+
+    def leaves(b: Block) -> list[tuple[Leave, list[Item]]]:
+        """Each `Leave` with the items around it, from outside to inside."""
+        result = []
+        for item in b.items:
+            if isinstance(item, Leave):
+                result.append((item, []))
+            for inner in blocks_of(item):
+                result += [(leave, [item, *path]) for leave, path in leaves(inner)]
+        return result
+
+    every = leaves(block)
+    past: dict[int, set[int]] = defaultdict(set)  # scope -> scopes that are left from inside it
+    for leave, path in every:
+        for item in path:
+            if isinstance(item, Scope):
+                past[id(item)].add(id(leave.scope))
+    for leave, path in every:
+        # In code that never runs, the scope may be outside of `block`: then all of the path counts.
+        after = path[next((n + 1 for n, i in enumerate(path) if i is leave.scope), 0) :]
+        if any(isinstance(i, If) and i.cond.varying for i in after):
+            found.add(id(leave.scope))
+    pending = list(found)
+    while pending:
+        more = past[pending.pop()] - found
+        found |= more
+        pending += more
+    return found
+
+
+def find_varying(program: Block) -> None:
+    """Set `varying` everywhere. All starts as uniform, and each round finds more that is not."""
+    items = list(walk(program))
+    changed = True
+    while changed:
+        changed = False
+        apart = _meets_apart(program)
+        for item in items:
+            if isinstance(item, Value) and not item.varying and any(a.varying for a in item.args):
+                item.varying = changed = True
+            if not isinstance(item, Set):
+                continue
+            for phi, value in item.moves:
+                divided = id(phi.join) in apart
+                if isinstance(phi.join, If):
+                    divided = phi.join.cond.varying
+                if not phi.varying and (value.varying or divided):
+                    phi.varying = changed = True
+
+
+# Products and sums --------------------------------------------------------------------------------
+
+
+def fuse(program: Block, graph: Graph) -> None:
+    """Turn a sum with a product into one FMA, if nothing has to be negated for it.
+
+    If both sides are products, the varying one goes into the FMA, so that the other can move out of
+    a loop. A uniform product stays on its own if the other side is varying.
+    """
+    for item in walk(program):
+        if not (isinstance(item, Value) and item.op in ("ADD", "SUB") and any(item.products)):
+            continue
+        a, b = item.args
+        first, second = item.products
+        if first and second:
+            first = item.op == "SUB" or a.varying or not b.varying
+            second = not first
+        product, c = (a, b) if first else (b, a)
+        if c.varying and not product.varying:
+            continue
+        x, y = product.args[:2]
+        if item.op == "SUB":
+            if first and c.op == "CONST":
+                c = negative(graph, c)
+            elif second and product.type in ("f16", "i32") and "CONST" in (x.op, y.op):
+                # Only here: rounding half up is not symmetric.
+                x, y = (x, negative(graph, y)) if y.op == "CONST" else (negative(graph, x), y)
+            else:
+                continue
+        item.op, item.args = "FMA", (x, y, c)
+        item.mods, item.imm = (item.type,), None
+        if item.type != "f16":
+            item.imm = FRACTIONS[x.type] + FRACTIONS[y.type] - FRACTIONS[item.type]
+            item.mods += ("rnd",) if item.imm else ()
+
+
+def negative(graph: Graph, c: Value) -> Value:
+    return graph.constant(c.type, c.imm ^ 0x8000 if c.type == "f16" else -c.imm)
+
+
+# Uniform conditions -------------------------------------------------------------------------------
+
+
+class _Conditions:
+    """Replaces every uniform bool by a u32 that is 0 or not, because BRA tests a register for 0.
+
+    `words` has the u32 for each bool, and whether it is inverted: 0 then means true.
+    """
+
+    def __init__(self, graph: Graph):
+        self.graph = graph
+        self.words: dict[int, tuple[Value, bool]] = {}
+
+    def word(self, v: Value) -> tuple[Value, bool]:
+        if v.op == "CONST":
+            return self.graph.constant("u32", v.imm), False
+        if v.op == "NOT":
+            word, inverted = self.word(v.args[0])
+            return word, not inverted
+        return self.words[id(v)]
+
+    def straight(self, v: Value) -> Value:
+        """A u32 that is not 0 if the bool is true."""
+        word, inverted = self.word(v)
+        return self.flag(word, True) if inverted else word
+
+    def flag(self, word: Value, inverted: bool = False) -> Value:
+        """0 or 1."""
+        g, one = self.graph, self.graph.constant("u32", 1)
+        bit = g.binary("MIN", word, one)
+        return g.binary("XOR", bit, one) if inverted else bit
+
+    def per_lane(self, v: Value) -> Value:
+        """A predicate for a uniform bool."""
+        known = id(v) in self.words  # a PHI already has the type u32 then
+        if v.varying or v.op == "CONST" or v.type != "bool" and not known:
+            return v
+        word, inverted = self.word(v)
+        test = self.graph.value("TEST", "bool", word)
+        return self.graph.opposite(test) if inverted else test
+
+    def compare(self, v: Value) -> tuple[Value, bool]:
+        g, (type_, form), (a, b) = self.graph, v.mods, v.args
+        if type_ == "f16":
+            inner = g.value("CMP", "bool", a, b, mods=v.mods)
+            if inner.op == "CONST":
+                return self.word(inner)
+            inner.varying = True  # a predicate, although all lanes agree
+            vote = g.value("VOTE", "u32", inner, mods=("any",))
+            vote.varying = False
+            return vote, False
+        if form in ("eq", "ne"):
+            zero = b.op == "CONST" and b.imm == 0
+            return g.bits(a if zero else g.binary("SUB", a, b), "u32"), form == "eq"
+        if form == "le":
+            a, b = b, a  # a <= b is not b < a
+        return g.bits(g.binary("SUB", g.binary("MAX", a, b), a), "u32"), form == "le"
+
+    def logic(self, v: Value) -> tuple[Value, bool]:
+        g, op, (a, b) = self.graph, v.mods[0], v.args
+        (x, x_inverted), (y, y_inverted) = self.word(a), self.word(b)
+        if op == "xor":
+            return g.binary("XOR", self.flag(x), self.flag(y)), x_inverted != y_inverted
+        # `or` is one instruction, and `a and b` is `not (not a or not b)`.
+        turned = op == "and"
+        x, y = (
+            self.flag(w, True) if inverted != turned else w
+            for w, inverted in ((x, x_inverted), (y, y_inverted))
+        )
+        return g.binary("OR", x, y), turned
+
+    def block(self, block: Block) -> None:
+        old, block.items = block.items, []
+        for item in old:
+            self.graph.block = block
+            match item:
+                case Value():
+                    self.graph.at = item.at
+                    if item.type == "bool" and not item.varying:
+                        if item.op == "CMP":
+                            self.words[id(item)] = self.compare(item)
+                        elif item.op == "PLOG":
+                            self.words[id(item)] = self.logic(item)
+                        continue
+                    if item.op == "SEL" and not item.varying:
+                        word, inverted = self.word(item.args[2])
+                        a, b = item.args[1::-1] if inverted else item.args[:2]
+                        item.args = (a, b, word)
+                    else:
+                        item.args = tuple(map(self.per_lane, item.args))
+                    block.items.append(item)
+                case Set():
+                    moves = []
+                    for phi, value in item.moves:
+                        if phi.type == "bool" and phi.varying:
+                            value = self.per_lane(value)
+                        elif phi.type == "bool" or id(phi) in self.words:
+                            phi.type = "u32"
+                            self.words[id(phi)] = phi, False
+                            value = self.straight(value)
+                        moves.append((phi, value))
+                    item.moves = moves
+                    block.items.append(item)
+                case If():
+                    if not item.cond.varying:
+                        item.cond, inverted = self.word(item.cond)
+                        item.inverted ^= inverted
+                    block.items.append(item)
+                case _:
+                    block.items.append(item)
+            for inner in blocks_of(item):
+                self.block(inner)
+
+
+def count_exactly(program: Block, graph: Graph) -> None:
+    """Test a loop counter with `!=` instead of `<`, if it cannot jump over the limit.
+
+    BRA needs one instruction less then. The counter must start at a constant, change by a constant
+    in each round, and be tested each time, so both must be directly in the body of the loop.
+    """
+    starts: dict[int, list[Value]] = defaultdict(list)
+    for item in walk(program):
+        if isinstance(item, Set):
+            for phi, value in item.moves:
+                starts[id(phi)].append(value)
+
+    def limit(test: Value, computed: set[int]) -> tuple[Value, int] | None:
+        """The counter and the first value for which the test fails."""
+        type_, form = test.mods
+        if type_ not in ("i32", "u32") or form not in ("lt", "le"):
+            return None
+        for counter, end, sign in ((*test.args, 1), (*test.args[::-1], -1)):
+            if end.op != "CONST" or counter.op not in ("ADD", "SUB") or id(counter) not in computed:
+                continue
+            phi, by = counter.args
+            others = [v for v in starts[id(phi)] if v is not counter]
+            if phi.op != "PHI" or by.op != "CONST" or len(others) != 1 or others[0].op != "CONST":
+                continue
+            start, last, step = (_number(v) for v in (others[0], end, by))
+            step *= sign if counter.op == "ADD" else -sign
+            if step <= 0:
+                continue
+            distance = (last - start) * sign
+            if form == "le":  # the first value after `last` that the counter can have
+                distance = distance // step * step + step
+            stop = start + sign * distance
+            low, high = (0, 1 << 32) if type_ == "u32" else (-1 << 31, 1 << 31)
+            if distance > 0 and distance % step == 0 and low <= stop < high:
+                return counter, stop
+        return None
+
+    for loop in walk(program):
+        if not isinstance(loop, Loop):
+            continue
+        computed: set[int] = set()
+        for item in loop.body.items:
+            if isinstance(item, Value):
+                computed.add(id(item))
+            only_leaves = isinstance(item, If) and item.inverted and not item.other.items
+            if not only_leaves or item.cond.op != "CMP" or id(item.cond) not in computed:
+                continue
+            if isinstance(item.then.items[-1], Leave) and (found := limit(item.cond, computed)):
+                counter, stop = found
+                item.cond.args = (counter, graph.constant(counter.type, stop))
+                item.cond.mods = (counter.type, "ne")
+
+
+def _number(v: Value) -> int:
+    return v.imm - (v.imm >> 31 << 32) if v.type == "i32" else v.imm
+
+
+def fold_ifs(program: Block) -> None:
+    """Replace each `If` with a constant condition by one side, and drop what cannot run."""
+
+    def visit(block: Block) -> None:
+        kept: list[Item] = []
+        for item in block.items:
+            for inner in blocks_of(item):
+                visit(inner)
+            if isinstance(item, If) and item.cond.op == "CONST":
+                kept += (item.then if (item.cond.imm != 0) != item.inverted else item.other).items
+            else:
+                kept.append(item)
+            if kept and isinstance(kept[-1], Leave):
+                break
+        block.items = kept
+
+    visit(program)
+
+
+def prepare(program: Block, graph: Graph, fast: bool = True) -> None:
+    fold_ifs(program)
+    drop_copies(program)
+    if fast:
+        drop_last_leaves(program)
+        splice_scopes(program)
+        count_exactly(program, graph)
+    find_varying(program)
+    fuse(program, graph)
+    conditions = _Conditions(graph)
+    conditions.block(program)
+
+
+# Making it faster ---------------------------------------------------------------------------------
+
+
+def replace(program: Block, new: dict[int, Value]) -> None:
+    """Read other values instead. `new` maps the ids of the old ones."""
+
+    def of(v: Value) -> Value:
+        while id(v) in new:
+            v = new[id(v)]
+        return v
+
+    if not new:
+        return
+    for item in walk(program):
+        match item:
+            case Value():
+                item.args = tuple(map(of, item.args))
+            case Set():
+                item.moves = [(p, of(v)) for p, v in item.moves if id(p) not in new]
+            case If():
+                item.cond = of(item.cond)
+
+
+def drop_copies(program: Block) -> None:
+    """Remove each PHI that only ever gets one value, or itself.
+
+    Not if lanes come from different rounds of a loop: then one uniform value inside the loop
+    becomes a varying one after it.
+    """
+    while True:
+        inputs: dict[int, dict[int, Value]] = defaultdict(dict)
+        for item in walk(program):
+            if isinstance(item, Set):
+                for phi, value in item.moves:
+                    if value is not phi:
+                        inputs[id(phi)][id(value)] = value
+                    if phi.rounds:
+                        inputs[id(phi)][0] = phi
+        new = {key: next(iter(v.values())) for key, v in inputs.items() if len(v) == 1}
+        # One at a time if they depend on each other.
+        new = {key: v for key, v in new.items() if id(v) not in new}
+        if not new:
+            return
+        replace(program, new)
+
+
+def drop_dead(program: Block) -> None:
+    """Remove what no effect and no condition depends on."""
+    sources: dict[int, list[Value]] = defaultdict(list)
+    for item in walk(program):
+        if isinstance(item, Set):
+            for phi, value in item.moves:
+                sources[id(phi)].append(value)
+    needed: set[int] = set()
+
+    def need(value: Value) -> None:
+        pending = [value]
+        while pending:
+            v = pending.pop()
+            if id(v) not in needed:
+                needed.add(id(v))
+                pending += [*v.args, *sources[id(v)]]
+
+    def has_effect(item: Item) -> bool:
+        return isinstance(item, Leave | Loop) or isinstance(item, Value) and item.op in EFFECTS
+
+    # A condition counts only if something in its branches does, which more values may change.
+    before = -1
+    while before != len(needed):
+        before = len(needed)
+        for item in walk(program):
+            if isinstance(item, Value) and item.op in EFFECTS:
+                need(item)
+            if isinstance(item, If) and id(item.cond) not in needed:
+                inside = [i for b in blocks_of(item) for i in walk(b)]
+                sets = [p for i in inside if isinstance(i, Set) for p, _ in i.moves]
+                if any(map(has_effect, inside)) or any(id(p) in needed for p in sets):
+                    need(item.cond)
+
+    def clean(block: Block) -> None:
+        kept: list[Item] = []
+        for item in block.items:
+            for inner in blocks_of(item):
+                clean(inner)
+            if isinstance(item, Set):
+                item.moves = [(p, v) for p, v in item.moves if id(p) in needed and p is not v]
+            empty = (
+                (isinstance(item, Value) and id(item) not in needed)
+                or (isinstance(item, Set) and not item.moves)
+                or (isinstance(item, If | Scope) and not any(b.items for b in blocks_of(item)))
+            )
+            if not empty:
+                kept.append(item)
+        block.items = kept
+
+    clean(program)
+
+
+def share(program: Block) -> None:
+    """Compute equal values once. A value is known in its block and in those inside it."""
+    new: dict[int, Value] = {}
+    known: dict[tuple, Value] = {}
+
+    def visit(block: Block) -> None:
+        added, kept = [], []
+        for item in block.items:
+            if isinstance(item, Value) and item.op not in EFFECTS:
+                item.args = tuple(new.get(id(a), a) for a in item.args)
+                args = tuple(map(id, item.args))
+                key = (item.op, item.type, args, item.mods, item.imm, item.varying)
+                if key in known:
+                    new[id(item)] = known[key]
+                    continue
+                known[key] = item
+                added.append(key)
+            for inner in blocks_of(item):
+                visit(inner)
+            kept.append(item)
+        block.items = kept
+        for key in added:
+            del known[key]
+
+    visit(program)
+    replace(program, new)
+
+
+def hoist(program: Block) -> None:
+    """Move values in front of every loop that does not change them (DEC-082).
+
+    This may compute a value that no lane needs. It cannot do harm, because no value has effects.
+    """
+    depth: dict[int, int] = {}  # loops around the place of a value
+    fronts: list[list[Item]] = []  # what goes in front of each loop around the current place
+
+    def visit(block: Block) -> None:
+        old, block.items = block.items, []
+        for item in old:
+            if isinstance(item, Value) and item.op not in EFFECTS:
+                level = max((depth.get(id(a), 0) for a in item.args), default=0)
+                depth[id(item)] = level
+                (fronts[level] if level < len(fronts) else block.items).append(item)
+                continue
+            if isinstance(item, Loop):
+                fronts.append([])
+                visit(item.body)
+                block.items += fronts.pop()
+            else:
+                for inner in blocks_of(item):
+                    visit(inner)
+            block.items.append(item)
+
+    # Where a PHI is read: after its `If` or `Scope`, or in the loop that changes it.
+    joins: dict[int, int] = {}
+
+    def levels(block: Block, loops: int) -> None:
+        for item in block.items:
+            if isinstance(item, If | Scope):
+                joins[id(item)] = loops
+            if isinstance(item, Set):
+                for phi, _ in item.moves:
+                    known = joins.get(id(phi.join), max(depth.get(id(phi), 0), loops))
+                    depth[id(phi)] = known
+            for inner in blocks_of(item):
+                levels(inner, loops + isinstance(item, Loop))
+
+    levels(program, 0)
+    visit(program)
+
+
+def drop_last_leaves(program: Block) -> None:
+    """Remove each `Leave` that goes where the program goes on anyway."""
+
+    def visit(block: Block, ends: frozenset[int]) -> None:
+        """`ends` are the scopes that end where this block ends."""
+        while block.items and isinstance(last := block.items[-1], Leave) and id(last.scope) in ends:
+            block.items.pop()
+        for item in block.items:
+            here = ends if item is block.items[-1] else frozenset()
+            if isinstance(item, Scope):
+                visit(item.body, here | {id(item)})
+            elif isinstance(item, Loop):
+                visit(item.body, frozenset())
+            else:
+                for inner in blocks_of(item):
+                    visit(inner, here)
+
+    visit(program, frozenset())
+
+
+def splice_scopes(program: Block) -> None:
+    """Replace each scope that nothing leaves by what is in it."""
+    left = {id(item.scope) for item in walk(program) if isinstance(item, Leave)}
+
+    def visit(block: Block) -> None:
+        kept: list[Item] = []
+        for item in block.items:
+            for inner in blocks_of(item):
+                visit(inner)
+            kept += item.body.items if isinstance(item, Scope) and id(item) not in left else [item]
+        block.items = kept
+
+    visit(program)
+
+
+def optimize(program: Block) -> None:
+    share(program)
+    hoist(program)
+    share(program)
+    drop_dead(program)
+
+
+def expand_choices(program: Block) -> None:
+    """A uniform `c ? a : b` needs a branch, because SEL cannot write an sGPR (DEC-034)."""
+
+    def visit(block: Block) -> None:
+        kept: list[Item] = []
+        for item in block.items:
+            if isinstance(item, Value) and item.op == "SEL" and not item.varying:
+                a, b, cond = item.args
+                kept.append(If(cond, Block([Set([(item, a)])]), Block([Set([(item, b)])])))
+                item.op, item.args, item.mods = "PHI", (), ()
+                continue
+            for inner in blocks_of(item):
+                visit(inner)
+            kept.append(item)
+        block.items = kept
+
+    visit(program)
+
+
+def check_places(program: Block) -> None:
+    """An internal check: every value is computed before it is read, in the order of the text."""
+    phis = {id(p) for i in walk(program) if isinstance(i, Set) for p, _ in i.moves}
+
+    def visit(block: Block, known: set[int]) -> None:
+        def read(v: Value) -> None:
+            assert v.op in FLOATING or id(v) in known or id(v) in phis, f"{v.op} is read too early"
+
+        for item in block.items:
+            match item:
+                case Value():
+                    for a in item.args:
+                        read(a)
+                    known.add(id(item))
+                case Set():
+                    for _, v in item.moves:
+                        read(v)
+                case If():
+                    read(item.cond)
+            for inner in blocks_of(item):
+                visit(inner, known)
+
+    visit(program, set())

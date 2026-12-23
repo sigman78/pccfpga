@@ -1,42 +1,54 @@
-"""The program between source and instructions: values, and how to evaluate them.
+"""The program between source and instructions, and how to run it for one thread.
 
-Each value is computed once.
+A program is a tree. A `Block` has items in order: a `Value`, a `Set`, an `If`, a `Scope`, a `Loop`
+or a `Leave`. Every value is computed in one place. Where paths meet, a PHI has the value that the
+last `Set` on the way gave it.
 
-An operation has the name of its instruction. Those without an instruction of their own are:
+There are no other jumps than `Leave`, which goes to the end of a scope around it. `break` leaves
+the scope around a loop, `continue` the one around its body, and `return` the one around a function.
 
-- CONST    `imm` holds its bits
-- WORD     word `imm` of CONST, the same for the whole image
+An operation has the name of its instruction. These are the others:
+
+- CONST    `imm` holds its bits. It belongs to no block, like SPECIAL and ARGUMENT
 - SPECIAL  the special register `mods[0]`
-- POSITION the first column of the 8 pixels, minus the width. The loop over the row counts it
-- ARGUMENT stands for an argument of a function that nothing calls, only to check it
+- ARGUMENT an argument of a function that nothing calls, only to check it
+- WORD     word `imm` of CONST, the same for the whole image
+- PHI      see above
 - BITS     the bits of its argument as another type, in the same register
+- NOT      the opposite of a bool
+- TEST     a varying bool: is this uniform u32 different from 0?
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from functools import cache
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 
 from lang.source import Position
 from sim import f16
-from sim.core import ALU, F16_ALU, WORD, convert, fma, pack, unpack
+from sim.core import ALU, COMPARE, F16_ALU, LOGIC, WORD, convert, fma, pack, unpack
 from sim.isa import load
 
 INTEGERS = ("u32", "i32")
 FRACTIONS = {"i32": 0, "q16_16": 16, "q8_24": 24}  # types of a fixed-point FMA
+FLOATING = ("CONST", "SPECIAL", "ARGUMENT")  # they belong to no block
+EFFECTS = ("ST",)  # these must run, in order
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(eq=False)
 class Value:
-    """`varying`: the lanes may differ. `pixel`: it changes along the row, so it is in the loop."""
-
     op: str
     type: str
-    args: tuple["Value", ...]
-    mods: tuple[str, ...]
-    imm: int | None
-    varying: bool
-    pixel: bool
-    at: Position | None
+    args: tuple["Value", ...] = ()
+    mods: tuple[str, ...] = ()
+    imm: int | None = None
+    varying: bool = False  # the lanes may differ. Final after `passes.find_varying`
+    at: Position | None = None
+    # For ADD and SUB: which sides are products written in the same expression. They may become
+    # one FMA with the sum (`passes.fuse`).
+    products: tuple[bool, bool] = (False, False)
+    # For a PHI: the `If` or `Scope` after which it is read, or None if it is read inside a loop
+    # and changes with each round.
+    join: "Item | None" = None
+    rounds: bool = False  # for a PHI after a scope: lanes come from different rounds of a loop
 
     @property
     def root(self) -> "Value":
@@ -44,10 +56,80 @@ class Value:
         return self.args[0].root if self.op == "BITS" else self
 
 
+@dataclass(eq=False)
+class Set:
+    """Gives PHIs their values, all at once."""
+
+    moves: list[tuple[Value, Value]] = field(default_factory=list)
+
+
+@dataclass(eq=False)
+class Block:
+    items: list["Item"] = field(default_factory=list)
+
+
+@dataclass(eq=False)
+class If:
+    """`cond` is a bool, or later a u32 if it is uniform. `inverted` swaps the meaning."""
+
+    cond: Value
+    then: Block
+    other: Block
+    inverted: bool = False
+
+
+@dataclass(eq=False)
+class Scope:
+    body: Block
+
+
+@dataclass(eq=False)
+class Loop:
+    """Repeats for ever. Only a `Leave` ends it."""
+
+    body: Block
+
+
+@dataclass(eq=False)
+class Leave:
+    scope: Scope
+
+
+Item = Value | Set | If | Scope | Loop | Leave
+
+
+def blocks_of(item: Item) -> tuple[Block, ...]:
+    if isinstance(item, If):
+        return item.then, item.other
+    return (item.body,) if isinstance(item, Scope | Loop) else ()
+
+
+def walk(block: Block) -> Iterator[Item]:
+    """Every item, those outside before those inside."""
+    for item in block.items:
+        yield item
+        for inner in blocks_of(item):
+            yield from walk(inner)
+
+
 def compute(op: str, type_: str, mods: tuple[str, ...], imm: int | None, args: list[int]) -> int:
-    """The result of one operation on words. An f16 is a word below 0x10000."""
+    """The result of one operation on words. An f16 is a word below 0x10000 and a bool 0 or 1."""
     if op == "BITS":
         return args[0] & 0xFFFF if type_ == "f16" else args[0]
+    if op == "CMP":
+        kind, form = mods
+        if kind == "f16":
+            return int(f16.compare(form, *args))
+        a, b = args if kind == "u32" else (a - (a >> 31 << 32) for a in args)
+        return int(COMPARE[form](a, b))
+    if op == "PLOG":
+        return int(LOGIC[mods[0]](*args))
+    if op == "NOT":
+        return 1 - args[0]
+    if op in ("TEST", "VOTE"):
+        return int(args[0] != 0)
+    if op == "SEL":
+        return args[0] if args[2] else args[1]
     if op == "CVT":
         types = load().type_tables["types"]
         source, target, rnd, sat = types[mods[1]], types[mods[0]], "rnd" in mods, "sat" in mods
@@ -70,17 +152,16 @@ def compute(op: str, type_: str, mods: tuple[str, ...], imm: int | None, args: l
 
 
 class Graph:
-    """Creates values. It computes constants at once and, with `optimize`, reuses equal values.
+    """Adds values to the current block. What depends only on constants is computed at once."""
 
-    Constants are always computed, because the checker looks at them to form an FMA. So `optimize`
-    never changes a result.
-    """
-
-    def __init__(self, optimize: bool = True):
-        self.optimize = optimize
-        self.values: list[Value] = []
-        self._known: dict[tuple, Value] = {}
+    def __init__(self):
+        self.block = Block()
         self.at: Position | None = None  # where new values come from
+        self._floating: dict[tuple, Value] = {}
+
+    def add(self, item: Item) -> Item:
+        self.block.items.append(item)
+        return item
 
     def value(
         self,
@@ -89,30 +170,36 @@ class Graph:
         *args: Value,
         mods: tuple[str, ...] = (),
         imm: int | None = None,
-        varying: bool = False,
-        pixel: bool = False,
+        products: tuple[bool, bool] = (False, False),
     ) -> Value:
-        if args and all(a.op == "CONST" for a in args):
+        if args and op not in EFFECTS and all(a.op == "CONST" for a in args):
             return self.constant(type_, compute(op, type_, mods, imm, [a.imm for a in args]))
-        varying = varying or any(a.varying for a in args)
-        pixel = pixel or any(a.pixel for a in args)
-        key = (op, type_, tuple(map(id, args)), mods, imm, varying)
-        if self.optimize and key in self._known:
-            return self._known[key]
-        found = Value(op, type_, args, mods, imm, varying, pixel, self.at)
-        self.values.append(found)
-        self._known[key] = found
-        return found
+        varying = any(a.varying for a in args) or op == "TEST"
+        return self.add(Value(op, type_, args, mods, imm, varying, self.at, products))
+
+    def floating(
+        self, op: str, type_: str, mods: tuple = (), imm: int | None = None, varying: bool = False
+    ) -> Value:
+        key = (op, type_, mods, imm, varying)
+        if key not in self._floating:
+            self._floating[key] = Value(op, type_, (), mods, imm, varying, self.at)
+        return self._floating[key]
 
     def constant(self, type_: str, bits: int) -> Value:
-        return self.value("CONST", type_, imm=bits & WORD)
+        return self.floating("CONST", type_, imm=bits & WORD)
+
+    def special(self, name: str, type_: str = "u32") -> Value:
+        varying = not load().named_by_name[name].uniform
+        return self.floating("SPECIAL", type_, (name,), varying=varying)
+
+    def argument(self, index: int, type_: str, varying: bool) -> Value:
+        return self.floating("ARGUMENT", type_, imm=index, varying=varying)
 
     def word(self, index: int, type_: str) -> Value:
         return self.value("WORD", type_, imm=index)
 
-    def special(self, name: str, type_: str = "u32") -> Value:
-        varying = not load().named_by_name[name].uniform
-        return self.value("SPECIAL", type_, mods=(name,), varying=varying)
+    def phi(self, type_: str, join: Item | None = None) -> Value:
+        return Value("PHI", type_, at=self.at, join=join)
 
     def bits(self, a: Value, type_: str) -> Value:
         """The same bits as another type. The high half of an f16 may hold anything, so cut it."""
@@ -122,12 +209,31 @@ class Graph:
             return self.bits(self.value("UNPACK", "u32", a, mods=("u16",), imm=0), type_)
         return self.value("BITS", type_, a)
 
-    def binary(self, op: str, a: Value, b: Value) -> Value:
+    def binary(
+        self, op: str, a: Value, b: Value, products: tuple[bool, bool] = (False, False)
+    ) -> Value:
         """An ALU instruction on two values of one type. Some exist only for u32."""
         if op in ("AND", "OR", "XOR", "SHL") and a.type != "u32":
             result = self.value(op, "u32", *(self.bits(v, "u32") for v in (a, b)), mods=("u32",))
             return self.bits(result, a.type)
-        return self.value(op, a.type, a, b, mods=(a.type,))
+        return self.value(op, a.type, a, b, mods=(a.type,), products=products)
+
+    def compare(self, form: str, a: Value, b: Value) -> Value:
+        if form in ("gt", "ge"):
+            form, a, b = {"gt": "lt", "ge": "le"}[form], b, a
+        return self.value("CMP", "bool", a, b, mods=(a.type, form))
+
+    def opposite(self, a: Value) -> Value:
+        return a.args[0] if a.op == "NOT" else self.value("NOT", "bool", a)
+
+    def logic(self, op: str, a: Value, b: Value) -> Value:
+        """`and`, `or` or `xor` of two bools, shorter if one of them is constant."""
+        for one, other in ((a, b), (b, a)):
+            if one.op == "CONST":
+                if op == "xor":
+                    return self.opposite(other) if one.imm else other
+                return other if one.imm == (op == "and") else one
+        return self.value("PLOG", "bool", a, b, mods=(op,))
 
     def convert(self, a: Value, type_: str, mods: tuple[str, ...] = ()) -> Value:
         return self.value("CVT", type_, a, mods=(type_, a.type, *mods))
@@ -135,44 +241,62 @@ class Graph:
     def sfu(self, function: str, a: Value) -> Value:
         return self.value("SFU", "f16", a, mods=("f16", function))
 
-    def needed(self, *results: Value) -> list[Value]:
-        """What the results depend on, in the order of creation. The rest is dead."""
-        found: set[int] = set()
-        pending = list(results)
-        while pending:
-            value = pending.pop()
-            if id(value) not in found:
-                found.add(id(value))
-                pending += value.args
-        return [v for v in self.values if id(v) in found]
 
+def interpret(
+    program: Block,
+    special: Callable[[str], int],
+    words: list[int],
+    store: Callable[[int, int], None],
+    steps: int = 1_000_000,
+) -> None:
+    """Run a program for one thread, without warps, lanes or registers.
 
-def evaluate(graph: Graph, result: Value) -> Callable[[dict[str, int], list[int]], int]:
-    """A function that computes `result` for one thread, without warps, lanes or registers.
-
-    It takes the special registers and the position by name, and the words of CONST.
+    `special` gives the special registers, `words` is CONST, and `store` takes address and data.
     """
-    order = graph.needed(result)
-    place = {id(v): n for n, v in enumerate(order)}
-    steps = [(v, [place[id(a)] for a in v.args]) for v in order]
-    cached = cache(compute_hashable)
+    found: dict[int, int] = {}
 
-    def run(inputs: dict[str, int], words: list[int]) -> int:
-        found: list[int] = []
-        for v, args in steps:
-            if v.op == "CONST":
-                found.append(v.imm)
-            elif v.op == "WORD":
-                word = words[v.imm]
-                found.append(word & 0xFFFF if v.type == "f16" else word)
-            elif v.op in ("SPECIAL", "POSITION"):
-                found.append(inputs[v.mods[0] if v.mods else "position"] & WORD)
-            else:
-                found.append(cached(v.op, v.type, v.mods, v.imm, *(found[a] for a in args)))
-        return found[-1]
+    def read(v: Value) -> int:
+        if v.op == "CONST":
+            return v.imm
+        if v.op == "SPECIAL":
+            return special(v.mods[0])
+        return found[id(v)]
 
-    return run
+    def run(block: Block) -> Scope | None:
+        """Returns the scope that is being left, if any."""
+        nonlocal steps
+        for item in block.items:
+            steps -= 1
+            if steps < 0:
+                raise RuntimeError("the program does not end")
+            left = None
+            match item:
+                case Value(op="WORD"):
+                    word = words[item.imm]
+                    found[id(item)] = word & 0xFFFF if item.type == "f16" else word
+                case Value(op="ST"):
+                    base, offset, data = map(read, item.args)
+                    store(base + offset + item.imm & WORD, data)
+                case Value():
+                    args = [read(a) for a in item.args]
+                    found[id(item)] = compute(item.op, item.type, item.mods, item.imm, args)
+                case Set():
+                    values = [read(value) for _, value in item.moves]
+                    for (phi, _), value in zip(item.moves, values, strict=True):
+                        found[id(phi)] = value
+                case If():
+                    taken = (read(item.cond) != 0) != item.inverted
+                    left = run(item.then if taken else item.other)
+                case Scope():
+                    left = run(item.body)
+                    left = None if left is item else left
+                case Loop():
+                    while left is None:
+                        left = run(item.body)
+                case Leave():
+                    left = item.scope
+            if left is not None:
+                return left
+        return None
 
-
-def compute_hashable(op: str, type_: str, mods: tuple, imm: int | None, *args: int) -> int:
-    return compute(op, type_, mods, imm, list(args))
+    run(program)

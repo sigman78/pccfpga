@@ -1,0 +1,356 @@
+"""From the tree to instructions with virtual registers. This is where EXEC masks appear.
+
+A construct that lanes may leave at different times keeps a mask: the lanes that go on after it.
+Lanes that leave several constructs at once are taken out of all their masks but the last. EXEC may
+then be 0, so each construct ends with a branch to the place where the next lanes wait (ARCH-030).
+"""
+
+from dataclasses import dataclass, field
+
+from lang.ir import (
+    FLOATING,
+    INTEGERS,
+    Block,
+    If,
+    Item,
+    Leave,
+    Loop,
+    Scope,
+    Set,
+    Value,
+    blocks_of,
+)
+from lang.source import Position
+from sim.asm import C, Reg, bitcast
+from sim.isa import load
+
+FULL = 0xFF  # every warp starts with all lanes (ARCH-032)
+
+
+@dataclass(eq=False)
+class Register:
+    """A register before it has a number. `kind` is v, s or p for vGPR, sGPR and predicate."""
+
+    kind: str
+    type: str
+    at: Position | None = None
+    short: bool = False  # a predicate that lives for a moment, next to its home in a vGPR
+
+
+@dataclass(frozen=True)
+class Operand:
+    """A read of a register as `type`. A predicate can be inverted."""
+
+    reg: Register | Reg | None  # None: the predicate that is always true
+    type: str = "bool"
+    inverted: bool = False
+
+
+@dataclass(eq=False)
+class Label:
+    name: str
+
+
+@dataclass(eq=False)
+class Node:
+    """One instruction. Its name is that of the ISA, except for COPY and LEAVE.
+
+    COPY becomes the cheapest instruction for its registers, or nothing if both are the same.
+    LEAVE is the exit of some lanes: those of `guard` do `edge` and go to `target`. It becomes the
+    copies of `edge` with that guard and a SAVEXEC.
+    """
+
+    name: str
+    mods: tuple[str, ...] = ()
+    result: Register | None = None
+    reads: list[Operand] = field(default_factory=list)
+    imm: int | None = None
+    target: Label | None = None
+    guard: Operand | None = None
+    edge: list["Node"] = field(default_factory=list)
+
+
+Code = list[Node | Label]
+
+
+@dataclass(eq=False)
+class Frame:
+    """A construct around the current place."""
+
+    item: Item
+    mask: Register | None
+    next: Label  # where its waiting lanes are switched on
+    changed: bool = False  # lanes were taken out of the mask
+
+
+def named_constant(value: Value) -> Reg | None:
+    """The special register or inline constant with these bits, if there is one (ISA-012)."""
+    if value.imm == 0:
+        return C.sr_zero
+    for register in load().named_by_id.values():
+        if register.bits is None:
+            continue
+        if value.type == "f16":
+            if register.static == "f16x2" and register.bits & 0xFFFF == value.imm:
+                return Reg(register.id)
+        elif register.bits == value.imm and register.static != "f16x2":
+            fits = register.static == value.type or (
+                register.static == "int" and value.type in INTEGERS
+            )
+            return Reg(register.id) if fits else bitcast(Reg(register.id), value.type)
+    return None
+
+
+def _need_masks(program: Block) -> set[int]:
+    """Ids of the scopes that some lanes leave while others go on inside."""
+    leaves: list[tuple[Scope, list[Item]]] = []
+
+    def visit(block: Block, around: list[Item]) -> None:
+        for item in block.items:
+            if isinstance(item, Leave):
+                leaves.append((item.scope, around[around.index(item.scope) + 1 :]))
+            for inner in blocks_of(item):
+                visit(inner, [*around, item])
+
+    visit(program, [])
+    found: set[int] = set()
+    while True:
+        more = {
+            id(scope)
+            for scope, between in leaves
+            if any(isinstance(i, If) and i.cond.varying or id(i) in found for i in between)
+        }
+        if more <= found:
+            return found
+        found |= more
+
+
+class Lowering:
+    def __init__(self, program: Block):
+        self.code: Code = []
+        self.constants: Code = []  # they go in front of everything
+        self.registers: dict[int, Register] = {}  # by the id of a value
+        self.pool: dict[tuple[str, int], Register] = {}
+        self.frames: list[Frame] = []
+        self.ends: dict[int, Label] = {}  # by the id of a scope
+        self.masks = _need_masks(program)
+        self.block(program)
+        self.add("EXIT")
+        self.code = self.constants + self.code
+
+    # Small parts --------------------------------------------------------------------------------
+
+    def add(self, name: str, mods=(), result=None, reads=(), imm=None, target=None) -> Node:
+        node = Node(name, tuple(mods), result, list(reads), imm, target)
+        self.code.append(node)
+        return node
+
+    def register(self, value: Value) -> Register:
+        if id(value) not in self.registers:
+            kind = "s"
+            if value.varying:
+                kind = "p" if value.type == "bool" else "v"
+            self.registers[id(value)] = Register(kind, value.type, value.at)
+        return self.registers[id(value)]
+
+    def constant(self, type_: str, bits: int) -> Register:
+        if (type_, bits) not in self.pool:
+            self.pool[type_, bits] = reg = Register("s", type_)
+            self.constants.append(Node("MOVI", (), reg, [], bits))
+        return self.pool[type_, bits]
+
+    def operand(self, value: Value) -> Operand:
+        if value.op == "NOT":
+            inner = self.operand(value.args[0])
+            return Operand(inner.reg, "bool", not inner.inverted)
+        if value.op == "CONST" and value.type == "bool":
+            return Operand(None, "bool", not value.imm)
+        root = value.root
+        if root.op == "CONST":
+            reg = named_constant(root) or self.constant(root.type, root.imm)
+        elif root.op == "SPECIAL":
+            reg = getattr(C, root.mods[0])
+        else:
+            reg = self.register(root)
+        return Operand(reg, value.type)
+
+    def exec(self) -> Operand:
+        return Operand(C.sr_exec, "u32")
+
+    def mask_register(self) -> Register:
+        return Register("s", "u32")
+
+    # Blocks -------------------------------------------------------------------------------------
+
+    def block(self, block: Block) -> None:
+        for item in block.items:
+            match item:
+                case Value():
+                    self.value(item)
+                case Set():
+                    self.code += self.moves(item)
+                case If():
+                    self.if_(item)
+                case Scope():
+                    self.scope(item)
+                case Loop():
+                    top = Label("loop")
+                    self.code.append(top)
+                    self.block(item.body)
+                    self.add("BRA", target=top)
+                case Leave():
+                    self.leave(item.scope)
+
+    def value(self, value: Value) -> None:
+        op, mods, imm = value.op, value.mods, value.imm
+        if op in ("BITS", "NOT", *FLOATING):
+            return
+        reads = [self.operand(a) for a in value.args]
+        if op == "ST":
+            self.add("ST", mods, None, reads, imm)
+            return
+        result = self.register(value)
+        zero = Operand(C.sr_zero, "u32")
+        if op == "TEST":
+            self.add("CMP", ("u32", "ne"), result, [*reads, zero])
+        elif op == "WORD":
+            self.add("LD", ("b32", "const"), result, [zero, zero], 4 * imm)
+        else:
+            self.add(op, mods, result, reads, imm)
+
+    def moves(self, item: Set) -> list[Node]:
+        """Copies one after the other that do the same as all at once."""
+        pending = []
+        for phi, value in item.moves:
+            if value.op == "CONST" and value.type != "bool":
+                source = Operand(None, value.type)  # MOVI needs no register
+            else:
+                source = self.operand(value)
+            if source.reg is not self.register(phi) or source.inverted:
+                pending.append((self.register(phi), source, value))
+        found = []
+        while pending:
+            read = {id(source.reg) for _, source, _ in pending}
+            ready = next((m for m in pending if id(m[0]) not in read), None)
+            if ready is None or id(ready[0]) in read:
+                # Only cycles are left: keep one value in another register.
+                reg, _, _ = pending[0]
+                ready = next((m for m in pending if m[1].reg is m[0]), None)
+                if ready is None:
+                    spare = Register(reg.kind, reg.type, reg.at)
+                    found.append(Node("COPY", (), spare, [Operand(reg, reg.type)]))
+                    pending = [
+                        (d, Operand(spare, s.type, s.inverted) if s.reg is reg else s, v)
+                        for d, s, v in pending
+                    ]
+                    continue
+            pending.remove(ready)
+            reg, source, value = ready
+            if value.op == "CONST" and value.type != "bool":
+                found.append(Node("MOVI", (), reg, [], value.imm))
+            else:
+                found.append(Node("COPY", (), reg, [source]))
+        return found
+
+    # Control flow -------------------------------------------------------------------------------
+
+    def between(self, scope: Scope) -> list[Frame]:
+        """The masks of the constructs inside `scope` around this place, from outside to inside."""
+        at = next(n for n, f in enumerate(self.frames) if f.item is scope)
+        return [f for f in self.frames[at + 1 :] if f.mask]
+
+    def leave(self, scope: Scope) -> None:
+        waiting = self.between(scope)
+        if not waiting:  # every lane that is still on leaves
+            self.add("BRA", target=self.ends[id(scope)])
+            return
+        for frame in waiting:
+            frame.changed = True
+            self.add("XOR", ("u32",), frame.mask, [Operand(frame.mask, "u32"), self.exec()])
+        self.add("SETEXEC", (), None, [Operand(C.sr_zero, "u32")], target=waiting[-1].next)
+
+    def restore(self, frame: Frame) -> None:
+        """Switch the waiting lanes on. If there are none, go where others wait."""
+        target = None
+        if frame.changed:
+            outer = [f for f in self.frames if f.mask]
+            target = outer[-1].next if outer else None
+        self.add("SETEXEC", (), None, [Operand(frame.mask, "u32")], target=target)
+
+    def scope(self, item: Scope) -> None:
+        end = self.ends[id(item)] = Label("end")
+        frame = Frame(item, None, end)
+        if id(item) in self.masks:
+            if any(f.mask for f in self.frames):
+                frame.mask = self.mask_register()
+                self.add("COPY", (), frame.mask, [self.exec()])
+            else:
+                frame.mask = self.constant("u32", FULL)
+        self.frames.append(frame)
+        self.block(item.body)
+        self.frames.pop()
+        self.code.append(end)
+        if frame.mask:
+            self.restore(frame)
+
+    def if_(self, item: If) -> None:
+        condition = self.operand(item.cond)
+        inverted = condition.inverted != item.inverted
+        then, other = item.then, item.other
+        if not then.items:
+            then, other, inverted = other, then, not inverted
+        if not item.cond.varying:
+            self.uniform_if(condition, then, other, inverted)
+            return
+        for block, rest, holds in ((then, other, not inverted), (other, then, inverted)):
+            if scope := self.only_leaves(block):
+                edge = self.moves(block.items[0]) if len(block.items) > 1 else []
+                node = self.add("LEAVE", (), self.mask_register(), target=self.ends[id(scope)])
+                node.guard = Operand(condition.reg, "bool", not holds)
+                node.edge = edge
+                self.block(rest)
+                return
+        middle, end = Label("else"), Label("endif")
+        frame = Frame(item, self.mask_register(), middle if other.items else end)
+        taken = Operand(condition.reg, "bool", inverted)
+        self.add("SAVEXEC", (), frame.mask, [taken], target=frame.next)
+        self.frames.append(frame)
+        self.block(then)
+        if other.items:
+            self.code.append(middle)
+            frame.next = end
+            # If no lane comes out of the first part, the mask has just the others.
+            mods = () if _never_ends(then) else ("xor",)
+            self.add("SETEXEC", mods, None, [Operand(frame.mask, "u32")], target=end)
+            self.block(other)
+        self.frames.pop()
+        self.code.append(end)
+        self.restore(frame)
+
+    def uniform_if(self, condition: Operand, then: Block, other: Block, inverted: bool) -> None:
+        middle, end = Label("else"), Label("endif")
+        self.add("BRA", ("nz" if inverted else "z",), None, [condition], target=middle)
+        self.block(then)
+        if other.items:
+            self.add("BRA", target=end)
+        self.code.append(middle)
+        self.block(other)
+        self.code.append(end)
+
+    def only_leaves(self, block: Block) -> Scope | None:
+        """The scope that `block` leaves at once, if no lanes wait in between."""
+        *before, last = block.items or [None]
+        simple = isinstance(last, Leave) and (
+            not before or len(before) == 1 and isinstance(before[0], Set)
+        )
+        return last.scope if simple and not self.between(last.scope) else None
+
+
+def _never_ends(block: Block) -> bool:
+    """Does every lane leave the block before its end?"""
+    if not block.items:
+        return False
+    last = block.items[-1]
+    if isinstance(last, If):
+        return _never_ends(last.then) and _never_ends(last.other)
+    return isinstance(last, Leave | Loop)

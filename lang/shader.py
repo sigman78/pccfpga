@@ -6,8 +6,10 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 
 from lang.check import Checker, Result
-from lang.emit import emit, row_number
-from lang.ir import Graph, Value, evaluate
+from lang.emit import emit
+from lang.ir import Block, Graph, If, Leave, Loop, Scope, Set, Value, walk
+from lang.ir import interpret as run
+from lang.passes import expand_choices, find_varying, optimize, prepare
 from lang.source import CompileError, Position, Source
 from lang.syntax import Function, Module, parse
 from shader.toy import BLOCK, FIXED, STAGE, Uniform
@@ -23,19 +25,8 @@ def prelude() -> Module:
 
 
 @dataclass(frozen=True)
-class Pixel:
-    """The values of one shader for one size of the image."""
-
-    graph: Graph
-    color: Value
-    position: Value
-    framebuffer: Value
-
-
-@dataclass(frozen=True)
 class CompiledShader:
     source: Source
-    optimize: bool = True
     _programs: dict[tuple[int, int], Program] = field(default_factory=dict, compare=False)
 
     @classmethod
@@ -85,15 +76,30 @@ class CompiledShader:
             raise CompileError("it must be `pixel u32 name(f16 x, f16 y)`", found[0].at)
         return found[0]
 
-    def pixel(self, width: int, height: int) -> Pixel:
-        entry, g = self.entry(), Graph(self.optimize)
-        row = g.bits(row_number(g), "i32")
+    def tree(self, width: int, height: int, fast: bool = True) -> Block:
+        """The whole kernel for one size of the image: each warp draws a row, 8 pixels at a time.
+
+        Without `fast` it is what the source says, step by step. Both must draw the same image.
+        """
+        entry, g = self.entry(), Graph()
+        program = g.block
+        row = g.binary("SHL", g.special("sr_bid_y"), g.constant("u32", 3))
+        row = g.binary("ADD", row, g.special("sr_warp_id"))
+        start = g.binary("MUL", row, g.constant("u32", 4 * width))
+        start = g.binary("ADD", start, g.word(Uniform.FRAMEBUFFER, "u32"))
+        offset = g.binary("SHL", g.special("sr_lane_id"), g.constant("u32", 2))
         # The columns are counted from -width up to 0, so the loop can end at 0.
-        position = g.value("POSITION", "i32", pixel=True)
         lanes = g.binary("ADD", g.constant("i32", width), g.special("sr_lane_id", "i32"))
+        position, address = g.phi("i32"), g.phi("u32")
+        g.add(Set([(position, g.constant("i32", -width)), (address, start)]))
+        scope, loop = Scope(Block()), Loop(Block())
+        g.add(scope)
+        scope.body.items.append(loop)
+        g.block = loop.body
+
         column = g.binary("ADD", position, lanes)
         built_in: dict[str, Result] = {
-            "row": row,
+            "row": g.bits(row, "i32"),
             "column": column,
             "width": Fraction(width),
             "height": Fraction(height),
@@ -104,19 +110,49 @@ class CompiledShader:
         for index, p in enumerate(self.module.parameters):
             if p.name in built_in:
                 raise CompileError(f"there already is a `{p.name}`", p.at)
-            built_in[p.name] = g.word(FIXED + index, p.type)
+            built_in[p.name] = self.parameter(g, FIXED + index, p.type)
         functions = (*prelude().functions, *self.module.functions)
         checker = Checker(Module(functions, ()), g, built_in)
-        x = _scaled(checker, column, Fraction(1) / height, -Fraction(width - 1) / 2 / height)
-        y = _scaled(checker, row, -Fraction(1) / height, Fraction(height - 1) / 2 / height)
+        x = _scaled(checker, column, Fraction(1, height), Fraction(1 - width, 2 * height))
+        y = _scaled(
+            checker, built_in["row"], Fraction(-1, height), Fraction(height - 1, 2 * height)
+        )
         color = checker.inline(entry, [x, y], [p.at for p in entry.parameters])
         checker.unused()
-        return Pixel(g, color, position, g.word(Uniform.FRAMEBUFFER, "u32"))
+
+        g.value("ST", "none", address, offset, color, mods=("b32", "glob"), imm=0)
+        next_address = g.binary("ADD", address, g.constant("u32", 4 * BLOCK))
+        next_position = g.binary("ADD", position, g.constant("i32", BLOCK))
+        done = g.compare("eq", next_position, g.constant("i32", 0))
+        g.add(If(done, Block([Leave(scope)]), Block()))
+        g.add(Set([(address, next_address), (position, next_position)]))
+
+        prepare(program, g, fast)
+        for block in checker.spare:
+            find_varying(block)
+        if fast:
+            optimize(program)
+        self.keep_promises(checker, program)
+        return program
+
+    def parameter(self, g: Graph, index: int, type_: str) -> Value:
+        if type_ == "bool":
+            return g.compare("ne", g.word(index, "u32"), g.constant("u32", 0))
+        return g.word(index, type_)
+
+    def keep_promises(self, checker: Checker, program: Block) -> None:
+        """Whether a value is uniform is known only now. A PHI that nothing reads does not count."""
+        read = {id(p) for i in walk(program) if isinstance(i, Set) for p, _ in i.moves}
+        for promise in checker.promises:
+            v = promise.value
+            if v.varying and (v.op != "PHI" or id(v) in read):
+                raise promise.error
 
     def program(self, width: int, height: int) -> Program:
         if (width, height) not in self._programs:
-            p = self.pixel(width, height)
-            program = emit(p.graph, p.color, p.position, p.framebuffer, width)
+            tree = self.tree(width, height)
+            expand_choices(tree)
+            program = emit(tree)
             program.check(STAGE)  # an independent check of the compiler
             self._programs[width, height] = program
         return self._programs[width, height]
@@ -131,16 +167,20 @@ def _scaled(checker: Checker, number: Value, factor: Result, middle: Result) -> 
 
 
 def interpret(
-    shader: CompiledShader, width: int, height: int, frame: int = 0, time: int = 0, buttons: int = 0
+    shader: CompiledShader,
+    width: int,
+    height: int,
+    frame: int = 0,
+    time: int = 0,
+    buttons: int = 0,
+    fast: bool = True,
 ) -> list[int]:
-    """Draw an image from the values alone, pixel by pixel. The program must give the same one."""
-    p = shader.pixel(width, height)
-    run = evaluate(p.graph, p.color)
+    """Draw an image from the tree alone, thread by thread. The program must give the same one."""
+    tree = shader.tree(width, height, fast)
     words = [0, frame, time, buttons, *[0] * (FIXED - 4), *shader.parameters]
-    pixels = []
+    pixels: dict[int, int] = {}
     for row in range(height):
-        for column in range(width):
-            lane = column % BLOCK
+        for lane in range(BLOCK):
             inputs = {"sr_bid_y": row // BLOCK, "sr_warp_id": row % BLOCK, "sr_lane_id": lane}
-            pixels.append(run(inputs | {"position": column - lane - width}, words))
-    return pixels
+            run(tree, inputs.__getitem__, words, pixels.__setitem__)
+    return [pixels[4 * n] for n in range(width * height)]

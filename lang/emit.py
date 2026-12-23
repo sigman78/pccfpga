@@ -1,157 +1,171 @@
-"""From values to a program: the loop over a row, registers and instructions (DEC-082).
+"""The last step: instructions with registers become a `Program`, without needless branches."""
 
-Values that do not change along the row are computed once, in front of the loop.
-"""
+from dataclasses import replace
 
-from heapq import heapify, heappop, heappush
+from lang.ir import Block
+from lang.machine import Code, Label, Lowering, Node, Operand, Register
+from lang.registers import allocate, same_kind
+from sim.asm import P0, C, Kernel, Pred, Program, Reg, bitcast
 
-from lang.ir import INTEGERS, Graph, Value
-from lang.source import CompileError
-from sim.asm import C, Kernel, Program, Reg, bitcast
-from sim.isa import load
-
-VGPRS = 64  # so that 8 warps fit into the 512 registers of a lane (ARCH-023)
-SGPRS = 64
-LOOP = "pixels"
-NO_REGISTER = ("SPECIAL", "BITS")
+OPPOSITE = {"z": "nz", "nz": "z"}
 
 
-class Registers:
-    """Free registers. A vGPR only ever holds one type, or the static checker would refuse a
-    correct program (DEC-085)."""
-
-    def __init__(self):
-        isa = load()
-        self.scalar = list(isa.sgpr)[:SGPRS]
-        self.fresh = list(isa.vgpr)[:VGPRS]
-        self.vector: dict[str, list[int]] = {}
-        heapify(self.scalar)
-
-    def take(self, value: Value) -> Reg:
-        pool = self.vector.setdefault(value.type, []) if value.varying else self.scalar
-        if value.varying and not pool and self.fresh:
-            pool.append(self.fresh.pop(0))
-        if not pool:
-            kind, most = ("varying", VGPRS) if value.varying else ("uniform", SGPRS)
-            message = (
-                f"too many {kind} values are needed at the same time: there are {most} registers"
-            )
-            raise CompileError(message, value.at) if value.at else ValueError(message)
-        return Reg(heappop(pool), value.type)
-
-    def free(self, value: Value, reg: Reg) -> None:
-        heappush(self.vector[value.type] if value.varying else self.scalar, reg.id)
+def emit(program: Block) -> Program:
+    code = Lowering(program).code
+    code, numbers = allocate(code)
+    return _Writer(numbers).write(simplify(expand(code, numbers)))
 
 
-def named_constant(value: Value) -> Reg | None:
-    """The special register or inline constant with these bits, if there is one (ISA-012)."""
-    if value.imm == 0:
-        return C.sr_zero
-    for register in load().named_by_id.values():
-        if register.bits is None:
+def expand(code: Code, numbers: dict[int, int]) -> Code:
+    """Drop copies between the same register, and turn each LEAVE into instructions."""
+
+    def needed(node: Node) -> bool:
+        same = same_kind(node)
+        return not same or numbers[id(node.reads[0].reg)] != numbers[id(node.result)]
+
+    found: Code = []
+    for item in code:
+        if isinstance(item, Node) and item.name == "LEAVE":
+            for copy in filter(needed, item.edge):
+                copy.guard = item.guard
+                found.append(copy)
+            stay = replace(item.guard, inverted=not item.guard.inverted)
+            found.append(Node("SAVEXEC", (), item.result, [stay], target=item.target))
+        elif isinstance(item, Label) or needed(item):
+            found.append(item)
+    return found
+
+
+def simplify(code: Code) -> Code:
+    while True:
+        after = _simplify(code)
+        if len(after) == len(code) and all(a is b for a, b in zip(after, code, strict=True)):
+            return code
+        code = after
+
+
+def _simplify(code: Code) -> Code:
+    places = {id(item): n for n, item in enumerate(code) if isinstance(item, Label)}
+
+    def next_node(n: int) -> Node | None:
+        while n < len(code) and isinstance(code[n], Label):
+            n += 1
+        return code[n] if n < len(code) else None
+
+    def leads_to(n: int, label: Label) -> bool:
+        """Is `label` right after place `n`?"""
+        return n < places[id(label)] and all(
+            isinstance(i, Label) for i in code[n + 1 : places[id(label)]]
+        )
+
+    found: Code = []
+    n = 0
+    while n < len(code):
+        item = code[n]
+        n += 1
+        if isinstance(item, Label):
+            if any(isinstance(i, Node) and i.target is item for i in code):
+                found.append(item)
             continue
-        if value.type == "f16":
-            if register.static == "f16x2" and register.bits & 0xFFFF == value.imm:
-                return Reg(register.id)
-        elif register.bits == value.imm and register.static != "f16x2":
-            fits = register.static == value.type or (
-                register.static == "int" and value.type in INTEGERS
-            )
-            return Reg(register.id) if fits else bitcast(Reg(register.id), value.type)
-    return None
+        if item.target:
+            # Do not branch to a branch.
+            to = next_node(places[id(item.target)])
+            if to and to.name == "BRA" and not to.mods and to.target is not item.target:
+                item.target = to.target
+        after = next_node(n)
+        if item.name == "BRA":
+            if leads_to(n - 1, item.target):
+                continue
+            over = code[n] if n < len(code) else None
+            if item.mods and isinstance(over, Node) and over.name == "BRA" and not over.mods:
+                if leads_to(n, item.target):
+                    found.append(replace_node(item, (OPPOSITE[item.mods[0]],), over.target))
+                    n += 1
+                    continue
+        sets_exec = after is not None and after.name == "SETEXEC" and not after.mods
+        if sets_exec and item.target and leads_to(n - 1, item.target):
+            # EXEC is written again at once.
+            to_zero = item.name == "SETEXEC" and item.reads[0].reg == C.sr_zero
+            if to_zero or (item.name == "SAVEXEC" and not _reads(code, item.result)):
+                continue
+        found.append(item)
+        if item.name == "EXIT" or (item.name == "BRA" and not item.mods):
+            while n < len(code) and isinstance(code[n], Node):
+                n += 1  # nothing gets here
+    return found
 
 
-class Emitter:
-    def __init__(self):
-        self.kernel, self.registers = Kernel(), Registers()
-        self.places: dict[int, Reg] = {}  # by the id of a value
+def replace_node(node: Node, mods: tuple[str, ...], target: Label) -> Node:
+    return Node(node.name, mods, node.result, node.reads, node.imm, target, node.guard)
 
-    def operand(self, value: Value) -> Reg:
-        """The register of a value. BITS reads the register of its argument as another type."""
-        root = value.root
-        if root.op == "SPECIAL":
-            reg = getattr(C, root.mods[0])
-            fits = value.type in INTEGERS
-        else:
-            reg = self.places[id(root)]
-            fits = value.type == root.type
-        return reg if fits else bitcast(reg, value.type)
 
-    def emit(self, value: Value) -> None:
-        """One instruction. Its operands must have registers already."""
-        if value.op == "CONST":
-            if reg := named_constant(value):
-                self.places[id(value)] = reg
-                return
-            self.places[id(value)] = reg = self.registers.take(value)
-            self.kernel.MOVI(reg, value.imm)
-            return
-        sources = [self.operand(a) for a in value.args]
-        self.release(value)
-        self.places[id(value)] = reg = self.registers.take(value)
-        if value.op == "WORD":
-            self.kernel.LD.b32.const(reg, C.sr_zero, C.sr_zero, 4 * value.imm)
-            return
-        immediate = [] if value.imm is None else [value.imm]
-        self.kernel.emit(value.op, list(value.mods), [reg, *sources, *immediate])
+def _reads(code: Code, reg: Register) -> bool:
+    return any(o.reg is reg for item in code if isinstance(item, Node) for o in item.reads)
 
-    def release(self, value: Value) -> None:
-        """Free the registers that `value` reads for the last time. Its result may take one."""
+
+class _Writer:
+    def __init__(self, numbers: dict[int, int]):
+        self.numbers, self.kernel = numbers, Kernel()
+        self.words: set[int] = set()  # sGPRs with an f16 that was written as a u32
+
+    def register(self, reg: Register) -> Reg | Pred:
+        number = self.numbers[id(reg)]
+        if reg.kind == "p":
+            return Pred(number + 1)
         isa = self.kernel.isa
-        for root in {id(a.root): a.root for a in value.args}.values():
-            reg = self.places.get(id(root))  # a special register has no place
-            if self.last[id(root)] is value and reg and (reg.id in isa.vgpr or reg.id in isa.sgpr):
-                self.registers.free(root, reg)
+        return Reg((isa.vgpr if reg.kind == "v" else isa.sgpr).start + number, reg.type)
 
-    def run(
-        self, order: list[Value], position: Value, address: Value, offset: Value, step: Value,
-        color: Value, width: int,
-    ) -> Program:  # fmt: skip
-        """`order` holds everything needed. `address` is that of the first 8 pixels of a row."""
-        k = self.kernel
-        row = [v for v in order if not v.pixel and v.op not in NO_REGISTER]
-        pixel = [v for v in order if v.pixel and v.op not in (*NO_REGISTER, "POSITION")]
-        self.last: dict[int, Value | None] = {}
-        for value in row + pixel:
-            for a in value.args:
-                self.last[id(a.root)] = value
-        # The loop reads these again in the next round, so nothing in it may take their registers.
-        for value in pixel:
-            for a in value.args:
-                if not a.root.pixel:
-                    self.last[id(a.root)] = None
-        for value in (position, address, offset, step, color):
-            self.last[id(value.root)] = None
-        for value in row:
-            self.emit(value)
-        self.places[id(position)] = counter = self.registers.take(position)
-        k.MOVI(counter, -width)
-        k.label(LOOP)
-        for value in pixel:
-            self.emit(value)
-        base = self.operand(address)
-        k.ST.b32.glob(base, self.operand(offset), 0, self.operand(color))
-        k.ADD.u32(base, base, self.operand(step))
-        k.ADD.i32(counter, counter, C.c_eight)
-        k.BRA.nz(counter, LOOP)
-        k.EXIT()
+    def operand(self, o: Operand) -> Reg | Pred:
+        if o.type == "bool":
+            pred = P0 if o.reg is None else self.register(o.reg)
+            return ~pred if o.inverted else pred
+        if isinstance(o.reg, Register):
+            reg = self.register(o.reg)
+            same = o.reg.type == o.type and (o.type != "f16" or reg.id not in self.words)
+            return reg if same else bitcast(reg, o.type)
+        return o.reg
+
+    def write(self, code: Code) -> Program:
+        k, names = self.kernel, {}
+        for item in code:
+            if isinstance(item, Label):
+                names[id(item)] = k.new_label(item.name)
+        for node in code:
+            if isinstance(node, Node) and node.name == "COPY":
+                if (node.result.kind, node.result.type) == ("s", "f16"):
+                    self.words.add(self.register(node.result).id)
+        for item in code:
+            if isinstance(item, Label):
+                k.label(names[id(item)])
+                continue
+            node = self.copy(item) if item.name == "COPY" else item
+            operands = [self.operand(o) for o in node.reads]
+            if node.name == "ST":
+                operands.insert(2, node.imm)
+            elif node.imm is not None:
+                operands.append(node.imm)
+            if node.result:
+                reg = self.register(node.result)
+                operands.insert(0, Reg(reg.id, "u32") if node.name == "UNPACK" else reg)
+            if node.target:
+                operands.append(names[id(node.target)])
+            guard = self.operand(node.guard) if node.guard else P0
+            k.emit(node.name, list(node.mods), operands, guard)
         return k.program()
 
+    def copy(self, node: Node) -> Node:
+        """An instruction that copies every bit.
 
-def emit(graph: Graph, color: Value, position: Value, framebuffer: Value, width: int) -> Program:
-    """The whole program: each warp draws one row, 8 pixels in each round of the loop."""
-    graph.at = None
-    row = row_number(graph)
-    start = graph.binary("MUL", row, graph.constant("u32", 4 * width))
-    # The loop changes this register. No shader can read it, because none can name the framebuffer.
-    address = graph.binary("ADD", start, framebuffer)
-    offset = graph.binary("SHL", graph.special("sr_lane_id"), graph.constant("u32", 2))
-    step = graph.constant("u32", 32)
-    order = graph.needed(color, address, offset, step, position)
-    return Emitter().run(order, position, address, offset, step, color, width)
-
-
-def row_number(graph: Graph) -> Value:
-    """The row of the image, u32. A workgroup draws 8 rows, one with each warp."""
-    first = graph.binary("SHL", graph.special("sr_bid_y"), graph.constant("u32", 3))
-    return graph.binary("ADD", first, graph.special("sr_warp_id"))
+        The high half of an f16 may be poisoned. SEL.f16 allows that (DEC-058) but cannot write an
+        sGPR, UNPACK can, and MAX.f16 would turn subnormal numbers into 0.
+        """
+        to, source = node.result, node.reads[0]
+        zero = Operand(C.sr_zero, to.type)
+        if to.kind == "p":
+            return Node("PLOG", ("and",), to, [source, source], guard=node.guard)
+        if to.kind == "v":
+            reads = [source, source, Operand(None)]
+            return Node("SEL", (to.type,), to, reads, guard=node.guard)
+        if to.type == "f16":
+            return Node("UNPACK", ("u16",), to, [source], 0)
+        return Node("ADD", (to.type,), to, [source, zero])

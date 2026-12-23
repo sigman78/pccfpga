@@ -13,13 +13,24 @@ SUFFIXES = {name: name for name in TYPES} | {
     "q8": "q8_24",
     "q8.24": "q8_24",
 }
-LATER = {"if", "else", "for", "while", "do", "break", "continue", "bool", "vec2", "vec3", "vec4"}
-LATER |= {"kernel", "global", "shared", "barrier", "void"}
+LATER = {"vec2", "vec3", "vec4", "kernel", "global", "shared", "barrier", "void"}
+FLOW = {"if", "else", "for", "while", "do", "break", "continue", "return"}
 NEVER = {"goto", "switch", "struct", "float", "double", "int", "unsigned"}
-KEYWORDS = {"uniform", "varying", "param", "pixel", "return", *TYPES, *LATER, *NEVER}
-LATER_OPERATORS = {"?", ":", "&&", "||", "!", "==", "!=", "<", "<=", ">", ">="}
+KEYWORDS = {"uniform", "varying", "param", "pixel", "bool", "true", "false"}
+KEYWORDS |= {*TYPES, *FLOW, *LATER, *NEVER}
 # From loose to tight, as in C
-BINARY = [["|"], ["^"], ["&"], ["<<", ">>"], ["+", "-"], ["*", "/", "%"]]
+BINARY = [
+    ["||"],
+    ["&&"],
+    ["|"],
+    ["^"],
+    ["&"],
+    ["==", "!="],
+    ["<", "<=", ">", ">="],
+    ["<<", ">>"],
+    ["+", "-"],
+    ["*", "/", "%"],
+]
 ASSIGN = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
 
 TOKEN = re.compile(
@@ -77,7 +88,23 @@ class Call:
     arguments: tuple["Expression", ...]
 
 
-Expression = Number | Name | Unary | Binary | Call
+@dataclass(frozen=True)
+class Choice:
+    """`condition ? first : second`"""
+
+    at: Position
+    condition: "Expression"
+    first: "Expression"
+    second: "Expression"
+
+
+@dataclass(frozen=True)
+class Truth:
+    at: Position
+    value: bool
+
+
+Expression = Number | Name | Unary | Binary | Call | Choice | Truth
 
 
 @dataclass(frozen=True)
@@ -110,7 +137,34 @@ class Block:
     statements: tuple["Statement", ...]
 
 
-Statement = Variable | Assign | Return | Block
+@dataclass(frozen=True)
+class Condition:
+    """`if`. Without `else`, `other` is empty."""
+
+    at: Position
+    condition: Expression
+    then: Block
+    other: Block
+
+
+@dataclass(frozen=True)
+class Repeat:
+    """`for`, `while` and `do`. `first` tells if the condition is tested before the first round."""
+
+    at: Position
+    condition: Expression | None
+    step: Assign | None
+    body: Block
+    first: bool = True
+
+
+@dataclass(frozen=True)
+class Jump:
+    at: Position
+    kind: str  # break or continue
+
+
+Statement = Variable | Assign | Return | Block | Condition | Repeat | Jump
 
 
 @dataclass(frozen=True)
@@ -175,7 +229,7 @@ class Parser:
 
     def error(self, wanted: str) -> CompileError:
         token = self.next
-        if token.text in LATER | LATER_OPERATORS:
+        if token.text in LATER:
             return CompileError(f"`{token.text}` is not supported yet", token.at)
         if token.text in NEVER:
             return CompileError(f"the language has no `{token.text}`", token.at)
@@ -193,7 +247,7 @@ class Parser:
         return self.advance()
 
     def type(self) -> str:
-        if token := self.accept(*TYPES):
+        if token := self.accept(*TYPES, "bool"):
             return token.text
         raise self.error("a type")
 
@@ -233,17 +287,61 @@ class Parser:
     def statement(self) -> Statement:
         if self.next.text == "{":
             return self.block()
+        if self.next.text in ("if", "for", "while", "do"):
+            return getattr(self, f"{self.next.text}_")(self.advance().at)
         if token := self.accept("return"):
             found = Return(token.at, self.expression())
-        elif self.next.text in ("uniform", *TYPES):
-            uniform = bool(self.accept("uniform"))
-            kind, name = self.type(), self.name("a name")
-            value = self.expression() if self.accept("=") else None
-            found = Variable(name.at, uniform, kind, name.text, value)
+        elif token := self.accept("break", "continue"):
+            found = Jump(token.at, token.text)
         else:
-            found = self.assignment()
+            found = self.simple()
         self.expect(";")
         return found
+
+    def simple(self) -> Statement:
+        """A declaration or an assignment."""
+        if self.next.text not in ("uniform", "bool", *TYPES):
+            return self.assignment()
+        uniform = bool(self.accept("uniform"))
+        kind, name = self.type(), self.name("a name")
+        value = self.expression() if self.accept("=") else None
+        return Variable(name.at, uniform, kind, name.text, value)
+
+    def branch(self) -> Block:
+        """One statement as a block, so that names in it end with it."""
+        found = self.statement()
+        return found if isinstance(found, Block) else Block(found.at, (found,))
+
+    def condition(self) -> Expression:
+        self.expect("(")
+        found = self.expression()
+        self.expect(")")
+        return found
+
+    def if_(self, at: Position) -> Statement:
+        condition, then = self.condition(), self.branch()
+        other = self.branch() if self.accept("else") else Block(at, ())
+        return Condition(at, condition, then, other)
+
+    def while_(self, at: Position) -> Statement:
+        return Repeat(at, self.condition(), None, self.branch())
+
+    def do_(self, at: Position) -> Statement:
+        body = self.branch()
+        self.expect("while")
+        condition = self.condition()
+        self.expect(";")
+        return Repeat(at, condition, None, body, first=False)
+
+    def for_(self, at: Position) -> Statement:
+        self.expect("(")
+        start = () if self.next.text == ";" else (self.simple(),)
+        self.expect(";")
+        condition = None if self.next.text == ";" else self.expression()
+        self.expect(";")
+        step = None if self.next.text == ")" else self.assignment()
+        self.expect(")")
+        return Block(at, (*start, Repeat(at, condition, step, self.branch())))
 
     def assignment(self) -> Assign:
         name = self.name("a statement")
@@ -260,18 +358,24 @@ class Parser:
 
     # Expressions --------------------------------------------------------------------------------
 
-    def expression(self, level: int = 0) -> Expression:
+    def expression(self) -> Expression:
+        condition = self.binary(0)
+        if not (token := self.accept("?")):
+            return condition
+        first = self.expression()
+        self.expect(":")
+        return Choice(token.at, condition, first, self.expression())
+
+    def binary(self, level: int) -> Expression:
         if level == len(BINARY):
             return self.unary()
-        left = self.expression(level + 1)
+        left = self.binary(level + 1)
         while op := self.accept(*BINARY[level]):
-            left = Binary(op.at, op.text, left, self.expression(level + 1))
-        if level == 0 and self.next.text in LATER_OPERATORS:
-            raise self.error("")
+            left = Binary(op.at, op.text, left, self.binary(level + 1))
         return left
 
     def unary(self) -> Expression:
-        if op := self.accept("-", "~", "+"):
+        if op := self.accept("-", "~", "+", "!"):
             return Unary(op.at, op.text, self.unary())
         return self.primary()
 
@@ -287,6 +391,8 @@ class Parser:
             hexadecimal = digits[:2] in ("0x", "0X")
             value = Fraction(int(digits, 16)) if hexadecimal else Fraction(digits)
             return Number(token.at, value, SUFFIXES[suffix] if suffix else None)
+        if self.accept("true", "false"):
+            return Truth(token.at, token.text == "true")
         if token.kind != "name" or token.text in KEYWORDS - set(TYPES):
             raise self.error("a value")
         self.advance()

@@ -1,0 +1,20 @@
+// z = z * z + c with a c that moves on a circle. The color tells how soon |z| gets larger than 2.
+
+pixel u32 julia(f16 x, f16 y) {
+    uniform q8_24 real = q8_24(wave(0.03, 0.7885, 0.0, 0.25));
+    uniform q8_24 imaginary = q8_24(wave(0.03, 0.7885, 0.0, 0.0));
+    uniform q8_24 step = 3.0 / height;  // of one pixel: f16 would be too coarse
+    q8_24 zx = column * step - (width - 1) / 2 * (3.0 / height);
+    q8_24 zy = row * -step + (height - 1) / 2 * (3.0 / height);
+
+    u32 count = 0;
+    while (count < 32) {
+        q8_24 xx = zx * zx;
+        q8_24 yy = zy * zy;
+        if (xx + yy > 4.0) break;
+        zy = (zx + zx) * zy + imaginary;
+        zx = xx - yy + real;
+        count++;
+    }
+    return palette(f16(count) * (1.0 / 32) + 0.5, 0.0, 0.08, 0.2);
+}

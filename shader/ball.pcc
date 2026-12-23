@@ -1,0 +1,77 @@
+// A mirror ball jumps on a floor of squares, with its shadow. Every ray is solved exactly.
+//
+// The camera is at the origin and looks along z. The ball has radius 1, and the floor is at y = -1.
+// A ray that hits the ball goes on as its reflection, so all rays end at the floor or in the sky.
+
+pixel u32 ball(f16 x, f16 y) {
+    uniform f16 light_x = -0.48;
+    uniform f16 light_y = 0.74;
+    uniform f16 light_z = -0.47;
+    uniform f16 ball_x = wave(0.13, 1.1, 0.0, 0.0);
+    uniform f16 ball_y = max(wave(0.41, 0.9, 0.0, 0.0), wave(0.41, 0.9, 0.0, 0.5));  // |sin|
+    uniform f16 ball_z = 3.0;
+
+    // The ray is (x, y, 1). Find s with |s * ray - center| = 1.
+    f16 square = x*x + (y*y + 1.0);
+    f16 along = x*ball_x + (y*ball_y + ball_z);
+    uniform f16 rest = -(ball_y*ball_y + (ball_x*ball_x + 8.0));  // 1 - |center|^2
+    f16 root = square*rest + along*along;
+    bool hit = root > 0.0;
+
+    f16 from_x = 0.0;
+    f16 from_y = 0.0;
+    f16 from_z = 0.0;
+    f16 to_x = x;
+    f16 to_y = y;
+    f16 to_z = 1.0;
+    f16 shade = 0.0;
+    if (hit) {
+        f16 s = (along - root * rsq(root)) * rcp(square);
+        from_x = x * s;
+        from_y = y * s;
+        from_z = s;
+        f16 normal_x = from_x - ball_x;
+        f16 normal_y = from_y - ball_y;
+        f16 normal_z = from_z - ball_z;
+        // The reflection is ray - 2 * (ray . normal) * normal.
+        f16 turn = (y*normal_y + (x*normal_x + normal_z)) * -2.0;
+        to_x = turn*normal_x + x;
+        to_y = turn*normal_y + y;
+        to_z = turn*normal_z + 1.0;
+        shade = max(normal_z*light_z + (normal_y*light_y + normal_x*light_x), 0.0);
+    }
+
+    f16 red;
+    f16 green;
+    f16 blue;
+    if (to_y < -0.03) {
+        f16 s = (-1.0 - from_y) * rcp(to_y);
+        f16 floor_x = to_x*s + from_x;
+        f16 floor_z = to_z*s + from_z;
+        f16 level = f16((i32(floor_x) ^ i32(floor_z)) & 1) * 0.55 + 0.4;
+        // Shadow: does the way to the light come closer than 1 to the center of the ball?
+        f16 across = ball_x - floor_x;
+        f16 rise = ball_y + 1.0;
+        f16 ahead = ball_z - floor_z;
+        f16 near = ahead*light_z + (rise*light_y + across*light_x);
+        f16 distance = ahead*ahead + (rise*rise + across*across);
+        if (distance - near*near < 1.0) level *= 0.35;
+        red = level * 230.0;
+        green = level * 200.0;
+        blue = level * 150.0;
+    } else {  // The sky is brighter at the horizon.
+        f16 up = max(to_y, 0.0);
+        red = up * -220.0 + 170.0;
+        green = up * -160.0 + 200.0;
+        blue = up * -40.0 + 240.0;
+    }
+    if (hit) {  // a little darker than what the ball mirrors, with a light spot
+        f16 spot = shade * shade;
+        spot *= spot;
+        spot *= spot;
+        red = spot * 130.0 + (red * 0.7 + 25.0);
+        green = spot * 130.0 + (green * 0.7 + 10.0);
+        blue = spot * 130.0 + (blue * 0.7 + 35.0);
+    }
+    return levels(red, green, blue);
+}

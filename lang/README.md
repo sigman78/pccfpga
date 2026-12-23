@@ -3,7 +3,7 @@
 A small language with a syntax like C, for shaders that run on the shader unit (DEC-085). The compiler picks
 instructions and registers, and finds out what has to run only once per row.
 
-**Status:** straight-line code works. `if`, loops, comparisons, vectors and general kernels are still missing, and the
+**Status:** pixel shaders with `if`, loops and functions work. Vectors and general kernels are still missing, and the
 compiler says so. The plan is `docs/proposals/ISS-046-kernel-language.md`.
 
 ```c
@@ -25,19 +25,43 @@ just shader shader/plasma.pcc --board /dev/ttyUSB0           run it on the board
 ## A file
 - One function `pixel u32 name(f16 x, f16 y)` computes the color of a pixel. `x` and `y` are 0 in the middle, and the
   image is 1 high.
-- Other functions, before or after it. Each call is inlined, so a function must not call itself. `return` is its last
-  statement.
+- Other functions, before or after it. Each call is inlined, so a function must not call itself. Every way through a
+  function must end with `return`.
 - `param f16 zoom = 1.5;` is a shader parameter: a value that the host may change at any time.
 - A comment in the first line says what the shader shows.
 
 ## Types
-`u32`, `i32`, `f16`, and fixed-point `q16_16` and `q8_24`. Nothing is converted by itself.
+`u32`, `i32`, `f16`, fixed-point `q16_16` and `q8_24`, and `bool`. Nothing is converted by itself: write `a != 0` for a
+condition, and `c ? 1 : 0` for a number.
 
 | Write | For |
 | :--- | :--- |
 | `i32(a)`, `i32.rnd(a)`, `i32.sat(a)`, `i32.rnd.sat(a)` | A conversion that rounds down or half up, and wraps or clamps |
 | `u32.bits(a)` | The same bits as another type |
 | `uniform f16 a = ...;` | A promise that `a` is the same for 8 neighboring pixels. The compiler checks it. Without `uniform`, it finds out by itself |
+
+## Control flow
+`if`, `else`, `for`, `while`, `do`, `break`, `continue` and `return` work as in C, also when neighboring pixels go
+different ways:
+
+```c
+u32 count = 0;
+while (count < 32) {
+    q8_24 xx = zx * zx;
+    q8_24 yy = zy * zy;
+    if (xx + yy > 4.0) break;        // some pixels stop here, and the others go on
+    zy = (zx + zx) * zy + imaginary;
+    zx = xx - yy + real;
+    count++;
+}
+```
+
+- **What it costs:** 8 pixels run together. If they disagree about an `if`, both sides run one after the other. A loop
+  runs until the last of the 8 pixels leaves it.
+- **`uniform` after a varying condition:** a variable that only some pixels change is varying from there on. So is a
+  counter after a loop that pixels leave in different rounds, although it is uniform inside the loop.
+- **A variable needs a value on every way** to the place that reads it. The compiler checks this.
+- **There is no code after** `return`, `break` or `continue` in the same block.
 
 ## Literals
 | Type | Suffix |
@@ -59,7 +83,8 @@ just shader shader/plasma.pcc --board /dev/ttyUSB0           run it on the board
 | `time` | `q16_16` | Seconds |
 
 ## Operators and functions
-Operators are those of C: `+ - * / % & | ^ ~ << >>`, and the assignments `=`, `+=`, `++` and so on as statements.
+Operators are those of C: `+ - * / % & | ^ ~ << >>`, `== != < <= > >=`, `&& || !` and `c ? a : b`. Assignments with
+`=`, `+=`, `++` and so on are statements.
 
 | Function | Result |
 | :--- | :--- |
@@ -85,8 +110,12 @@ The last two rows are written in the language itself: [`prelude.pcc`](prelude.pc
 | `a * b + c` | May be rounded once, as one `FMA`. `fma` always is |
 | Fixed-point `a * b` | Rounds half up. `T.mul` rounds down without `.rnd` |
 | `a << b` | Uses the low 5 bits of `b` |
+| `c ? a : b`, `a && b` | Both sides are always computed. This changes no result, because no expression has side effects |
 
 ## How the compiler is tested
 `tests/test_lang.py` compares three things on every bit: the compiled program in the simulator, an interpreter that knows
-nothing of warps and registers, and the same shader written by hand. Random programs do the first two for operators in
-combinations that nobody would write.
+nothing of warps and registers, and the same shader written by hand. Random programs do the first two, for operators and
+nested control flow in combinations that nobody would write.
+
+Two of the shaders differ from those by hand in at most 40 of 3072 pixels: `lattice` cuts products off by hand but
+rounds them here, and in `ball` one sum of products is in another order.
