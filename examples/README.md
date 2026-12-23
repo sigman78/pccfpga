@@ -5,7 +5,7 @@ saves it as a PNG.
 
 ```text
 just example mandelbrot
-just example all --target ecp5_45f
+just example all --target reference
 just example plasma --size 256 192 --seed 1 -o plasma.png
 just example matmul --report        also analyze the run and open the result
 ```
@@ -20,7 +20,7 @@ The image goes to `build/<name>.png` unless `-o` is given. The exit code is 1 if
 | `mandelbrot` | Advanced | 2 | A loop in which lanes finish at different times, saturating `PACK` |
 | `plasma` | Advanced | 3 | `f16` and `f16x2`, register halves, `SFU`, NaN handling |
 
-Stage 1 and 2 examples run on every target. `plasma` needs a Stage 3 target, such as the default.
+All of them run on every target.
 
 ## Framebuffer
 - It starts at address `0x1000`, the first buffer of the launch. `python -m sim.core` uses the same address.

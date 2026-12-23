@@ -57,7 +57,7 @@ name the issue they close.
 | **DEC-049** | User, 2026-12-22 | `ecp5_85f` is the default target. `HAS_FP32` stays as a parameter for later targets and is 0 in every current profile. | TGT-005, `spec/targets.yaml` |
 | **DEC-050** | ISS-026 | `PACK` and `UNPACK` as drafted, with constant alpha, no `.sat` on `h16` and `space = 11` reserved. Legal types, must-be-zero fields, lane bit slices, scalar use and Stage 2 are explicit. | ISA-063, ISA-064 |
 | **DEC-051** | ISS-024 | `LDS` bank conflicts are counted per beat of `PHYS_LANES`. This is an exception to SIM-009 for this counter only. | SIM-006, SIM-009 |
-| **DEC-052** | ISS-029 | `ecp5_25f` has `MAX_WARPS = 8`, with its 256-word vGPR pool unchanged. | `spec/targets.yaml` |
+| **DEC-052** | ISS-029 | `ecp5_25f` has `MAX_WARPS = 8`, with its 256-word vGPR pool unchanged. Superseded by DEC-070. | `spec/targets.yaml` |
 | **DEC-053** | ISS-028 | Where the target proposal gave two values, the first applies. | `spec/targets.yaml` |
 | **DEC-054** | ISS-030 | `FMA_UNITS` divides `PHYS_LANES` in both modes. `LDS_BANKS` is a power of 2 and at least `PHYS_LANES`. Stage 3 requires `HAS_FP16` and `HAS_SFU`, and they require Stage 3. A future `HAS_TMU` would require Stage 3 but stay optional there. | TGT-003 |
 | **DEC-055** | ISS-010 | A scalar `f16` write keeps the other half of `rd`. In `CVT`, `imm16[3]` selects the source half and `imm16[4]` the destination half. | ISA-062, ISA-070 |
@@ -74,3 +74,4 @@ name the issue they close.
 | **DEC-066** | User, 2026-12-22 | `CLAUDE.md` holds only direct instructions. Everything else about the repository is in `README.md`. This supersedes part of DEC-033. Superseded by DEC-067. | `README.md`, `CLAUDE.md` |
 | **DEC-067** | User, 2026-12-23 | `CLAUDE.md` is dropped. `docs/development.md` has the design rules, working rules, file map and developer commands, and `README.md` is for users of the project. This supersedes DEC-066. | `docs/development.md`, `README.md` |
 | **DEC-068** | ISS-036, user, 2026-12-23 | `SAVEXEC` and `SETEXEC` may name a branch target, taken if the new `EXEC` is 0. The offset is the signed word offset in `imm16`, as in `BRA`. `SETEXEC` gets `space` codes `00` `set` and `01` `xor`; `10` and `11` fault. `SAVEXEC` keeps `space = 00`. `type`, `pred` and unused registers stay 0, `rs1` of `SETEXEC` stays uniform, and both execute even when `EXEC == 0`. | ARCH-030, ARCH-031, ISA-044, ISA-080, ISA-081, ISA-085 |
+| **DEC-070** | User, 2026-12-23 | The smaller ECP5 targets `ecp5_45f` and `ecp5_25f` are dropped, because nobody plans to build for them. `ecp5_85f` and `reference` remain. The parameters keep their smaller values. This supersedes DEC-052. | `spec/targets.yaml`, TGT-002, TGT-005 |

@@ -68,7 +68,7 @@ The simulator has no cache and returns the new value. Hardware returns the old o
 | Idea | Why not now |
 | :--- | :--- |
 | Decrement and branch in one instruction | Saves 3.8% of the instructions, but the tuned `matmul` no longer needs it. `BRA` keeps a free code for it |
-| Second multiplier unit on `ecp5_45f` | Would save about 13% of its beats. Decide when there is a board |
+| Second multiplier unit on `ecp5_45f` | Would save about 13% of its beats. Decide when there is a board. No longer relevant: the target was dropped (DEC-070) |
 | Index scaling in addresses | Saves 3.0%, mostly in short kernels. It adds a shifter before every address adder and needs scarce encoding space |
 | Multiply for narrow operands | 85% of the integer multiplies fit 18 × 18 bits, but `ecp5_85f` already has one full multiplier per lane |
 | Immediates on ALU instructions | Saves 0.6% |

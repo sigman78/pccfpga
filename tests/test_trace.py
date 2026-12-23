@@ -81,11 +81,11 @@ def divergent(tmp_path):
 
 
 @pytest.mark.parametrize("name", ["t.jsonl", "t.jsonl.gz"])
-def test_file_describes_the_run(tmp_path, name):
+def test_file_describes_the_run(tmp_path, small, name):
     path = tmp_path / name
-    counters = record_run(path, "MOVI v0, 1\nEXIT", grid=(3, 1), target="ecp5_45f", seed=4)
+    counters = record_run(path, "MOVI v0, 1\nEXIT", grid=(3, 1), target=small, seed=4)
     trace = Trace(path)
-    assert trace.header["target"] == trace.program.target.name == "ecp5_45f"
+    assert trace.header["target"] == trace.program.target.name == small
     assert (trace.header["seed"], trace.header["stage"]) == (4, 2)
     assert trace.header["kernel"]["grid_dim"] == [3, 1]
     assert trace.program.text(0) == "MOVI v0, 0x00000001"
@@ -132,9 +132,9 @@ def test_unusual_files(tmp_path, divergent):
 # Profile
 
 
-@pytest.mark.parametrize("target", ["ecp5_85f", "ecp5_25f", "reference"])
+@pytest.mark.parametrize("target", ["ecp5_85f", "small", "reference"])
 @pytest.mark.parametrize("name", EXAMPLES)
-def test_profile_equals_the_counters(tmp_path, name, target):
+def test_profile_equals_the_counters(tmp_path, small, name, target):
     if EXAMPLES[name].STAGE > load_target(target).stage_max:
         pytest.skip("the target lacks the stage")
     host = Host(16, 16, target, trace=tmp_path / name)
@@ -780,7 +780,7 @@ def test_warp_notation(divergent, capsys):
             main(["warps", str(divergent), "-w", bad])
 
 
-def test_simulator_runs_sources_and_names_traces(tmp_path, monkeypatch, capsys):
+def test_simulator_runs_sources_and_names_traces(tmp_path, small, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "k.s").write_text("ADD.i32 v20, sr_lane_id, sr_lane_id\nEXIT", encoding="utf-8")
     assert core_module.main(["k.s", "--trace"]) == 0
@@ -790,7 +790,7 @@ def test_simulator_runs_sources_and_names_traces(tmp_path, monkeypatch, capsys):
     assert "trace: " in capsys.readouterr().out
     assert core_module.main(["k.s", "--vgprs", "20"]) == 1  # an explicit count is respected
     (tmp_path / "k.s").write_text("SFU.f16.rcp v0, c_one\nEXIT", encoding="utf-8")
-    assert core_module.main(["k.s", "--target", "ecp5_45f"]) == 1
+    assert core_module.main(["k.s", "--target", small]) == 1
     assert "stage" in capsys.readouterr().err
 
     (tmp_path / "k.s").write_text("NOP\nADD.u32 v0, v0, v0\nEXIT", encoding="utf-8")

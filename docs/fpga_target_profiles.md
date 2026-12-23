@@ -1,7 +1,7 @@
 # Target Hardware Profiles & Configurable Parameters
 
-Rev: 0.4
-Last changed: 2026.12.22
+Rev: 0.5
+Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`. The tables are generated from `spec/targets.yaml`.
 
@@ -22,7 +22,7 @@ To keep the GPU core portable across consumer FPGAs—from a modest **Lattice EC
 | `VGPR_POOL_PER_LANE` | The warps of one workgroup times `vgpr_count` |
 | `LDS_BYTES` | `lds_bytes` of one workgroup |
 
-A kernel that must run on every profile below therefore stays within Stage 2, 512 instructions, 64 threads per workgroup, 8 KB of `LDS`, and 256 `vGPR`s for all warps of a workgroup, such as 32 for each of 8. (DEC-052)
+A kernel that must run on every profile below therefore stays within 1024 instructions, 64 threads per workgroup, 16 KB of `LDS`, and 512 `vGPR`s for all warps of a workgroup, such as 64 for each of 8. Every profile has Stage 3. (DEC-070)
 
 ---
 
@@ -87,59 +87,60 @@ No current profile sets `HAS_FP32`, because wide barrel shifters and leading-zer
 
 ## 3. Target Profiles
 
-**TGT-005** `ecp5_85f` is the default target of the tools and the specs. `reference` describes a larger Artix-7 or UltraScale+ build. (DEC-049)
+**TGT-005** `ecp5_85f` is the default target of the tools and the specs. `reference` describes a larger Artix-7 or UltraScale+ build. Smaller builds are still possible with the parameters above, but none has a profile. (DEC-049, DEC-070)
 
 <!-- gen:profiles -->
-| Parameter | `ecp5_85f` | `ecp5_45f` | `ecp5_25f` | `reference` |
-| :--- | :--- | :--- | :--- | :--- |
-| Device | ECP5-85F | ECP5-45F | ECP5-25F (Minimal) | Artix-7 / US+ (Reference) |
-| `STAGE_MAX` | `3` | `2` | `2` | `3` |
-| `WARP_SIZE` | `8` | `8` | `8` | `8` |
-| `PHYS_LANES` | `2` (4 beats/warp) | `2` (4 beats/warp) | `1` (8 beats/warp) | `4` (2 beats/warp) |
-| `MAX_WARPS` | `8` | `8` | `8` | `8` |
-| `VGPR_POOL_PER_LANE` | `512` (8 × 64 or 4 × 128) | `512` (8 × 64 or 4 × 128) | `256` (8 × 32 or 4 × 64) | `1024` (8 × 128) |
-| `VGPR_READ_PORTS` | `2` (staggered `rs3`) | `2` (staggered `rs3`) | `2` (staggered `rs3`) | `2` |
-| `REG_RAM_OUTREG` | `1` | `1` | `1` | `1` |
-| `IMEM_DEPTH` | `1024` (8 KB, 4 EBRs) | `1024` (8 KB, 4 EBRs) | `512` (4 KB, 2 EBRs) | `1024` (8 KB, 2 BRAMs) |
-| `LDS_BYTES` | `16384` (16 KB, 8 EBRs) | `16384` (16 KB, 8 EBRs) | `8192` (8 KB, 4 EBRs) | `16384` (16 KB, 4 BRAMs) |
-| `LDS_BANKS` | `4` (2 × 4 crossbar) | `4` (2 × 4 crossbar) | `2` (1 × 2 mux) | `8` (4 × 8 crossbar) |
-| `FMA_UNITS` | `2` | `1` | `1` | `4` |
-| `FMA_MODE` | `PIPE` (4 DSPs/unit) | `PIPE` (4 DSPs/unit) | `ITER4` (1 DSP/unit) | `PIPE` (4 DSPs/unit) |
-| `HAS_FP16` | `1` | `0` | `0` | `1` |
-| `HAS_FP32` | `0` | `0` | `0` | `0` |
-| `HAS_SFU` | `1` | `0` | `0` | `1` |
-| `L1_MODE` | `DM_2KB` | `DM_2KB` | `BYPASS` | `DM_4KB` |
-| `MEM_BUS_WIDTH` | `32` | `32` | `32` | `64` |
-| `COALESCE_LINE_BYTES` | `32` | `32` | `16` | `64` |
-| Target $F_{max}$ (MHz) | 60–90 | 60–90 | 60–80 | 120–180 |
+| Parameter | `ecp5_85f` | `reference` |
+| :--- | :--- | :--- |
+| Device | ECP5-85F | Artix-7 / US+ (Reference) |
+| `STAGE_MAX` | `3` | `3` |
+| `WARP_SIZE` | `8` | `8` |
+| `PHYS_LANES` | `2` (4 beats/warp) | `4` (2 beats/warp) |
+| `MAX_WARPS` | `8` | `8` |
+| `VGPR_POOL_PER_LANE` | `512` (8 × 64 or 4 × 128) | `1024` (8 × 128) |
+| `VGPR_READ_PORTS` | `2` (staggered `rs3`) | `2` |
+| `REG_RAM_OUTREG` | `1` | `1` |
+| `IMEM_DEPTH` | `1024` (8 KB, 4 EBRs) | `1024` (8 KB, 2 BRAMs) |
+| `LDS_BYTES` | `16384` (16 KB, 8 EBRs) | `16384` (16 KB, 4 BRAMs) |
+| `LDS_BANKS` | `4` (2 × 4 crossbar) | `8` (4 × 8 crossbar) |
+| `FMA_UNITS` | `2` | `4` |
+| `FMA_MODE` | `PIPE` (4 DSPs/unit) | `PIPE` (4 DSPs/unit) |
+| `HAS_FP16` | `1` | `1` |
+| `HAS_FP32` | `0` | `0` |
+| `HAS_SFU` | `1` | `1` |
+| `L1_MODE` | `DM_2KB` | `DM_4KB` |
+| `MEM_BUS_WIDTH` | `32` | `64` |
+| `COALESCE_LINE_BYTES` | `32` | `64` |
+| Target $F_{max}$ (MHz) | 60–90 | 120–180 |
 <!-- /gen -->
 
 Where the original proposal gave a choice, such as `VGPR_READ_PORTS` of 2 or 3, the profile uses the first value. (DEC-053)
 
-### 3.1 Why the ECP5 Profiles Look Like This
+### 3.1 Why the ECP5 Profile Looks Like This
 
 Lattice ECP5 devices feature **4-input LUTs**, **18 Kb EBRs** (`512 x 36` SDP), and **`sysDSP` slices** (each packing two `18x18` multipliers and a 54-bit ALU), with realistic open-source (`yosys` + `nextpnr-ecp5`) core clocks of **60–90 MHz**.
 
-To fit cleanly without routing congestion, the primary profiles (`ecp5_45f`, `ecp5_85f`):
+To fit cleanly without routing congestion, `ecp5_85f` has these choices:
 1. **Narrow to 2 physical lanes (4 beats per warp):** Halves ALU/crossbar area and cuts the LDS crossbar to `2 x 4`.
 2. **Match 18 Kb EBRs (`VGPR_POOL_PER_LANE = 512`):** Still provides 8 warps $\times$ 64 vGPRs (or 4 warps $\times$ 128 vGPRs) using half the memory.
 3. **Register EBR outputs & pipeline `FMA`:** `REG_RAM_OUTREG = 1` and a 5–6 stage `FMA` keep logic depth short for 4-LUT timing closure.
 4. **Leave out `FP32`:** Rely on Stage 2 fixed-point (`Q16.16`/`Q8.24`) and Stage 3 `FP16`.
 
-### 3.2 Estimated ECP5-45F / 85F Resource Footprint (Primary Profile)
-- **EBRs (18 Kb):** ~16 (vGPRs, 2R1W) + 2 (`sGPR`s) + 4 (IMEM) + 8 (16 KB LDS) + 1 (L1) + 3 (SFU, 85F only) $\approx$ **31 EBRs** on 45F (~29%) and **34** on 85F (~16%).
-- **`18x18` Multipliers:** 4–8 (`FMA`) + 2–4 (optional `FP16` on 85F) $\approx$ **4–12 multipliers** (~6–16% of 45F, ~8% of 85F).
+### 3.2 Estimated ECP5-85F Resource Footprint
+- **EBRs (18 Kb):** ~16 (vGPRs, 2R1W) + 2 (`sGPR`s) + 4 (IMEM) + 8 (16 KB LDS) + 1 (L1) + 3 (SFU) $\approx$ **34 EBRs** (~16%).
+- **`18x18` Multipliers:** 8 (`FMA`) + 2–4 (`FP16`) $\approx$ **10–12 multipliers** (~8%).
 - **4-LUTs:** Narrow 2-lane datapath + `2 x 4` LDS crossbar keeps core logic well under 25K LUTs, leaving ample headroom for a DDR3/SDRAM controller and HDMI/VGA scanout DMA.
 
 ---
 
 ## 4. Simulator Integration
 
-`uv run python -m sim.core kernel.hex --target ecp5_45f` checks the launch limits of that target and reports its counters. SIM-012 defines what a target changes in the simulator.
+`uv run python -m sim.core kernel.hex --target reference` checks the launch limits of that target and reports its counters. SIM-012 defines what a target changes in the simulator.
 
 ---
 
 ## Changelog
+- **0.5** (2026.12.23): Applied DEC-070: removed `ecp5_45f` and `ecp5_25f`, so programs for every profile may use Stage 3 and more memory.
 - **0.4** (2026.12.22): The `SFU` tables take 3 EBRs (DEC-059).
 - **0.3** (2026.12.22): Applied DEC-049 and DEC-051 to DEC-054: new default target, `HAS_FP32` restored, 8 warps on `ecp5_25f`, and stricter rules between parameters.
 - **0.2** (2026.12.22): Applied DEC-048. Added requirement IDs, launch limits for program length and workgroup size, the rules between parameters, and separate columns for the 45F and 85F. Moved the parameters to `spec/targets.yaml`. Removed `HAS_FP32`, which had one value.

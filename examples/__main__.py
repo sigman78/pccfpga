@@ -1,6 +1,6 @@
 """Draw an example in the simulator, compare it with its reference and save it as a PNG.
 
-python -m examples mandelbrot --target ecp5_45f -o mandelbrot.png
+python -m examples mandelbrot --target reference -o mandelbrot.png
 """
 
 import argparse

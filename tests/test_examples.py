@@ -37,9 +37,9 @@ def references():
 
 
 @pytest.mark.parametrize("seed", [None, 1])
-@pytest.mark.parametrize("target", load_targets())
+@pytest.mark.parametrize("target", [*load_targets(), "small"])
 @pytest.mark.parametrize("name", EXAMPLES)
-def test_matches_the_reference(name, target, seed, references):
+def test_matches_the_reference(name, target, seed, references, small):
     """TGT-001 and SIM-004."""
     host = Host(*SIZES[name], target, seed)
     if EXAMPLES[name].STAGE > load_targets()[target].stage_max:
@@ -176,12 +176,12 @@ def test_plasma_rounding():
         assert plasma.cos(i / 4096) == plasma.sin(i / 4096 + 0.25)
 
 
-def test_host_passes_the_target_and_seed(monkeypatch):
+def test_host_passes_the_target_and_seed(monkeypatch, small):
     seen = []
     run = host_module.run
     monkeypatch.setattr(host_module, "run", lambda *a, **o: seen.append(o) or run(*a, **o))
-    gradient.draw(Host(8, 8, "ecp5_25f", seed=7))
-    assert seen == [{"stage": 1, "target": "ecp5_25f", "seed": 7}]
+    gradient.draw(Host(8, 8, small, seed=7))
+    assert seen == [{"stage": 1, "target": small, "seed": 7}]
 
 
 def test_host_checks_the_framebuffer():
@@ -239,16 +239,16 @@ def test_app(tmp_path, capsys, monkeypatch):
     assert "1 pixels differ from the reference, first (3, 1)" in capsys.readouterr().out
 
 
-def test_app_and_targets(tmp_path, capsys, monkeypatch):
+def test_app_and_targets(tmp_path, capsys, monkeypatch, small):
     monkeypatch.chdir(tmp_path)
-    small = ["--target", "ecp5_45f", "--size", "16", "16"]
-    assert main(["all", *small]) == 0
-    assert "plasma: skipped, because ecp5_45f has no Stage 3" in capsys.readouterr().out
+    options = ["--target", small, "--size", "16", "16"]
+    assert main(["all", *options]) == 0
+    assert "plasma: skipped, because small has no Stage 3" in capsys.readouterr().out
     assert sorted(p.stem for p in (tmp_path / "build").iterdir()) == [
         "gradient",
         "mandelbrot",
         "matmul",
         "matmul_tuned",
     ]
-    assert main(["plasma", *small]) == 1
+    assert main(["plasma", *options]) == 1
     assert "STAGE_MAX = 2" in capsys.readouterr().err

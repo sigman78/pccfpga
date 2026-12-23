@@ -523,7 +523,7 @@ def test_a_launch_sees_constants_written_by_an_earlier_one():
     assert memory.read(result, 4) == bytes([42, 0, 0, 0])
 
 
-def test_lds_bank_conflicts():
+def test_lds_bank_conflicts(small):
     """SIM-006 and DEC-051: lanes of one beat conflict when they need the same bank."""
 
     def conflicts(stride, target, instruction="NOP", exec_mask=0xFF):
@@ -540,13 +540,13 @@ def test_lds_bank_conflicts():
         """
         return start(source, lds=512, target=target).run().lds_bank_conflicts
 
-    for target in load_targets():
+    for target in load_targets():  # with the small one
         assert conflicts(4, target) == 0, "unit stride never conflicts (TGT-003)"
     assert conflicts(32, "reference") == 2 * 3  # 2 beats of 4 lanes, all in bank 0
     assert conflicts(16, "reference") == 2 * 2  # banks 0, 4, 0, 4
     assert conflicts(32, "ecp5_85f") == 4 * 1  # 4 beats of 2 lanes
     assert conflicts(8, "ecp5_85f") == 0  # banks 0, 2
-    assert conflicts(32, "ecp5_25f") == 0  # one lane per beat
+    assert conflicts(32, small) == 0  # one lane per beat
     # Inactive lanes leave gaps: lanes 0, 2, 4 and 6 are in 4 different beats.
     assert conflicts(32, "ecp5_85f", exec_mask=0x55) == 0
     assert conflicts(32, "reference", exec_mask=0x55) == 2 * 1

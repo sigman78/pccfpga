@@ -21,7 +21,7 @@ TARGETS = list(load_targets())
 
 
 def test_profiles():
-    assert TARGETS == ["ecp5_85f", "ecp5_45f", "ecp5_25f", "reference"]
+    assert TARGETS == ["ecp5_85f", "reference"]
     assert load_target() is load_target("ecp5_85f")
     with pytest.raises(ValueError, match="unknown target ice40; choose from ecp5_85f"):
         load_target("ice40")
@@ -65,8 +65,8 @@ def test_missing_parameter_is_rejected():
         parse_targets(spec)
 
 
-@pytest.mark.parametrize("name", TARGETS)
-def test_launch_limits(name):
+@pytest.mark.parametrize("name", [*TARGETS, "small"])
+def test_launch_limits(name, small):
     """TGT-002: a launch may use each limit in full, but not exceed it."""
     target = load_target(name)
     warps = min(target.max_warps, 8)
@@ -91,14 +91,14 @@ def test_launch_limits(name):
 @pytest.mark.parametrize(
     ("vgprs", "lds", "resident"),
     [
-        (8, 0, {"reference": 8, "ecp5_85f": 8, "ecp5_45f": 8, "ecp5_25f": 8}),  # MAX_WARPS
-        (128, 0, {"reference": 8, "ecp5_85f": 4, "ecp5_45f": 4, "ecp5_25f": 2}),  # vGPR pool
-        (8, 4096, {"reference": 4, "ecp5_85f": 4, "ecp5_45f": 4, "ecp5_25f": 2}),  # LDS_BYTES
+        (8, 0, {"reference": 8, "ecp5_85f": 8, "small": 8}),  # MAX_WARPS
+        (128, 0, {"reference": 8, "ecp5_85f": 4, "small": 2}),  # vGPR pool
+        (8, 4096, {"reference": 4, "ecp5_85f": 4, "small": 2}),  # LDS_BYTES
     ],
 )
-def test_resident_warps(vgprs, lds, resident):
+def test_resident_warps(vgprs, lds, resident, small):
     """SIM-010 and SIM-012: one-warp workgroups launch until a resource of the target runs out."""
-    for name in TARGETS:
+    for name in resident:
         core = start("EXIT", grid=(20, 1), vgprs=vgprs, lds=lds, target=name)
         core.dispatch()
         assert len(core.ready) == resident[name], name
@@ -120,8 +120,8 @@ def test_stage_limit():
         start("EXIT", target=small, stage=2)
 
 
-@pytest.mark.parametrize(("name", "lines"), [("reference", 1), ("ecp5_45f", 2), ("ecp5_25f", 4)])
-def test_coalescing_lines(name, lines):
+@pytest.mark.parametrize(("name", "lines"), [("reference", 1), ("ecp5_85f", 2), ("small", 4)])
+def test_coalescing_lines(name, lines, small):
     """SIM-006: 8 lanes storing 8-byte strides span 64 bytes."""
     source = f"MOVI s0, {BASE}\nMOVI s1, 3\nSHL.u32 v0, sr_lane_id, s1\n"
     source += "ST.b32.glob [s0 + v0 + 0], c_one\nEXIT"
@@ -174,21 +174,20 @@ def paths_on(target, kernel, monkeypatch):
 
 
 @pytest.mark.parametrize("name", KERNELS)
-def test_kernels_behave_the_same_on_every_target(name, monkeypatch):
+def test_kernels_behave_the_same_on_every_target(name, monkeypatch, small):
     """TGT-001 and SIM-012: the same output and the same path through the program."""
-    small = {"ecp5_45f", "ecp5_25f"} if name in STAGE_3 else set()
-    fits = [target for target in TARGETS if target not in small]
+    fits = TARGETS if name in STAGE_3 else [*TARGETS, small]
     paths = [paths_on(target, KERNELS[name], monkeypatch) for target in fits]
     assert all(p == paths[0] for p in paths)
-    for target in small:
-        with pytest.raises(ValueError, match=f"stage is 3, but {target} has STAGE_MAX = 2"):
-            paths_on(target, KERNELS[name], monkeypatch)
+    if name in STAGE_3:
+        with pytest.raises(ValueError, match="stage is 3, but small has STAGE_MAX = 2"):
+            paths_on(small, KERNELS[name], monkeypatch)
 
 
-def test_cli_target(tmp_path, capsys):
+def test_cli_target(tmp_path, capsys, small):
     program = tmp_path / "k.hex"
     program.write_text("0400000000000000\n", encoding="utf-8")
     fits = [str(program), "--block", "8", "8", "--vgprs", "40"]
     assert main(fits) == 0
-    assert main([*fits, "--target", "ecp5_25f"]) == 1
-    assert "ecp5_25f has VGPR_POOL_PER_LANE = 256" in capsys.readouterr().err
+    assert main([*fits, "--target", small]) == 1
+    assert "small has VGPR_POOL_PER_LANE = 256" in capsys.readouterr().err

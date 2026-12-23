@@ -48,7 +48,7 @@ just trace show squares
 A larger launch, with a workgroup of 8 threads, local memory, an input file and another target:
 
 ```text
-just sim kernel.hex --target ecp5_45f --block 8 1 --lds 256 --buffer in.bin --dump out.bin
+just sim kernel.hex --target reference --block 8 1 --lds 256 --buffer in.bin --dump out.bin
 ```
 
 ## Documentation
