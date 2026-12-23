@@ -14,11 +14,12 @@ SUFFIXES = {name: name for name in TYPES} | {
     "q8.24": "q8_24",
 }
 VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4}  # and how many f16 they have
-LATER = {"kernel", "global", "shared", "barrier", "void"}
+SMALL = ("u8", "i8", "u16", "i16")  # elements of an array only
+SPACES = ("global", "shared")
 FLOW = {"if", "else", "for", "while", "do", "break", "continue", "return"}
 NEVER = {"goto", "switch", "struct", "float", "double", "int", "unsigned"}
-KEYWORDS = {"uniform", "varying", "param", "pixel", "bool", "true", "false"}
-KEYWORDS |= {*TYPES, *VECTORS, *FLOW, *LATER, *NEVER}
+KEYWORDS = {"uniform", "varying", "param", "pixel", "kernel", "void", "bool", "true", "false"}
+KEYWORDS |= {*TYPES, *VECTORS, *FLOW, *SMALL, *SPACES, *NEVER}
 # From loose to tight, as in C
 BINARY = [
     ["||"],
@@ -114,7 +115,16 @@ class Elements:
     which: tuple[int, ...]
 
 
-Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements
+@dataclass(frozen=True)
+class Index:
+    """`array[index]`"""
+
+    at: Position
+    array: "Expression"
+    index: "Expression"
+
+
+Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements | Index
 
 
 @dataclass(frozen=True)
@@ -139,9 +149,29 @@ class Assign:
 
 
 @dataclass(frozen=True)
+class Store:
+    """`array[index] = value`, or with an operator: `array[index] += value`."""
+
+    at: Position
+    target: Index
+    op: str | None
+    value: Expression
+
+
+@dataclass(frozen=True)
+class Array:
+    """`shared u32 name[count];`"""
+
+    at: Position
+    element: str
+    name: str
+    count: Expression
+
+
+@dataclass(frozen=True)
 class Return:
     at: Position
-    value: Expression
+    value: Expression | None
 
 
 @dataclass(frozen=True)
@@ -177,13 +207,13 @@ class Jump:
     kind: str  # break or continue
 
 
-Statement = Variable | Assign | Return | Block | Condition | Repeat | Jump
+Statement = Call | Store | Array | Variable | Assign | Return | Block | Condition | Repeat | Jump
 
 
 @dataclass(frozen=True)
 class Function:
     at: Position
-    pixel: bool
+    role: str  # pixel, kernel or nothing
     type: str
     name: str
     parameters: tuple[Variable, ...]
@@ -242,8 +272,6 @@ class Parser:
 
     def error(self, wanted: str) -> CompileError:
         token = self.next
-        if token.text in LATER:
-            return CompileError(f"`{token.text}` is not supported yet", token.at)
         if token.text in NEVER:
             return CompileError(f"the language has no `{token.text}`", token.at)
         shown = token.text if token.kind == "end" else f"`{token.text}`"
@@ -258,6 +286,19 @@ class Parser:
         if self.next.kind != "name" or self.next.text in KEYWORDS:
             raise self.error(what)
         return self.advance()
+
+    def parameter_type(self) -> str:
+        """Also `global u8 *` and `shared u32 *`."""
+        if not (space := self.accept(*SPACES)):
+            return self.type()
+        element = self.element()
+        self.expect("*")
+        return f"{space.text} {element} *"
+
+    def element(self) -> str:
+        if token := self.accept(*TYPES, *SMALL):
+            return token.text
+        raise self.error("the type of an element")
 
     def type(self) -> str:
         if token := self.accept(*TYPES, "bool", *VECTORS):
@@ -279,17 +320,19 @@ class Parser:
         return Module(tuple(functions), tuple(parameters))
 
     def function(self) -> Function:
-        pixel = bool(self.accept("pixel"))
-        kind, name = self.type(), self.name("the name of a function")
+        special = self.accept("pixel", "kernel")
+        kind = "void" if self.accept("void") else self.type()
+        name = self.name("the name of a function")
         self.expect("(")
         parameters = []
         while not self.accept(")"):
             if parameters:
                 self.expect(",")
             uniform = bool(self.accept("uniform"))
-            of, called = self.type(), self.name("a name")
+            of, called = self.parameter_type(), self.name("a name")
             parameters.append(Variable(called.at, uniform, of, called.text))
-        return Function(name.at, pixel, kind, name.text, tuple(parameters), self.block())
+        role = special.text if special else ""
+        return Function(name.at, role, kind, name.text, tuple(parameters), self.block())
 
     def block(self) -> Block:
         at, statements = self.expect("{").at, []
@@ -303,9 +346,16 @@ class Parser:
         if self.next.text in ("if", "for", "while", "do"):
             return getattr(self, f"{self.next.text}_")(self.advance().at)
         if token := self.accept("return"):
-            found = Return(token.at, self.expression())
+            found = Return(token.at, None if self.next.text == ";" else self.expression())
         elif token := self.accept("break", "continue"):
             found = Jump(token.at, token.text)
+        elif self.accept("shared"):
+            element, name = self.element(), self.name("a name")
+            self.expect("[")
+            found = Array(name.at, element, name.text, self.expression())
+            self.expect("]")
+        elif self.next.kind == "name" and self.tokens[self.index + 1].text == "(":
+            found = self.primary()
         else:
             found = self.simple()
         self.expect(";")
@@ -356,7 +406,7 @@ class Parser:
         self.expect(")")
         return Block(at, (*start, Repeat(at, condition, step, self.branch())))
 
-    def assignment(self) -> Assign:
+    def assignment(self) -> Assign | Store:
         name = self.name("a statement")
         old: Expression = Name(name.at, name.text)
         which: tuple[int, ...] = ()
@@ -365,6 +415,14 @@ class Parser:
             which = old.which
             if len(set(which)) < len(which):
                 raise CompileError("an element can only be changed once", old.at)
+        if self.next.text == "[":
+            target = self.index_of(old)
+            if step := self.accept("++", "--"):
+                return Store(name.at, target, step.text[0], _one(step.at))
+            if self.next.text not in ASSIGN:
+                raise self.error("`=`")
+            op = self.advance().text[:-1]
+            return Store(name.at, target, op or None, self.expression())
         if step := self.accept("++", "--"):
             value = Binary(step.at, step.text[0], old, _one(step.at))
             return Assign(name.at, name.text, value, which)
@@ -398,9 +456,15 @@ class Parser:
         if op := self.accept("-", "~", "+", "!"):
             return Unary(op.at, op.text, self.unary())
         found = self.primary()
-        while self.next.text == ".":
-            found = self.elements(found)
+        while self.next.text in (".", "["):
+            found = self.elements(found) if self.next.text == "." else self.index_of(found)
         return found
+
+    def index_of(self, array: Expression) -> Index:
+        at = self.expect("[").at
+        index = self.expression()
+        self.expect("]")
+        return Index(at, array, index)
 
     def elements(self, value: Expression) -> Elements:
         self.expect(".")

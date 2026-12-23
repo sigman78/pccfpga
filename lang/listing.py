@@ -1,5 +1,7 @@
 """What the compiler made of a file: instructions next to their source lines, and registers."""
 
+from lang.emit import Places
+from lang.kernel import CompiledKernel
 from lang.shader import CompiledShader
 from lang.source import Source
 from sim.asm import Program
@@ -28,16 +30,33 @@ def listing(shader: CompiledShader, width: int = 320, height: int = 240) -> str:
     program, places = shader.make(width, height)
     pixels = loop_of_pixels(program)
     count = len(program.lines)
-    text = [
+    title = [
         f"{shader.source.name}, {width} x {height}",
         f"{count} instructions: {count - len(pixels)} once per row, {len(pixels)} for 8 pixels",
         registers(program),
     ]
+    parts = {0: "once per row", pixels.start: "for 8 pixels", pixels.stop: "once per row"}
+    return _lines(title, program, places, parts)
+
+
+def kernel_listing(kernel: CompiledKernel) -> str:
+    program, places, shared = kernel.made
+    title = [
+        f"{kernel.source.name}, kernel {kernel.name}",
+        f"{len(program.lines)} instructions, {shared} bytes of LDS",
+        registers(program),
+        f"arguments: {', '.join(kernel.arguments) or 'none'}",
+        "",
+    ]
+    return _lines(title, program, places, {})
+
+
+def _lines(title: list[str], program: Program, places: Places, parts: dict[int, str]) -> str:
+    text = title
     shown: tuple[Source, int] | None = None
     for n, (instr, at) in enumerate(zip(program.instrs, places, strict=True)):
-        if n in (0, pixels.start, pixels.stop):
-            part = "for 8 pixels" if n == pixels.start else "once per row"
-            text += ["", f"-- {part} --"]
+        if n in parts:
+            text += ["", f"-- {parts[n]} --"]
             shown = None
         if at and (at.source, at.line) != shown:
             shown = at.source, at.line

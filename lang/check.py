@@ -11,7 +11,20 @@ from functools import partial
 from math import floor
 
 from lang import syntax
-from lang.ir import FRACTIONS, INTEGERS, Block, Graph, If, Leave, Loop, Scope, Set, Value
+from lang.ir import (
+    FRACTIONS,
+    INTEGERS,
+    MEMORY,
+    Block,
+    Graph,
+    If,
+    Leave,
+    Loop,
+    Scope,
+    Set,
+    Value,
+    walk,
+)
 from lang.source import CompileError, Position
 from lang.syntax import (
     VECTORS,
@@ -32,6 +45,16 @@ COMPARE = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
 ALU = {"+": "ADD", "-": "SUB", "&": "AND", "|": "OR", "^": "XOR", "<<": "SHL", ">>": "SHR"}
 SHIFTS = (0, 8, 16, 24, 32)  # of a fixed-point FMA (ISA-060)
 MAX_DEPTH = 100
+MAX_ROUNDS, MAX_UNROLLED = 8, 40  # rounds and operations of a loop that is unrolled
+# Elements of arrays: the format of the memory instruction, their size as a power of 2, and the type
+# of the value.
+ELEMENTS = {type_: ("b32", 2, type_) for type_ in ("u32", "i32", "q16_16", "q8_24")} | {
+    "f16": ("u16", 1, "f16"),
+    "u16": ("u16", 1, "u32"),
+    "i16": ("i16", 1, "i32"),
+    "u8": ("u8", 0, "u32"),
+    "i8": ("i8", 0, "i32"),
+}
 
 
 @dataclass(eq=False)
@@ -113,8 +136,22 @@ class Vector:
         return f"vec{len(self.values)}"
 
 
+@dataclass(frozen=True)
+class Buffer:
+    """An array in memory. `base` is the address of its first element, plus `offset`."""
+
+    space: str  # global or shared
+    element: str
+    base: Value
+    offset: int = 0
+
+    @property
+    def type(self) -> str:
+        return f"{self.space} {self.element} *"
+
+
 Exact = Fraction | Either  # what adapts to the type that is needed
-Result = Value | Vector | Exact
+Result = Value | Vector | Exact | Buffer
 
 
 class Checker:
@@ -131,6 +168,7 @@ class Checker:
         self.returns: list[tuple[Open, Local]] = []
         self.dead: str | None = None  # the statement that ended this path
         self.promises: list[Promise] = []
+        self.shared_bytes = 0  # of all arrays in LDS
         self.spare: list[Block] = []  # code that never runs, but must be correct
         for function in module.functions:
             if function.name in self.functions or function.name in BUILT_IN:
@@ -168,6 +206,8 @@ class Checker:
         if type_ in VECTORS and (isinstance(value, Exact) or value.type != type_):
             kind = "a number" if isinstance(value, Exact) else value.type
             raise self.error(f"{what} must be {type_} but is {kind}; write {type_}(...)", at)
+        if isinstance(value, Exact) and type_.endswith("*"):
+            raise self.error(f"{what} must be {type_} but is a number", at)
         if isinstance(value, Either) and type_ != "bool":
             a, b = (self.typed(v, type_, at, what) for v in (value.first, value.second))
             return self.graph.value("SEL", type_, a, b, value.condition, mods=(type_,))
@@ -179,6 +219,10 @@ class Checker:
             hint = f"convert it with {type_}(...)"
             if isinstance(value, Vector):
                 hint = "take an element, such as .x"
+            if isinstance(value, Buffer):
+                hint = "take an element, such as [0]"
+            elif type_.endswith("*"):
+                hint = "only a parameter or a shared array can be used here"
             if "bool" in (type_, value.type):
                 hint = "compare it, such as a != 0" if type_ == "bool" else "write a ? 1 : 0"
             raise self.error(f"{what} must be {type_} but is {value.type}; {hint}", at)
@@ -212,6 +256,15 @@ class Checker:
     # Expressions --------------------------------------------------------------------------------
 
     def expression(self, node: syntax.Expression) -> Result:
+        """A value. Only a parameter and `[]` take a whole array."""
+        value = self.anything(node)
+        if value is None:
+            raise self.error(f"`{node.name}` gives no value", node.at)
+        if isinstance(value, Buffer):
+            raise self.error("an array is no value; take an element, such as [0]", node.at)
+        return value
+
+    def anything(self, node: syntax.Expression) -> Result | None:
         match node:
             case Number():
                 if node.type is None:
@@ -231,6 +284,8 @@ class Checker:
                 return self.choice(node)
             case syntax.Elements():
                 return self.elements(node)
+            case syntax.Index():
+                return self.load(self.address(node), node.at)
             case syntax.Truth():
                 return self.graph.constant("bool", node.value)
 
@@ -241,8 +296,11 @@ class Checker:
 
     def choice(self, node: syntax.Choice) -> Result:
         condition = self.condition(node.condition)
-        a, b = self.expression(node.first), self.expression(node.second)
+        (first, a), (second, b) = self.side(node.first), self.side(node.second)
         self.graph.at = node.at
+        if self.uses_memory(first, second):
+            return self.branch(condition, (first, a), (second, b), node.at)
+        self.graph.block.items += first.items + second.items
         if isinstance(a, Exact) and isinstance(b, Exact):
             if condition.op == "CONST":
                 return a if condition.imm else b
@@ -252,6 +310,118 @@ class Checker:
             pairs = zip(a.values, b.values, strict=True)
             return Vector(tuple(self.select(condition, *both) for both in pairs))
         return self.select(condition, a, b)
+
+    def side(self, node: syntax.Expression) -> tuple[Block, Result]:
+        """A value that may not be needed, and what computes it, for `? :`, `&&` and `||`."""
+        block = Block()
+        old = self.into(block)
+        value = self.expression(node)
+        self.into(old)
+        return block, value
+
+    def uses_memory(self, *blocks: Block) -> bool:
+        items = [item for block in blocks for item in walk(block)]
+        return any(isinstance(item, Value) and item.op in MEMORY for item in items)
+
+    def branch(
+        self,
+        condition: Value,
+        first: tuple[Block, Result],
+        second: tuple[Block, Result],
+        at: Position,
+    ) -> Result:
+        """Run only one side, because a load can be out of range and `atomic_add` has effects."""
+        sides = [first, second]
+        for n, (block, value) in enumerate(sides):
+            other = sides[1 - n][1]
+            if isinstance(value, Exact):  # its type comes from the other side
+                old = self.into(block)
+                sides[n] = block, self.typed(value, self.need_type(other, at).type, at)
+                self.into(old)
+        a, b = self.pair("?", sides[0][1], sides[1][1], at)
+        item = self.graph.add(If(condition, first[0], second[0]))
+        ends = [block.items for block, _ in sides]
+        pairs = list(zip(getattr(a, "values", (a,)), getattr(b, "values", (b,)), strict=True))
+        phis = tuple(self.graph.phi(x.type, item) for x, _ in pairs)
+        for n, end in enumerate(ends):
+            end.append(Set([(phi, both[n]) for phi, both in zip(phis, pairs, strict=True)]))
+        return Vector(phis) if isinstance(a, Vector) else phis[0]
+
+    # Arrays -------------------------------------------------------------------------------------
+
+    def address(self, node: syntax.Index) -> tuple[Buffer, Value]:
+        """The array and the distance of the element from its start, in bytes."""
+        buffer = self.anything(node.array)
+        if not isinstance(buffer, Buffer):
+            raise self.error("only an array has elements in [ ]", node.at)
+        index = self.expression(node.index)
+        if isinstance(index, Exact):
+            index = self.typed(index, "i32", node.index.at, "an index")
+        if index.type not in INTEGERS:
+            raise self.error(f"an index must be u32 or i32, not {index.type}", node.index.at)
+        self.graph.at = node.at
+        g, shift = self.graph, ELEMENTS[buffer.element][1]
+        return buffer, g.binary("SHL", g.bits(index, "u32"), g.constant("u32", shift))
+
+    def memory(self, op: str, type_: str, place: tuple[Buffer, Value], *data: Value) -> Value:
+        buffer, offset = place
+        format = "u32" if op == "ATOM_ADD" else ELEMENTS[buffer.element][0]
+        if op == "ST":
+            format = format.replace("i", "u")
+        mods = (format, {"global": "glob", "shared": "lds"}[buffer.space])
+        args = (buffer.base, offset, *data)
+        return self.graph.value(op, type_, *args, mods=mods, imm=buffer.offset)
+
+    def load(self, place: tuple[Buffer, Value], at: Position) -> Value:
+        self.graph.at = at
+        element = place[0].element
+        type_ = ELEMENTS[element][2]
+        value = self.memory("LD", "u32" if element == "f16" else type_, place)
+        return self.graph.bits(value, type_)
+
+    def store(self, node: syntax.Store) -> None:
+        place = self.address(node.target)
+        type_ = ELEMENTS[place[0].element][2]
+        value = self.expression(node.value)
+        if node.op:
+            both = Binary(node.at, node.op, node.target, node.value)
+            value = self.combine(both, self.load(place, node.at), value)
+        value = self.typed(value, type_, node.value.at, "this element")
+        self.graph.at = node.at
+        if type_ == "f16":
+            value = self.graph.bits(value, "u32")
+        self.memory("ST", "none", place, value)
+
+    def atomic_add(self, node: Call) -> Value:
+        """`atomic_add(array[index], value)` gives the old value."""
+        self.count(node, 2)
+        target, addend = node.arguments
+        if not isinstance(target, syntax.Index):
+            raise self.error("the first value must be an element, such as a[i]", target.at)
+        place = self.address(target)
+        element = place[0].element
+        if element not in INTEGERS:
+            raise self.error(f"`atomic_add` needs u32 or i32 elements, not {element}", target.at)
+        value = self.typed(self.expression(addend), element, addend.at)
+        self.graph.at = node.at
+        old = self.memory("ATOM_ADD", "u32", place, self.graph.bits(value, "u32"))
+        return self.graph.bits(old, element)
+
+    def array(self, node: syntax.Array) -> None:
+        if len(self.stack) != 1 or self.functions[self.stack[0]].role != "kernel":
+            raise self.error("a shared array must be declared in a kernel function", node.at)
+        if node.name in self.names[-1]:
+            raise self.error(f"there already is a `{node.name}`", node.at)
+        count = self.expression(node.count)
+        if isinstance(count, Value) and count.op == "CONST" and count.type in INTEGERS:
+            count = Fraction(count.imm)
+        if not isinstance(count, Fraction) or count.denominator != 1 or count <= 0:
+            raise self.error("the size must be a constant integer above 0", node.count.at)
+        type_ = f"shared {node.element} *"
+        base = self.graph.constant("u32", 0)
+        buffer = Buffer("shared", node.element, base, self.shared_bytes)
+        self.shared_bytes += (int(count) << ELEMENTS[node.element][1]) + 3 & ~3
+        self.names[-1][node.name] = Local(node.name, type_, False, buffer)
 
     def select(self, condition: Value, a: Value, b: Value) -> Value:
         if condition.op == "CONST":
@@ -329,13 +499,23 @@ class Checker:
     def operator(self, node: Binary) -> Result:
         op, at = node.op, node.at
         if op in ("&&", "||"):
-            a, b = self.condition(node.left), self.condition(node.right)
+            a, (block, b) = self.condition(node.left), self.side(node.right)
+            b = self.typed(b, "bool", node.right.at, "a condition")
             self.graph.at = at
+            if self.uses_memory(block):
+                known = Block(), self.graph.constant("bool", op == "||")
+                sides = (known, (block, b)) if op == "||" else ((block, b), known)
+                return self.branch(a, *sides, at)
+            self.graph.block.items += block.items
             return self.graph.logic("and" if op == "&&" else "or", a, b)
         left, right = self.expression(node.left), self.expression(node.right)
         self.graph.at = at
         if op in COMPARE:
             return self.compare(op, left, right, at)
+        return self.combine(node, left, right)
+
+    def combine(self, node: Binary, left: Result, right: Result) -> Result:
+        op, at = node.op, node.at
         for side in (left, right):
             if isinstance(side, Value) and side.type == "bool":
                 raise self.error(f"`{op}` needs numbers, not bool", at)
@@ -489,6 +669,15 @@ class Checker:
             return self.type_call(node)
         if node.name in VECTORS:
             return self.vector(node)
+        if node.name == "atomic_add":
+            return self.atomic_add(node)
+        if node.name == "barrier":
+            self.count(node, 0)
+            if self.functions[self.stack[0]].role == "pixel":
+                raise self.error("a pixel shader cannot use `barrier`, only a kernel", node.at)
+            self.graph.at = node.at
+            self.graph.value("BAR", "none")
+            return None
         if node.suffixes:
             raise self.error(f"`{node.name}` has no .{node.suffixes[0]}", node.at)
         if built_in := BUILT_IN.get(node.name):
@@ -506,7 +695,10 @@ class Checker:
             raise self.error(f"unknown function `{node.name}`", node.at)
         function = self.functions[node.name]
         self.count(node, len(function.parameters))
-        values = [self.expression(a) for a in node.arguments]
+        values = [
+            self.anything(a) if p.type.endswith("*") else self.expression(a)
+            for a, p in zip(node.arguments, function.parameters, strict=True)
+        ]
         self.calls.append(node.at)
         try:
             return self.inline(function, values, [a.at for a in node.arguments])
@@ -564,12 +756,14 @@ class Checker:
         scope = self.open()
         self.returns.append((scope, result))
         self.block(function.body)
-        if self.dead is None:
+        if self.dead is None and function.type != "void":
             raise self.error(f"`{function.name}` must end with `return` on every way", function.at)
         self.close(scope)
         self.returns.pop()
         self.stack.pop()
         self.names, self.breaks = outer, breaks
+        if function.type == "void" and self.dead is None:
+            return None
         if any(part.value is None for part in result.single):
             raise self.error(f"`{function.name}` never ends", function.at)
         if result.parts:
@@ -674,6 +868,12 @@ class Checker:
                 self.block(node)
             case Return():
                 scope, result = self.returns[-1]
+                if (node.value is None) != (result.type == "void"):
+                    wrong = "needs a value" if node.value is None else "in a void function has none"
+                    raise self.error(f"`return` {wrong}", node.at)
+                if node.value is None:
+                    self.leave(scope, "return")
+                    return
                 value = self.expression(node.value)
                 self.graph.at = node.at
                 value = self.typed(value, result.type, node.value.at, "the result")
@@ -681,6 +881,12 @@ class Checker:
                 self.leave(scope, "return")
             case Assign():
                 self.assign(node)
+            case syntax.Store():
+                self.store(node)
+            case Call():
+                self.anything(node)
+            case syntax.Array():
+                self.array(node)
             case syntax.Variable():
                 self.declare(node)
             case syntax.Condition():
@@ -710,7 +916,9 @@ class Checker:
         self.join(item, exits, before)
 
     def repeat(self, node: syntax.Repeat) -> None:
-        """A loop. If it surely runs once, the condition is tested only at the end of each round."""
+        """A loop. The condition is tested at the end of each round, and once before the first."""
+        if self.graph.fast and self.unroll(node):
+            return
         test_first = node.first and node.condition is not None
         if test_first:
             found: list[Value] = []
@@ -722,9 +930,53 @@ class Checker:
                     return
         self.rounds(node, test_first)
 
+    def unroll(self, node: syntax.Repeat) -> bool:
+        """Write the rounds one after the other, if they are few and small. Else change nothing."""
+        if node.condition is None:
+            return False
+        block, state, count = self.graph.block, self.state(), len(self.graph.block.items)
+        exits = [len(s.exits) for s in self.opened()]
+        before = len(self.promises), len(self.spare), self.shared_bytes
+
+        def rounds() -> bool:
+            for n in range(MAX_ROUNDS + 1):
+                if n or node.first:
+                    condition = self.condition(node.condition)
+                    if condition.op != "CONST":
+                        return False
+                    if not condition.imm:
+                        return n > 0  # without a round, the body would not be checked
+                body = self.open()
+                self.breaks.append((around, body))
+                self.block(node.body)
+                self.breaks.pop()
+                self.close(body)
+                if self.dead is not None:
+                    return True
+                if node.step:
+                    self.assign(node.step)
+                if sum(isinstance(i, Value) for i in walk(around.scope.body)) > MAX_UNROLLED:
+                    return False
+            return False
+
+        around = self.open()
+        if rounds():
+            self.close(around)
+            return True
+        self.into(block)
+        del block.items[count:], self.promises[before[0] :], self.spare[before[1] :]
+        self.shared_bytes = before[2]
+        for s, length in zip(self.opened(), exits, strict=True):
+            del s.exits[length:]
+        self.restore(state)
+        self.dead = None
+        return False
+
     def rounds(self, node: syntax.Repeat, test_first: bool) -> None:
         self.graph.at = node.at
         around = self.open()
+        if test_first:
+            self.leave_unless(node.condition, around)
         start, end, loop = self.graph.add(Set()), Set(), Loop(Block())
         phis: list[tuple[Local, Value]] = []
         for name in sorted(changed_names(node)):
@@ -742,8 +994,6 @@ class Checker:
         self.graph.add(loop)
         old = self.into(loop.body)
         self.loops += 1
-        if test_first:
-            self.leave_unless(node.condition, around)
         body = self.open()
         self.breaks.append((around, body))
         self.block(node.body)
@@ -752,7 +1002,7 @@ class Checker:
         if self.dead is None:
             if node.step:
                 self.assign(node.step)
-            if node.condition is not None and not test_first:
+            if node.condition is not None:
                 self.leave_unless(node.condition, around)
         if self.dead is None:
             end.moves = [(phi, local.value) for local, phi in phis if local.value is not None]
@@ -795,6 +1045,8 @@ class Checker:
             known = node.name in self.built_in
             why = "cannot be changed" if known else "is not a variable"
             raise self.error(f"`{node.name}` {why}", node.at)
+        if local.type.endswith("*"):
+            raise self.error("an array cannot be changed, only its elements", node.at)
         at = node.value.at
         value = self.expression(node.value)
         if not node.which:
@@ -865,12 +1117,17 @@ class Checker:
         c = c or self.graph.constant(type_, 0)
         return self.graph.value("FMA", type_, a, b, c, mods=(type_, *mods), imm=shift)
 
-    def unused(self) -> None:
-        """Check the functions that nothing calls, with made-up arguments."""
-        for name, function in self.functions.items():
-            if name not in self.used and not function.pixel:
+    def unused(self, functions: tuple[Function, ...]) -> None:
+        """Check those of these functions that nothing calls, with made-up arguments."""
+        for function in functions:
+            if function.name not in self.used and not function.role:
                 values = []
                 for n, p in enumerate(function.parameters):
+                    if p.type.endswith("*"):
+                        space, element, _ = p.type.split()
+                        base = self.graph.argument(4 * n, "u32", False)
+                        values.append(Buffer(space, element, base))
+                        continue
                     parts = [
                         self.graph.argument(4 * n + k, part.type, not p.uniform)
                         for k, part in enumerate(Local.new(p.name, p.type, p.uniform).single)

@@ -1,9 +1,10 @@
 # Kernel Language
 
-A small language with a syntax like C, for shaders that run on the shader unit (DEC-085). The compiler picks
-instructions and registers, and finds out what has to run only once per row.
+A small language with a syntax like C, for pixel shaders on the shader unit and for general kernels (DEC-085). The
+compiler picks instructions and registers, and finds out what has to run only once for 8 threads.
 
-**Status:** pixel shaders work. General kernels with buffers are still missing, and the compiler says so. The plan is `docs/proposals/ISS-046-kernel-language.md`.
+**Status:** both work in the simulator. Nothing compiled has run on the board yet. The plan is
+`docs/proposals/ISS-046-kernel-language.md`.
 
 ```c
 // A colorful pattern of three moving waves: along x, along y and around the middle.
@@ -20,15 +21,60 @@ pixel u32 plasma(f16 x, f16 y) {
 just shader shader/plasma.pcc --time 3                       draw one image with the simulator
 just shader shader/plasma.pcc --board /dev/ttyUSB0           run it on the board
 just compile shader/plasma.pcc                               show its instructions, next to the source
+just compile stress/histogram.pcc                            the same for each kernel of a file
 ```
 
-## A file
+## A pixel shader
 - One function `pixel u32 name(f16 x, f16 y)` computes the color of a pixel. `x` and `y` are 0 in the middle, and the
   image is 1 high.
 - Other functions, before or after it. Each call is inlined, so a function must not call itself. Every way through a
   function must end with `return`.
 - `param f16 zoom = 1.5;` is a shader parameter: a value that the host may change at any time.
 - A comment in the first line says what the shader shows.
+
+## A kernel
+```c
+kernel void count(global u8 *pixels, global u32 *bins) {
+    shared u32 mine[256];
+    for (i32 n = 0; n < 4; n++) mine[thread + 64 * n] = 0;
+    barrier();
+    for (i32 n = 0; n < 16; n++)
+        atomic_add(mine[pixels[workgroup_x * 1024 + 64 * n + thread]], 1);
+    barrier();
+    for (i32 n = 0; n < 4; n++) atomic_add(bins[thread + 64 * n], mine[thread + 64 * n]);
+}
+```
+
+- **A file** holds one or more functions `kernel void name(...)`, and other functions as above. Those may be `void` too.
+- **Parameters** are the words that the host passes, in this order: arrays as `global T *name`, and single numbers. A
+  number is the same for all threads.
+- **`shared T name[N];`** is an array in `LDS` that a workgroup shares. It stands in the kernel itself, and `N` is a
+  constant. It holds nothing at the start.
+- **Elements** are `u32`, `i32`, `q16_16`, `q8_24`, `f16`, and `u16`, `i16`, `u8`, `i8`. The last four are read as `u32`
+  or `i32`, and only their low bits are written.
+- **An array is no value.** It can be passed to a function, but there is no arithmetic with pointers.
+- **`atomic_add(a[i], b)`** adds to a `u32` or `i32`, and gives the old value.
+- **`barrier()`** waits for all threads of the workgroup. All of them must get there, so it is an error below a varying
+  condition, or after some threads may have left with `return` or `break`.
+- **The compiler does not check an index.** The simulator stops at an access outside of all buffers. The hardware
+  notices it only for `shared` arrays, at the end of the workgroup's `LDS` (ARCH-052).
+
+| Values that every function can read | Meaning |
+| :--- | :--- |
+| `column`, `row` | Position of the thread in the whole grid |
+| `thread_x`, `thread_y`, `thread` | Position in its workgroup, and its number there |
+| `workgroup_x`, `workgroup_y` | Position of the workgroup in the grid |
+| `workgroup_width`, `workgroup_height` | Size of a workgroup in threads |
+
+All of them are `i32`. Python launches a kernel like one written by hand:
+
+```python
+count = CompiledKernel.load(Path("stress/histogram.pcc"), "count")
+host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
+```
+
+**Work that the compiler does for loops:** a loop of up to 8 short rounds is written out. In others, an address that
+follows the counter becomes a pointer that moves, and a counter that nothing else reads counts down to 0.
 
 ## Types
 `u32`, `i32`, `f16`, fixed-point `q16_16` and `q8_24`, and `bool`. Nothing is converted by itself: write `a != 0` for a
@@ -89,7 +135,7 @@ while (count < 32) {
 - **Constants without a type are exact:** `1.0 / 3.0` is a third, and `7 / 2` is 3.5. They are rounded once, to the
   nearest value of the type they get. A fraction as an integer and a value out of range are errors.
 
-## Values that every function can read
+## Values that every function of a pixel shader can read
 | Name | Type | Meaning |
 | :--- | :--- | :--- |
 | `column`, `row` | `i32` | The pixel, counted from the top left |
@@ -127,12 +173,19 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | `a * b + c` | May be rounded once, as one `FMA`. `fma` always is |
 | Fixed-point `a * b` | Rounds half up. `T.mul` rounds down without `.rnd` |
 | `a << b` | Uses the low 5 bits of `b` |
-| `c ? a : b`, `a && b` | Both sides are always computed. This changes no result, because no expression has side effects |
+| `c ? a : b`, `a && b` | Both sides are computed, unless one uses memory. This changes no result, and `i < n && a[i] > 0` never reads out of range |
 
 ## How the compiler is tested
 `tests/test_lang.py` compares three things on every bit: the compiled program in the simulator, an interpreter that knows
 nothing of warps and registers, and the same shader written by hand. Random programs do the first two, for operators and
-nested control flow in combinations that nobody would write.
+nested control flow in combinations that nobody would write. `tests/test_lang_kernels.py` does the same for kernels, and
+compares all of memory.
+
+| Kernels | Estimated cycles (SIM-014, `four_lanes`), compared with those by hand |
+| :--- | :--- |
+| `matmul`, 48 × 48 | 9.0% fewer than `matmul`, 3.2% more than `matmul_tuned` |
+| `histogram` | 1.2% more |
+| `sobel` | 4.9% more |
 
 `ball` and `lattice` round in other places than their versions by hand. At 64 × 48 pixels, at most 80 of 3072 differ by
 more than 4 of 255, most of them at the edges of the mirrored squares. The other four are equal on every bit.

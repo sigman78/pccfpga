@@ -16,10 +16,11 @@ An operation has the name of its instruction. These are the others:
 - PHI      see above
 - BITS     the bits of its argument as another type, in the same register
 - NOT      the opposite of a bool
+- LD, ST and ATOM_ADD have the address `args[0] + args[1] + imm`, and then what they store
 - TEST     a varying bool: is this uniform u32 different from 0?
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from lang.source import Position
@@ -30,7 +31,8 @@ from sim.isa import load
 INTEGERS = ("u32", "i32")
 FRACTIONS = {"i32": 0, "q16_16": 16, "q8_24": 24}  # types of a fixed-point FMA
 FLOATING = ("CONST", "SPECIAL", "ARGUMENT")  # they belong to no block
-EFFECTS = ("ST",)  # these must run, in order
+EFFECTS = ("ST", "ATOM_ADD", "BAR")  # these must run
+MEMORY = ("LD", *EFFECTS)  # these stay where they are, in order
 
 
 @dataclass(eq=False)
@@ -104,6 +106,17 @@ def blocks_of(item: Item) -> tuple[Block, ...]:
     return (item.body,) if isinstance(item, Scope | Loop) else ()
 
 
+def reads(item: Item) -> tuple[Value, ...]:
+    match item:
+        case Value():
+            return item.args
+        case Set():
+            return tuple(value for _, value in item.moves)
+        case If():
+            return (item.cond,)
+    return ()
+
+
 def walk(block: Block) -> Iterator[Item]:
     """Every item, those outside before those inside."""
     for item in block.items:
@@ -143,7 +156,7 @@ def compute(op: str, type_: str, mods: tuple[str, ...], imm: int | None, args: l
     if op == "PACK":
         return pack("rgb8.sat", mods[0] == "i32", *args, imm)
     if op == "UNPACK":
-        return unpack(args[0], 2, False, imm)
+        return unpack(args[0], {"u8": 1, "u16": 2}[mods[0]], False, imm)
     if type_ == "f16":
         return F16_ALU[op](*args)
     if op == "FMA":
@@ -154,9 +167,10 @@ def compute(op: str, type_: str, mods: tuple[str, ...], imm: int | None, args: l
 class Graph:
     """Adds values to the current block. What depends only on constants is computed at once."""
 
-    def __init__(self):
+    def __init__(self, fast: bool = True):
         self.block = Block()
         self.at: Position | None = None  # where new values come from
+        self.fast = fast  # may the checker already choose what is faster?
         self._floating: dict[tuple, Value] = {}
 
     def add(self, item: Item) -> Item:
@@ -172,9 +186,9 @@ class Graph:
         imm: int | None = None,
         products: tuple[bool, bool] = (False, False),
     ) -> Value:
-        if args and op not in EFFECTS and all(a.op == "CONST" for a in args):
+        if args and op not in MEMORY and all(a.op == "CONST" for a in args):
             return self.constant(type_, compute(op, type_, mods, imm, [a.imm for a in args]))
-        varying = any(a.varying for a in args) or op == "TEST"
+        varying = any(a.varying for a in args) or op in ("TEST", "ATOM_ADD")
         return self.add(Value(op, type_, args, mods, imm, varying, self.at, products))
 
     def floating(
@@ -213,6 +227,14 @@ class Graph:
         self, op: str, a: Value, b: Value, products: tuple[bool, bool] = (False, False)
     ) -> Value:
         """An ALU instruction on two values of one type. Some exist only for u32."""
+        if a.type != "f16":
+            if a.op == "CONST" and op in ("ADD", "MUL", "AND", "OR", "XOR", "MIN", "MAX"):
+                a, b, products = b, a, products[::-1]
+            neutral = {"MUL": 1}.get(
+                op, 0 if op in ("ADD", "SUB", "OR", "XOR", "SHL", "SHR") else None
+            )
+            if b.op == "CONST" and b.imm == neutral:
+                return a
         if op in ("AND", "OR", "XOR", "SHL") and a.type != "u32":
             result = self.value(op, "u32", *(self.bits(v, "u32") for v in (a, b)), mods=("u32",))
             return self.bits(result, a.type)
@@ -242,27 +264,57 @@ class Graph:
         return self.value("SFU", "f16", a, mods=("f16", function))
 
 
-def interpret(
-    program: Block,
-    special: Callable[[str], int],
-    words: list[int],
-    store: Callable[[int, int], None],
-    steps: int = 1_000_000,
-) -> None:
-    """Run a program for one thread, without warps, lanes or registers.
+class Machine:
+    """What a thread sees: the special registers, CONST and memory."""
 
-    `special` gives the special registers, `words` is CONST, and `store` takes address and data.
-    """
+    def __init__(self, words: list[int]):
+        self.words = words
+
+    def special(self, name: str) -> int:
+        raise NotImplementedError
+
+    def load(self, space: str, address: int, format: str) -> int:
+        raise NotImplementedError
+
+    def store(self, space: str, address: int, format: str, value: int) -> None:
+        raise NotImplementedError
+
+    def add(self, space: str, address: int, value: int) -> int:
+        """The word before the atomic addition."""
+        old = self.load(space, address, "b32")
+        self.store(space, address, "b32", old + value & WORD)
+        return old
+
+
+def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Iterator[None]:
+    """Run a program for one thread, without warps, lanes or registers. Stops at each barrier."""
     found: dict[int, int] = {}
 
     def read(v: Value) -> int:
         if v.op == "CONST":
             return v.imm
         if v.op == "SPECIAL":
-            return special(v.mods[0])
+            return machine.special(v.mods[0])
         return found[id(v)]
 
-    def run(block: Block) -> Scope | None:
+    def compute_value(v: Value) -> None:
+        args = [read(a) for a in v.args]
+        if v.op == "WORD":
+            word = machine.words[v.imm]
+            found[id(v)] = word & 0xFFFF if v.type == "f16" else word
+        elif v.op in MEMORY:
+            address = args[0] + args[1] + v.imm & WORD
+            format, space = v.mods
+            if v.op == "ST":
+                machine.store(space, address, format, args[2])
+            elif v.op == "LD":
+                found[id(v)] = machine.load(space, address, format)
+            else:
+                found[id(v)] = machine.add(space, address, args[2])
+        else:
+            found[id(v)] = compute(v.op, v.type, v.mods, v.imm, args)
+
+    def run(block: Block) -> Iterator[None]:
         """Returns the scope that is being left, if any."""
         nonlocal steps
         for item in block.items:
@@ -271,32 +323,27 @@ def interpret(
                 raise RuntimeError("the program does not end")
             left = None
             match item:
-                case Value(op="WORD"):
-                    word = words[item.imm]
-                    found[id(item)] = word & 0xFFFF if item.type == "f16" else word
-                case Value(op="ST"):
-                    base, offset, data = map(read, item.args)
-                    store(base + offset + item.imm & WORD, data)
+                case Value(op="BAR"):
+                    yield
                 case Value():
-                    args = [read(a) for a in item.args]
-                    found[id(item)] = compute(item.op, item.type, item.mods, item.imm, args)
+                    compute_value(item)
                 case Set():
                     values = [read(value) for _, value in item.moves]
                     for (phi, _), value in zip(item.moves, values, strict=True):
                         found[id(phi)] = value
                 case If():
                     taken = (read(item.cond) != 0) != item.inverted
-                    left = run(item.then if taken else item.other)
+                    left = yield from run(item.then if taken else item.other)
                 case Scope():
-                    left = run(item.body)
+                    left = yield from run(item.body)
                     left = None if left is item else left
                 case Loop():
                     while left is None:
-                        left = run(item.body)
+                        left = yield from run(item.body)
                 case Leave():
                     left = item.scope
             if left is not None:
                 return left
         return None
 
-    run(program)
+    yield from run(program)

@@ -44,7 +44,7 @@ the six shaders keep up with the 59.5 images per second of the display, the frac
 marcher 9 (DEC-081, DEC-082). Every image that
 was read back from the board equals the simulator's.
 
-## Kernel language: in progress
+## Kernel language: done in the simulator
 A language with a syntax like C, and its compiler (DEC-085). `lang/README.md` describes what works today, and
 `docs/proposals/ISS-046-kernel-language.md` the plan.
 
@@ -54,7 +54,7 @@ A language with a syntax like C, and its compiler (DEC-085). `lang/README.md` de
 | L2 | Work per row, common subexpressions | **Done**: so does `blobs` |
 | L3 | `if`, loops, `break`, `continue`, `return` | **Done**: `julia` equals the one by hand, `ball` and `lattice` differ only in rounding. |
 | L4 | Short `if`, reloading of constants, vectors, `just compile` | **Done** in the simulator: all six shaders take between 6.3% fewer and 1.2% more estimated cycles than by hand. Still to do: a run on the board |
-| L5 | General kernels with buffers, `LDS` and barriers | Next |
+| L5 | General kernels with buffers, `LDS`, atomics and barriers | **Done** in the simulator: `matmul`, `histogram` and `sobel` give the results of their references. They take between 9.0% fewer and 4.9% more estimated cycles than by hand, and `matmul` 3.2% more than `matmul_tuned` |
 
 ## Next
 Nothing here is decided. These are the steps with the most to gain, with what is known about them:

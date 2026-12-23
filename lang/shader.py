@@ -5,14 +5,14 @@ from fractions import Fraction
 from functools import cached_property, lru_cache
 from pathlib import Path
 
+from lang.build import finish, make
 from lang.check import Checker, Local, Result, Vector
-from lang.emit import Places, emit
-from lang.ir import Block, Graph, If, Leave, Loop, Scope, Set, Value, walk
+from lang.emit import Places
+from lang.ir import Block, Graph, If, Leave, Loop, Machine, Scope, Set, Value
 from lang.ir import interpret as run
-from lang.passes import expand_choices, find_varying, optimize, prepare
 from lang.source import CompileError, Position, Source
 from lang.syntax import VECTORS, Function, Module, parse
-from shader.toy import BLOCK, FIXED, STAGE, Uniform
+from shader.toy import BLOCK, FIXED, Uniform
 from sim.asm import Program
 
 PRELUDE = Path(__file__).with_name("prelude.pcc")
@@ -72,7 +72,7 @@ class CompiledShader:
         return tuple(words)
 
     def entry(self) -> Function:
-        found = [f for f in self.module.functions if f.pixel]
+        found = [f for f in self.module.functions if f.role == "pixel"]
         start = Position(self.source, 0)
         if not found:
             raise CompileError("a shader needs a function `pixel u32 name(f16 x, f16 y)`", start)
@@ -88,7 +88,7 @@ class CompiledShader:
 
         Without `fast` it is what the source says, step by step. Both must draw the same image.
         """
-        entry, g = self.entry(), Graph()
+        entry, g = self.entry(), Graph(fast)
         program = g.block
         row = g.binary("SHL", g.special("sr_bid_y"), g.constant("u32", 3))
         row = g.binary("ADD", row, g.special("sr_warp_id"))
@@ -129,7 +129,7 @@ class CompiledShader:
             checker, built_in["row"], Fraction(-1, height), Fraction(height - 1, 2 * height)
         )
         color = checker.inline(entry, [x, y], [p.at for p in entry.parameters])
-        checker.unused()
+        checker.unused(functions)
 
         g.at = None  # the rest belongs to no line
         g.value("ST", "none", address, offset, color, mods=("b32", "glob"), imm=0)
@@ -139,12 +139,7 @@ class CompiledShader:
         g.add(If(done, Block([Leave(scope)]), Block()))
         g.add(Set([(address, next_address), (position, next_position)]))
 
-        prepare(program, g, fast)
-        for block in checker.spare:
-            find_varying(block)
-        if fast:
-            optimize(program)
-        self.keep_promises(checker, program)
+        finish(program, g, checker, fast)
         return program
 
     def parameter(self, g: Graph, index: int, type_: str) -> Value:
@@ -152,23 +147,12 @@ class CompiledShader:
             return g.compare("ne", g.word(index, "u32"), g.constant("u32", 0))
         return g.word(index, type_)
 
-    def keep_promises(self, checker: Checker, program: Block) -> None:
-        """Whether a value is uniform is known only now. A PHI that nothing reads does not count."""
-        read = {id(p) for i in walk(program) if isinstance(i, Set) for p, _ in i.moves}
-        for promise in checker.promises:
-            v = promise.value
-            if v.varying and (v.op != "PHI" or id(v) in read):
-                raise promise.error
-
     def program(self, width: int, height: int) -> Program:
         return self.make(width, height)[0]
 
     def make(self, width: int, height: int) -> tuple[Program, Places]:
         if (width, height) not in self._made:
-            tree = self.tree(width, height)
-            expand_choices(tree)
-            self._made[width, height] = program, _ = emit(tree)
-            program.check(STAGE)  # an independent check of the compiler
+            self._made[width, height] = make(self.tree(width, height))
         return self._made[width, height]
 
 
@@ -195,6 +179,19 @@ def interpret(
     pixels: dict[int, int] = {}
     for row in range(height):
         for lane in range(BLOCK):
-            inputs = {"sr_bid_y": row // BLOCK, "sr_warp_id": row % BLOCK, "sr_lane_id": lane}
-            run(tree, inputs.__getitem__, words, pixels.__setitem__)
+            for _ in run(tree, Pixels(words, row, lane, pixels)):
+                raise RuntimeError("a shader has no barriers")
     return [pixels[4 * n] for n in range(width * height)]
+
+
+class Pixels(Machine):
+    def __init__(self, words: list[int], row: int, lane: int, pixels: dict[int, int]):
+        super().__init__(words)
+        self.pixels = pixels
+        self.specials = {"sr_bid_y": row // BLOCK, "sr_warp_id": row % BLOCK, "sr_lane_id": lane}
+
+    def special(self, name: str) -> int:
+        return self.specials[name]
+
+    def store(self, space: str, address: int, format: str, value: int) -> None:
+        self.pixels[address] = value

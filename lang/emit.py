@@ -151,13 +151,15 @@ class _Writer:
                 continue
             node = self.copy(item) if item.name == "COPY" else item
             operands = [self.operand(o) for o in node.reads]
-            if node.name == "ST":
+            if node.name in ("LD", "ST", "ATOM_ADD"):
                 operands.insert(2, node.imm)
             elif node.imm is not None:
                 operands.append(node.imm)
             if node.result:
                 reg = self.register(node.result)
                 operands.insert(0, Reg(reg.id, "u32") if node.name == "UNPACK" else reg)
+            elif node.name == "ATOM_ADD":
+                operands.insert(0, C.sr_zero)  # nobody reads the old value
             if node.target:
                 operands.append(names[id(node.target)])
             guard = self.operand(node.guard) if node.guard else P0

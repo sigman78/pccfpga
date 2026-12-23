@@ -5,11 +5,14 @@ BRA can test. After it, no pass changes a result. `optimize` only makes the prog
 """
 
 from collections import defaultdict
+from dataclasses import dataclass, field
 
 from lang.ir import (
     EFFECTS,
     FLOATING,
     FRACTIONS,
+    INTEGERS,
+    MEMORY,
     Block,
     Graph,
     If,
@@ -20,6 +23,7 @@ from lang.ir import (
     Set,
     Value,
     blocks_of,
+    reads,
     walk,
 )
 
@@ -127,6 +131,187 @@ def fuse(program: Block, graph: Graph) -> None:
 
 def negative(graph: Graph, c: Value) -> Value:
     return graph.constant(c.type, c.imm ^ 0x8000 if c.type == "f16" else -c.imm)
+
+
+# Addresses ----------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Sum:
+    """An integer as a sum, modulo 2^32: `constant` and each value times its factor."""
+
+    constant: int
+    terms: list[tuple[int, Value]]
+
+
+def _sum(v: Value, in_loop: bool) -> _Sum:
+    inner = v
+    while inner.op == "BITS" and inner.args[0].type != "f16":
+        inner = inner.args[0]
+    if inner.op == "CONST":
+        return _Sum(inner.imm, [])
+    if inner.type in INTEGERS and inner.op in ("ADD", "SUB"):
+        a, b = (_sum(arg, in_loop) for arg in inner.args)
+        sign = 1 if inner.op == "ADD" else -1
+        return _Sum(a.constant + sign * b.constant, a.terms + [(sign * f, t) for f, t in b.terms])
+    if inner.op in ("MUL", "SHL") and inner.args[1].op == "CONST":
+        a, factor = _sum(inner.args[0], in_loop), inner.args[1].imm
+        factor = factor if inner.op == "MUL" else 1 << (factor & 31)
+        # More multiplications are worth it only if some of them can move out of a loop.
+        mixed = in_loop and len({t.varying for _, t in a.terms}) == 2
+        if a.constant and len(a.terms) == 1 or mixed:
+            return _Sum(a.constant * factor, [(f * factor, t) for f, t in a.terms])
+    return _Sum(0, [(1, inner)])
+
+
+@dataclass(eq=False)
+class _Loop:
+    """A loop around an address, with what goes in front of it."""
+
+    loop: Loop
+    steps: dict[int, tuple[Value, int]]  # counters: their start and what a round adds
+    inside: set[int]  # ids of the values that may change in it
+    front: list[Item] = field(default_factory=list)
+    pointers: dict[tuple, Value] = field(default_factory=dict)
+    ends: list[tuple[Value, Value]] = field(default_factory=list)  # pointers and their next value
+
+
+def _counters(loop: Loop, sets: dict[int, list[Value]]) -> dict[int, tuple[Value, int]]:
+    last = loop.body.items[-1] if loop.body.items else None
+    found = {}
+    for phi, value in last.moves if isinstance(last, Set) else ():
+        starts = [v for v in sets[id(phi)] if v is not value]
+        if len(starts) == 1 and value.op in ("ADD", "SUB") and value.args[0] is phi:
+            if value.args[1].op == "CONST" and phi.type in INTEGERS:
+                by = value.args[1].imm
+                found[id(phi)] = starts[0], by if value.op == "ADD" else -by
+    return found
+
+
+def split_addresses(program: Block, graph: Graph) -> None:
+    """Sort each address into a uniform part, a varying part and a constant.
+
+    A memory instruction adds these three by itself. The uniform part is cheap, and what does not
+    change in a loop can move out of it. Addresses wrap, so the order of a sum does not matter.
+
+    A uniform part that follows the counter of a loop becomes a pointer that moves in each round.
+    """
+    loops: list[_Loop] = []
+    sets: dict[int, list[Value]] = defaultdict(list)
+    for item in walk(program):
+        if isinstance(item, Set):
+            for phi, value in item.moves:
+                sets[id(phi)].append(value)
+
+    def build(terms: list[tuple[int, Value]], shift: int) -> Value | None:
+        total = None
+        for factor, value in sorted(terms, key=lambda t: t[0] < 0):  # start with a positive one
+            value = graph.bits(value, "i32")
+            if abs(factor) != 1:
+                value = graph.binary("MUL", value, graph.constant("i32", abs(factor)))
+            start = total or graph.constant("i32", 0)
+            if factor < 0:
+                total = graph.binary("SUB", start, value)
+            elif total is None:
+                total = value
+            else:
+                products = (total.op == "MUL", value.op == "MUL")
+                total = graph.binary("ADD", total, value, products)
+        if total is None:
+            return None
+        return graph.binary("SHL", graph.bits(total, "u32"), graph.constant("u32", shift))
+
+    def pointer(base: Value, terms: list[tuple[int, Value]], shift: int) -> Value | None:
+        """`base` and those terms that change by the same amount in each round, or None."""
+        around = loops[-1]
+        moving, fixed = [], []
+        for factor, value in terms:
+            counter, by = value, None
+            if value.op == "MUL" and id(value) in around.inside:
+                counter, by = value.args
+                if id(by) in around.steps:
+                    counter, by = by, counter
+            if id(counter) in around.steps and (by is None or id(by) not in around.inside):
+                moving.append((factor, value, counter, by))
+            elif id(value) not in around.inside:
+                fixed.append((factor, value))
+        rest = [t for t in terms if t not in fixed and t[1] not in [m[1] for m in moving]]
+        if not moving or id(base) in around.inside:
+            return None
+        key = (id(base), shift, *sorted((f, id(v)) for f, v in terms if (f, v) not in rest))
+        if key not in around.pointers:
+            block, graph.block = graph.block, Block(around.front)
+            starts, steps = list(fixed), []
+            for factor, _, counter, by in moving:
+                start, step = around.steps[id(counter)]
+                if by is None:
+                    starts.append((factor, start))
+                    steps.append((1, graph.constant("i32", factor * step)))
+                else:
+                    first = graph.binary("MUL", graph.bits(by, "i32"), graph.bits(start, "i32"))
+                    starts.append((factor, first))
+                    steps.append((factor * step, by))
+            first = build(starts, shift) or graph.constant("u32", 0)
+            phi = graph.phi("u32")
+            graph.add(Set([(phi, graph.binary("ADD", first, base))]))
+            change = build(steps, shift)
+            graph.block = block
+            moved = Value("ADD", "u32", (phi, change), ("u32",), at=graph.at)
+            around.ends.append((phi, moved))
+            around.inside |= {id(phi), id(moved)}
+            around.pointers[key] = phi
+        found = around.pointers[key]
+        part = build(rest, shift)
+        return graph.binary("ADD", found, part) if part else found
+
+    def address(item: Value) -> None:
+        base, offset, *data = item.args
+        shift, index = 0, offset
+        if offset.op == "SHL" and offset.args[1].op == "CONST":
+            index, shift = offset.args[0], offset.args[1].imm
+        found = _sum(index, bool(loops))
+        uniform = [t for t in found.terms if not t[1].varying]
+        varying = [t for t in found.terms if t[1].varying]
+        constant = item.imm + (found.constant << shift) & 0xFFFFFFFF
+        constant -= constant >> 31 << 32
+        if not found.constant and not uniform and varying:
+            return
+        graph.at = item.at
+        if loops and (moving := pointer(base, uniform, shift)):
+            base = moving
+        elif part := build(uniform, shift):
+            base = graph.binary("ADD", base, part)
+        if not -(1 << 15) <= constant < 1 << 15:
+            base = graph.binary("ADD", base, graph.constant("u32", constant))
+            constant = 0
+        item.args = (base, build(varying, shift) or graph.constant("u32", 0), *data)
+        item.imm = constant
+
+    def visit(block: Block) -> None:
+        old, block.items = block.items, []
+        graph.block = block
+        for item in old:
+            if isinstance(item, Value) and item.op in MEMORY and item.args:
+                address(item)
+            if isinstance(item, Loop):
+                inside = {id(i) for i in walk(item.body) if isinstance(i, Value)}
+                moves = (i.moves for i in walk(item.body) if isinstance(i, Set))
+                inside |= {id(phi) for each in moves for phi, _ in each}
+                loops.append(_Loop(item, _counters(item, sets), inside))
+            for inner in blocks_of(item):
+                visit(inner)
+                graph.block = block
+            if isinstance(item, Loop):
+                done = loops.pop()
+                block.items += done.front
+                if done.ends:
+                    last = item.body.items.pop()
+                    item.body.items += [moved for _, moved in done.ends]
+                    item.body.items.append(last)
+                    last.moves += done.ends
+            block.items.append(item)
+
+    visit(program)
 
 
 # Uniform conditions -------------------------------------------------------------------------------
@@ -247,7 +432,9 @@ def count_exactly(program: Block, graph: Graph) -> None:
     """Test a loop counter with `!=` instead of `<`, if it cannot jump over the limit.
 
     BRA needs one instruction less then. The counter must start at a constant, change by a constant
-    in each round, and be tested each time, so both must be directly in the body of the loop.
+    in each round, and be tested each time, so both must be directly in the body of the loop. If the
+    limit is not known, the test in front of the loop must be the same, and the counter must go up
+    by 1.
     """
     starts: dict[int, list[Value]] = defaultdict(list)
     for item in walk(program):
@@ -280,6 +467,31 @@ def count_exactly(program: Block, graph: Graph) -> None:
                 return counter, stop
         return None
 
+    def tested_before(test: Value, before: list[Item], computed: set[int]) -> bool:
+        counter, end = test.args
+        if test.mods[1] != "lt" or counter.op != "ADD" or id(counter) not in computed:
+            return False
+        phi, by = counter.args
+        others = [v for v in starts[id(phi)] if v is not counter]
+        if phi.op != "PHI" or by.op != "CONST" or by.imm != 1 or len(others) != 1:
+            return False
+        return any(
+            isinstance(item, If)
+            and item.inverted
+            and item.cond.op == "CMP"
+            and item.cond.mods == test.mods
+            and _equal(item.cond.args[0], others[0])
+            and _equal(item.cond.args[1], end)
+            and bool(item.then.items)
+            and isinstance(item.then.items[-1], Leave)
+            for item in before
+        )
+
+    before: dict[int, list[Item]] = {}
+    for block in [program, *(b for item in walk(program) for b in blocks_of(item))]:
+        for n, item in enumerate(block.items):
+            if isinstance(item, Loop):
+                before[id(item)] = block.items[:n]
     for loop in walk(program):
         if not isinstance(loop, Loop):
             continue
@@ -290,10 +502,82 @@ def count_exactly(program: Block, graph: Graph) -> None:
             only_leaves = isinstance(item, If) and item.inverted and not item.other.items
             if not only_leaves or item.cond.op != "CMP" or id(item.cond) not in computed:
                 continue
-            if isinstance(item.then.items[-1], Leave) and (found := limit(item.cond, computed)):
+            if not isinstance(item.then.items[-1], Leave):
+                continue
+            if tested_before(item.cond, before[id(loop)], computed):
+                item.cond.mods = (item.cond.mods[0], "ne")
+            elif found := limit(item.cond, computed):
                 counter, stop = found
                 item.cond.args = (counter, graph.constant(counter.type, stop))
                 item.cond.mods = (counter.type, "ne")
+
+
+def count_down(program: Block, graph: Graph) -> None:
+    """Let a counter that is only a counter end at 0, which BRA can test without a SUB."""
+    uses: dict[int, int] = defaultdict(int)
+    sets: dict[int, list[Set]] = defaultdict(list)
+    for item in walk(program):
+        for v in reads(item):
+            uses[id(v)] += 1
+        if isinstance(item, Set):
+            for phi, _ in item.moves:
+                sets[id(phi)].append(item)
+    for loop in walk(program):
+        if not isinstance(loop, Loop):
+            continue
+        for item in loop.body.items:
+            test = item.cond if isinstance(item, If) else None
+            if not test or test.op != "CMP" or test.mods[1:] != ("ne",) or test.varying:
+                continue
+            counter, end = test.args
+            if counter.op != "ADD" or counter.args[1].op != "CONST" or end.type not in INTEGERS:
+                continue
+            phi, by = counter.args
+            only = uses[id(phi)] == 1 and uses[id(counter)] == 2 and uses[id(test)] == 1
+            if not only or phi.op != "PHI" or phi.varying or len(sets[id(phi)]) != 2:
+                continue
+            first, last = sets[id(phi)]
+            if last is not loop.body.items[-1]:
+                continue
+            start = next(v for p, v in first.moves if p is phi)
+            step = _number(by)
+            if start.op != "CONST" or (step != 1 and end.op != "CONST"):
+                continue
+            if end.op == "CONST":
+                count, left = divmod(_number(end) - _number(start), step)
+                if left or count <= 0:  # it wraps around, or never ends
+                    continue
+                rounds = graph.constant(end.type, count)
+            elif start.imm == 0:
+                rounds = end
+            else:
+                continue
+            first.moves = [(p, rounds if p is phi else v) for p, v in first.moves]
+            counter.args = (phi, graph.constant(counter.type, -1))
+            test.args = (counter, graph.constant(counter.type, 0))
+
+
+def test_last(program: Block) -> None:
+    """Move the uniform values after the last test of a loop in front of it, to save a branch."""
+    for loop in walk(program):
+        if not isinstance(loop, Loop) or not loop.body.items:
+            continue
+        *items, last = loop.body.items
+        n = len(items)
+        while n and isinstance(v := items[n - 1], Value) and not v.varying and v.op not in MEMORY:
+            n -= 1
+        if n and isinstance(last, Set) and isinstance(items[n - 1], If):
+            loop.body.items = [*items[: n - 1], *items[n:], items[n - 1], last]
+
+
+def _equal(a: Value, b: Value) -> bool:
+    """Do both surely have the same value, although they may be computed twice?"""
+    if a is b:
+        return True
+    same = (a.op, a.type, a.mods, a.imm) == (b.op, b.type, b.mods, b.imm)
+    if not same or not a.args or a.op in MEMORY or len(a.args) != len(b.args):
+        return False
+    return all(map(_equal, a.args, b.args))
 
 
 def _number(v: Value) -> int:
@@ -327,6 +611,10 @@ def prepare(program: Block, graph: Graph, fast: bool = True) -> None:
         splice_scopes(program)
         count_exactly(program, graph)
     find_varying(program)
+    if fast:
+        split_addresses(program, graph)
+        drop_dead(program)
+        count_down(program, graph)
     fuse(program, graph)
     conditions = _Conditions(graph)
     conditions.block(program)
@@ -438,7 +726,7 @@ def share(program: Block) -> None:
     def visit(block: Block) -> None:
         added, kept = [], []
         for item in block.items:
-            if isinstance(item, Value) and item.op not in EFFECTS:
+            if isinstance(item, Value) and item.op not in MEMORY:
                 item.args = tuple(new.get(id(a), a) for a in item.args)
                 args = tuple(map(id, item.args))
                 key = (item.op, item.type, args, item.mods, item.imm, item.varying)
@@ -461,7 +749,7 @@ def share(program: Block) -> None:
 def hoist(program: Block) -> None:
     """Move values in front of every loop that does not change them (DEC-082).
 
-    This may compute a value that no lane needs. It cannot do harm, because no value has effects.
+    This may compute a value that no lane needs. It cannot do harm, because what uses memory stays.
     """
     depth: dict[int, int] = {}  # loops around the place of a value
     fronts: list[list[Item]] = []  # what goes in front of each loop around the current place
@@ -469,7 +757,9 @@ def hoist(program: Block) -> None:
     def visit(block: Block) -> None:
         old, block.items = block.items, []
         for item in old:
-            if isinstance(item, Value) and item.op not in EFFECTS:
+            if isinstance(item, Value) and item.op in MEMORY:
+                depth[id(item)] = len(fronts)  # it may give another value in each round
+            elif isinstance(item, Value):
                 level = max((depth.get(id(a), 0) for a in item.args), default=0)
                 depth[id(item)] = level
                 (fronts[level] if level < len(fronts) else block.items).append(item)
@@ -536,9 +826,25 @@ def splice_scopes(program: Block) -> None:
     visit(program)
 
 
+def unpack(program: Block) -> None:
+    """`a >> 8 * n & 255` is one instruction, and so is half of a word."""
+    for item in walk(program):
+        if not (isinstance(item, Value) and item.op == "AND" and item.args[1].op == "CONST"):
+            continue
+        shifted, mask = item.args[0].root, item.args[1].imm
+        bits = {0xFF: 8, 0xFFFF: 16}.get(mask)
+        if bits and shifted.op == "SHR" and shifted.args[1].op == "CONST":
+            by = shifted.args[1].imm & 31
+            if by % bits == 0:
+                item.op, item.args = "UNPACK", shifted.args[:1]
+                item.mods, item.imm = (f"u{bits}",), by // bits
+
+
 def optimize(program: Block) -> None:
+    unpack(program)
     share(program)
     hoist(program)
+    test_last(program)
     share(program)
     drop_dead(program)
 

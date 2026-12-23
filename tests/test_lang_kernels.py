@@ -1,0 +1,331 @@
+"""Kernels with buffers, LDS and barriers in the kernel language (DEC-085)."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from examples import matmul
+from examples.host import FRAMEBUFFER
+from examples.host import Host as ImageHost
+from lang import machine, registers
+from lang.kernel import CompiledKernel, interpret_kernel, kernel_names
+from lang.listing import kernel_listing
+from lang.source import CompileError, Source
+from sim.memory import Memory
+from sim.sanitizers import MemoryFault
+from stress import histogram, sobel
+from stress.host import Host
+from tests.test_lang import RandomFlow
+
+ROOT = Path(__file__).resolve().parent.parent
+BLOCK, GRID = (8, 2), (2, 2)  # of the small kernels here
+THREADS = 64
+
+
+def kernel(body: str, parameters: str = "global u32 *out", before: str = "") -> CompiledKernel:
+    text = f"{before}\nkernel void test({parameters}) {{ {body} }}"
+    return CompiledKernel(Source("test.pcc", text), "test")
+
+
+def error(body: str, parameters: str = "global u32 *out", before: str = "") -> str:
+    with pytest.raises(CompileError) as e:
+        kernel(body, parameters, before).program()
+    return str(e.value)
+
+
+INDEX = "i32 i = (workgroup_y * 2 + workgroup_x) * 16 + thread;"  # the number of the thread
+
+
+def output(body: str, *data: np.ndarray, parameters: str = "", before: str = "") -> list[int]:
+    """What 64 threads write into `out`. The program and the tree must agree about all memory."""
+    k = kernel(f"{INDEX} {body}", "global u32 *out" + parameters, before)
+
+    def buffers(memory: Memory) -> list[int]:
+        found = [memory.alloc(4 * THREADS)]
+        for array in data:
+            found.append(memory.alloc(array.nbytes))
+            memory.write(found[-1], array.tobytes())
+        return found
+
+    host = Host(3)
+    addresses = buffers(host.memory)
+    host.launch(k, addresses, BLOCK, GRID, lds=k.lds_bytes)
+    for fast in (False, True):
+        memory = Memory()
+        assert buffers(memory) == addresses
+        interpret_kernel(k, addresses, memory, BLOCK, GRID, fast)
+        for address, size in zip(addresses, [4 * THREADS, *(a.nbytes for a in data)], strict=True):
+            assert memory.peek(address, size) == host.memory.peek(address, size)
+    return host.download(addresses[0], THREADS).tolist()
+
+
+# The kernels that exist by hand ------------------------------------------------------------------
+
+
+def load(path: str, name: str | None = None) -> CompiledKernel:
+    return CompiledKernel.load(ROOT / path, name)
+
+
+def test_matmul():
+    n, path = 24, "examples/matmul.pcc"
+    host = ImageHost(n, n)
+    weights = matmul.blur_weights(n)
+    parts = (matmul.picture(n), weights, matmul.transpose(weights, n))
+    image, left, right = map(host.upload, parts)
+    columns, result = host.memory.alloc(4 * n * n), host.memory.alloc(4 * n * n)
+    host.launch(load(path, "multiply_left"), [left, image, columns, n], 3)
+    host.launch(load(path, "multiply_right"), [columns, right, result, n], 3)
+    host.launch(load(path, "show"), [result, n, FRAMEBUFFER], 3)
+    assert host.pixels() == matmul.reference(n, n)
+    by_hand = ImageHost(n, n)
+    matmul.draw(by_hand)
+    steps = [sum(launch.instructions for launch in h.launches) for h in (host, by_hand)]
+    assert steps[0] <= 1.1 * steps[1]
+
+
+def test_histogram():
+    host = Host(3)
+    pixels, bins = host.upload(histogram.image()), host.upload(np.zeros(256, np.uint32))
+    packed = host.alloc(256, np.uint8)
+    count = load("stress/histogram.pcc", "count")
+    host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
+    host.launch(load("stress/histogram.pcc", "pack"), [bins, packed], (64, 1), (4, 1))
+    wanted = histogram.reference()
+    assert count.lds_bytes == 1024
+    assert (host.download(bins, 256) == wanted["counts"]).all()
+    assert (host.download(packed, 256, np.uint8) == wanted["bytes"]).all()
+
+
+def test_sobel():
+    host, k = Host(3), load("stress/sobel.pcc")
+    source, result = host.upload(sobel.image()), host.alloc(64 * 64)
+    host.launch(k, [source, result], (16, 4), (4, 4), lds=k.lds_bytes)
+    assert (host.download(result, 64 * 64).reshape(64, 64) == sobel.reference()["image"]).all()
+
+
+# Memory ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "element, dtype, value",
+    [
+        ("u8", np.uint8, "u32"),
+        ("i8", np.int8, "i32"),
+        ("u16", np.uint16, "u32"),
+        ("i16", np.int16, "i32"),
+        ("u32", np.uint32, "u32"),
+        ("i32", np.int32, "i32"),
+        ("q16_16", np.int32, "q16_16"),
+        ("f16", np.uint16, "f16"),
+    ],
+)
+def test_elements(element, dtype, value):
+    size = np.iinfo(dtype).bits
+    data = np.random.default_rng(1).integers(0, 1 << size, THREADS, np.uint64).astype(dtype)
+    if element == "f16":
+        data &= 0x3FFF  # no NaN
+    copy = np.zeros(THREADS, dtype)
+    body = f"{value} a = data[i]; copy[63 - i] = a; out[i] = u32.bits(a);"
+    parameters = f", global {element} *data, global {element} *copy"
+    found = output(body, data, copy, parameters=parameters)
+    assert found == [int(n) & 0xFFFFFFFF for n in data]
+
+
+def test_every_part_of_an_address():
+    """Uniform, varying, constant, negative, beyond 16 bits, and moving with a loop."""
+    data = np.arange(40000, dtype=np.uint32)
+    before = "u32 at(global u32 *a, i32 n) { return a[n + 1]; }"
+    body = """
+        u32 total = data[7] + data[39999 - i] + data[i * 3 + 20000] + at(data, i * 2);
+        for (i32 n = 0; n < 20; n++) total += data[(n + i) * 5 + workgroup_x] ^ data[100 - n * 2];
+        for (i32 n = 40; n > i; n -= 3) total = total * 3 + data[n * workgroup_width + n - 5];
+        out[i] = total;"""
+    wanted = []
+    for i in range(THREADS):
+        total = 7 + 39999 - i + i * 3 + 20000 + i * 2 + 1
+        for n in range(20):
+            total += (n + i) * 5 + i // 16 % 2 ^ 100 - n * 2
+        for n in range(40, i, -3):
+            total = total * 3 + n * 8 + n - 5 & 0xFFFFFFFF
+        wanted.append(total)
+    assert output(body, data, parameters=", global u32 *data", before=before) == wanted
+
+
+def test_the_right_side_loads_only_if_it_decides():
+    """`i < n && a[i]` is a common way to stay in range, so it must not load out of range."""
+    data = np.arange(10, dtype=np.uint32)
+    parameters = ", global u32 *data"
+    body = "out[i] = i < 10 && data[i] > 4 ? 1 : 0;"
+    assert output(body, data, parameters=parameters) == [int(4 < i < 10) for i in range(THREADS)]
+    body = "out[i] = i >= 10 || data[i] > 4 ? 1 : 0;"
+    assert output(body, data, parameters=parameters) == [int(i > 4) for i in range(THREADS)]
+    body = "out[i] = i < 10 ? data[i] : 99;"
+    assert output(body, data, parameters=parameters) == [*range(10), *[99] * 54]
+    body = "u32 a = 5; if (i < 10) a = data[i]; out[i] = a;"
+    assert output(body, data, parameters=parameters) == [*range(10), *[5] * 54]
+    body = "u32 a = 0; for (i32 n = i; n < 10; n++) a += data[n]; out[i] = a;"
+    assert output(body, data, parameters=parameters) == [sum(range(i, 10)) for i in range(THREADS)]
+    with pytest.raises(MemoryFault):
+        output("u32 a = data[i]; out[i] = i < 10 ? a : 99;", data, parameters=parameters)
+
+
+def test_loads_stay_between_the_stores():
+    body = """
+        out[i] = 1; u32 a = out[i]; out[i] = a + 1; u32 b = out[i]; out[i] += a * 10 + b;
+        for (u32 n = 0; n < 12; n++) { u32 c = out[i]; out[i] = c + n; }"""
+    assert output(body) == [2 + 10 + 2 + 66] * THREADS
+
+
+def test_atomics_and_barriers():
+    body = """
+        shared u32 count[2];
+        shared u32 seen[16];
+        if (thread < 2) count[thread] = 0;
+        barrier();
+        seen[atomic_add(count[0], 1)] = u32(thread);
+        atomic_add(count[1], u32(thread));
+        barrier();
+        out[i] = seen[thread] + count[0] * 100 + count[1] * 10000;"""
+    found = output(body)
+    for start in range(0, THREADS, 16):
+        group = found[start : start + 16]
+        assert sorted(n % 100 for n in group) == list(range(16))
+        assert {n // 100 for n in group} == {16 + 120 * 100}
+
+
+def test_functions_take_arrays_and_give_nothing():
+    before = """
+        void put(global u32 *to, shared u32 *from, i32 n) { if (n > 40) return; to[n] = from[0]; }
+        void nothing() { }"""
+    body = "shared u32 one[1]; if (thread == 0) one[0] = 7; barrier(); nothing(); out[i] = 1;"
+    found = output(body + " put(out, one, i);", before=before)
+    assert found == [7] * 41 + [1] * 23
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ("out[0.5] = 1;", "0.5 is not an integer"),
+        ("out[1.5_f16] = 1;", "an index must be u32 or i32, not f16"),
+        ("out[0] = 1.5_f16;", "this element must be u32 but is f16"),
+        ("out = 1;", "an array cannot be changed"),
+        ("u32 a = out;", "an array is no value"),
+        ("u32 a = 1; a[0] = 2;", "only an array has elements"),
+        ("shared u32 a[thread];", "the size must be a constant integer"),
+        ("atomic_add(out, 1);", "must be an element"),
+        ("shared f16 a[4]; atomic_add(a[0], 1.0);", "needs u32 or i32 elements, not f16"),
+        ("if (thread > 3) barrier();", "some threads may not get to this barrier"),
+        ("if (thread > 3) return; barrier();", "some threads may not get to this barrier"),
+        (
+            "for (i32 n = 0; n < 99; n++) { if (n > thread) break; barrier(); }",
+            "some threads may not get to this barrier",
+        ),
+        ("return 1;", "`return` in a void function has none"),
+        ("u32 a = barrier();", "`barrier` gives no value"),
+        ("out[0] = u32(phase(0.5));", "unknown name `time`"),
+        ("while (true) { }", "never ends"),
+    ],
+)
+def test_mistakes(body, message):
+    assert message in error(body)
+
+
+def test_mistakes_in_a_file():
+    assert "must be declared in a kernel" in error("f();", before="void f() { shared u32 a[4]; }")
+    assert "`f` gives no value" in error("u32 a = f();", before="void f() { }")
+    assert "needs a value" in error("u32 a = f();", before="u32 f() { return; }")
+    assert "must be global u8 *" in error("f(out);", before="void f(global u8 *a) { }")
+    assert "the host cannot pass" in error("", "shared u32 *a")
+    names = kernel_names(Source("t", (ROOT / "stress/histogram.pcc").read_text(encoding="utf-8")))
+    assert names == ["count", "pack"]
+    with pytest.raises(CompileError, match="not exactly one kernel, but: count, pack"):
+        load("stress/histogram.pcc")
+
+
+def test_a_barrier_in_a_loop_of_all_threads():
+    body = """
+        shared u32 ring[16];
+        ring[thread] = u32(thread);
+        for (i32 n = 0; n < 11; n++) {
+            barrier();
+            u32 next = ring[(thread + 1) & 15];
+            barrier();
+            ring[thread] = next + 1;
+        }
+        barrier();
+        out[i] = ring[thread];"""
+    assert output(body) == [(i % 16 + 11) % 16 + 11 for i in range(THREADS)]
+
+
+def test_the_listing_of_a_kernel():
+    text = kernel_listing(load("stress/histogram.pcc", "count"))
+    assert "1024 bytes of LDS" in text and "arguments: pixels, bins" in text
+    assert "histogram.pcc:7: barrier();" in text
+
+
+# Random kernels ----------------------------------------------------------------------------------
+
+
+class RandomKernel(RandomFlow):
+    """Adds loads, stores and atomics to random control flow. Each thread has its own 4 words."""
+
+    def __init__(self, seed: int):
+        super().__init__(seed)
+        self.names |= {"f16": ["h"], "u32": ["p"], "q16_16": ["s"]}
+
+    def place(self) -> str:
+        """An element that this thread may write, in the forms that the address pass looks for."""
+        a = self.rng.choice(self.names["u32"])
+        n = self.rng.randrange(4)
+        return self.rng.choice([f"mine[i * 4 + {n}]", f"mine[(i + 1) * 4 - {4 - n}]"] * 2 + [
+            f"mine[i * 4 + i32({a} & 3)]", f"mine[i32({a} & 3) + (i << 2)]"
+        ])  # fmt: skip
+
+    def value(self, type_: str, depth: int) -> str:
+        if type_ == "u32" and self.rng.random() < 0.3:
+            a = self.rng.choice(self.names["u32"])
+            forms = [f"data[{a} & 63]", f"data[({a} & 15) * 3 + {self.rng.randrange(16)}]"]
+            return self.rng.choice([*forms, self.place(), "data[row * 8 + column]"])
+        return super().value(type_, depth)
+
+    def statement(self, depth: int, loops: int) -> str:
+        kind = self.rng.random()
+        if kind < 0.15:
+            op = self.rng.choice(["=", "+=", "^="])
+            return f"{self.place()} {op} {self.value('u32', 1)};"
+        if kind < 0.22:
+            a = self.rng.choice(self.names["u32"])
+            return f"atomic_add(bins[{a} & 7], {self.value('u32', 0)});"
+        return super().statement(depth, loops)
+
+    def exit(self, loops: int) -> str:
+        return super().exit(loops) if loops else " return;"
+
+    def body(self) -> str:
+        start = "f16 h = f16(i) * 0.25 - 3.0; q8_24 q = -1.625; q16_16 s = 2.5; u32 p = 0x12345678;"
+        start += " for (i32 n = 0; n < 4; n++) mine[i * 4 + n] = u32(n);"
+        first = " ".join(self.statement(0, 0) for _ in range(3))
+        text = f"{start} {first} {self.block(3, 0, False)} out[i] = {self.everything()};"
+        return text.replace("return " + "u32", "out[i] = u32")
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_random_kernels(seed):
+    check_random(seed)
+
+
+@pytest.mark.parametrize("seed", range(100, 120))
+def test_random_kernels_with_few_registers(seed, monkeypatch):
+    monkeypatch.setitem(registers.LIMITS, "s", 30)
+    monkeypatch.setitem(registers.LIMITS, "p", 3)
+    monkeypatch.setattr(machine, "SHORT", 1000)
+    check_random(seed)
+
+
+def check_random(seed: int) -> None:
+    data = np.random.default_rng(seed).integers(0, 1 << 32, 64, np.uint32)
+    mine, bins = np.zeros(4 * THREADS, np.uint32), np.zeros(8, np.uint32)
+    parameters = ", global u32 *data, global u32 *mine, global u32 *bins"
+    body = f"out[i] = 0; {RandomKernel(seed).body()}"
+    output(body, data, mine, bins, parameters=parameters)

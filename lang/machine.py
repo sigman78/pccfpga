@@ -19,8 +19,10 @@ from lang.ir import (
     Set,
     Value,
     blocks_of,
+    reads,
+    walk,
 )
-from lang.source import Position
+from lang.source import CompileError, Position
 from sim.asm import C, Reg, bitcast
 from sim.isa import load
 
@@ -94,21 +96,19 @@ class Frame:
     changed: bool = False  # lanes were taken out of the mask
 
 
-def named_constant(value: Value) -> Reg | None:
-    """The special register or inline constant with these bits, if there is one (ISA-012)."""
-    if value.imm == 0:
+def named_constant(type_: str, bits: int) -> Reg | None:
+    """The special register or inline constant to read these bits from as `type_` (ISA-012)."""
+    if bits == 0:
         return C.sr_zero
     for register in load().named_by_id.values():
         if register.bits is None:
             continue
-        if value.type == "f16":
-            if register.static == "f16x2" and register.bits & 0xFFFF == value.imm:
+        if type_ == "f16":
+            if register.static == "f16x2" and register.bits & 0xFFFF == bits:
                 return Reg(register.id)
-        elif register.bits == value.imm and register.static != "f16x2":
-            fits = register.static == value.type or (
-                register.static == "int" and value.type in INTEGERS
-            )
-            return Reg(register.id) if fits else bitcast(Reg(register.id), value.type)
+        elif register.bits == bits and register.static != "f16x2":
+            fits = register.static == type_ or (register.static == "int" and type_ in INTEGERS)
+            return Reg(register.id) if fits else bitcast(Reg(register.id), type_)
     return None
 
 
@@ -146,6 +146,7 @@ class Lowering:
         self.ends: dict[int, Label] = {}  # by the id of a scope
         self.masks = _need_masks(program)
         self.at: Position | None = None  # the source of what is added
+        self.used = {id(v.root) for item in walk(program) for v in reads(item)}
         self.block(program)
         self.add("EXIT")
         self.code = self.constants + self.code
@@ -179,7 +180,8 @@ class Lowering:
             return Operand(None, "bool", not value.imm)
         root = value.root
         if root.op == "CONST":
-            reg = named_constant(root) or self.constant(root.type, root.imm)
+            # `value` may read the bits of a constant of another type.
+            reg = named_constant(value.type, root.imm) or self.constant(root.type, root.imm)
         elif root.op == "SPECIAL":
             reg = getattr(C, root.mods[0])
         else:
@@ -218,18 +220,21 @@ class Lowering:
         self.at = value.at
         if op in ("BITS", "NOT", *FLOATING):
             return
-        reads = [self.operand(a) for a in value.args]
-        if op == "ST":
-            self.add("ST", mods, None, reads, imm)
+        if op == "BAR" and any(f.mask for f in self.frames):
+            message = "some threads may not get to this barrier, and then the others wait for ever"
+            raise CompileError(message, value.at)
+        operands = [self.operand(a) for a in value.args]
+        if op in ("ST", "BAR") or op == "ATOM_ADD" and id(value) not in self.used:
+            self.add(op, mods, None, operands, imm)
             return
         result = self.register(value)
         zero = Operand(C.sr_zero, "u32")
         if op == "TEST":
-            self.add("CMP", ("u32", "ne"), result, [*reads, zero])
+            self.add("CMP", ("u32", "ne"), result, [*operands, zero])
         elif op == "WORD":
             self.add("LD", ("b32", "const"), result, [zero, zero], 4 * imm)
         else:
-            self.add(op, mods, result, reads, imm)
+            self.add(op, mods, result, operands, imm)
 
     def moves(self, item: Set) -> list[Node]:
         """Copies one after the other that do the same as all at once."""
@@ -384,7 +389,14 @@ class Lowering:
 
 
 def _is_short(block: Block) -> bool:
-    return all(isinstance(i, Value | Set) and getattr(i, "op", "") != "ST" for i in block.items)
+    """A load into an sGPR has no guard, so it may only run if the lanes go this way."""
+    return all(
+        isinstance(i, Set)
+        or isinstance(i, Value)
+        and i.op != "BAR"
+        and (i.varying or i.op not in ("LD", "ST"))
+        for i in block.items
+    )
 
 
 def _length(block: Block) -> int:

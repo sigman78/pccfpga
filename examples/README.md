@@ -20,7 +20,8 @@ The image goes to `build/<name>.png` unless `-o` is given. The exit code is 1 if
 | `mandelbrot` | Advanced | 2 | A loop in which lanes finish at different times, saturating `PACK` |
 | `plasma` | Advanced | 3 | `f16` and `f16x2`, register halves, `SFU`, NaN handling |
 
-All of them run on every target.
+All of them run on every target. `matmul.pcc` has the kernels of `matmul` in the kernel language
+([`lang/README.md`](../lang/README.md)).
 
 ## Framebuffer
 - It starts at address `0x1000`, the first buffer of the launch. `python -m sim.core` uses the same address.

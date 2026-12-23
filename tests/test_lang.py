@@ -13,7 +13,7 @@ from lang import machine, registers
 from lang.ir import Value, compute, walk
 from lang.ir import interpret as run
 from lang.listing import listing, loop_of_pixels
-from lang.shader import CompiledShader, interpret
+from lang.shader import CompiledShader, Pixels, interpret
 from lang.source import CompileError, Source
 from shader.gallery import SHADERS
 from shader.toy import STAGE
@@ -239,8 +239,7 @@ def test_division_by_every_kind_of_constant():
         for a in [*numbers, *(rng.randrange(1 << 32) for _ in range(20))]:
             a &= 0xFFFFFFFF
             pixels: dict[int, int] = {}
-            place = dict.fromkeys(("sr_bid_y", "sr_warp_id", "sr_lane_id"), 0)
-            run(tree, place.__getitem__, [0] * 8 + [a], pixels.__setitem__)
+            assert not list(run(tree, Pixels([0] * 8 + [a], 0, 0, pixels)))
             assert pixels == {0: a // n}, (a, n)
 
 
@@ -290,7 +289,6 @@ def test_fixed_point_fma_equals_the_rounded_product_and_a_sum():
         ("return u32(sin(x, y));", "`sin` takes 1 value, not 2"),
         ("return u32(phase(q16_16(x)));", "`speed` is uniform"),
         ("return x & 1;", "`&` needs integers"),
-        ("barrier(); return 0;", "`barrier` is not supported yet"),
         ("vec3 a = 1.0; return 0;", "`a` must be vec3 but is a number; write vec3(...)"),
         ("vec3 a = vec2(x, y); return 0;", "`a` must be vec3 but is vec2"),
         ("vec3 a = vec3(x, y); return 0;", "vec3 needs 3 numbers, not 2"),
@@ -333,6 +331,10 @@ def test_fixed_point_fma_equals_the_rounded_product_and_a_sum():
         ("while (false) { z = 1; } return 0;", "`z` is not a variable"),
         ("float a; return 0;", "the language has no `float`"),
         ("return 0", "expected `;`"),
+        ("barrier(); return 0;", "a pixel shader cannot use `barrier`"),
+        ("shared u32 a[4]; return 0;", "must be declared in a kernel function"),
+        ("return u32(thread);", "unknown name `thread`"),
+        ("return;", "`return` needs a value"),
         ("/* open", "this comment has no end"),
     ],
 )
@@ -522,12 +524,28 @@ def test_counted_loops(loop, rounds):
     assert set(image(f"u32 n = 0; for ({loop}) n += 1; return n;")) == {rounds}
 
 
-def test_a_simple_loop_counter_needs_two_instructions_for_the_branch():
-    body = "f16 a = x; for (u32 i = 0; i < 6; i++) a = sin(a); return u32.bits(q16_16(a));"
+def test_a_simple_loop_counter_counts_down_to_zero():
+    body = "f16 a = x; for (u32 i = 0; i < 60; i++) a = sin(a); return u32.bits(q16_16(a));"
     program = shader(body).program(16, 8)
     assert "MAX" not in names(program)
     first = names(program).index("BRA")
-    assert names(program)[first - 3 : first + 1] == ["SFU", "ADD", "SUB", "BRA"]
+    assert names(program)[first - 2 : first + 1] == ["SFU", "ADD", "BRA"]
+
+
+def test_short_loops_are_written_out():
+    def branches(rounds: int) -> int:
+        body = f"f16 a = x; for (u32 i = 0; i < {rounds}; i++) a = sin(a); return u32.bits(a);"
+        return names(shader(body).program(16, 8)).count("BRA")
+
+    assert (branches(8), branches(9)) == (1, 2)
+
+
+@pytest.mark.parametrize("value, bits", [("0.5_q16", 0x8000), ("0.5_f16", 0x3800), ("1", 1)])
+def test_the_bits_of_a_variable_that_turns_out_to_be_constant(value, bits):
+    """The inline constants for f16 hold the value twice, so u32 cannot read them."""
+    type_ = {"0.5_q16": "q16_16", "0.5_f16": "f16", "1": "i32"}[value]
+    body = f"{type_} a = {value}; if (false) a = {type_}(x);"
+    assert image(f"{body} return u32.bits(a) ^ u32(column);")[:3] == [bits, bits ^ 1, bits ^ 2]
 
 
 def test_scalars_of_one_side_survive_the_other_side():

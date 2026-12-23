@@ -257,10 +257,10 @@ Measured on 2026-12-23 at `a5b528c`: one image of 320 × 240 pixels, image 60 at
 | L2 | Work per row, common subexpressions. Done with L1, because both are simple without control flow | `plasma` and `blobs` within 10% |
 | L3 | `if`, loops, `break`, `continue`, `return`, and the random programs | `julia`, `ball`, `lattice` |
 | L4 | Short `if`, reloading of constants, vectors, `just compile` | All six within 10%, and on the board |
-| L5 | General kernels (part F) | `matmul`, `histogram` and `sobel` |
+| L5 | General kernels (part F) | `matmul`, `histogram` and `sobel` within 10% |
 
 ## Part F: later
-- **General kernels:** `kernel void blur(global u32 *in, ...)`, `shared` arrays in `LDS`, `atomic_add`, `barrier()`. A
+- **General kernels** (done, `lang/README.md` has the rules): `kernel void blur(global u32 *in, ...)`, `shared` arrays in `LDS`, `atomic_add`, `barrier()`. A
   barrier below a varying condition is an error. `kernel`, `global`, `shared` and `barrier` are reserved words from the
   start.
 - **Values of other lanes** (`SHFL`), for derivatives. It reads inactive lanes, so it breaks the rule for vGPRs above and
