@@ -4,6 +4,7 @@ import random
 import re
 import struct
 import subprocess
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,7 @@ from sim.asm import C, parse
 from sim.core import KernelDescriptor, run
 from sim.memory import Memory
 from tb import cosim, shader_sim
-from tools import bitstream, toolchain
+from tools import bitstream, study_memory, toolchain
 
 needs_tools = pytest.mark.skipif(not cosim.available(), reason="needs the tools and a compiler")
 FREE = 0x300000  # memory that no shader uses
@@ -358,3 +359,25 @@ def test_layout():
     assert ends[-1] <= FREE
     with pytest.raises(ValueError, match="multiples of 8"):
         Layout(321, 240)
+
+
+@needs_tools
+def test_memory_page_with_the_sdram():
+    """Some rows of the page about memory are measured again, with the cases of one session."""
+    size = study_memory.PER_SESSION
+    cases = study_memory.CASES[size : 2 * size]
+    shader_sim.build(*study_memory.UNIT)
+    with ProcessPoolExecutor(2) as pool:
+        dark, shown = pool.map(study_memory.in_unit, [cases, cases], [False, True])
+    page = study_memory.PAGE.read_text(encoding="utf-8")
+    for case, a, b in zip(cases, dark, shown, strict=True):
+        for row in (study_memory.unit_row(case, a, b), study_memory.shares_row(case, a)):
+            assert row in page, "run `uv run python -m tools.study_memory`"
+        for launch in (*a, *b):
+            sdram, limits = launch.sdram, launch.limits
+            parts = sum(sdram[name] for name in ("moving", "refresh", "row", "turn", "idle"))
+            assert parts == sdram["all"]
+            # Each word that the core sends or gets is two halves for the SDRAM.
+            words = limits["read_requests"] + limits["write_requests"]
+            assert abs(sdram["core"] - 2 * words) <= 2
+            assert abs(sdram["core"] + sdram["display"] - sdram["moving"]) <= 16

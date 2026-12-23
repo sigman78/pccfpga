@@ -3,10 +3,10 @@
 just rtl-trace mandelbrot           save build/trace/mandelbrot-rtl-1.jsonl
 just trace times mandelbrot-rtl     where its instructions waited
 
-The core runs alone, with a simple memory behind it: each answer comes after --latency cycles,
-however many are on their way, so real SDRAM is slower. The default makes a miss about as long as on
-the ULX3S. The simulator checks every instruction on the way. The last columns compare the cycles
-with the estimate of `just trace cost`.
+The core runs alone, with a simple memory behind it: each answer comes after --latency cycles, and
+one word per cycle at best. The SDRAM of the ULX3S gives about 2 words in 3 cycles. By default, a
+single miss takes about as long as there. The simulator checks every instruction on the way.
+The last columns compare the cycles with the estimate of `just trace cost`.
 """
 
 import argparse
@@ -47,6 +47,7 @@ def record(name: str, lanes: int, latency: int, folder: Path = TRACES) -> list[t
                 target=options["target"],
                 stage=options["stage"],
                 latency=(latency, latency),
+                depth=2 * latency + 32,  # the core sends at most 32 requests without an answer
                 timeout=100_000,
                 parameters=CORES[lanes][0],
                 times=True,

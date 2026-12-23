@@ -8,6 +8,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.triggers import FallingEdge, First, RisingEdge, Timer
+from cocotb.utils import get_sim_time
 
 from shader.toy import Shader
 from shader.unit import (
@@ -88,6 +89,8 @@ class Session:
     def __init__(self, dut, scale: int, result: Result):
         self.dut, self.host, self.result = dut, Host(dut), result
         self.layout = Layout(640 // scale, 480 // scale)
+        self.last_refresh = -1e9  # us
+        cocotb.start_soon(self.watch())
 
     async def start(self, buttons: int) -> None:
         await Timer(300, "ns")
@@ -134,6 +137,17 @@ class Session:
     async def refreshes(self, count: int) -> None:
         for _ in range(count):
             await RisingEdge(self.dut.vsync)
+
+    async def visible(self) -> None:
+        """Lines are read from memory from 1.1 ms after `vsync` to 16.4 ms after it."""
+        if not 1200 < get_sim_time("us") - self.last_refresh < 8000:
+            await RisingEdge(self.dut.vsync)
+            await Timer(1200, "us")
+
+    async def watch(self) -> None:
+        while True:
+            await RisingEdge(self.dut.vsync)
+            self.last_refresh = get_sim_time("us")
 
     async def display(self) -> None:
         await self.refreshes(4)

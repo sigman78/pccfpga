@@ -9,6 +9,7 @@ import json
 import random
 import shutil
 import subprocess
+from concurrent.futures import ProcessPoolExecutor
 
 import pytest
 
@@ -26,7 +27,7 @@ from tb import cosim
 from tb.dram_model import BusError
 from tests import test_stage0, test_stage1, test_stage2, test_stage3
 from tests.test_encoding import VARIANTS, random_instr
-from tools import rtl_trace, study_instructions, toolchain
+from tools import rtl_trace, study_instructions, study_memory, toolchain
 from tools.trace.reader import Trace, warp_key
 from tools.trace.times import MEMORY_PARTS, Times
 
@@ -79,7 +80,7 @@ def test_yosys_accepts_the_core(tmp_path, target):
     lane, 2 of the sGPRs, the program, the cache, the LDS and the SFU tables for each two lanes."""
     lanes = load_target(target).phys_lanes
     memories = 2 * lanes + 2 + 1 + 2 + lanes // 2
-    files = cosim.sources("gpu_core")[:-2]
+    files = [p for p in cosim.sources("gpu_core") if p.parent.name == "rtl"]
     for path in files:  # relative names, because `read_slang` cannot read quoted ones
         shutil.copy(path, tmp_path)
     names = " ".join(path.name for path in files)
@@ -883,3 +884,19 @@ def test_kernels_with_times(tmp_path):
         for name, start, end, least in MEMORY_PARTS:
             if start in at and end in at:
                 assert at[end] - at[start] >= least, (record["pc"], name)
+
+
+def test_memory_page_of_the_core_alone():
+    """One row of the page about memory is measured again. tests/test_shader.py has the others."""
+    [case] = [c for c in study_memory.CASES if c.name == "`LD.glob` 8 lanes, miss, same line"]
+    parameters = study_instructions.CORES[study_memory.LANES][0]
+    cosim.build("gpu_core", study_instructions.TARGET, parameters)
+    with ProcessPoolExecutor(4) as pool:
+        tasks = [
+            [pool.submit(study_memory.alone, case, warps, n) for warps in (1, study_memory.WARPS)]
+            for n in study_memory.LATENCIES
+        ]
+        runs = [(one.result(), many.result()) for one, many in tasks]
+    page = study_memory.PAGE.read_text(encoding="utf-8")
+    command = "uv run python -m tools.study_memory"
+    assert study_memory.alone_row(case, runs) in page, f"run `{command}`"

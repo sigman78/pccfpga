@@ -72,7 +72,7 @@ class Bench:
         job = self.job
 
         def memory() -> DramModel:
-            return DramModel(job.memory, job.target, job.latency, job.stall, job.seed)
+            return DramModel(job.memory, job.target, job.latency, job.stall, job.seed, job.depth)
 
         self.dram = memory()
         for name in ("clk", "imem_we", "launch_valid"):

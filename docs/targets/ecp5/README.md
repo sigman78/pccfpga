@@ -10,7 +10,8 @@ facts with their source.
 | **[T]** | Timing or device data of Project Trellis, as shipped with the tools in `.tools/` |
 | **[M]** | Measured on 2026-12-23 with those tools: Yosys 0.72+113 and nextpnr-0.11.1-228 |
 
-The cycles of every instruction are in `docs/targets/ecp5/instructions.md`.
+The cycles of every instruction are in `docs/targets/ecp5/instructions.md`, and those of every kind of
+memory access in `docs/targets/ecp5/memory.md`.
 
 ## Resources
 | Resource | LFE5U-85F | Estimate for the core (`docs/fpga_target_profiles.md`) |

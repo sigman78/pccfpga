@@ -1,7 +1,7 @@
 # Proposal: Measure where the cycles go
 
 Issue: ISS-046
-Status: approved as DEC-085. The steps of section 4 are done one after the other. Steps 1 and 2 are done.
+Status: approved as DEC-085. The steps of section 4 are done one after the other. Steps 1 to 3 are done.
 
 **Goal:** for any kernel, say which instruction, which block and which limit costs how many cycles, with numbers from the
 RTL. Then make the estimates of the trace tools agree with them.
@@ -37,6 +37,21 @@ The measurements that exist, and the RTL, already suggest these limits. The stud
 | 7 | **`ATOM_ADD`** | Accesses behind it wait until the sum is stored, for each lane again |
 | 8 | **The display** | It goes first and takes about 9% of the 200 MB/s. It asks for whole lines, so a load may wait much longer than usual |
 | 9 | **Only 4 instructions of a warp in the scoreboard** (`ENTRIES`) | Found in step 1. In `histogram`, a load waits 160 cycles because the `ATOM_ADD` 4 instructions before it is not done. With 8 entries `sobel` takes 8% fewer cycles, but `histogram`, `matmul` and `mandelbrot` gain nothing |
+| 10 | **A line is copied before its lanes are served** | Found in step 3, see below |
+
+### What step 3 says
+The numbers are in `docs/targets/ecp5/memory.md`, for 8 warps that only access memory. Whether real kernels meet these
+limits is the question of steps 4 and 5.
+
+| # | Verdict |
+| :---: | :--- |
+| 1 | **Confirmed** for loads that hit and use 4 lanes or fewer: 5.5 to 6.8 cycles each, a quarter of the latency |
+| 2, 10 | **Confirmed.** 8 lanes that hit take 8 cycles. If they miss, the memory unit copies the line for 8 cycles and then serves the lanes for 8 more. That is 16 of the 17.2 cycles, while the SDRAM is idle for 22% of the time |
+| 3 | **Refuted** for words: 8 stores to one line move 174 MB/s and the SDRAM is almost never idle, so merged stores would need the same time there. Stores of bytes do waste half of each transfer |
+| 4 | **Partly.** The 8 requests of a miss go out while the memory unit works on older accesses, so the copy is what counts. If the 8 lanes need 8 different lines, the SDRAM is the limit: it moves 256 bytes to deliver 32, in 100 cycles |
+| 5, 6, 9 | Not part of step 3 |
+| 7 | **Confirmed.** 56 cycles for 8 lanes, in `LDS` too, and everything behind it waits |
+| 8 | **Confirmed.** What the SDRAM limits takes about 11% longer. A single load may wait 550 cycles instead of 59, because the display reads a whole line of the image at once |
 
 ## 4. Plan
 Each step gives a result of its own, so we can stop after any of them.

@@ -75,7 +75,8 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `shader/` | Shaders, the DSL around them, and the host of the board. `shader/README.md` |
 | `tb/shader_tb.sv`, `tb/shader_sim.py`, `tb/shader_bench.py`, `tb/sdram_model.sv` | The whole shader unit in simulation, driven by a list of host steps |
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
-| `tb/core_probe.sv` | Notes when each instruction passes the stages of the core. It reaches into `rtl/gpu_core.sv` and `rtl/memory_unit.sv` by name, so renaming a signal there breaks the build |
+| `tb/core_probe.sv` | Notes when each instruction passes the stages of the core. It reaches into `rtl/gpu_core.sv` and `rtl/lsu.sv` by name, so renaming a signal there breaks the build |
+| `tb/memory_probe.sv`, `tb/sdram_probe.sv` | The same for what holds back the memory unit, and for what the SDRAM of the shader unit does |
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
 | `examples/` | Kernels that draw into a framebuffer, with plain Python references |
@@ -85,7 +86,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |
 | `tools/page.py`, `tools/page.css`, `tools/page.js` | Shared parts of the HTML pages, and their counterparts |
 | `tools/toolchain.py` | Installs and runs the hardware tools |
-| `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and measurements on the RTL: instructions (`study_instructions.py`), loops (`study_timing.py`) and whole kernels (`rtl_trace.py`) |
+| `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and measurements on the RTL: instructions (`study_instructions.py`), memory accesses (`study_memory.py`), loops (`study_timing.py`) and whole kernels (`rtl_trace.py`) |
 | `tests/` | Tests, including the proof kernels of each stage |
 
 `build/` holds generated files and `.tools/` the hardware tools. Neither is in git.
@@ -108,6 +109,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just shader --board PORT --check` | Compare the board with the simulator |
 | `just rtl-trace [KERNEL ...]` | Run kernels on the RTL, save traces with real times, and compare the cycles with the estimates |
 | `uv run python -m tools.study_instructions` | Measure every instruction on the RTL, write `docs/targets/ecp5/instructions.md` and compare it with `spec/costs.yaml`. Run it after a change to the pipeline: a test fails if the page is old |
+| `uv run python -m tools.study_memory` | Measure memory accesses on the RTL, with and without the SDRAM, and write `docs/targets/ecp5/memory.md`. Run it after a change to the memory path: a test fails if the page is old |
 | `uv run python -m tools.study_timing` | Measure loops on variants of the core, and estimate what changed costs would gain |
 | `uv run python -m tools.check_ids` | Check the IDs in docs and code |
 
@@ -119,7 +121,8 @@ difference (SIM-015). `tests/test_gpu_core.py` shows how to use it.
   (`rtl/ram_1r1w.sv`), because hardware returns an undefined one.
 - **Parameters** of the core other than the target: `parameters=(("ENTRIES", 8),)`. `PHYS_LANES` works too, and changes
   the target.
-- **Times:** with `times=True`, `rtl.jsonl` also says when each instruction passed the pipeline (SIM-013).
+- **Times:** with `times=True`, `rtl.jsonl` also says when each instruction passed the pipeline (SIM-013), and
+  `limits` of the outcome what held back the memory unit. `shader_sim.run` has the same option.
 - **A core** is a module in `rtl/` with the ports of `tb/stub_core.sv` (ARCH-051). `core=` names it.
 - **Results** are in the given folder: `bench.log`, and `rtl.jsonl` with the trace of the RTL. `just trace` reads it, so
   `just trace diff sim.jsonl rtl.jsonl` shows the instructions before a difference.
