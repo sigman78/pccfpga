@@ -1,0 +1,35 @@
+# Decision Register
+
+The source of DEC-001 to DEC-026 is the review of the Rev 0.1 drafts, answered on 2026-12-22 in
+`docs/open-questions-answr.md`. The Source column gives the item number used there.
+
+| ID | Source | Decision | Applied in |
+| :--- | :---: | :--- | :--- |
+| **DEC-001** | A1 | Predicate operands use `rd[2:0]`, `rs1[3:0]` and `rs2[3:0]`, where bit 3 inverts a source. `p0` and `~p0` are legal sources. The `CMP`, `PLOG` and `VOTE` sub-ops are fixed. | ISA-013, ISA-014 |
+| **DEC-002** | A2 | `type` selects a memory format on `LD`/`ST`. All memory instructions use `[rs1 + rs2 + imm16]`. | ISA-022, ISA-030 |
+| **DEC-003** | A3 | `space` selects the `BRA` condition on scalar `rs1`. `BRA.NONE` is an alias. | ISA-041, ISA-050 |
+| **DEC-004** | A4 | The bank of `rd` decides scalar or vector. `ST` is always vector. `SETEXEC` ignores `EXEC`. | ARCH-021, ARCH-031, ISA-031 |
+| **DEC-005** | A5 | Special registers are numbered 192–202. Each constant ID has one fixed bit pattern. | ISA-011, ISA-012 |
+| **DEC-006** | A6 | Unused bits must be 0. Opcode `0x00` is illegal and `0x01` is `NOP`. | ISA-003, ISA-004 |
+| **DEC-007** | A7 | The effective stage is the highest stage of the opcode, type, sub-op and registers used. | ISA-005 |
+| **DEC-008** | A8 | `ADD`, `SUB`, `CMP`, `MIN` and `MAX` treat fixed-point as `i32`. No saturating `ADD`. `MUL` is integer-only. | ISA-021 |
+| **DEC-009** | A9 | An instruction guard of `~p0` is illegal. | ISA-015 |
+| **DEC-010** | B1 | The vGPR pool is 1024 words per logical lane. `MAX_WARPS` defaults to 8 and may be up to 16. | ARCH-002, ARCH-003 |
+| **DEC-011** | B2 | `FMA` uses a 65-bit accumulator and tests bits `[64 : 31 + S]` for saturation. | ISA-061 |
+| **DEC-012** | B3 | `sr_lane_id`, `sr_tid_x` and `sr_tid_y` are varying. All other named registers are uniform. | ARCH-022 |
+| **DEC-013** | B4 | The `SEL` selector is in `rs3[3:0]`, so `SEL` follows the normal write mask. | ARCH-020, ISA-016 |
+| **DEC-014** | B5 | `CONST` addresses are offsets from `const_base`, checked against `const_size`. | ARCH-041, ARCH-050 |
+| **DEC-015** | C1 | PC, branch offsets and links count instruction words. | ISA-040 |
+| **DEC-016** | C2 | `imm16` is signed in addresses. | ISA-030 |
+| **DEC-017** | C3 | Shifts use the low 5 bits of `rs2`. | ISA-023 |
+| **DEC-018** | C4 | Memory is little-endian. Misaligned access faults. | ARCH-042 |
+| **DEC-019** | C5 | `EXIT` ends the whole warp. The sanitizer requires `EXEC == launch_mask`. | ARCH-032, SIM-003 |
+| **DEC-020** | C6 | Inactive predicate bits keep their value. `VOTE` masks by `EXEC`. | ARCH-020, ISA-042 |
+| **DEC-021** | C7 | `ATOM_ADD` works in `GLOB` and `LDS`, applies in ascending lane order, and is race-free. | ARCH-044 |
+| **DEC-022** | C8 | Threads map to warps and lanes in row-major order, permanently. | ARCH-012 |
+| **DEC-023** | C9 | `BAR` orders `LDS` and `GLOB` within the workgroup. The race detector covers both. | ARCH-043, SIM-005 |
+| **DEC-024** | D1 | `FMA`: `space[0]` rounds half up, `space[1]` saturates, `imm16[5:0]` holds `S`. | ISA-060, ISA-061 |
+| **DEC-025** | D2 | Scalar `f16` half selectors are in `imm16[3:0]`. | ISA-070 |
+| **DEC-026** | D3 | `sr_clock` is volatile. Co-simulation injects the value from the RTL trace. | SIM-008 |
+| **DEC-027** | User, 2026-12-22 | Python runs only through uv, in the project's `.venv`. | `CLAUDE.md` |
+| **DEC-028** | User, 2026-12-22 | Specs, decisions and issues carry unique IDs. | `docs/conventions.md` |
