@@ -50,6 +50,11 @@ bitstream *args:
 shader *args:
     @uv run python -m shader {{args}}
 
+# Show the instructions of a shader next to its source: just compile shader/ball.pcc
+[no-exit-message]
+compile *args:
+    @uv run python -m lang {{args}}
+
 # Draw an example kernel: just example mandelbrot --report
 [no-exit-message]
 example *args:

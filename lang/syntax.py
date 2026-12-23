@@ -13,11 +13,12 @@ SUFFIXES = {name: name for name in TYPES} | {
     "q8": "q8_24",
     "q8.24": "q8_24",
 }
-LATER = {"vec2", "vec3", "vec4", "kernel", "global", "shared", "barrier", "void"}
+VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4}  # and how many f16 they have
+LATER = {"kernel", "global", "shared", "barrier", "void"}
 FLOW = {"if", "else", "for", "while", "do", "break", "continue", "return"}
 NEVER = {"goto", "switch", "struct", "float", "double", "int", "unsigned"}
 KEYWORDS = {"uniform", "varying", "param", "pixel", "bool", "true", "false"}
-KEYWORDS |= {*TYPES, *FLOW, *LATER, *NEVER}
+KEYWORDS |= {*TYPES, *VECTORS, *FLOW, *LATER, *NEVER}
 # From loose to tight, as in C
 BINARY = [
     ["||"],
@@ -104,7 +105,16 @@ class Truth:
     value: bool
 
 
-Expression = Number | Name | Unary | Binary | Call | Choice | Truth
+@dataclass(frozen=True)
+class Elements:
+    """`value.x`, `value.zy` and so on. `which` has their numbers."""
+
+    at: Position
+    value: "Expression"
+    which: tuple[int, ...]
+
+
+Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements
 
 
 @dataclass(frozen=True)
@@ -120,9 +130,12 @@ class Variable:
 
 @dataclass(frozen=True)
 class Assign:
+    """`name = value`. `which` has the numbers of the elements, if not all of a vector change."""
+
     at: Position
     name: str
     value: Expression
+    which: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -247,7 +260,7 @@ class Parser:
         return self.advance()
 
     def type(self) -> str:
-        if token := self.accept(*TYPES, "bool"):
+        if token := self.accept(*TYPES, "bool", *VECTORS):
             return token.text
         raise self.error("a type")
 
@@ -300,7 +313,7 @@ class Parser:
 
     def simple(self) -> Statement:
         """A declaration or an assignment."""
-        if self.next.text not in ("uniform", "bool", *TYPES):
+        if self.next.text not in ("uniform", "bool", *TYPES, *VECTORS):
             return self.assignment()
         uniform = bool(self.accept("uniform"))
         kind, name = self.type(), self.name("a name")
@@ -345,16 +358,23 @@ class Parser:
 
     def assignment(self) -> Assign:
         name = self.name("a statement")
-        old = Name(name.at, name.text)
+        old: Expression = Name(name.at, name.text)
+        which: tuple[int, ...] = ()
+        if self.next.text == ".":
+            old = self.elements(old)
+            which = old.which
+            if len(set(which)) < len(which):
+                raise CompileError("an element can only be changed once", old.at)
         if step := self.accept("++", "--"):
-            return Assign(name.at, name.text, Binary(step.at, step.text[0], old, _one(step.at)))
+            value = Binary(step.at, step.text[0], old, _one(step.at))
+            return Assign(name.at, name.text, value, which)
         if self.next.text not in ASSIGN:
             raise self.error("`=`")
         op = self.advance()
         value = self.expression()
         if op.text != "=":
             value = Binary(op.at, op.text[:-1], old, value)
-        return Assign(name.at, name.text, value)
+        return Assign(name.at, name.text, value, which)
 
     # Expressions --------------------------------------------------------------------------------
 
@@ -377,7 +397,20 @@ class Parser:
     def unary(self) -> Expression:
         if op := self.accept("-", "~", "+", "!"):
             return Unary(op.at, op.text, self.unary())
-        return self.primary()
+        found = self.primary()
+        while self.next.text == ".":
+            found = self.elements(found)
+        return found
+
+    def elements(self, value: Expression) -> Elements:
+        self.expect(".")
+        name = self.name("elements, such as .xy")
+        for letters in ("xyzw", "rgba"):
+            if len(name.text) <= 4 and set(name.text) <= set(letters):
+                return Elements(name.at, value, tuple(map(letters.index, name.text)))
+        raise CompileError(
+            f"`.{name.text}` are no elements; write such as .x, .xy or .rgb", name.at
+        )
 
     def primary(self) -> Expression:
         token = self.next
@@ -393,15 +426,15 @@ class Parser:
             return Number(token.at, value, SUFFIXES[suffix] if suffix else None)
         if self.accept("true", "false"):
             return Truth(token.at, token.text == "true")
-        if token.kind != "name" or token.text in KEYWORDS - set(TYPES):
+        if token.kind != "name" or token.text in KEYWORDS - {*TYPES, *VECTORS}:
             raise self.error("a value")
         self.advance()
         suffixes = []
-        while self.accept("."):
+        while token.text in TYPES and self.accept("."):
             if self.next.kind != "name":
                 raise self.error("a name")
             suffixes.append(self.advance().text)
-        if not suffixes and token.text not in TYPES and self.next.text != "(":
+        if token.text not in (*TYPES, *VECTORS) and self.next.text != "(":
             return Name(token.at, token.text)
         self.expect("(")
         arguments = []

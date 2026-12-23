@@ -76,7 +76,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
-| `lang/` | The kernel language and its compiler (DEC-085). `lang/README.md` describes the language. Steps: `syntax.py` (parser), `check.py` (types, inlining), `ir.py` (the tree of values and its interpreter), `passes.py` (uniform values, `FMA`, work out of loops), `machine.py` (`EXEC` and virtual registers), `registers.py` (their numbers), `emit.py` (instructions). `prelude.pcc` has the functions written in the language |
+| `lang/` | The kernel language and its compiler (DEC-085). `lang/README.md` describes the language. Steps: `syntax.py` (parser), `check.py` (types, inlining), `ir.py` (the tree of values and its interpreter), `passes.py` (uniform values, `FMA`, work out of loops), `machine.py` (`EXEC` and virtual registers), `registers.py` (their numbers), `emit.py` (instructions). `listing.py` prints them next to the source. `prelude.pcc` has the functions written in the language |
 | `examples/` | Kernels that draw into a framebuffer, with plain Python references |
 | `stress/` | Stress kernels with NumPy references, and what they revealed about the ISA |
 | `tools/trace/` | Trace analysis: profile, costs, memory, warps, show, state, diff, HTML report |

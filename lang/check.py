@@ -13,7 +13,18 @@ from math import floor
 from lang import syntax
 from lang.ir import FRACTIONS, INTEGERS, Block, Graph, If, Leave, Loop, Scope, Set, Value
 from lang.source import CompileError, Position
-from lang.syntax import Assign, Binary, Call, Function, Module, Name, Number, Return, Unary
+from lang.syntax import (
+    VECTORS,
+    Assign,
+    Binary,
+    Call,
+    Function,
+    Module,
+    Name,
+    Number,
+    Return,
+    Unary,
+)
 from sim import f16
 
 SHORT = {"q16_16": "q16", "q8_24": "q8"}
@@ -31,6 +42,18 @@ class Local:
     type: str
     uniform: bool
     value: Value | None = None
+    parts: tuple["Local", ...] = ()  # one for each element of a vector, which has no value itself
+
+    @classmethod
+    def new(cls, name: str, type_: str, uniform: bool) -> "Local":
+        count = VECTORS.get(type_, 0)
+        parts = tuple(cls(f"{name}.{'xyzw'[n]}", "f16", uniform) for n in range(count))
+        return cls(name, type_, uniform, parts=parts)
+
+    @property
+    def single(self) -> tuple["Local", ...]:
+        """The variables that have a value."""
+        return self.parts or (self,)
 
 
 @dataclass(frozen=True)
@@ -79,8 +102,19 @@ class Either:
         return Either(self.condition, -self.first, -self.second)
 
 
+@dataclass(frozen=True)
+class Vector:
+    """2 to 4 values of the type f16. It exists only here: every element is a value of its own."""
+
+    values: tuple[Value, ...]
+
+    @property
+    def type(self) -> str:
+        return f"vec{len(self.values)}"
+
+
 Exact = Fraction | Either  # what adapts to the type that is needed
-Result = Value | Exact
+Result = Value | Vector | Exact
 
 
 class Checker:
@@ -131,6 +165,9 @@ class Checker:
 
     def typed(self, value: Result, type_: str, at: Position, what: str = "this") -> Value:
         """`value` where `type_` is needed. Only constants without a type adapt."""
+        if type_ in VECTORS and (isinstance(value, Exact) or value.type != type_):
+            kind = "a number" if isinstance(value, Exact) else value.type
+            raise self.error(f"{what} must be {type_} but is {kind}; write {type_}(...)", at)
         if isinstance(value, Either) and type_ != "bool":
             a, b = (self.typed(v, type_, at, what) for v in (value.first, value.second))
             return self.graph.value("SEL", type_, a, b, value.condition, mods=(type_,))
@@ -140,6 +177,8 @@ class Checker:
             raise self.error(f"{what} must be bool but is a number; compare it, such as a != 0", at)
         if value.type != type_:
             hint = f"convert it with {type_}(...)"
+            if isinstance(value, Vector):
+                hint = "take an element, such as .x"
             if "bool" in (type_, value.type):
                 hint = "compare it, such as a != 0" if type_ == "bool" else "write a ? 1 : 0"
             raise self.error(f"{what} must be {type_} but is {value.type}; {hint}", at)
@@ -190,6 +229,8 @@ class Checker:
                 return self.call(node)
             case syntax.Choice():
                 return self.choice(node)
+            case syntax.Elements():
+                return self.elements(node)
             case syntax.Truth():
                 return self.graph.constant("bool", node.value)
 
@@ -207,6 +248,12 @@ class Checker:
                 return a if condition.imm else b
             return Either(condition, a, b)
         a, b = self.pair("?", a, b, node.at)
+        if isinstance(a, Vector):
+            pairs = zip(a.values, b.values, strict=True)
+            return Vector(tuple(self.select(condition, *both) for both in pairs))
+        return self.select(condition, a, b)
+
+    def select(self, condition: Value, a: Value, b: Value) -> Value:
         if condition.op == "CONST":
             return a if condition.imm else b
         if a.type == "bool":
@@ -218,12 +265,34 @@ class Checker:
     def read(self, node: Name) -> Result:
         for names in reversed(self.names):
             if local := names.get(node.name):
-                if local.value is None:
+                if any(part.value is None for part in local.single):
                     raise self.error(f"`{node.name}` has no value yet on some way here", node.at)
+                if local.parts:
+                    return Vector(tuple(part.value for part in local.parts))
                 return local.value
         if node.name in self.built_in:
             return self.built_in[node.name]
         raise self.error(f"unknown name `{node.name}`", node.at)
+
+    def elements(self, node: syntax.Elements) -> Result:
+        local = self.find(node.value.name) if isinstance(node.value, Name) else None
+        if local and local.parts:  # the other elements may have no value yet
+            self.count_elements(node, len(local.parts))
+            values = [local.parts[n].value for n in node.which]
+            if None in values:
+                name = local.parts[node.which[values.index(None)]].name
+                raise self.error(f"`{name}` has no value yet on some way here", node.at)
+        else:
+            whole = self.expression(node.value)
+            if not isinstance(whole, Vector):
+                raise self.error("only a vector has elements", node.at)
+            self.count_elements(node, len(whole.values))
+            values = [whole.values[n] for n in node.which]
+        return values[0] if len(values) == 1 else Vector(tuple(values))
+
+    def count_elements(self, node: syntax.Elements | Assign, count: int) -> None:
+        if node.which and max(node.which) >= count:
+            raise self.error(f"a vec{count} has only {count} elements", node.at)
 
     def unary(self, node: Unary) -> Result:
         inner = node.value
@@ -248,6 +317,8 @@ class Checker:
             return self.graph.binary("XOR", value, self.graph.constant(value.type, 0xFFFFFFFF))
         if isinstance(value, Exact):
             return -value
+        if isinstance(value, Vector):
+            return Vector(tuple(self.negated(v, node.at) for v in value.values))
         return self.negated(value, node.at)
 
     def negated(self, value: Value, at: Position) -> Value:
@@ -268,6 +339,25 @@ class Checker:
         for side in (left, right):
             if isinstance(side, Value) and side.type == "bool":
                 raise self.error(f"`{op}` needs numbers, not bool", at)
+        if isinstance(left, Vector) or isinstance(right, Vector):
+            if op not in "+-*/":
+                kind = (left if isinstance(left, Vector) else right).type
+                raise self.error(f"`{op}` needs integers, not {kind}", at)
+            pairs = self.each(op, [left, right], at)
+            return Vector(tuple(self.arithmetic(node, *both) for both in pairs))
+        return self.arithmetic(node, left, right)
+
+    def each(self, what: str, values: list[Result], at: Position) -> list[list[Result]]:
+        """The values for each element. What is no vector is the same for all of them."""
+        counts = sorted({len(v.values) for v in values if isinstance(v, Vector)})
+        if len(counts) > 1:
+            raise self.error(f"`{what}` cannot mix vec{counts[0]} and vec{counts[1]}", at)
+        return [
+            [v.values[n] if isinstance(v, Vector) else v for v in values] for n in range(counts[0])
+        ]
+
+    def arithmetic(self, node: Binary, left: Result, right: Result) -> Result:
+        op, at = node.op, node.at
         if isinstance(left, Fraction) and isinstance(right, Fraction):
             return self.exact(op, left, right, at)
         if op == "*":
@@ -297,6 +387,8 @@ class Checker:
             holds |= {"gt": a > b, "ge": a >= b}
             return self.graph.constant("bool", holds[form])
         a, b = self.pair(op, a, b, at)
+        if isinstance(a, Vector):
+            raise self.error(f"`{op}` needs numbers, not {a.type}; compare the elements", at)
         if a.type != "bool":
             return self.graph.compare(form, a, b)
         if form not in ("eq", "ne"):
@@ -395,6 +487,8 @@ class Checker:
     def call(self, node: Call) -> Result:
         if node.name in syntax.TYPES:
             return self.type_call(node)
+        if node.name in VECTORS:
+            return self.vector(node)
         if node.suffixes:
             raise self.error(f"`{node.name}` has no .{node.suffixes[0]}", node.at)
         if built_in := BUILT_IN.get(node.name):
@@ -402,7 +496,12 @@ class Checker:
             self.count(node, count)
             values = self.numbers(node)
             self.graph.at = node.at
-            return function(self, node, values)
+            if node.name in WHOLE:
+                return function(self, node, values)
+            if not any(isinstance(v, Vector) for v in values):
+                return function(self, node, values)
+            each = self.each(node.name, values, node.at)
+            return Vector(tuple(function(self, node, one) for one in each))
         if node.name not in self.functions:
             raise self.error(f"unknown function `{node.name}`", node.at)
         function = self.functions[node.name]
@@ -413,6 +512,21 @@ class Checker:
             return self.inline(function, values, [a.at for a in node.arguments])
         finally:
             self.calls.pop()
+
+    def vector(self, node: Call) -> Vector:
+        """`vec3(a, b, c)`, `vec3(a.xy, b)`, or `vec3(a)` with the same number three times."""
+        count, values = VECTORS[node.name], []
+        for argument in node.arguments:
+            value = self.expression(argument)
+            if isinstance(value, Vector):
+                values += value.values
+            else:
+                values.append(self.typed(value, "f16", argument.at))
+        if len(values) == 1 and len(node.arguments) == 1:
+            values *= count
+        if len(values) != count:
+            raise self.error(f"{node.name} needs {count} numbers, not {len(values)}", node.at)
+        return Vector(tuple(values))
 
     def numbers(self, node: Call) -> list[Result]:
         """The arguments of a function that takes no bool."""
@@ -430,7 +544,9 @@ class Checker:
                 f"`{node.name}` takes {count} {what}, not {len(node.arguments)}", node.at
             )
 
-    def inline(self, function: Function, values: list[Result], at: list[Position]) -> Value:
+    def inline(
+        self, function: Function, values: list[Result], at: list[Position]
+    ) -> Value | Vector:
         if function.name in self.stack or len(self.stack) > MAX_DEPTH:
             raise self.error(f"`{function.name}` calls itself, but there is no stack", function.at)
         self.used.add(function.name)
@@ -439,9 +555,9 @@ class Checker:
             if p.name in names:
                 raise self.error(f"there already is a `{p.name}`", p.at)
             value = self.typed(value, p.type, place, f"`{p.name}`")
-            names[p.name] = Local(p.name, p.type, p.uniform)
+            names[p.name] = Local.new(p.name, p.type, p.uniform)
             self.change(names[p.name], value, place)
-        result = Local("result", function.type, False)
+        result = Local.new("result", function.type, False)
         outer, self.names = self.names, [{"return": result}, names]  # no name is a keyword
         breaks, self.breaks = self.breaks, []
         self.stack.append(function.name)
@@ -454,11 +570,17 @@ class Checker:
         self.returns.pop()
         self.stack.pop()
         self.names, self.breaks = outer, breaks
-        if result.value is None:
+        if any(part.value is None for part in result.single):
             raise self.error(f"`{function.name}` never ends", function.at)
+        if result.parts:
+            return Vector(tuple(part.value for part in result.parts))
         return result.value
 
-    def change(self, local: Local, value: Value, at: Position) -> None:
+    def change(self, local: Local, value: Value | Vector, at: Position) -> None:
+        if isinstance(value, Vector):
+            for part, element in zip(local.parts, value.values, strict=True):
+                self.change(part, element, at)
+            return
         if local.uniform:
             message = f"`{local.name}` is uniform, but this value is varying"
             self.promises.append(Promise(value, self.error(message, at)))
@@ -467,7 +589,8 @@ class Checker:
     # Paths --------------------------------------------------------------------------------------
 
     def state(self) -> State:
-        return {local: local.value for names in self.names for local in names.values()}
+        every = [local for names in self.names for local in names.values()]
+        return {part: part.value for local in every for part in local.single}
 
     def restore(self, state: State) -> None:
         for local, value in state.items():
@@ -553,7 +676,8 @@ class Checker:
                 scope, result = self.returns[-1]
                 value = self.expression(node.value)
                 self.graph.at = node.at
-                result.value = self.typed(value, result.type, node.value.at, "the result")
+                value = self.typed(value, result.type, node.value.at, "the result")
+                self.change(result, value, node.at)
                 self.leave(scope, "return")
             case Assign():
                 self.assign(node)
@@ -604,13 +728,15 @@ class Checker:
         start, end, loop = self.graph.add(Set()), Set(), Loop(Block())
         phis: list[tuple[Local, Value]] = []
         for name in sorted(changed_names(node)):
-            local = self.find(name)
-            if local and local.value is not None and all(local is not p for p, _ in phis):
+            found = self.find(name)
+            for local in found.single if found else ():
+                if local.value is None:
+                    continue
                 phi = self.graph.phi(local.type)
                 start.moves.append((phi, local.value))
                 phis.append((local, phi))
                 if local.uniform:
-                    message = f"`{name}` is uniform, but it changes differently in this loop"
+                    message = f"`{local.name}` is uniform, but it changes differently in this loop"
                     self.promises.append(Promise(phi, self.error(message, node.at)))
                 local.value = phi
         self.graph.add(loop)
@@ -656,7 +782,7 @@ class Checker:
     def declare(self, node: syntax.Variable) -> None:
         if node.name in self.names[-1]:
             raise self.error(f"there already is a `{node.name}`", node.at)
-        local = Local(node.name, node.type, node.uniform)
+        local = Local.new(node.name, node.type, node.uniform)
         if node.value is not None:
             at = node.value.at
             value = self.typed(self.expression(node.value), node.type, at, f"`{node.name}`")
@@ -670,8 +796,18 @@ class Checker:
             why = "cannot be changed" if known else "is not a variable"
             raise self.error(f"`{node.name}` {why}", node.at)
         at = node.value.at
-        value = self.typed(self.expression(node.value), local.type, at, f"`{node.name}`")
-        self.change(local, value, at)
+        value = self.expression(node.value)
+        if not node.which:
+            self.change(local, self.typed(value, local.type, at, f"`{node.name}`"), at)
+            return
+        if not local.parts:
+            raise self.error("only a vector has elements", node.at)
+        self.count_elements(node, len(local.parts))
+        parts = [local.parts[n] for n in node.which]
+        type_ = "f16" if len(parts) == 1 else f"vec{len(parts)}"
+        value = self.typed(value, type_, at, "this")
+        for part, element in zip(parts, getattr(value, "values", (value,)), strict=True):
+            self.change(part, element, at)
 
     # Built-in functions -------------------------------------------------------------------------
 
@@ -684,6 +820,8 @@ class Checker:
             raise self.error(f"{type_} has no .{'.'.join(node.suffixes)}, only {allowed}", at)
         self.count(node, {"mul": 2, "fma": 3}.get(kind, 1))
         values = self.numbers(node)
+        if any(isinstance(v, Vector) for v in values):
+            raise self.error(f"`{type_}` needs a number; take an element, such as .x", at)
         places = [a.at for a in node.arguments]
         self.graph.at = at
         if kind == "bits":
@@ -731,10 +869,13 @@ class Checker:
         """Check the functions that nothing calls, with made-up arguments."""
         for name, function in self.functions.items():
             if name not in self.used and not function.pixel:
-                values = [
-                    self.graph.argument(n, p.type, not p.uniform)
-                    for n, p in enumerate(function.parameters)
-                ]
+                values = []
+                for n, p in enumerate(function.parameters):
+                    parts = [
+                        self.graph.argument(4 * n + k, part.type, not p.uniform)
+                        for k, part in enumerate(Local.new(p.name, p.type, p.uniform).single)
+                    ]
+                    values.append(Vector(tuple(parts)) if p.type in VECTORS else parts[0])
                 places = [p.at for p in function.parameters]
                 self.apart(partial(self.inline, function, values, places))
 
@@ -809,6 +950,10 @@ def _abs(c: Checker, node: Call, values: list[Result]) -> Result:
 def _sqrt(c: Checker, node: Call, values: list[Result]) -> Result:
     """At 0 the product is NaN, and MAX makes it 0 (ISA-072)."""
     value = c.typed(values[0], "f16", node.arguments[0].at)
+    return _root(c, value)
+
+
+def _root(c: Checker, value: Value) -> Value:
     root = c.multiply(value, c.graph.sfu("rsq", value), "f16")
     return c.graph.binary("MAX", root, c.graph.constant("f16", 0))
 
@@ -843,6 +988,32 @@ def _fma(c: Checker, node: Call, values: list[Result]) -> Result:
     return c.multiply_add(a, b, d)
 
 
+def _dot(c: Checker, node: Call, values: list[Result]) -> Value:
+    """A sum of products, which become FMAs."""
+    for v, argument in zip(values, node.arguments, strict=True):
+        if not isinstance(v, Vector):
+            raise c.error(f"`{node.name}` needs a vector", argument.at)
+    products = [c.multiply(a, b, "f16") for a, b in c.each(node.name, values, node.at)]
+    total = products[0]
+    for n, product in enumerate(products[1:]):
+        total = c.graph.binary("ADD", total, product, products=(n == 0, True))
+    return total
+
+
+def _length(c: Checker, node: Call, values: list[Result]) -> Value:
+    return _root(c, _square(c, node, values))
+
+
+def _square(c: Checker, node: Call, values: list[Result]) -> Value:
+    both = Call(node.at, node.name, (), node.arguments * 2)
+    return _dot(c, both, values * 2)
+
+
+def _normalize(c: Checker, node: Call, values: list[Result]) -> Vector:
+    inverse = c.graph.sfu("rsq", _square(c, node, values))
+    return Vector(tuple(c.multiply(v, inverse, "f16") for v in values[0].values))
+
+
 def _rgb8(c: Checker, node: Call, values: list[Result]) -> Result:
     channels = [c.typed(v, "i32", n.at) for v, n in zip(values, node.arguments, strict=True)]
     return c.graph.value("PACK", "u32", *channels, mods=("i32", "rgb8", "sat"), imm=255)
@@ -862,5 +1033,9 @@ BUILT_IN: dict[str, tuple[int, BuiltIn]] = {
     "fract": (1, _fract),
     "mix": (3, _mix),
     "fma": (3, _fma),
+    "dot": (2, _dot),
+    "length": (1, _length),
+    "normalize": (1, _normalize),
     "rgb8": (3, _rgb8),
 }
+WHOLE = {"dot", "length", "normalize", "rgb8"}  # the others work on each element of a vector

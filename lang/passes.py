@@ -96,7 +96,13 @@ def fuse(program: Block, graph: Graph) -> None:
         if not (isinstance(item, Value) and item.op in ("ADD", "SUB") and any(item.products)):
             continue
         a, b = item.args
-        first, second = item.products
+        # A product of constants is a constant by now.
+        first, second = (
+            flag and v.op in ("FMA", "MUL")
+            for flag, v in zip(item.products, item.args, strict=True)
+        )
+        if not first and not second:
+            continue
         if first and second:
             first = item.op == "SUB" or a.varying or not b.varying
             second = not first

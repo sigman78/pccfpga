@@ -17,6 +17,11 @@ u32 levels(f16 red, f16 green, f16 blue) {
     return rgb8(i32.rnd(red), i32.rnd(green), i32.rnd(blue));
 }
 
+// A color from red, green and blue between 0 and 1. Values outside are cut off.
+u32 rgb(vec3 color) {
+    return levels(color.r * 255.0, color.g * 255.0, color.b * 255.0);
+}
+
 // A color whose channels are cosines of `turns`, each with its own phase.
 u32 palette(f16 turns, f16 red, f16 green, f16 blue) {
     return levels(cos(turns + red) * 127.5 + 127.5,

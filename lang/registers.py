@@ -1,11 +1,12 @@
 """Give every virtual register a number, and give both sides of a copy the same one if possible.
 
 Two registers need different numbers if one is written while the other still has a value to be read.
-The order of instructions in the program decides that for all kinds. For sGPRs this is exact: both
-sides of a varying `if` run one after the other. For vGPRs and predicates it is safe, because lanes
-that are switched off keep their values.
+For sGPRs, the way of the warp decides that: both sides of a varying `if` run one after the other.
+For vGPRs and predicates, the way of each lane does, because lanes that are switched off keep their
+values. So both sides of an `if` may use the same ones.
 
-There are only 7 predicates. If they are not enough, some are kept as 0 or 1 in a vGPR.
+There are only 7 predicates. If they are not enough, some are kept as 0 or 1 in a vGPR. If there are
+not enough sGPRs, some constants are loaded again next to each use, which costs one cycle.
 """
 
 from collections import defaultdict
@@ -20,8 +21,8 @@ LIMITS = {"v": VGPRS, "s": 64, "p": 7}
 NAMES = {"v": "varying values", "s": "uniform values"}
 
 
-def _flow(code: Code) -> tuple[list[Node], list[list[int]]]:
-    """All nodes, and which ones may follow each. The edges of LEAVE come after the others."""
+def _flow(code: Code, lanes: bool) -> tuple[list[Node], list[list[int]]]:
+    """All nodes, and which ones may follow each. LEAVE and SHORT have their parts at the end."""
     nodes = [n for n in code if isinstance(n, Node)]
     place, labels = 0, {}
     for item in code:
@@ -33,25 +34,32 @@ def _flow(code: Code) -> tuple[list[Node], list[list[int]]]:
     edges: list[tuple[Node, int]] = []
     for n, node in enumerate(nodes):
         to = [] if node.name == "EXIT" or (node.name == "BRA" and not node.mods) else [n + 1]
-        if node.name == "LEAVE":
+        if node.name in ("LEAVE", "SHORT"):
             edges.append((node, n))
+        elif lanes and node.lanes is not None:
+            to = [labels[id(label)] for label in node.lanes] or to
         elif node.target:
             to.append(labels[id(node.target)])
         follow.append(to)
     for node, n in edges:
-        # The guard is still read after the copies, because they become guarded instructions.
-        chain = [*node.edge, Node("LEFT", reads=[node.guard])]
-        follow[n].append(len(nodes))
-        for part in chain:
-            nodes.append(part)
-            follow.append([len(nodes)])
-        follow[-1] = [labels[id(node.target)]]
+        sides = [(node.edge, labels[id(node.target)] if node.target else n + 1)]
+        if node.name == "SHORT":
+            sides.append((node.other, n + 1))
+            follow[n] = []
+        for side, end in sides:
+            # The guard is still read after each part, because all are guarded instructions.
+            follow[n].append(len(nodes))
+            for part in [*side, Node("LEFT", reads=[node.guard])]:
+                nodes.append(part)
+                follow.append([len(nodes)])
+            follow[-1] = [end]
     return nodes, follow
 
 
 class Allocation:
     def __init__(self, code: Code):
-        self.nodes, self.follow = _flow(code)
+        self.nodes, self.follow = _flow(code, lanes=False)
+        _, by_lane = _flow(code, lanes=True)
         self.index: dict[int, int] = {}
         self.all: list[Register] = []
         self.numbers: dict[int, int] = {}  # by the id of a register
@@ -62,7 +70,15 @@ class Allocation:
                 used.append(node.guard.reg)
             reads.append(sum({1 << self.number(r) for r in used}))
             writes.append(1 << self.number(node.result) if node.result else 0)
-        self.live = self.liveness(writes, reads)
+        scalars = sum(1 << n for n, reg in enumerate(self.all) if reg.kind == "s")
+        self.live = [
+            warp & scalars | lane & ~scalars
+            for warp, lane in zip(
+                self.liveness(writes, reads, self.follow),
+                self.liveness(writes, reads, by_lane),
+                strict=True,
+            )
+        ]
         self.group = list(range(len(self.all)))  # registers with the same number
         self.conflicts = self.find_conflicts(writes)
         self.join_copies()
@@ -74,7 +90,7 @@ class Allocation:
             self.all.append(reg)
         return self.index[id(reg)]
 
-    def liveness(self, writes: list[int], reads: list[int]) -> list[int]:
+    def liveness(self, writes: list[int], reads: list[int], follow: list[list[int]]) -> list[int]:
         """The registers that are read after each node, as bits."""
         before, after = [0] * len(self.nodes), [0] * len(self.nodes)
         changed = True
@@ -82,7 +98,7 @@ class Allocation:
             changed = False
             for n in reversed(range(len(self.nodes))):
                 out = 0
-                for to in self.follow[n]:
+                for to in follow[n]:
                     out |= before[to]
                 into = reads[n] | out & ~writes[n]
                 if out != after[n] or into != before[n]:
@@ -161,10 +177,14 @@ class Allocation:
 
     def fail(self, kind: str, reg: Register) -> None:
         if kind == "p":
-            raise TooManyPredicates(self.longest(reg))
+            raise TooMany(self.longest(reg))
+        if kind == "s" and (constant := self.constant()):
+            raise TooMany(constant)
         limit = f"there are {LIMITS[kind]} registers"
         message = f"too many {NAMES[kind]} are needed at the same time: {limit}"
-        raise CompileError(message, reg.at) if reg.at else ValueError(message)
+        # A mask or a constant has no source, so take the start of the program.
+        at = reg.at or next((n.at for n in self.nodes if n.at), None)
+        raise CompileError(message, at) if at else ValueError(message)
 
     def longest(self, reg: Register) -> Register:
         """The predicate that is worth most in a vGPR: it lives long and is read rarely."""
@@ -183,20 +203,58 @@ class Allocation:
             raise ValueError("no predicate can go to a vGPR")
         return self.all[max(near, key=lambda n: (lives[n] / (1 + uses[n]), -n))]
 
+    def constant(self) -> Register | None:
+        """The constant that is cheapest to load again: read rarely, and not in inner loops."""
+        inside = [0] * len(self.nodes)  # loops around each node
+        for n, to in enumerate(self.follow):
+            for start in (t for t in to if t <= n):
+                for m in range(start, n + 1):
+                    inside[m] += 1
+        cost: dict[int, int] = defaultdict(int)
+        for n, node in enumerate(self.nodes):
+            for o in node.reads:
+                if isinstance(o.reg, Register):
+                    cost[self.number(o.reg)] += 10 ** inside[n]
+        found = [
+            self.number(n.result)
+            for n in self.nodes
+            if n.name == "MOVI" and n.result.constant and not n.result.short
+        ]
+        return self.all[min(found, key=lambda n: (cost[n], n))] if found else None
 
-class TooManyPredicates(Exception):
+
+class TooMany(Exception):
+    """There are not enough registers, unless this one lives somewhere else."""
+
     def __init__(self, reg: Register):
-        super().__init__("too many varying conditions")
+        super().__init__("too few registers")
         self.reg = reg
 
 
 def allocate(code: Code) -> tuple[Code, dict[int, int]]:
-    """The code, perhaps with some predicates in vGPRs, and the number of each register."""
+    """The code, perhaps with some registers replaced, and the number of each register."""
     while True:
         try:
             return code, Allocation(code).numbers
-        except TooManyPredicates as e:
-            code = _keep_in_vgpr(code, e.reg)
+        except TooMany as e:
+            code = (_keep_in_vgpr if e.reg.kind == "p" else _load_again)(code, e.reg)
+
+
+def _load_again(code: Code, reg: Register) -> Code:
+    load = next(n for n in code if isinstance(n, Node) and n.result is reg)
+    found: Code = []
+    for item in code:
+        if item is load:
+            continue
+        if isinstance(item, Node):
+            nodes = [item, *item.edge, *item.other]
+            if any(o.reg is reg for n in nodes for o in n.reads):
+                short = replace(reg, short=True)
+                for n in nodes:
+                    n.reads = [replace(o, reg=short) if o.reg is reg else o for o in n.reads]
+                found.append(Node("MOVI", (), short, [], load.imm, at=item.at))
+        found.append(item)
+    return found
 
 
 def _keep_in_vgpr(code: Code, reg: Register) -> Code:
@@ -207,16 +265,19 @@ def _keep_in_vgpr(code: Code, reg: Register) -> Code:
         """The node with a short predicate in place of `reg`, and what loads and stores it."""
         found = [node]
         node.edge = [part for inner in node.edge for part in around(inner)]
+        node.other = [part for inner in node.other for part in around(inner)]
         if node.guard and node.guard.reg is reg or any(o.reg is reg for o in node.reads):
             short = Register("p", "bool", reg.at, short=True)
             node.reads = [replace(o, reg=short) if o.reg is reg else o for o in node.reads]
             if node.guard and node.guard.reg is reg:
                 node.guard = replace(node.guard, reg=short)
-            found.insert(0, Node("CMP", ("u32", "ne"), short, [Operand(home, "u32"), zero]))
+            found.insert(
+                0, Node("CMP", ("u32", "ne"), short, [Operand(home, "u32"), zero], at=node.at)
+            )
         if node.result is reg:
             node.result = short = Register("p", "bool", reg.at, short=True)
             reads = [Operand(C.c_one, "u32"), zero, Operand(short)]
-            found.append(Node("SEL", ("u32",), home, reads))
+            found.append(Node("SEL", ("u32",), home, reads, at=node.at))
         return found
 
     return [part for i in code for part in (around(i) if isinstance(i, Node) else [i])]

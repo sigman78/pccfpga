@@ -3,8 +3,7 @@
 A small language with a syntax like C, for shaders that run on the shader unit (DEC-085). The compiler picks
 instructions and registers, and finds out what has to run only once per row.
 
-**Status:** pixel shaders with `if`, loops and functions work. Vectors and general kernels are still missing, and the
-compiler says so. The plan is `docs/proposals/ISS-046-kernel-language.md`.
+**Status:** pixel shaders work. General kernels with buffers are still missing, and the compiler says so. The plan is `docs/proposals/ISS-046-kernel-language.md`.
 
 ```c
 // A colorful pattern of three moving waves: along x, along y and around the middle.
@@ -20,6 +19,7 @@ pixel u32 plasma(f16 x, f16 y) {
 ```text
 just shader shader/plasma.pcc --time 3                       draw one image with the simulator
 just shader shader/plasma.pcc --board /dev/ttyUSB0           run it on the board
+just compile shader/plasma.pcc                               show its instructions, next to the source
 ```
 
 ## A file
@@ -39,6 +39,21 @@ condition, and `c ? 1 : 0` for a number.
 | `i32(a)`, `i32.rnd(a)`, `i32.sat(a)`, `i32.rnd.sat(a)` | A conversion that rounds down or half up, and wraps or clamps |
 | `u32.bits(a)` | The same bits as another type |
 | `uniform f16 a = ...;` | A promise that `a` is the same for 8 neighboring pixels. The compiler checks it. Without `uniform`, it finds out by itself |
+
+## Vectors
+`vec2`, `vec3` and `vec4` hold 2 to 4 `f16`:
+
+```c
+vec3 normal = normalize(from - center);
+f16 shade = max(dot(normal, light), 0.0);
+vec2 floor_xz = to.xz * s + from.xz;
+color.r += 0.5;
+```
+
+- **Make one** with `vec3(x, y, 1.0)`, `vec3(a.xy, 1.0)`, or `vec3(0.0)` for the same number three times.
+- **Elements** are `.xyzw` or `.rgba`, one or more in any order. An assignment can change some of them.
+- **`+ - * /` and the functions for `f16`** work on each element. A single number goes with every element: `v * 2.0`.
+- **They cost nothing.** Each element is a value of its own, and those that nobody reads are not computed.
 
 ## Control flow
 `if`, `else`, `for`, `while`, `do`, `break`, `continue` and `return` work as in C, also when neighboring pixels go
@@ -93,11 +108,13 @@ Operators are those of C: `+ - * / % & | ^ ~ << >>`, `== != < <= > >=`, `&& || !
 | `sin(a)`, `cos(a)`, `sqrt(a)`, `rcp(a)`, `rsq(a)` | `f16`. `rcp` is 1 / a and `rsq` is 1 / sqrt(a) |
 | `mix(a, b, t)`, `fma(a, b, c)` | `f16`: from `a` to `b`, and `a * b + c` rounded once |
 | `q8_24.mul(a, b)`, `i32.fma.rnd(a, b, c)` | Fixed-point with mixed formats. The name says the type of the result |
+| `dot(a, b)`, `length(a)`, `normalize(a)` | For vectors. `normalize` of a vector with length 0 is NaN |
 | `rgb8(r, g, b)` | A color from three `i32`, cut off at 0 and 255 |
 | `phase(speed)`, `wave(speed, size, middle, turn)` | Values that change with the time |
-| `levels(r, g, b)`, `rainbow(a)`, `palette(a, r, g, b)` | Colors from `f16` |
+| `rgb(color)`, `levels(r, g, b)` | A color from a `vec3` between 0 and 1, or from three `f16` between 0 and 255 |
+| `rainbow(a)`, `palette(a, r, g, b)` | A color that goes around with `a` |
 
-The last two rows are written in the language itself: [`prelude.pcc`](prelude.pcc).
+The last three rows are written in the language itself: [`prelude.pcc`](prelude.pcc).
 
 ## Where it differs from C
 | Topic | Rule |
@@ -117,5 +134,5 @@ The last two rows are written in the language itself: [`prelude.pcc`](prelude.pc
 nothing of warps and registers, and the same shader written by hand. Random programs do the first two, for operators and
 nested control flow in combinations that nobody would write.
 
-Two of the shaders differ from those by hand in at most 40 of 3072 pixels: `lattice` cuts products off by hand but
-rounds them here, and in `ball` one sum of products is in another order.
+`ball` and `lattice` round in other places than their versions by hand. At 64 × 48 pixels, at most 80 of 3072 differ by
+more than 4 of 255, most of them at the edges of the mirrored squares. The other four are equal on every bit.

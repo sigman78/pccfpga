@@ -52,9 +52,9 @@ A language with a syntax like C, and its compiler (DEC-085). `lang/README.md` de
 | :---: | :--- | :--- |
 | L1 | Parser, types, straight-line code, `FMA`, registers, interpreter | **Done**: `gradient` and `plasma` equal those written by hand, bit for bit |
 | L2 | Work per row, common subexpressions | **Done**: so does `blobs` |
-| L3 | `if`, loops, `break`, `continue`, `return` | **Done**: `julia` equals the one by hand, `ball` and `lattice` differ only in rounding. Estimated cycles are 5.7% below to 1.2% above those by hand |
-| L4 | Short `if`, reloading of constants, vectors, `just compile` | Next |
-| L5 | General kernels with buffers, `LDS` and barriers | |
+| L3 | `if`, loops, `break`, `continue`, `return` | **Done**: `julia` equals the one by hand, `ball` and `lattice` differ only in rounding. |
+| L4 | Short `if`, reloading of constants, vectors, `just compile` | **Done** in the simulator: all six shaders take between 6.3% fewer and 1.2% more estimated cycles than by hand. Still to do: a run on the board |
+| L5 | General kernels with buffers, `LDS` and barriers | Next |
 
 ## Next
 Nothing here is decided. These are the steps with the most to gain, with what is known about them:

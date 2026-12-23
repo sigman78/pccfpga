@@ -25,6 +25,7 @@ from sim.asm import C, Reg, bitcast
 from sim.isa import load
 
 FULL = 0xFF  # every warp starts with all lanes (ARCH-032)
+SHORT = 4  # instructions of an `if` that are cheaper with guards than with EXEC
 
 
 @dataclass(eq=False)
@@ -34,7 +35,8 @@ class Register:
     kind: str
     type: str
     at: Position | None = None
-    short: bool = False  # a predicate that lives for a moment, next to its home in a vGPR
+    constant: bool = False  # only MOVI writes it, at the start of the program
+    short: bool = False  # it lives for one instruction, because there were too few registers
 
 
 @dataclass(frozen=True)
@@ -53,11 +55,17 @@ class Label:
 
 @dataclass(eq=False)
 class Node:
-    """One instruction. Its name is that of the ISA, except for COPY and LEAVE.
+    """One instruction. Its name is that of the ISA, except for COPY, LEAVE, SHORT and SKIP.
 
     COPY becomes the cheapest instruction for its registers, or nothing if both are the same.
     LEAVE is the exit of some lanes: those of `guard` do `edge` and go to `target`. It becomes the
     copies of `edge` with that guard and a SAVEXEC.
+    SHORT is an `if` that does not touch EXEC: `edge` runs with `guard` and `other` with
+    its opposite.
+    SKIP is no instruction. It ends the first side of an `if`: these lanes do not run the other one.
+
+    `target` is where the warp may branch to, and `lanes` where its lanes go on, if that differs.
+    An empty list means that they just go on with the next instruction.
     """
 
     name: str
@@ -68,6 +76,9 @@ class Node:
     target: Label | None = None
     guard: Operand | None = None
     edge: list["Node"] = field(default_factory=list)
+    other: list["Node"] = field(default_factory=list)
+    at: Position | None = None
+    lanes: list[Label] | None = None
 
 
 Code = list[Node | Label]
@@ -134,6 +145,7 @@ class Lowering:
         self.frames: list[Frame] = []
         self.ends: dict[int, Label] = {}  # by the id of a scope
         self.masks = _need_masks(program)
+        self.at: Position | None = None  # the source of what is added
         self.block(program)
         self.add("EXIT")
         self.code = self.constants + self.code
@@ -141,7 +153,7 @@ class Lowering:
     # Small parts --------------------------------------------------------------------------------
 
     def add(self, name: str, mods=(), result=None, reads=(), imm=None, target=None) -> Node:
-        node = Node(name, tuple(mods), result, list(reads), imm, target)
+        node = Node(name, tuple(mods), result, list(reads), imm, target, at=self.at)
         self.code.append(node)
         return node
 
@@ -155,7 +167,7 @@ class Lowering:
 
     def constant(self, type_: str, bits: int) -> Register:
         if (type_, bits) not in self.pool:
-            self.pool[type_, bits] = reg = Register("s", type_)
+            self.pool[type_, bits] = reg = Register("s", type_, constant=True)
             self.constants.append(Node("MOVI", (), reg, [], bits))
         return self.pool[type_, bits]
 
@@ -203,6 +215,7 @@ class Lowering:
 
     def value(self, value: Value) -> None:
         op, mods, imm = value.op, value.mods, value.imm
+        self.at = value.at
         if op in ("BITS", "NOT", *FLOATING):
             return
         reads = [self.operand(a) for a in value.args]
@@ -238,7 +251,7 @@ class Lowering:
                 ready = next((m for m in pending if m[1].reg is m[0]), None)
                 if ready is None:
                     spare = Register(reg.kind, reg.type, reg.at)
-                    found.append(Node("COPY", (), spare, [Operand(reg, reg.type)]))
+                    found.append(Node("COPY", (), spare, [Operand(reg, reg.type)], at=self.at))
                     pending = [
                         (d, Operand(spare, s.type, s.inverted) if s.reg is reg else s, v)
                         for d, s, v in pending
@@ -247,9 +260,9 @@ class Lowering:
             pending.remove(ready)
             reg, source, value = ready
             if value.op == "CONST" and value.type != "bool":
-                found.append(Node("MOVI", (), reg, [], value.imm))
+                found.append(Node("MOVI", (), reg, [], value.imm, at=self.at))
             else:
-                found.append(Node("COPY", (), reg, [source]))
+                found.append(Node("COPY", (), reg, [source], at=self.at))
         return found
 
     # Control flow -------------------------------------------------------------------------------
@@ -267,7 +280,9 @@ class Lowering:
         for frame in waiting:
             frame.changed = True
             self.add("XOR", ("u32",), frame.mask, [Operand(frame.mask, "u32"), self.exec()])
-        self.add("SETEXEC", (), None, [Operand(C.sr_zero, "u32")], target=waiting[-1].next)
+        zero = [Operand(C.sr_zero, "u32")]
+        node = self.add("SETEXEC", (), None, zero, target=waiting[-1].next)
+        node.lanes = [self.ends[id(scope)]]
 
     def restore(self, frame: Frame) -> None:
         """Switch the waiting lanes on. If there are none, go where others wait."""
@@ -275,7 +290,7 @@ class Lowering:
         if frame.changed:
             outer = [f for f in self.frames if f.mask]
             target = outer[-1].next if outer else None
-        self.add("SETEXEC", (), None, [Operand(frame.mask, "u32")], target=target)
+        self.add("SETEXEC", (), None, [Operand(frame.mask, "u32")], target=target).lanes = []
 
     def scope(self, item: Scope) -> None:
         end = self.ends[id(item)] = Label("end")
@@ -310,6 +325,9 @@ class Lowering:
                 node.edge = edge
                 self.block(rest)
                 return
+        if _is_short(then) and _is_short(other) and _length(then) + _length(other) <= SHORT:
+            self.short_if(Operand(condition.reg, "bool", inverted), then, other)
+            return
         middle, end = Label("else"), Label("endif")
         frame = Frame(item, self.mask_register(), middle if other.items else end)
         taken = Operand(condition.reg, "bool", inverted)
@@ -317,15 +335,34 @@ class Lowering:
         self.frames.append(frame)
         self.block(then)
         if other.items:
+            self.add("SKIP").lanes = [end]
             self.code.append(middle)
             frame.next = end
             # If no lane comes out of the first part, the mask has just the others.
             mods = () if _never_ends(then) else ("xor",)
-            self.add("SETEXEC", mods, None, [Operand(frame.mask, "u32")], target=end)
+            self.add("SETEXEC", mods, None, [Operand(frame.mask, "u32")], target=end).lanes = []
             self.block(other)
         self.frames.pop()
         self.code.append(end)
         self.restore(frame)
+
+    def short_if(self, taken: Operand, then: Block, other: Block) -> None:
+        sides = []
+        for block in (then, other):
+            for item in block.items:  # what is uniform may run for all lanes
+                if isinstance(item, Value) and not item.varying:
+                    self.value(item)
+        for block in (then, other):
+            code, self.code = self.code, []
+            for item in block.items:
+                if isinstance(item, Set):
+                    self.code += self.moves(item)
+                elif item.varying:
+                    self.value(item)
+            sides.append(self.code)
+            self.code = code
+        node = self.add("SHORT")
+        node.guard, node.edge, node.other = taken, *sides
 
     def uniform_if(self, condition: Operand, then: Block, other: Block, inverted: bool) -> None:
         middle, end = Label("else"), Label("endif")
@@ -344,6 +381,19 @@ class Lowering:
             not before or len(before) == 1 and isinstance(before[0], Set)
         )
         return last.scope if simple and not self.between(last.scope) else None
+
+
+def _is_short(block: Block) -> bool:
+    return all(isinstance(i, Value | Set) and getattr(i, "op", "") != "ST" for i in block.items)
+
+
+def _length(block: Block) -> int:
+    """About how many instructions a side of a short `if` has."""
+    values = [i for i in block.items if isinstance(i, Value) and i.varying]
+    here = {id(v) for v in values}
+    copies = [v for i in block.items if isinstance(i, Set) for _, v in i.moves]
+    count = sum(v.op not in ("BITS", "NOT") for v in values)
+    return count + sum(id(v) not in here for v in copies) + 3 * sum(v.op == "SFU" for v in values)
 
 
 def _never_ends(block: Block) -> bool:

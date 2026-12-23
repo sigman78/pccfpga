@@ -5,19 +5,23 @@ from dataclasses import replace
 from lang.ir import Block
 from lang.machine import Code, Label, Lowering, Node, Operand, Register
 from lang.registers import allocate, same_kind
+from lang.source import Position
 from sim.asm import P0, C, Kernel, Pred, Program, Reg, bitcast
 
 OPPOSITE = {"z": "nz", "nz": "z"}
 
 
-def emit(program: Block) -> Program:
+Places = list[Position | None]  # where in the source each instruction comes from
+
+
+def emit(program: Block) -> tuple[Program, Places]:
     code = Lowering(program).code
     code, numbers = allocate(code)
     return _Writer(numbers).write(simplify(expand(code, numbers)))
 
 
 def expand(code: Code, numbers: dict[int, int]) -> Code:
-    """Drop copies between the same register, and turn each LEAVE into instructions."""
+    """Drop copies between the same register, and turn LEAVE and SHORT into instructions."""
 
     def needed(node: Node) -> bool:
         same = same_kind(node)
@@ -30,8 +34,15 @@ def expand(code: Code, numbers: dict[int, int]) -> Code:
                 copy.guard = item.guard
                 found.append(copy)
             stay = replace(item.guard, inverted=not item.guard.inverted)
-            found.append(Node("SAVEXEC", (), item.result, [stay], target=item.target))
-        elif isinstance(item, Label) or needed(item):
+            leave = Node("SAVEXEC", (), item.result, [stay], target=item.target, at=item.at)
+            found.append(leave)
+        elif isinstance(item, Node) and item.name == "SHORT":
+            opposite = replace(item.guard, inverted=not item.guard.inverted)
+            for side, guard in ((item.edge, item.guard), (item.other, opposite)):
+                for node in filter(needed, side):
+                    node.guard = guard
+                    found.append(node)
+        elif isinstance(item, Label) or item.name != "SKIP" and needed(item):
             found.append(item)
     return found
 
@@ -96,7 +107,7 @@ def _simplify(code: Code) -> Code:
 
 
 def replace_node(node: Node, mods: tuple[str, ...], target: Label) -> Node:
-    return Node(node.name, mods, node.result, node.reads, node.imm, target, node.guard)
+    return Node(node.name, mods, node.result, node.reads, node.imm, target, node.guard, at=node.at)
 
 
 def _reads(code: Code, reg: Register) -> bool:
@@ -125,8 +136,8 @@ class _Writer:
             return reg if same else bitcast(reg, o.type)
         return o.reg
 
-    def write(self, code: Code) -> Program:
-        k, names = self.kernel, {}
+    def write(self, code: Code) -> tuple[Program, Places]:
+        k, names, places = self.kernel, {}, []
         for item in code:
             if isinstance(item, Label):
                 names[id(item)] = k.new_label(item.name)
@@ -151,7 +162,8 @@ class _Writer:
                 operands.append(names[id(node.target)])
             guard = self.operand(node.guard) if node.guard else P0
             k.emit(node.name, list(node.mods), operands, guard)
-        return k.program()
+            places.append(item.at)
+        return k.program(), places
 
     def copy(self, node: Node) -> Node:
         """An instruction that copies every bit.

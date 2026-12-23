@@ -5,13 +5,13 @@ from fractions import Fraction
 from functools import cached_property, lru_cache
 from pathlib import Path
 
-from lang.check import Checker, Result
-from lang.emit import emit
+from lang.check import Checker, Local, Result, Vector
+from lang.emit import Places, emit
 from lang.ir import Block, Graph, If, Leave, Loop, Scope, Set, Value, walk
 from lang.ir import interpret as run
 from lang.passes import expand_choices, find_varying, optimize, prepare
 from lang.source import CompileError, Position, Source
-from lang.syntax import Function, Module, parse
+from lang.syntax import VECTORS, Function, Module, parse
 from shader.toy import BLOCK, FIXED, STAGE, Uniform
 from sim.asm import Program
 
@@ -27,7 +27,9 @@ def prelude() -> Module:
 @dataclass(frozen=True)
 class CompiledShader:
     source: Source
-    _programs: dict[tuple[int, int], Program] = field(default_factory=dict, compare=False)
+    _made: dict[tuple[int, int], tuple[Program, Places]] = field(
+        default_factory=dict, compare=False
+    )
 
     @classmethod
     def load(cls, path: Path) -> "CompiledShader":
@@ -47,8 +49,12 @@ class CompiledShader:
 
     @cached_property
     def names(self) -> tuple[str, ...]:
-        """The shader parameters, in the order of their words."""
-        return tuple(p.name for p in self.module.parameters)
+        """The shader parameters, in the order of their words. A vector has several words."""
+        return tuple(
+            part.name
+            for p in self.module.parameters
+            for part in Local.new(p.name, p.type, True).single
+        )
 
     @cached_property
     def parameters(self) -> tuple[int, ...]:
@@ -57,9 +63,10 @@ class CompiledShader:
         words = []
         for p in self.module.parameters:
             value = checker.typed(checker.expression(p.value), p.type, p.value.at, f"`{p.name}`")
-            if value.op != "CONST":
+            values = value.values if isinstance(value, Vector) else (value,)
+            if any(v.op != "CONST" for v in values):
                 raise CompileError(f"`{p.name}` must start with a constant", p.value.at)
-            words.append(value.imm)
+            words += [v.imm for v in values]
             if len(words) > PARAMETERS:
                 raise CompileError(f"there is room for {PARAMETERS} shader parameters", p.at)
         return tuple(words)
@@ -107,10 +114,14 @@ class CompiledShader:
             "time": g.word(Uniform.TIME, "q16_16"),
             "buttons": g.word(Uniform.BUTTONS, "u32"),
         }
-        for index, p in enumerate(self.module.parameters):
+        index = FIXED
+        for p in self.module.parameters:
             if p.name in built_in:
                 raise CompileError(f"there already is a `{p.name}`", p.at)
-            built_in[p.name] = self.parameter(g, FIXED + index, p.type)
+            parts = Local.new(p.name, p.type, True).single
+            values = [self.parameter(g, index + n, part.type) for n, part in enumerate(parts)]
+            index += len(values)
+            built_in[p.name] = Vector(tuple(values)) if p.type in VECTORS else values[0]
         functions = (*prelude().functions, *self.module.functions)
         checker = Checker(Module(functions, ()), g, built_in)
         x = _scaled(checker, column, Fraction(1, height), Fraction(1 - width, 2 * height))
@@ -120,6 +131,7 @@ class CompiledShader:
         color = checker.inline(entry, [x, y], [p.at for p in entry.parameters])
         checker.unused()
 
+        g.at = None  # the rest belongs to no line
         g.value("ST", "none", address, offset, color, mods=("b32", "glob"), imm=0)
         next_address = g.binary("ADD", address, g.constant("u32", 4 * BLOCK))
         next_position = g.binary("ADD", position, g.constant("i32", BLOCK))
@@ -149,13 +161,15 @@ class CompiledShader:
                 raise promise.error
 
     def program(self, width: int, height: int) -> Program:
-        if (width, height) not in self._programs:
+        return self.make(width, height)[0]
+
+    def make(self, width: int, height: int) -> tuple[Program, Places]:
+        if (width, height) not in self._made:
             tree = self.tree(width, height)
             expand_choices(tree)
-            program = emit(tree)
+            self._made[width, height] = program, _ = emit(tree)
             program.check(STAGE)  # an independent check of the compiler
-            self._programs[width, height] = program
-        return self._programs[width, height]
+        return self._made[width, height]
 
 
 def _scaled(checker: Checker, number: Value, factor: Result, middle: Result) -> Value:
