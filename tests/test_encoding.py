@@ -41,6 +41,7 @@ def random_instr(rng, op, type_, space):
         "psrc": range(16),
         "s16": range(-(1 << 15), 1 << 15),
         "rel16": range(-(1 << 15), 1 << 15),
+        "opt_rel16": range(-(1 << 15), 1 << 15),
         "shift": ISA.shifts,
         "format": [t.code for t in op.types.values() if t.name != type_],
         "alpha": range(256),
@@ -63,6 +64,11 @@ GOLDEN = [
     (0x4000_07_00_DEADBEEF, "MOVI v7, 0xdeadbeef"),
     (0x0600_00_00_00_00_FFFF, "BRA -1"),
     (0x0601_00_C9_00_00_0005, "BRA.z sr_exec, 5"),
+    (0x0E00_80_01_00_00_0000, "SAVEXEC s0, p1"),
+    (0x0E00_80_09_00_00_0004, "SAVEXEC s0, ~p1, 4"),
+    (0x1000_00_80_00_00_0000, "SETEXEC s0"),
+    (0x1000_00_80_00_00_0001, "SETEXEC s0, 1"),
+    (0x1001_00_80_00_00_FFFE, "SETEXEC.xor s0, -2"),
     (0x4200_01_02_03_0A_0000, "SEL.u32 v1, v2, v3, ~p2"),
     (0x2C0B_03_00_01_02_0018, "FMA.q16_16.rnd.sat v3, v0, v1, v2, 24"),
     (0x2E07_01_00_00_00_0002, "CVT.i32.q16_16.rnd.sat v1, v0"),
@@ -165,6 +171,31 @@ def test_pack_and_unpack_reserved_codes():
     assert sum(legal(0x1D, 0, 0, imm) for imm in range(1 << 16)) == 256
 
 
+def test_exec_branch_reserved_codes():
+    """DEC-068: `space`, `type` and the unused fields of SAVEXEC and SETEXEC."""
+
+    def legal(op, **fields):
+        word = op << 57 | sum(value << ISA.fields[name][1] for name, value in fields.items())
+        try:
+            return ISA.encode(ISA.decode(word)) == word
+        except IllegalInstruction:
+            return False
+
+    codes = [(t, s) for t in range(8) for s in range(4)]
+    save, set_ = {"rd": S, "rs1": 1}, {"rs1": S}
+    assert [(t, s) for t, s in codes if legal(0x07, **save, type=t, space=s)] == [(0, 0)]
+    assert [(t, s) for t, s in codes if legal(0x08, **set_, type=t, space=s)] == [(0, 0), (0, 1)]
+    for space in (0, 1):
+        assert all(legal(0x08, **set_, space=space, imm16=n) for n in range(1 << 16))
+        for unused in ("pred", "rd", "rs2", "rs3"):
+            assert not legal(0x08, **set_, space=space, **{unused: 1})
+        assert not legal(0x08, rs1=V, space=space)
+        assert not legal(0x08, rs1=REG["sr_lane_id"], space=space)
+    assert all(legal(0x07, **save, imm16=n) for n in range(1 << 16))
+    for unused in ("pred", "rs2", "rs3"):
+        assert not legal(0x07, **save, **{unused: 1})
+
+
 def test_stage_3_selector_bits():
     """ISA-070 and DEC-055: the legal values of imm16 for each use of half selectors."""
 
@@ -265,6 +296,7 @@ STAGES = [
     (0, Instr("LD", "b32", "glob")),
     (1, Instr("LD", "b32", "lds")),
     (1, Instr("CMP", "i32", "eq", rd=1)),
+    (1, Instr("SETEXEC", space="xor", rs1=S, imm=3)),
     (2, Instr("ADD", "q16_16")),
     (2, Instr("ADD", "u32", rs1=REG["c_q16_one"])),
     (2, Instr("MULHI", "u32")),

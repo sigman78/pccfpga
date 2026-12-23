@@ -9,7 +9,7 @@ Status: decided as DEC-063. The review covers `ecp5_85f`, the only board at hand
 | 4: beats of scalar and control instructions | Not decided. Open as ISS-037, to be answered with RTL |
 | 5: `CONST` does not change during a launch | Applied as DEC-064 (ARCH-046) |
 | 6: registers for the position in the grid | Future proposal, `ISS-035-grid-position.md` |
-| 7: `SAVEXEC` and `SETEXEC` with a branch | Working proposal, `ISS-036-exec-branch.md` |
+| 7: `SAVEXEC` and `SETEXEC` with a branch | Approved later as DEC-068, `ISS-036-exec-branch.md` |
 | 8: final opcode numbers | Not yet. ISS-001 stays open |
 
 ## 1. How this was measured

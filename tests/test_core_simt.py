@@ -155,6 +155,66 @@ def test_exec_masks_writes_and_scalars_ignore_it():
     assert warp.sgprs[:3] == [0xFF, 3, 0]
 
 
+def test_exec_branches():
+    """ISA-044: each branches only if it leaves EXEC at 0, also when EXEC was 0 before."""
+    source = f"""{SETUP}
+        SAVEXEC s0, p2, .bad        // lanes 0-3 stay
+        SETEXEC.xor s0, .bad        // lanes 4-7
+        SETEXEC.xor sr_exec, .a     // none
+    .bad:
+        MOVI s9, 1
+    .a: SAVEXEC s1, p0, .b          // still none
+        MOVI s9, 1
+    .b: SETEXEC sr_zero, .c         // still none
+        MOVI s9, 1
+    .c: SETEXEC.xor s0, .bad        // all lanes
+        SETEXEC sr_zero             // no target: the next instruction follows
+        MOVI s2, 7
+        SETEXEC s0, .bad
+        EXIT
+    """
+    _, warp = finish(source)
+    assert warp.sgprs[:3] == [0xFF, 0, 7]
+    assert warp.sgprs[9] is None
+    records = [json.loads(line) for line in trace_of(source).splitlines()]
+    masks = [r["rd_writes"]["exec"] for r in records if "exec" in r["rd_writes"]]
+    assert masks == [0x0F, 0xF0, 0, 0, 0, 0xFF, 0, 0xFF]
+
+
+def test_exec_branch_equals_the_separate_instructions():
+    """DEC-068: if/else in the new and the old form, for every mask, inside another block."""
+    setup = """
+        LD.b32.const s8, [sr_zero + sr_zero + 0]
+        SHR.u32 v1, s8, sr_lane_id
+        AND.u32 v1, v1, c_one
+        CMP.u32.ne p1, v1, sr_zero
+        CMP.u32.lt p2, sr_lane_id, c_four
+        MOVI v0, 0
+        MOVI s2, 0
+        SAVEXEC s7, p2
+    """
+    then, other = (f"ADD.u32 v0, v0, {n}\nADD.u32 s2, s2, {n}\n" for n in ("c_one", "c_sixteen"))
+    end = "SETEXEC s0\nADD.u32 s3, sr_exec, sr_zero\nSETEXEC s7\nEXIT"
+    new = f"SAVEXEC s0, p1, .e\n{then}.e: SETEXEC.xor s0, .f\n{other}.f: {end}"
+    old = f"""
+        SAVEXEC s0, p1
+        BRA.none .e
+        {then}
+    .e: XOR.u32 s1, s0, sr_exec
+        SETEXEC s1
+        BRA.none .f
+        {other}
+    .f: {end}"""
+    for bits in range(256):
+        results = []
+        for body in (new, old):
+            c, warp = finish(setup + body, const=4, data=bytes([bits, 0, 0, 0]))
+            results.append((vector(c, 0), warp.sgprs[2:4], warp.exec))
+        expected = [(1 if bits >> n & 1 else 16) if n < 4 else 0 for n in range(8)]
+        taken = (1 if bits & 15 else 0) + (16 if bits & 15 != 15 else 0)
+        assert results == [(expected, [taken, 0x0F], 0xFF)] * 2
+
+
 def test_call_and_return():
     """DEC-015: a nested call, with links in different registers."""
     source = """
@@ -187,6 +247,11 @@ FAULTS = {
     ),
     "DEC-038 SETEXEC outside the launch mask": (
         "MOVI s0, 0x100\nSETEXEC s0",
+        ControlFault,
+        "0x00000100 enables lanes",
+    ),
+    "DEC-068 SETEXEC.xor outside the launch mask": (
+        "MOVI s0, 0x1ff\nSETEXEC.xor s0",
         ControlFault,
         "0x00000100 enables lanes",
     ),

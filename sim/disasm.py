@@ -28,7 +28,7 @@ def format_instr(isa: Isa, i: Instr) -> str:
 
     space = i.space if i.space and not op.spaces[i.space].implicit else None
     mnemonic = ".".join(part for part in (i.name, i.type, source, space) if part)
-    operands = op.template(i.space, i.type).format(**text)
+    operands = op.template(i.space, i.type, short=i.imm == 0).format(**text)
     guard = f"@{pred_name(i.pred)} " if i.pred else ""
     return f"{guard}{mnemonic} {operands}".rstrip()
 

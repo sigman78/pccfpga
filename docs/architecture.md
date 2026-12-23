@@ -1,7 +1,7 @@
 # Architecture Specification
 
-Rev: 0.7
-Last changed: 2026.12.22
+Rev: 0.8
+Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.
 
@@ -50,12 +50,13 @@ Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must 
 
 ### 3.4 Divergence & Reconvergence
 **ARCH-030** v1 omits a hardware IPDOM stack. Structured `if/else` divergence is managed explicitly by saving and restoring `EXEC` in `sGPR`s:
-1. `SAVEXEC s_save, p_cond`: Saves current `EXEC` into `s_save`, then sets `EXEC = EXEC & p_cond`.
-2. `BRA.none .else`: Skips the `then` block if `EXEC == 0`.
-3. `XOR.u32 s_else, s_save, sr_exec` + `SETEXEC s_else`: Flips to the inactive lanes *within* `s_save`.
-4. `SETEXEC s_save`: Restores original `EXEC` at reconvergence.
+1. `SAVEXEC s_save, p_cond, .else`: Saves current `EXEC` into `s_save`, then sets `EXEC = EXEC & p_cond`. Skips the `then` block if `EXEC` is now 0.
+2. `.else: SETEXEC.xor s_save, .end`: Flips to the inactive lanes *within* `s_save`. Skips the `else` block if `EXEC` is now 0.
+3. `.end: SETEXEC s_save`: Restores original `EXEC` at reconvergence.
 
-**ARCH-031** `SETEXEC` executes whatever the current `EXEC`, so a warp can recover from `EXEC == 0`. Hardware uses bits 7:0 of the source. Setting any bit outside the launch mask is a program error that the simulator reports. (DEC-004, DEC-038)
+Without an `else` block, step 1 branches to `.end` and step 2 is left out. ISA-044 defines the branches. (DEC-068)
+
+**ARCH-031** `SETEXEC` and `SETEXEC.xor` execute whatever the current `EXEC`, so a warp can recover from `EXEC == 0`. Hardware uses bits 7:0 of the source. A result with any bit outside the launch mask, before the source is cut to 8 bits, is a program error that the simulator reports. (DEC-004, DEC-038, DEC-068)
 
 **ARCH-032** `EXIT` ends the whole warp, including inactive lanes. A warp launches with `launch_mask = (1 << active_threads_in_warp) - 1`, and exiting with any other `EXEC` is a program error that the simulator reports. Every warp launches full, so the mask is `0xFF`. (DEC-019, DEC-036)
 
@@ -96,6 +97,7 @@ The target refuses a launch that exceeds its limits (TGT-002).
 ---
 
 ## Changelog
+- **0.8** (2026.12.23): Applied DEC-068: `if/else` uses the branches of `SAVEXEC` and `SETEXEC.xor`.
 - **0.7** (2026.12.22): Applied DEC-064: added ARCH-046. Wording follows `docs/glossary.md` (DEC-065).
 - **0.6** (2026.12.22): Applied DEC-049: section 2 now gives the values of the default target.
 - **0.5** (2026.12.22): Applied DEC-048: sizes are now parameters of the target.

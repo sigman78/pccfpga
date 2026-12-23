@@ -24,7 +24,7 @@ GROUP_OF = {opcode: name for name, _, opcodes in GROUPS for opcode in opcodes.sp
 
 
 def branches_to(program: Program) -> dict[int, list[int]]:
-    """The BRAs and CALLs that lead to each branch target inside the program."""
+    """The branches and calls that lead to each branch target inside the program."""
     found: dict[int, list[int]] = {}
     for pc in range(len(program.words)):
         to = program.branch_target(pc)
@@ -34,7 +34,7 @@ def branches_to(program: Program) -> dict[int, list[int]]:
 
 
 def arrows(program: Program) -> list[dict]:
-    """One arrow per branch target, joined from all BRAs and CALLs that lead to it.
+    """One arrow per branch target, joined from all branches and calls to it.
 
     `column` is its place in the margin, 0 being next to the text. Arrows that share a row have
     different columns.
@@ -58,8 +58,8 @@ def arrows(program: Program) -> list[dict]:
 def loops(profile: Profile) -> list[dict]:
     """The loops of the program in the order of their heads.
 
-    A loop is a BRA to itself or backward. It covers every pc from the branch target, its head, to
-    the branch. Branches back to the same head form one loop, which ends at the last of them.
+    A loop is a branch to itself or backward. It covers every pc from the branch target, its head,
+    to the branch. Branches back to the same head form one loop, which ends at the last of them.
 
     instructions, share   executed at these pcs, with inner loops but without called functions
     entries               times a warp came from outside. A RET to a CALL in the loop is none.
@@ -71,7 +71,7 @@ def loops(profile: Profile) -> list[dict]:
     total = profile.total.instructions or 1
     result: list[dict] = []
     for head, sources in branches_to(program).items():
-        back = [pc for pc in sources if pc >= head and program.instr(pc).name == "BRA"]
+        back = [pc for pc in sources if pc >= head and program.instr(pc).name != "CALL"]
         if not back:
             continue
         end = max(back)

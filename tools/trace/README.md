@@ -54,17 +54,17 @@ just trace show --writes v5 --type q16_16       the same bits, read as another t
 - Lane 0 is on the left in text, and at the top in the report.
 
 ## The program in the report
-- **Loops** come from the program: a `BRA` to itself or backward closes one. A loop covers every pc
-  from its head, the branch target, to the last `BRA` back to that head. Nested loops have bars side
+- **Loops** come from the program: a branch to itself or backward closes one. A loop covers every pc
+  from its head, the branch target, to the last branch back to that head. Nested loops have bars side
   by side.
 - **Share** of a loop is the part of all executed instructions at these pcs. It includes inner
   loops, but not functions that the loop calls.
 - **Entries** count how often a warp came from outside the loop. **Iterations** are the entries plus
   the branches back to the head, so the last one may be partial, for example if the loop tests at
   its top.
-- **Taken** counts how often a `BRA` or `CALL` went to its branch target. The percentage is for
-  conditional branches. A conditional branch to the next pc has no number, because the trace cannot
-  show it. `RET` has no arrow, because its destination is a register.
+- **Taken** counts how often a branch or call went to its target. `SAVEXEC` and `SETEXEC` with a
+  target count as branches. The percentage is for conditional branches. A conditional branch to the
+  next pc has no number, because the trace cannot show it. `RET` has no arrow, because its destination is a register.
 - Click `→ 30` to go to a branch target and `← 22` to go back. Hover or focus a row to see its
   arrows.
 - The stronger the orange of a loop bar, the larger its share. The color of a count compares it with

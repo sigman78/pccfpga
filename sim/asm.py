@@ -24,6 +24,7 @@ from pathlib import Path
 
 from sim.disasm import format_instr
 from sim.isa import (
+    BRANCH_KINDS,
     IMMEDIATE_KINDS,
     MAX_STAGE,
     AsmError,
@@ -93,7 +94,7 @@ class Line:
 
     instr: Instr
     where: str
-    target: str | None = None  # label for the rel16 operand
+    target: str | None = None  # label of the branch target
     regs: dict[str, Reg] = field(default_factory=dict)
     annotation: str | None = None  # result type written after the mnemonic
 
@@ -153,6 +154,8 @@ def build_line(
         raise AsmError(f"unknown instruction {name}")
     type_, space, source = _split_modifiers(op, mods)
     order = _operand_order(op, space, type_)
+    if len(operands) == len(order) - 1 and op.operands[order[-1]] == "opt_rel16":
+        order.pop()
     if len(operands) != len(order):
         raise AsmError(f"{name} takes {len(order)} operands ({', '.join(order)})")
     given = dict(zip(order, operands, strict=True))
@@ -168,7 +171,7 @@ def build_line(
     for operand, value in given.items():
         kind = op.operands[operand]
         if kind in IMMEDIATE_KINDS:
-            if kind == "rel16" and isinstance(value, str):
+            if kind in BRANCH_KINDS and isinstance(value, str):
                 target, value = value, 0
             if not isinstance(value, int):
                 raise AsmError(f"{operand} must be a number")
@@ -205,10 +208,9 @@ class Program:
         self.instrs = [self._resolve(pc, line) for pc, line in enumerate(self.lines)]
 
     def _resolve(self, pc: int, line: Line) -> Instr:
-        kinds = self.isa.by_name[line.instr.name].operands.values()
-        if "rel16" not in kinds:
-            return line.instr
         instr = line.instr
+        if line.target is None and self.isa.branch_offset(instr) is None:
+            return instr
         if line.target is not None:
             if line.target not in self.labels:
                 raise AsmError(f"{line.where}: undefined label {line.target}")
@@ -279,11 +281,7 @@ class WarpIf:
         k = self._kernel
         k.label(self._skip)
         self._skip = k.new_label("endif")
-        flipped = k.sreg("u32")
-        k.XOR.u32(flipped, self._save, C.sr_exec)
-        k.SETEXEC(flipped)
-        k.free(flipped)
-        k.BRA.none(self._skip)
+        k.SETEXEC.xor(self._save, self._skip)
 
 
 class Kernel:
@@ -362,12 +360,11 @@ class Kernel:
         """Run the body only in lanes where `cond` holds (ARCH-030).
 
         Call `otherwise()` on the yielded handle to start the else part. The block uses one scalar
-        register from the allocator until it closes, and one more briefly at the else.
+        register from the allocator until it closes.
         """
         save = self.sreg("u32")
-        self.SAVEXEC(save, cond)
         block = WarpIf(self, save)
-        self.BRA.none(block._skip)
+        self.SAVEXEC(save, cond, block._skip)
         yield block
         self.label(block._skip)
         self.SETEXEC(save)
@@ -410,7 +407,7 @@ def _parse_operand(isa: Isa, kind: str, text: str) -> Reg | Pred | int | str:
     if kind in ("pdst", "psrc"):
         return _parse_pred(text)
     if kind in IMMEDIATE_KINDS:
-        if kind == "rel16" and text.startswith("."):
+        if kind in BRANCH_KINDS and text.startswith("."):
             return text[1:]
         try:
             return int(text, 0)
@@ -435,15 +432,23 @@ def _parse_statement(isa: Isa, text: str, where: str) -> Line:
     template = op.template(alias.space if alias else space, type_)
     if alias and alias.fixed:
         template = ", ".join(f"{{{n}}}" for n in order)
+
     # Punctuation must match; the spaces around it are optional.
-    pattern = r"\s*".join(
-        rf"(?P<{token[1:-1]}>[^\s,+\[\]]+)" if len(token) > 1 else re.escape(token)
-        for token in re.findall(r"{\w+}|\S", template)
-    )
-    operands = re.fullmatch(pattern, (rest or "").strip())
+    def match(template: str) -> re.Match | None:
+        pattern = r"\s*".join(
+            rf"(?P<{token[1:-1]}>[^\s,+\[\]]+)" if len(token) > 1 else re.escape(token)
+            for token in re.findall(r"{\w+}|\S", template)
+        )
+        return re.fullmatch(pattern, (rest or "").strip())
+
+    operands, hint = match(template), ""
+    if "opt_rel16" in op.operands.values():
+        operands = operands or match(op.template(space, type_, short=True))
+        hint = "; the branch target is optional"
     if not operands:
-        raise AsmError(f"{name} operands must look like: {template or '(none)'}")
-    values = [_parse_operand(isa, op.operands[n], operands[n]) for n in order]
+        raise AsmError(f"{name} operands must look like: {template or '(none)'}{hint}")
+    found = operands.groupdict()
+    values = [_parse_operand(isa, op.operands[n], found[n]) for n in order if n in found]
     return build_line(
         isa, name, mods, values, _parse_pred(guard) if guard else P0, annotation, where
     )

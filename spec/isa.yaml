@@ -2,7 +2,7 @@
 # Covers Stages 0 to 3. The rules are explained in docs/isa.md, whose tables are generated from this
 # file by tools/gen_docs.py. DEC-nnn: docs/decisions.md. ISS-nnn: docs/issues.md.
 
-rev: "0.8"
+rev: "0.10"
 
 # [msb, lsb]. Fields must be disjoint and cover all 64 bits.
 fields:
@@ -151,16 +151,19 @@ instructions:
     op: 0x07
     stage: 1
     exec: control
-    operands: {rd: sdst, rs1: psrc}
+    operands: {rd: sdst, rs1: psrc, imm16: opt_rel16}
     operand_types: {rd: u32}
-    semantics: "`rd = EXEC; EXEC = EXEC & ps1`"
+    semantics: "`rd = EXEC; EXEC = EXEC & ps1`; then branch if `EXEC == 0` (ISA-044)"
   - name: SETEXEC
     op: 0x08
     stage: 1
     exec: control
-    operands: {rs1: src}
+    spaces:  # DEC-068. Codes 2 and 3 are reserved.
+      set: {code: 0, implicit: true}
+      xor: {code: 1}
+    operands: {rs1: src, imm16: opt_rel16}
     operand_types: {rs1: u32}
-    semantics: "`EXEC = rs1[7:0]`, even when `EXEC == 0`"
+    semantics: "`EXEC = rs1[7:0]` or `EXEC = rs1[7:0] ^ EXEC`, even when `EXEC == 0`; then branch if the new `EXEC == 0` (ISA-044)"
 
   - name: ADD
     op: 0x10

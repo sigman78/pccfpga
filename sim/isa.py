@@ -15,7 +15,8 @@ MAX_STAGE = 3
 PRED_NEVER = 0b1000  # inverted p0
 
 REGISTER_KINDS = {"dst", "vdst", "sdst", "src"}
-IMMEDIATE_KINDS = {"s16", "rel16", "shift", "format", "alpha", "lane", "u32"}
+BRANCH_KINDS = {"rel16", "opt_rel16"}  # the text may leave out an `opt_rel16` of 0 (ISA-044)
+IMMEDIATE_KINDS = BRANCH_KINDS | {"s16", "shift", "format", "alpha", "lane", "u32"}
 OPERAND_KINDS = REGISTER_KINDS | IMMEDIATE_KINDS | {"pdst", "psrc"}
 EXEC_CLASSES = {"by_rd", "vector", "control"}
 
@@ -124,11 +125,15 @@ class Op:
         override = self.spaces[space].operand_types if space else {}
         return override.get(operand) or self.operand_types.get(operand, default)
 
-    def template(self, space: str | None, type_: str | None = None) -> str:
-        """Operand text of the given sub-op and type, with a {field} placeholder per operand."""
+    def template(self, space: str | None, type_: str | None = None, short: bool = False) -> str:
+        """Operand text of the given sub-op and type, with a {field} placeholder per operand.
+
+        `short` leaves out an optional branch target.
+        """
         operands = self.used_operands(space, type_).items()
         # A source format is written in the mnemonic instead.
-        return self.syntax or ", ".join(f"{{{name}}}" for name, k in operands if k != "format")
+        hidden = {"format", "opt_rel16"} if short else {"format"}
+        return self.syntax or ", ".join(f"{{{name}}}" for name, k in operands if k not in hidden)
 
 
 class Isa:
@@ -258,6 +263,15 @@ class Isa:
         exec_class = self.by_name[i.name].exec
         return exec_class == "control" or (exec_class == "by_rd" and i.rd in self.sgpr)
 
+    def branch_offset(self, i: Instr) -> int | None:
+        """Offset of a branch or call, or None if the next instruction always follows."""
+        kind = self.by_name[i.name].operands.get("imm16")
+        return i.imm if kind == "rel16" or (kind == "opt_rel16" and i.imm) else None
+
+    def is_conditional(self, i: Instr) -> bool:
+        """True if a branch may also go on to the next instruction."""
+        return i.name != "CALL" and i.space != "always"
+
     def source_type(self, i: Instr) -> Type | None:
         """Source format of a conversion, or None if its code is not legal."""
         types = self.by_name[i.name].types.values()
@@ -326,6 +340,7 @@ class Isa:
             None: (0, 0),
             "s16": (-(1 << 15), (1 << 15) - 1),
             "rel16": (-(1 << 15), (1 << 15) - 1),
+            "opt_rel16": (-(1 << 15), (1 << 15) - 1),
             "shift": (0, max(self.shifts)),
             "format": (0, (1 << 16) - 1),
             "alpha": (0, 255),
@@ -406,7 +421,7 @@ class Isa:
             regs["rs2"] = regs["rs3"] = 0
         else:
             imm = raw["imm16"]
-            if op.operands.get("imm16") in ("s16", "rel16") and imm >> 15:
+            if op.operands.get("imm16") in {"s16", *BRANCH_KINDS} and imm >> 15:
                 imm -= 1 << 16
         type_, space = modifier("type", op.types), modifier("space", op.spaces)
         high = frozenset()

@@ -288,6 +288,36 @@ def test_loop_entries(tmp_path):
     assert loop_numbers(path) == [(1, 1, 1, 1, 1)]
 
 
+def test_exec_branches_count_as_branches(tmp_path):
+    """ISA-044: with a target they are conditional branches, and without one they are none."""
+    path = tmp_path / "t.jsonl"
+    source = """
+        CMP.u32.ge p1, sr_warp_id, c_one
+        SAVEXEC s0, p1, .else
+        NOP
+    .else:
+        SETEXEC.xor s0, .end
+        NOP
+    .end:
+        SETEXEC s0
+        MOVI s1, 2
+    .again:
+        SETEXEC s0
+        SUB.u32 s1, s1, c_one
+        CMP.u32.ne p2, sr_zero, s1
+        SAVEXEC s2, ~p2, .again
+        SETEXEC s0
+        EXIT
+    """
+    record_run(path, source, block=(16, 1))
+    profile = analyze(path, Profile)
+    # Warp 0 skips the first part and warp 1 the second. Both run the loop twice.
+    rows = [(r["to"], r["count"], r["taken_count"], r["taken"]) for r in profile.rows()]
+    assert [rows[pc] for pc in (1, 3, 10)] == [(3, 2, 1, 0.5), (5, 2, 1, 0.5), (7, 4, 2, 0.5)]
+    assert rows[5] == rows[11] == (None, 2, None, None)
+    assert loop_numbers(path) == [(7, 10, 2, 4, 16)]
+
+
 def outside_branches():
     """Words that the assembler rejects: a branch before the program and one behind it."""
     isa = load()

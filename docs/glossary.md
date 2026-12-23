@@ -41,7 +41,7 @@ Two columns list other words for a term:
 | **Control instruction** | Runs once per warp and steers it: branches, `EXEC`, `BAR`, `VOTE` and others (ISA-043) | | |
 | **Uniform** | A value that is the same in all lanes by construction, such as an sGPR (ARCH-022) | Warp-uniform | Constant, scalar |
 | **Varying** | A value that may differ between lanes | Divergent value | |
-| **Branch** | `BRA`. The whole warp takes it or not. `CALL` and `RET` are named separately | Jump | |
+| **Branch** | `BRA`, or `SAVEXEC` or `SETEXEC` with a target (ISA-044). The whole warp takes it or not. `CALL` and `RET` are named separately | Jump | |
 | **Barrier** | `BAR`: all warps of a workgroup wait for each other (ARCH-043) | Workgroup barrier | Fence, which orders memory without waiting for other warps |
 
 ## Instructions and data

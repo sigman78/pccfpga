@@ -483,18 +483,25 @@ class Core:
         value = {"ballot": ballot, "any": ballot != 0, "all": ballot == warp.exec}[i.space]
         self._write(warp, i.rd, {0: int(value)}, record)
 
-    def _savexec(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+    def _set_exec(self, warp: Warp, i: Instr, mask: int, record: dict) -> int | None:
+        """Write EXEC, then branch if no lane is left (ISA-044)."""
+        warp.exec = record["rd_writes"]["exec"] = mask
+        return None if mask else warp.pc + 1 + i.imm
+
+    def _savexec(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> int | None:
         narrowed = self._pred_mask(warp, i.rs1)
         self._write(warp, i.rd, {0: warp.exec}, record)
-        warp.exec = record["rd_writes"]["exec"] = narrowed
+        return self._set_exec(warp, i, narrowed, record)
 
-    def _setexec(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+    def _setexec(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> int | None:
         mask = self.read(warp, i.rs1, 0)
+        if i.space == "xor":
+            mask ^= warp.exec
         if mask & ~warp.launch_mask:
             raise ControlFault(
                 f"{mask:#010x} enables lanes outside the launch mask {warp.launch_mask:#04x}"
             )
-        warp.exec = record["rd_writes"]["exec"] = mask
+        return self._set_exec(warp, i, mask, record)
 
     def _bra(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> int | None:
         if i.space == "always" or (self.read(warp, i.rs1, 0) == 0) == (i.space == "z"):

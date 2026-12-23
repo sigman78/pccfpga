@@ -52,8 +52,7 @@ def kernel() -> Kernel:
     k.FMA.q8_24.rnd(yy, zy, zy, C.sr_zero, 24)
     k.ADD.q8_24(size, xx, yy)
     k.CMP.q8_24.le(inside, size, four)
-    k.SAVEXEC(scratch, inside)  # lanes that escaped keep their count
-    k.BRA.none("color")
+    k.SAVEXEC(scratch, inside, "color")  # lanes that escaped keep their count
     k.ADD.q8_24(zx, zx, zx)
     k.FMA.q8_24.rnd(zy, zx, zy, cy, 24)
     k.SUB.q8_24(zx, xx, yy)

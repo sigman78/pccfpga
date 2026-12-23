@@ -9,8 +9,7 @@
 | **ISS-001** | RTL | Are the opcode numbers final? DEC-006 fixes only `0x00` and `0x01`. | Numbers grouped by function in `spec/isa.yaml`, with later-stage opcodes reserved |
 | **ISS-031** | First target with `HAS_FP32` or a texture unit | How do optional units reach the ISA? `f32` needs a type code (`110` and `111` are free), a stage and semantics. `STAGE_MAX` cannot say whether a target has `f32` or `TEX`, so a binary needs another way to declare them. | `HAS_FP32` is accepted and has no effect. There is no `HAS_TMU`. |
 | **ISS-035** | Not scheduled | Should special registers hold the position in the grid, `bid * bdim + tid`? Future proposal: `docs/proposals/ISS-035-grid-position.md`. | Kernels compute it |
-| **ISS-036** | RTL | Should `SAVEXEC` and `SETEXEC` branch when `EXEC` becomes 0? Working proposal: `docs/proposals/ISS-036-exec-branch.md`. | A separate `BRA.none` follows |
-| **ISS-037** | RTL | How long do scalar, branch and `EXEC` instructions occupy the pipeline, and how long does their warp wait? | Not specified. The simulator has no timing (SIM-009) |
+| **ISS-037** | RTL | How long do scalar, branch and `EXEC` instructions occupy the pipeline, and how long does their warp wait? This includes the branch of `SAVEXEC` and `SETEXEC`, which depends on the `EXEC` that the same instruction computes (ISA-044). | Not specified. The simulator has no timing (SIM-009) |
 
 ## Closed
 
@@ -50,3 +49,4 @@ The Rev 0.1 review items A1–D3 were closed as DEC-001 to DEC-026.
 | **ISS-032** | Definition of Stage 3 | DEC-058 to DEC-061 |
 | **ISS-033** | Contents of a trace file | DEC-062 |
 | **ISS-034** | Adjustments before RTL, from traces | DEC-063 |
+| **ISS-036** | `SAVEXEC` and `SETEXEC` with a branch | DEC-068 |

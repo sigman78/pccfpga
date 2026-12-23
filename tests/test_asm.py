@@ -21,7 +21,7 @@ def test_text_round_trip_for_every_variant():
     instrs = [random_instr(rng, *variant) for variant in VARIANTS for _ in range(20)]
     rng.shuffle(instrs)
     for pc, i in enumerate(instrs):
-        if "rel16" in ISA.by_name[i.name].operands.values():
+        if ISA.branch_offset(i) is not None:
             instrs[pc] = replace(i, imm=rng.randrange(len(instrs)) - (pc + 1))
     encoded = [ISA.encode(i) for i in instrs]
     text = "".join(disasm(ISA, w) + "\n" for w in encoded)
@@ -169,18 +169,34 @@ def test_warp_if_else():
     program = k.program()
     program.check()
     assert program.words() == words("""
-        SAVEXEC s0, p1
-        BRA.none .else
+        SAVEXEC s0, p1, .else
         MOVI v0, 1
     .else:
-        XOR.u32 s1, s0, sr_exec
-        SETEXEC s1
-        BRA.none .end
+        SETEXEC.xor s0, .end
         MOVI v0, 2
     .end:
         SETEXEC s0
         EXIT
     """)
+
+
+def test_exec_branch_target_is_optional():
+    """ISA-044 and ISA-080: no target, a written 0 and a label on the next line are the same."""
+    for text in ("SETEXEC s0", "SAVEXEC s0, ~p1", "SETEXEC.xor s0"):
+        plain = words(f"{text}\nEXIT")
+        assert plain == words(f"{text}, 0\nEXIT") == words(f"{text}, .a\n.a: EXIT")
+        assert parse(f"{text}, 0\nEXIT").text() == f"{text}\nEXIT\n"
+        assert words(text)  # as the last instruction, which has no next one
+        with pytest.raises(AsmError, match="outside the program"):
+            parse(f"{text}, .end\n.end:")
+        with pytest.raises(AsmError, match="branch target is optional"):
+            parse(f"{text}, 1, 2")
+    assert words("SETEXEC.set s0, 1\nNOP\nEXIT") == words("SETEXEC s0, .a\nNOP\n.a: EXIT")
+    with pytest.raises(AsmError, match="set, xor"):
+        parse("SETEXEC.or s0")
+    k = Kernel()
+    with pytest.raises(AsmError, match="takes 3 operands"):
+        k.SAVEXEC(k.sreg())
 
 
 def test_warp_if_nests_and_rejects_second_else():

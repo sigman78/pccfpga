@@ -90,9 +90,14 @@ class Program:
         return format_instr(self.isa, instr) if instr else "(no legal instruction)"
 
     def branch_target(self, pc: int) -> int | None:
-        """Destination of a BRA or CALL."""
+        """Destination of a branch or call. None also stands for an EXEC write without a target."""
         instr = self.instr(pc)
-        return pc + 1 + instr.imm if instr and instr.name in ("BRA", "CALL") else None
+        offset = self.isa.branch_offset(instr) if instr else None
+        return None if offset is None else pc + 1 + offset
+
+    def is_conditional(self, pc: int) -> bool:
+        """True for a branch that may also go on to the next instruction."""
+        return self.branch_target(pc) is not None and self.isa.is_conditional(self.instr(pc))
 
     def result_type(self, instr: Instr) -> str | None:
         """Type of the value written to `rd`, or None for raw bits."""

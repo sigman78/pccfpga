@@ -1,7 +1,7 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 0.9
-Last changed: 2026.12.22
+Rev: 0.10
+Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
 
@@ -276,6 +276,7 @@ ADD.i32 v0, v0, v1
 - **ISA-041** **Branch conditions:** `BRA` tests one uniform value, `rs1`. `BRA.always`, written `BRA`, has `rs1 = 0`. (DEC-003)
 - **ISA-042** **Votes:** `VOTE` looks only at lanes in `EXEC`. When `EXEC == 0`, `ballot` and `any` return 0 and `all` returns 1. (DEC-020)
 - **ISA-043** **Control instructions:** `NOP`, `EXIT`, `BRA`, `CALL`, `RET`, `BAR`, `SAVEXEC`, `SETEXEC` and `VOTE` run once per warp and must have `pred = 0`. (DEC-004)
+- **ISA-044** **`EXEC` branches:** `SAVEXEC` and `SETEXEC` first write `EXEC`. If the new value is 0, they then branch to `pc + 1 + sext(imm16)`, as `BRA` does. The target is optional: without one, `imm16` is 0 and the next instruction follows in any case. `SETEXEC` has the sub-ops `set` (`space = 00`, written `SETEXEC`) and `xor` (`01`), and codes `10` and `11` are illegal. `SAVEXEC` has no sub-ops, so its `space` must be `00`. (DEC-068)
 
 **ISA-050** The assembler provides these aliases, which have no encoding of their own:
 
@@ -301,8 +302,8 @@ ADD.i32 v0, v0, v1
 | `0x04` | `CALL` | 1 | `sd, imm16` | — | — | `rd = pc + 1; pc = pc + 1 + imm16` |
 | `0x05` | `RET` | 1 | `rs1` | — | — | `pc = rs1` |
 | `0x06` | `BAR` | 1 | — | — | — | Workgroup barrier; orders `LDS` and `GLOB` accesses |
-| `0x07` | `SAVEXEC` | 1 | `sd, ps1` | — | — | `rd = EXEC; EXEC = EXEC & ps1` |
-| `0x08` | `SETEXEC` | 1 | `rs1` | — | — | `EXEC = rs1[7:0]`, even when `EXEC == 0` |
+| `0x07` | `SAVEXEC` | 1 | `sd, ps1[, imm16]` | — | — | `rd = EXEC; EXEC = EXEC & ps1`; then branch if `EXEC == 0` (ISA-044) |
+| `0x08` | `SETEXEC` | 1 | `rs1[, imm16]` | — | `00` `set`, `01` `xor` | `EXEC = rs1[7:0]` or `EXEC = rs1[7:0] ^ EXEC`, even when `EXEC == 0`; then branch if the new `EXEC == 0` (ISA-044) |
 | `0x10` | `ADD` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `rs1 + rs2`, wrapping; floating-point for `f16`, see ISA-072 |
 | `0x11` | `SUB` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `rs1 - rs2`, wrapping; floating-point for `f16`, see ISA-072 |
 | `0x12` | `MUL` | 0 | `rd, rs1, rs2` | `u32`, `i32` | — | Low 32 bits of `rs1 * rs2` |
@@ -350,6 +351,9 @@ CMP.i32.lt p1, v0, v1
 PLOG.and p3, p1, ~p2
 SEL.u32 v2, v0, v1, ~p1
 BRA.nz s4, -7
+SAVEXEC s0, p1, 4
+SETEXEC.xor s0, 2
+SETEXEC s0
 FMA.q16_16.rnd.sat v3, v0, v1, v2, 24
 CVT.i32.q16_16.rnd.sat v1, v0
 ADD.f16 v0.h, v1, v2.h
@@ -357,9 +361,10 @@ ADD.f16 v0.h, v1, v2.h
 
 - Opcodes are upper case. Types, sub-ops and modifiers are lower case.
 - Addresses always show all three terms. `MOVI` immediates are 8-digit hex and all others are decimal.
-- An instruction without a guard has no `@p0`. `BRA.always` is written `BRA`.
+- An instruction without a guard has no `@p0`. `BRA.always` is written `BRA`, and `SETEXEC.set` is written `SETEXEC`.
+- The branch offset of `SAVEXEC` and `SETEXEC` is left out if it is 0. The assembler also accepts a written 0. (DEC-068)
 
-**ISA-081** The assembler also accepts these, which the disassembler never prints: labels (`.loop:`) as `BRA` and `CALL` targets, the aliases of ISA-050, `@p0`, `//` comments, and the type marks of ISA-083 and ISA-084. (DEC-030, DEC-039)
+**ISA-081** The assembler also accepts these, which the disassembler never prints: labels (`.loop:`) as `BRA`, `CALL`, `SAVEXEC` and `SETEXEC` targets, the aliases of ISA-050, `@p0`, `//` comments, and the type marks of ISA-083 and ISA-084. (DEC-030, DEC-039)
 
 ### 6.2 Static Types
 The assembler tracks the type of every register value. Types are not encoded, so a program that fails these checks still has a well-defined encoding. (DEC-029)
@@ -367,7 +372,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 - **ISA-082** **Known results:** A typed instruction yields its own type. `LD.u8` and `LD.u16` yield `u32`. `LD.i8` and `LD.i16` yield `i32`. `CALL`, `SAVEXEC` and `VOTE` yield `u32`. (DEC-039)
 - **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:q16_16 v0, 0x00018000` or `LD.b32.glob:f16x2 v1, [s0 + v0 + 0]`. A typed register declared in the Python DSL does the same. Annotations and bitcasts also accept the spellings `q16.16` and `q8.24`.
 - **ISA-084** **Bitcast:** `v0:u32` on a source operand reads the bits as that type, for that use only. It emits no instruction. (DEC-039)
-- **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. `EXEC` counts as fully restored only by `SETEXEC` from a register that `SAVEXEC` filled at full `EXEC`. `RET` may return to any `CALL`. (DEC-040)
+- **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. `EXEC` counts as fully restored only by `SETEXEC`, not `SETEXEC.xor`, from a register that `SAVEXEC` filled at full `EXEC`. `RET` may return to any `CALL`. (DEC-040)
 - **ISA-086** **`FMA` factors:** `rs1` and `rs2` of a fixed-point `FMA` must have a known format, because `S` depends on it. An unannotated `MOVI` or `LD.b32` result there is an error, even if another use has pinned its type. Integer registers and constants count as `i32`, with no fractional bits. `sr_zero` fits any shift. A `u32` value is rejected, because `FMA` is signed. (DEC-029, DEC-057)
 - **ISA-088** **Register halves:** `.h` after a register is its high half, and no suffix is the low half: `ADD.f16 v0.h, v1, v2.h`. A bitcast follows it: `v1.h:f16`. The Python DSL writes `v.h`. It is legal only on `f16` operands. (DEC-058)
 - **ISA-089** **Static types of halves:** `f16` and `f16x2` are interchangeable on source operands, so `c_f16x2_one` also serves as an `f16` 1.0. A write to one half makes the whole register `f16`. The simulator catches a half that was never written (SIM-002), but not an old value of another type in the kept half. `LD.u16` yields `u32`, to be read as `v0:f16`. (DEC-058)
@@ -376,6 +381,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
+- **0.10** (2026.12.23): Applied DEC-068: added ISA-044. Encoded branch targets on `SAVEXEC` and `SETEXEC`, and `SETEXEC.xor`. Older encodings keep their meaning.
 - **0.9** (2026.12.22): Wording follows `docs/glossary.md` (DEC-065).
 - **0.8** (2026.12.22): Applied DEC-058 to DEC-061. Added ISA-071 to ISA-076, ISA-088 and ISA-089. Encoded `f16` and `f16x2` arithmetic, `f16` in `CVT`, `SFU` and `SHFL`, which completes Stage 3.
 - **0.7** (2026.12.22): Applied DEC-055 to DEC-057.

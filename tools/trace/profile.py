@@ -15,7 +15,7 @@ class Profile:
     def __init__(self, program: Program):
         self.program = program
         self.at: dict[int, Counters] = {}
-        self.taken: Counter[int] = Counter()  # branches by pc
+        self.taken: Counter[int] = Counter()  # conditional branches by pc
         # How often a warp executed one pc right after another. -1 stands for the start of a warp.
         self.pairs: Counter[tuple[int, int]] = Counter()
         self._last: dict[WarpKey, int] = {}
@@ -26,7 +26,7 @@ class Profile:
         last = self._last.get(key, -1)
         self._last[key] = pc
         self.pairs[last, pc] += 1
-        if last >= 0 and self.program.instr(last).name == "BRA":
+        if last >= 0 and self.program.is_conditional(last):
             self.taken[last] += pc != last + 1
 
         counters = self.at.setdefault(pc, Counters(self.program.target))
@@ -56,8 +56,7 @@ class Profile:
         rows = []
         for pc in range(len(self.program.words)):
             c = self.at.get(pc, Counters(self.program.target))
-            instr = self.program.instr(pc)
-            conditional = instr and instr.name == "BRA" and instr.space != "always"
+            conditional = self.program.is_conditional(pc)
             to = self.program.branch_target(pc)
             # A conditional branch to the next pc looks the same whether it was taken or not.
             known = to is not None and not (conditional and to == pc + 1)

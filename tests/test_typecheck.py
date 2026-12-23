@@ -149,6 +149,32 @@ BAD = {
         SETEXEC s1
         AND.u32 v3, v0, v0
     """,
+    "ISA-085 xor form of the else part": """
+        ADD.i32 v0, v1, v1
+        SAVEXEC s0, p1, .else
+        ADD.u32 v0, v2, v2
+    .else:
+        SETEXEC.xor s0, .end
+        AND.u32 v3, v0, v0
+    .end:
+        SETEXEC s0
+    """,
+    "ISA-085 xor does not restore EXEC": """
+        ADD.i32 v0, v1, v1
+        SAVEXEC s0, p1
+        SETEXEC.xor s0
+        ADD.u32 v0, v2, v2
+        SETEXEC s0
+        AND.u32 v3, v0, v0
+    """,
+    "ISA-044 type that only the branch carries": """
+        ADD.i32 v0, v1, v1
+        SAVEXEC s0, p1, .skip
+        SETEXEC s0
+        ADD.u32 v0, v2, v2
+    .skip:
+        AND.u32 v3, v0, v0
+    """,
     "ISA-085 call returns the callee's type": """
         CALL s0, .f
         AND.u32 v3, v0, v0

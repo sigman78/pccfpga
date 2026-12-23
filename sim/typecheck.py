@@ -112,7 +112,7 @@ class _Checker:
             inactive, full = _union(active, inactive), False
         elif i.name == "SETEXEC":
             # Any lane may now be active, so its value may come from either side.
-            full = i.rs1 in masks
+            full = i.space == "set" and i.rs1 in masks
             active = _union(active, inactive)
             inactive = {} if full else active
 
@@ -129,14 +129,15 @@ class _Checker:
 
     def successors(self, pc: int) -> list[int]:
         i = self.program.instrs[pc]
-        target = pc + 1 + i.imm
+        offset = self.isa.branch_offset(i)
         if i.name == "EXIT":
             return []
         if i.name == "RET":
             return self.return_points
-        if i.name == "CALL" or (i.name == "BRA" and i.space == "always"):
-            return [target]
-        return [target, pc + 1] if i.name == "BRA" else [pc + 1]
+        if offset is None:
+            return [pc + 1]
+        target = pc + 1 + offset
+        return [target, pc + 1] if self.isa.is_conditional(i) else [target]
 
     def flow(self) -> dict[int, State]:
         """State before each reachable instruction."""
