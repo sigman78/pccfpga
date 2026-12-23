@@ -22,7 +22,7 @@ class WarpHistory:
     key: WarpKey
     instructions: int = 0
     vector: int = 0
-    lost: int = 0  # lane slots of vector instructions that EXEC left empty
+    lost: int = 0  # lanes that EXEC switched off in vector instructions
     path: int = 0  # equal for warps that executed the same sequence of pcs
     off_since: dict[int, int] = field(default_factory=dict)  # inactive lane: pc that disabled it
     segments: list[Segment] = field(default_factory=list)
@@ -34,7 +34,7 @@ class WarpAnalysis:
     def __init__(self, program: Program):
         self.program = program
         self.warps: dict[WarpKey, WarpHistory] = {}
-        self.lost_after: Counter[int] = Counter()  # lost slots by the pc that disabled the lane
+        self.lost_after: Counter[int] = Counter()  # lost lanes by the pc that disabled them
         self.active_lanes: Counter[int] = Counter()  # vector instructions by popcount(EXEC)
 
     def add(self, record: dict) -> None:
@@ -69,9 +69,9 @@ class WarpAnalysis:
         warp.exited |= instr.name == "EXIT"
 
     def utilization(self, warp: WarpHistory) -> float:
-        """Share of lane slots in use, as in SIM-006."""
-        slots = warp.vector * self.program.target.warp_size
-        return 1 - warp.lost / slots if slots else 0.0
+        """Share of lanes in use, as in SIM-006."""
+        lanes = warp.vector * self.program.target.warp_size
+        return 1 - warp.lost / lanes if lanes else 0.0
 
     def paths(self) -> Counter[int]:
         return Counter(warp.path for warp in self.warps.values())
@@ -99,8 +99,8 @@ class WarpAnalysis:
 class Timeline:
     """Resident warps over issue order, in at most `columns` cells per row.
 
-    A row is reused when its warp exits, as a warp slot is. The trace has no slot numbers, so the
-    rows need not match the slots of the simulator.
+    A row is reused when its warp exits, as a warp slot is. The trace has no numbers for them, so
+    the rows need not match the warp slots of the simulator.
     """
 
     def __init__(self, program: Program, columns: int = 600):

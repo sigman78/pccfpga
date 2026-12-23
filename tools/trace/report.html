@@ -11,6 +11,9 @@
   --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,.1); --bar: #257de0; --bad: #dc3c3d;
   --r1: #cce3fd; --r2: #9dc8f7; --r3: #6aabf1; --r4: #338ced;
   --r5: #257de0; --r6: #2370cd; --r7: #1757ac; --r8: #0e3d7e;
+  --hot: #cf550d;
+  --load: #008a17; --math: #257de0; --store: #f2a600; --lanes: #6a4ce2; --flow: #ee7fac;
+  --move: #c2c2c2;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -19,6 +22,9 @@
     --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,.1); --bar: #338ced;
     --r1: #0e3d7e; --r2: #1757ac; --r3: #2370cd; --r4: #257de0;
     --r5: #338ced; --r6: #6aabf1; --r7: #9dc8f7; --r8: #cce3fd;
+    --hot: #cf550d;
+    --load: #0aac23; --math: #338ced; --store: #d28e05; --lanes: #9887ef; --flow: #e24d8b;
+    --move: #474747;
   }
 }
 * { box-sizing: border-box; }
@@ -32,7 +38,8 @@ section { background: var(--surface); border: 1px solid var(--ring); border-radi
   padding: 16px; min-width: 0; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; }
 .tiles strong { display: block; font-size: 26px; font-weight: 600; }
-.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+.pair { display: grid; gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
 .fault { border-left: 4px solid var(--bad); }
 .fault p { color: var(--ink); }
 canvas { display: block; width: 100%; margin-top: 12px; }
@@ -59,10 +66,29 @@ td { text-align: right; padding: 3px 10px; border-bottom: 1px solid var(--grid);
 code { font: 12.5px ui-monospace, Consolas, monospace; }
 .never { color: var(--muted); }
 .meter { display: inline-block; width: 90px; height: 8px; margin-right: 8px; }
+.meter + span { display: inline-block; min-width: 3.4em; }
 .meter i { display: block; height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer;
   text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 3px; }
 tr.chosen td { background: var(--grid); }
+/* Program: the svg lies over the first column, which leaves room for loop bars and arrows. */
+.listing { position: relative; }
+.listing svg { position: absolute; left: 0; top: 0; pointer-events: none; }
+.listing td.margin { padding: 0; }
+.listing tr:focus { outline: 2px solid var(--bar); outline-offset: -2px; }
+.listing tr.linked td { background: var(--grid); }
+.listing .heat { background: color-mix(in srgb, var(--hot) var(--part), var(--surface)); }
+#loops { width: auto; }
+.group { background: color-mix(in srgb, var(--group) 13%, transparent);
+  border-left: 3px solid var(--group); border-radius: 0 3px 3px 0; padding: 2px 8px 2px 6px; }
+.listing td button { font-size: 12px; margin-left: 10px; }
+.listing td button.back { color: var(--muted); }
+.word { color: var(--muted); }
+.arrow { fill: none; stroke: var(--muted); stroke-width: 1.25; opacity: .65; }
+.arrow.unused { stroke-dasharray: 1.5 2.5; }
+.tip { fill: var(--muted); }
+.arrow.on { stroke: var(--ink); stroke-width: 2; opacity: 1; }
+.tip.on { fill: var(--ink); }
 #tip { position: fixed; display: none; pointer-events: none; background: var(--surface);
   border: 1px solid var(--axis); border-radius: 6px; padding: 8px 10px; font-size: 12px;
   box-shadow: 0 4px 16px rgba(0,0,0,.18); max-width: 320px; z-index: 2; }
@@ -85,7 +111,7 @@ tr.chosen td { background: var(--grid); }
   <div class="pair">
     <section>
       <h2>Active lanes per vector instruction</h2>
-      <p>Vector instructions by the number of lanes that EXEC enabled.</p>
+      <p>Vector instructions by the number of active lanes in EXEC.</p>
       <div class="columns" id="lanes"></div>
     </section>
     <section>
@@ -108,8 +134,17 @@ tr.chosen td { background: var(--grid); }
   </section>
   <section>
     <h2>Program</h2>
-    <p>Lanes is the mean per vector instruction. Lines is per GLOB access. A &gt; marks a branch target.</p>
-    <div class="scroll" style="max-height:none"><table id="code"></table></div>
+    <p>All counts are executed instructions. Share is of all instructions. Lanes is the mean per
+      vector instruction. Taken is how often a BRA or CALL went to its branch target. Lines is per
+      GLOB access. The stronger the orange of a count or loop bar, the larger its share. A dotted
+      arrow was never taken.</p>
+    <div id="loops-part" hidden>
+      <div class="scroll" style="max-height:260px"><table id="loops"></table></div>
+    </div>
+    <div class="legend" id="groups"></div>
+    <div class="scroll" style="max-height:none">
+      <div class="listing"><table id="code"></table><svg id="arrows" aria-hidden="true"></svg></div>
+    </div>
   </section>
 </main>
 <div id="tip"></div>
@@ -148,7 +183,7 @@ function meter(share, text) {
   const e = make("span"), track = make("span", null, "meter"), fill = make("i");
   fill.style.width = percent(share);
   track.append(fill);
-  e.append(track, text);
+  e.append(track, make("span", text));
   return e;
 }
 function tip(event, lines) {
@@ -270,10 +305,10 @@ D.lanes.forEach((n, lanes) => {
 
 // Causes and barriers
 $("causes-note").textContent = D.lost
-  ? `${count(D.lost)} lane slots were empty. Each is charged to the instruction that switched the lane off.`
+  ? `${count(D.lost)} lanes were lost. Each is charged to the instruction that switched it off.`
   : "No vector instruction ran with a lane switched off.";
-if (D.lost) table("causes", ["pc", "lost slots", "share", "instruction"], D.causes.map(
-  ([pc, text, slots]) => [pc, count(slots), meter(slots / D.lost, percent(slots / D.lost)),
+if (D.lost) table("causes", ["pc", "lost lanes", "share", "instruction"], D.causes.map(
+  ([pc, text, lanes]) => [pc, count(lanes), meter(lanes / D.lost, percent(lanes / D.lost)),
     make("code", text)]), [3]);
 if (D.barriers.length) {
   $("barriers-section").hidden = false;
@@ -285,7 +320,7 @@ if (D.barriers.length) {
 // One warp
 let chosen = 0;
 const LANE = 14;
-const warpRows = table("warps", ["warp", "instructions", "lanes used", "lost slots", "EXEC changes",
+const warpRows = table("warps", ["warp", "instructions", "lanes used", "lost lanes", "EXEC changes",
   "barriers"], D.warps.map((w, n) => {
     const b = make("button", D.warpNames[n]);
     b.addEventListener("click", () => chooseWarp(n));
@@ -340,16 +375,151 @@ explore($("warp"), () => [Math.max(1, $("warp").clientWidth / 200), LANE + GAP],
 });
 
 // Program
-const targets = new Set(D.code.map(r => r.to)), top_ = Math.max(...D.code.map(r => r.share), 1e-9);
+const top_ = Math.max(1, ...D.code.map(r => r.count));
 const show = (x, digits = 2) => x === null ? "" : x.toFixed(digits);
-table("code", ["pc", "count", "share", "lanes", "taken", "lines", "conflicts", "", "instruction"],
-  D.code.map(r => [r.pc, count(r.count), meter(r.share / top_, percent(r.share)), show(r.lanes),
-    r.taken === null ? "" : percent(r.taken, 0), show(r.lines), r.conflicts === null ? "" :
-    count(r.conflicts), targets.has(r.pc) ? ">" : "",
-    make("code", r.text + (r.to === null ? "" : "  → " + r.to))]), [7, 8]
-).forEach((row, n) => row.classList.toggle("never", !D.code[n].count));
+const span = loop => loop.head === loop.end ? `${loop.head}` : `${loop.head}–${loop.end}`;
+const heat = share => share ? `color-mix(in srgb, var(--hot) ${percent(.3 + .7 * share)}, var(--surface))`
+  : "var(--axis)";
+const perEntry = loop => loop.entries ? show(loop.iterations / loop.entries, 1) : "";
+const sources = new Map(D.arrows.map(a => [a.to, a.from]));
 
-function draw() { drawTimeline(); drawRamp(); drawWarp(); }
+function link(text, pc, label, className) {
+  const b = make("button", text, className);
+  b.setAttribute("aria-label", label);
+  b.addEventListener("click", () => go(pc));
+  return b;
+}
+function instruction(r) {
+  const e = make("span"), code = make("code", r.text, "group");
+  code.style.setProperty("--group", `var(--${r.group || "axis"})`);
+  e.append(code);
+  if (r.to !== null) e.append(D.code[r.to] ? link("→ " + r.to, r.to, "Go to branch target " + r.to)
+    : make("span", `  → ${r.to}, outside the program`, "word"));
+  const from = sources.get(r.pc) || [];
+  for (const pc of from.slice(0, 4))
+    e.append(link("← " + pc, pc, "Go to the branch at " + pc, "back"));
+  if (from.length > 4) e.append(make("span", `  and ${from.length - 4} more`, "word"));
+  return e;
+}
+const taken = r => !r.count || r.taken_count === null ? ""
+  : count(r.taken_count) + (r.taken === null ? "" : ` · ${percent(r.taken, 0)}`);
+const codeRows = table("code", ["", "pc", "instruction", "count", "share", "lanes",
+  "taken", "lines", "conflicts"], D.code.map(r => [null, r.pc, instruction(r),
+    count(r.count), percent(r.share), show(r.lanes), taken(r), show(r.lines),
+    r.conflicts === null ? "" : count(r.conflicts)]), [2]);
+codeRows.forEach((row, pc) => {
+  const n = D.code[pc].count;
+  row.classList.toggle("never", !n);
+  row.tabIndex = -1;
+  row.cells[0].className = "margin";
+  if (n) {
+    row.cells[3].className = "heat";
+    row.cells[3].style.setProperty("--part", percent(.55 * n / top_));
+  }
+  row.cells[0].addEventListener("pointermove", e => {
+    const around = D.loops.filter(l => l.head <= pc && pc <= l.end).reverse();
+    const texts = around.map(l => `loop at pc ${span(l)}: ${loopText(l)}`);
+    tip(e, around.length ? ["pc " + pc, ...texts] : null);
+  });
+  row.cells[0].addEventListener("pointerleave", () => tip());
+  row.addEventListener("pointermove", e => {
+    // Scrolling to a branch target also moves rows under a resting pointer. That is no hover.
+    const moved = e.clientX !== pointer.x || e.clientY !== pointer.y;
+    pointer = { x: e.clientX, y: e.clientY };
+    if (moved && marked !== pc) mark(pc);
+  });
+  row.addEventListener("pointerleave", () => mark(focused()));
+  row.addEventListener("focusin", () => mark(pc));
+  row.addEventListener("focusout", () => mark(null));
+});
+let pointer = {}, marked = null;  // last pointer position, and the pc whose arrows stand out
+const focused = () => {
+  const pc = codeRows.indexOf(document.activeElement.closest("tr"));
+  return pc < 0 ? null : pc;
+};
+function go(pc) {
+  codeRows[pc].cells[1].scrollIntoView({ block: "center" });
+  codeRows[pc].focus({ preventScroll: true });
+}
+
+function loopText(loop) {
+  if (!loop.instructions) return "never ran";
+  const n = loop.iterations;
+  return `${percent(loop.share)} of all instructions · ${count(n)} iteration${n === 1 ? "" : "s"}` +
+    (loop.entries ? ` · ${perEntry(loop)} per entry` : "");
+}
+if (D.loops.length) {
+  $("loops-part").hidden = false;
+  const byShare = [...D.loops].sort((a, b) => b.share - a.share || a.head - b.head);
+  table("loops", ["loop at pc", "share", "entries", "iterations", "per entry"],
+    byShare.map(l => [link(span(l), l.head, "Go to loop " + span(l)),
+      percent(l.share), count(l.entries), count(l.iterations), perEntry(l)]), [0]
+  ).forEach((row, n) => row.classList.toggle("never", !byShare[n].instructions));
+}
+
+// Loop bars and arrows, in the first column of the listing
+const BAR = 3, ARROW = 8, svg = $("arrows");
+const barsWidth = D.loops.length ? (BAR + 3) * (1 + Math.max(...D.loops.map(l => l.depth))) + 4 : 0;
+const arrowColumns = 1 + Math.max(-1, ...D.arrows.map(a => a.column));
+const margin = barsWidth + (arrowColumns && ARROW * (arrowColumns + 1) + 4);
+$("code").rows[0].cells[0].style.minWidth = margin + "px";
+let paths = [];  // [element, from, to]; an arrowhead has no `from`
+function shape(tag, className, attributes) {
+  const e = document.createElementNS(svg.namespaceURI, tag);
+  e.setAttribute("class", className);
+  for (const [name, value] of Object.entries(attributes)) e.setAttribute(name, value);
+  svg.append(e);
+  return e;
+}
+function drawArrows() {
+  const base = svg.parentNode.getBoundingClientRect().top;
+  const at = (row, part) => {
+    const box = row.getBoundingClientRect();
+    return box.top - base + part * box.height;
+  };
+  svg.replaceChildren();
+  svg.setAttribute("width", margin);
+  svg.setAttribute("height", $("code").offsetHeight);
+  D.loops.forEach(loop => {
+    const y = at(codeRows[loop.head], 0) + 2;
+    shape("rect", "", { x: loop.depth * (BAR + 3), y, width: BAR, rx: 1.5,
+      height: at(codeRows[loop.end], 1) - y - 2 }).style.fill = heat(loop.share);
+  });
+  paths = [];
+  for (const { to, from, column } of D.arrows) {
+    // A row can hold a branch and be a branch target, so arrows leave below its middle and
+    // arrive above.
+    const x = margin - 4 - ARROW * (column + 1), end = at(codeRows[to], .35);
+    for (const pc of from) {
+      const unused = D.code[pc].taken_count === 0 ? " unused" : "";
+      paths.push([shape("path", "arrow" + unused,
+        { d: `M${margin} ${at(codeRows[pc], .68)}H${x}V${end}H${margin - 4}` }), pc, to]);
+    }
+    paths.push([shape("path", "tip", { d: `M${margin} ${end}l-6 -3.5v7z` }), null, to]);
+  }
+  mark(focused());
+}
+// Point out the arrows from and to one row.
+function mark(pc) {
+  marked = pc;
+  codeRows.forEach(row => row.classList.remove("linked"));
+  for (const [path, from, to] of paths) {
+    const on = pc !== null && (from === pc || to === pc || from === null && D.code[pc].to === to);
+    path.classList.toggle("on", on);
+    if (on) svg.append(path);
+    if (on && from !== null) codeRows[from === pc ? to : from].classList.add("linked");
+  }
+}
+
+for (const [name, text] of D.groups) {
+  const item = make("span", name), swatch = make("i");
+  swatch.style.background = `var(--${name})`;
+  item.title = text;
+  item.prepend(swatch);
+  $("groups").append(item);
+}
+
+function draw() { drawTimeline(); drawRamp(); drawWarp(); drawArrows(); }
 if (D.warps.length) chooseWarp(0);
 draw();
 addEventListener("resize", draw);

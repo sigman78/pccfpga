@@ -16,11 +16,13 @@ from examples.host import Host
 from sim import core as core_module
 from sim.asm import parse
 from sim.core import KernelDescriptor, run_traced
+from sim.isa import Instr, load
 from sim.memory import Memory
 from sim.sanitizers import PoisonError
 from sim.target import load_target
 from tools.trace.__main__ import main
 from tools.trace.diff import compare
+from tools.trace.listing import GROUP_OF, GROUPS, arrows, branches_to, loops
 from tools.trace.profile import Profile
 from tools.trace.reader import Program, Trace, TraceError, find_trace
 from tools.trace.report import report_data
@@ -171,6 +173,174 @@ def test_profile_rows(divergent):
     assert (rows[7]["taken"], rows[7]["to"]) == (0.5, 11)
     assert (rows[10]["taken"], rows[10]["to"]) == (0.5, 8)
     assert sum(r["share"] for r in rows) == pytest.approx(1)
+
+
+# Listing
+
+
+def test_every_opcode_has_one_group():
+    listed = [opcode for _, _, opcodes in GROUPS for opcode in opcodes.split()]
+    assert sorted(listed) == sorted(op.name for op in load().ops)
+    # The control instructions of ISA-043 all steer the warp or its lanes.
+    control = {op.name for op in load().ops if op.exec == "control"}
+    assert {GROUP_OF[name] for name in control} == {"flow", "lanes"}
+
+
+# pc 1-9 is a loop with two branches back, at 7 and 9. It contains the loop at pc 2-3.
+NESTED = """
+    MOVI s0, 3
+.outer:
+    MOVI s1, 2
+.inner:
+    SUB.u32 s1, s1, c_one
+    BRA.nz s1, .inner
+    SUB.u32 s0, s0, c_one
+    BRA.z s0, .out
+    AND.u32 s2, s0, c_one
+    BRA.nz s2, .outer
+    NOP
+    BRA .outer
+.out:
+    BRA.z sr_zero, .end
+.cold:
+    NOP
+    BRA .cold
+.end:
+    EXIT
+"""
+
+
+def loop_numbers(path):
+    names = ("head", "end", "entries", "iterations", "instructions")
+    return [tuple(loop[name] for name in names) for loop in loops(analyze(path, Profile))]
+
+
+def test_nested_loops(tmp_path):
+    path = tmp_path / "t.jsonl"
+    counters = record_run(path, NESTED, block=(16, 1))
+    profile = analyze(path, Profile)
+    # Each of the two warps runs the outer loop 3 times and the inner one 2 times in each of them.
+    # It leaves the outer loop at pc 5, and the loop at pc 11 never runs.
+    assert loop_numbers(path) == [(1, 9, 2, 6, 54), (2, 3, 6, 12, 24), (11, 12, 0, 0, 0)]
+    outer, inner, cold = loops(profile)
+    assert (outer["back"], inner["back"], cold["back"]) == ([7, 9], [3], [12])
+    assert [loop["depth"] for loop in (outer, inner, cold)] == [0, 1, 0]
+    assert counters.instructions == 60
+    assert [loop["share"] for loop in (outer, inner, cold)] == [54 / 60, 24 / 60, 0]
+
+
+def test_loops_that_overlap_without_nesting():
+    source = """
+    .a:
+        NOP
+    .b:
+        NOP
+        BRA.nz sr_zero, .a
+        BRA.nz sr_zero, .b
+        EXIT
+    """
+    found = loops(Profile(Program(parse(source).words(), load_target())))
+    assert [(x["head"], x["end"], x["depth"]) for x in found] == [(0, 2, 0), (1, 3, 1)]
+
+
+def test_a_forward_branch_is_no_loop(divergent):
+    profile = analyze(divergent, Profile)
+    assert [loop["head"] for loop in loops(profile)] == [8]  # and not 11, the target of pc 7
+    # Only one warp of each workgroup enters it.
+    assert loop_numbers(divergent) == [(8, 10, 2, 4, 12)]
+
+
+def test_loop_entries(tmp_path):
+    """A loop may start at pc 0, be entered in the middle, or be one BRA. It may call a function."""
+    path = tmp_path / "t.jsonl"
+    record_run(path, ".start:\nNOP\nBRA.nz sr_zero, .start\nEXIT")
+    assert loop_numbers(path) == [(0, 1, 1, 1, 2)]
+
+    source = """
+        MOVI s0, 3
+        BRA .test
+    .body:
+        CALL s1, .function
+        SUB.u32 s0, s0, c_one
+    .test:
+        BRA.nz s0, .body
+    .self:
+        BRA.nz s0, .self
+        EXIT
+    .function:
+        NOP
+        RET s1
+    """
+    record_run(path, source)
+    # Three branches back and the partial iteration that starts at .test. A RET is no entry.
+    assert loop_numbers(path) == [(2, 4, 1, 4, 10), (5, 5, 1, 1, 1)]
+
+    # The function returns to the head from a CALL outside the loop, which is an entry.
+    source = """
+        CALL s1, .function
+    .loop:
+        BRA.nz sr_zero, .loop
+        EXIT
+    .function:
+        RET s1
+    """
+    record_run(path, source)
+    assert loop_numbers(path) == [(1, 1, 1, 1, 1)]
+
+
+def outside_branches():
+    """Words that the assembler rejects: a branch before the program and one behind it."""
+    isa = load()
+    return [isa.encode(Instr("BRA", space="always", imm=offset)) for offset in (-3, 7)]
+
+
+def test_branch_targets(tmp_path):
+    path = tmp_path / "t.jsonl"
+    source = """
+        CALL s1, .function
+        CALL s1, .function
+        BRA .next
+    .next:
+        BRA.z sr_zero, .last
+    .last:
+        BRA.nz sr_zero, .function
+        EXIT
+    .function:
+        RET s1
+    """
+    record_run(path, source, block=(16, 1))
+    rows = analyze(path, Profile).rows()
+    # A conditional branch to the next pc does not show whether it was taken. RET has no fixed
+    # target.
+    assert [(r["to"], r["taken_count"]) for r in rows] == [
+        (6, 2), (6, 2), (3, 2), (4, None), (6, 0), (None, None), (None, None),
+    ]  # fmt: skip
+    program = Trace(path).program
+    assert branches_to(program) == {3: [2], 4: [3], 6: [0, 1, 4]}
+    assert [(a["to"], a["from"]) for a in sorted(arrows(program), key=lambda a: a["to"])] == [
+        (3, [2]),
+        (4, [3]),
+        (6, [0, 1, 4]),
+    ]
+
+    outside = Program(outside_branches(), load_target())
+    assert outside.branch_target(0) == -2 and outside.branch_target(1) == 9
+    assert arrows(outside) == loops(Profile(outside)) == []
+
+
+# The branch target at pc 1 is a branch too.
+CHAIN = "BRA .a\n.a:\nBRA .b\n.b:\nEXIT"
+
+
+@pytest.mark.parametrize("source", [NESTED, CHAIN])
+def test_arrows_in_one_column_share_no_row(source):
+    program = Program(parse(source).words(), load_target())
+    rows = {}
+    for arrow in arrows(program):
+        ends = [arrow["to"], *arrow["from"]]
+        for pc in range(min(ends), max(ends) + 1):
+            assert rows.setdefault((arrow["column"], pc), arrow) is arrow
+    assert max(column for column, _ in rows) == 1
 
 
 # Warps
@@ -514,11 +684,26 @@ def test_report(tmp_path, divergent, capsys):
     assert data["lanes"] == [0, 0, 0, 0, 4, 0, 0, 0, 12]
     assert data["causes"] == [[6, "SAVEXEC s1, p1", 16]]
     assert (data["warpCount"], data["pathCount"], len(data["warps"])) == (4, 2, 4)
+    assert [row["group"] for row in data["code"]] == (
+        "move math move math move lanes lanes flow math math flow lanes flow flow".split()
+    )
+    assert [(loop["head"], loop["end"]) for loop in data["loops"]] == [(8, 10)]
+    assert {arrow["to"]: arrow["from"] for arrow in data["arrows"]} == {8: [10], 11: [7]}
     output_of(capsys, "report", divergent)
     page = divergent.with_suffix(".html").read_text(encoding="utf-8")
     embedded = re.search(r'id="data">(.*?)</script>', page, re.S)[1]
     assert json.loads(embedded) == json.loads(json.dumps(data))
     assert "http" not in page  # it must work offline
+    for name, _ in data["groups"]:
+        assert page.count(f"--{name}: #") == 2  # a color for light and one for dark mode
+
+
+def test_report_of_a_program_with_illegal_words(tmp_path, divergent):
+    """An RTL trace may come with a program that holds data after its end."""
+    program = tmp_path / "k.hex"
+    program.write_text(parse(DIVERGENT).hex(1) + "\n" + "0" * 16 + "\n", encoding="utf-8")
+    row = report_data(Trace(divergent, program))["code"][-1]
+    assert (row["group"], row["to"], row["count"]) == (None, None, 0)
 
 
 def test_traces_by_name(tmp_path, monkeypatch, capsys):

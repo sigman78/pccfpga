@@ -167,12 +167,12 @@ def warps_command(args: argparse.Namespace) -> int:
     print(f"{len(paths)} different paths; {max(paths.values())} warps took the most common one")
 
     lost = sum(w.lost for w in warps)
-    slots = sum(w.vector for w in warps) * trace.program.target.warp_size
-    print(f"{lost} of {slots} lane slots lost to divergence\n")
+    lanes = sum(w.vector for w in warps) * trace.program.target.warp_size
+    print(f"{lost} of {lanes} lanes lost to divergence\n")
     if lost:
         print("Instructions that switched the lost lanes off:\n")
         print_table(
-            ["pc", "lost slots", "share", "instruction"],
+            ["pc", "lost lanes", "share", "instruction"],
             [
                 [pc, n, f"{n / lost:.1%}", trace.program.text(pc)]
                 for pc, n in analysis.lost_after.most_common(args.limit)
@@ -190,9 +190,9 @@ def warps_command(args: argparse.Namespace) -> int:
             ],
         )
         print()
-    print("Warps that lost the most lane slots:\n")
+    print("Warps that lost the most lanes:\n")
     print_table(
-        ["instructions", "lanes used", "lost slots", "EXEC changes", "warp"],
+        ["instructions", "lanes used", "lost lanes", "EXEC changes", "warp"],
         [
             [
                 w.instructions,

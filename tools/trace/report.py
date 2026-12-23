@@ -4,6 +4,7 @@ import json
 import webbrowser
 from pathlib import Path
 
+from tools.trace.listing import GROUP_OF, GROUPS, arrows, loops
 from tools.trace.profile import Profile
 from tools.trace.reader import Trace, warp_name
 from tools.trace.warps import Timeline, WarpAnalysis
@@ -25,6 +26,7 @@ def report_data(trace: Trace) -> dict:
     names = {w.key: n for n, w in enumerate(ordered)}
     lost = sum(w.lost for w in ordered)
     causes = warps.lost_after.most_common(CAUSES)
+    instrs = [program.instr(pc) for pc in range(len(program.words))]
     return {
         "name": trace.path.name,
         "target": program.target.name,
@@ -54,9 +56,15 @@ def report_data(trace: Trace) -> dict:
         },
         "lanes": [warps.active_lanes[n] for n in range(program.target.warp_size + 1)],
         "lost": lost,
-        "causes": [[pc, program.text(pc), slots] for pc, slots in causes],
+        "causes": [[pc, program.text(pc), lanes] for pc, lanes in causes],
         "barriers": warps.barrier_waits(),
-        "code": profile.rows(),
+        "code": [
+            row | {"group": GROUP_OF[instr.name] if instr else None}
+            for row, instr in zip(profile.rows(), instrs, strict=True)
+        ],
+        "groups": [[name, text] for name, text, _ in GROUPS],
+        "loops": loops(profile),
+        "arrows": arrows(program),
         "warpNames": [warp_name(w.key) for w in ordered],
         "warps": [
             {

@@ -27,7 +27,7 @@ name can be copied into `-w`.
 | `show` | What did an instruction write? Who wrote this register or address? What led to a fault? |
 | `state -w X/Y/N --seq S` | What did every register hold after instruction `S` of a warp? |
 | `diff A B` | Where do two runs first differ? |
-| `report --open` | Profile and warps as one HTML page that works offline |
+| `report --open` | Profile, loops, branches and warps as one HTML page that works offline |
 
 `-h` after a command lists its options. The exit code is 1 if `diff` finds a difference, and 2 if a file
 cannot be analyzed.
@@ -43,7 +43,7 @@ just trace show --writes v5 --type q16_16       the same bits, read as another t
 ## How to read the numbers
 - **Lanes** and **lane utilization** come from `EXEC`, as in SIM-006. Lanes that a guard such as `@p1`
   switches off still count as active.
-- **Lost slots** are the lanes that `EXEC` left empty in vector instructions. Each is charged to the
+- **Lost lanes** are the lanes that `EXEC` switched off in vector instructions. Each is charged to the
   instruction that switched the lane off: the `SAVEXEC` of a branch or loop, or the `SETEXEC` that starts
   an else part.
 - **Idle** at a barrier is how many instructions a warp executes fewer than the longest warp of its
@@ -52,6 +52,24 @@ just trace show --writes v5 --type q16_16       the same bits, read as another t
 - **Resident warps** in the report are placed in the lowest free row. The rows need not match the warp slots
   of the hardware.
 - Lane 0 is on the left in text, and at the top in the report.
+
+## The program in the report
+- **Loops** come from the program: a `BRA` to itself or backward closes one. A loop covers every pc
+  from its head, the branch target, to the last `BRA` back to that head. Nested loops have bars side
+  by side.
+- **Share** of a loop is the part of all executed instructions at these pcs. It includes inner
+  loops, but not functions that the loop calls.
+- **Entries** count how often a warp came from outside the loop. **Iterations** are the entries plus
+  the branches back to the head, so the last one may be partial, for example if the loop tests at
+  its top.
+- **Taken** counts how often a `BRA` or `CALL` went to its branch target. The percentage is for
+  conditional branches. A conditional branch to the next pc has no number, because the trace cannot
+  show it. `RET` has no arrow, because its destination is a register.
+- Click `→ 30` to go to a branch target and `← 22` to go back. Hover or focus a row to see its
+  arrows.
+- The stronger the orange of a loop bar, the larger its share. The color of a count compares it with
+  the most executed instruction. Hover over a loop bar to see its numbers.
+- **Instruction groups** are listed in `tools/trace/listing.py`. A new opcode needs one.
 
 ## What `diff` compares
 - It compares each warp with the same warp of the other trace, instruction by instruction: `pc`,

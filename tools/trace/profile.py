@@ -16,16 +16,18 @@ class Profile:
         self.program = program
         self.at: dict[int, Counters] = {}
         self.taken: Counter[int] = Counter()  # branches by pc
-        self._branches: dict[WarpKey, int] = {}  # warps whose last instruction was a branch
+        # How often a warp executed one pc right after another. -1 stands for the start of a warp.
+        self.pairs: Counter[tuple[int, int]] = Counter()
+        self._last: dict[WarpKey, int] = {}
 
     def add(self, record: dict) -> None:
         pc, key = record["pc"], warp_key(record)
         instr = self.program.executed(record)
-        if key in self._branches:
-            branch = self._branches.pop(key)
-            self.taken[branch] += pc != branch + 1
-        if instr.name == "BRA":
-            self._branches[key] = pc
+        last = self._last.get(key, -1)
+        self._last[key] = pc
+        self.pairs[last, pc] += 1
+        if last >= 0 and self.program.instr(last).name == "BRA":
+            self.taken[last] += pc != last + 1
 
         counters = self.at.setdefault(pc, Counters(self.program.target))
         counters.instructions += 1
@@ -56,6 +58,9 @@ class Profile:
             c = self.at.get(pc, Counters(self.program.target))
             instr = self.program.instr(pc)
             conditional = instr and instr.name == "BRA" and instr.space != "always"
+            to = self.program.branch_target(pc)
+            # A conditional branch to the next pc looks the same whether it was taken or not.
+            known = to is not None and not (conditional and to == pc + 1)
             rows.append(
                 {
                     "pc": pc,
@@ -67,7 +72,8 @@ class Profile:
                     "taken": self.taken[pc] / c.instructions
                     if conditional and c.instructions
                     else None,
-                    "to": self.program.branch_target(pc),
+                    "to": to,
+                    "taken_count": self.pairs[pc, to] if known else None,
                     "lines": c.lines_per_access if c.global_instructions else None,
                     "conflicts": c.lds_bank_conflicts if c.lds_instructions else None,
                     "text": self.program.text(pc),
