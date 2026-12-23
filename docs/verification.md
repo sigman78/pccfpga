@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.12
+Rev: 0.13
 Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.
@@ -31,6 +31,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `stage`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits). It may also have `about`, a plain explanation of what the kernel does.
   - The records of SIM-007 follow in issue order.
   - The last line has `end`: `exit`, `fault` or `interrupted`. A fault adds `message`, `workgroup`, `warp_id` and `pc`.
+  - A trace of the RTL may give its records `cycles`: when the instruction passed each stage, counted from the launch. Its names are `enter`, `ready`, `issue`, `first` and `last` (beat), `done` (its results can be used) and `write` (its last write). Accesses may add `lane` (the memory unit begins), `request` (first one to memory), `line` (the last line is in the cache) and `result` (last lane finished). A name is absent if that never happened. The simulator never writes `cycles`, and comparisons ignore them. (DEC-085)
   - Tools must also accept files without the first and last lines, such as traces from RTL, if they are given the program.
 
 ---
@@ -62,6 +63,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 ---
 
 ## Changelog
+- **0.13** (2026.12.23): Applied DEC-085: `cycles` in SIM-013.
 - **0.12** (2026.12.23): Applied DEC-077, DEC-079 and DEC-081: added SIM-016, faults in SIM-015 and measured costs in SIM-014.
 - **0.11** (2026.12.23): Applied DEC-073: added SIM-015.
 - **0.10** (2026.12.23): Applied DEC-069: added SIM-014. SIM-013 allows an explanation in the first line.

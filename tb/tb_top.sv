@@ -1,5 +1,6 @@
 // Gives every port of the core a name that tb/bench.py can reach. The macros CORE and TARGET select
-// the module and its target, and PARAMETERS can set more parameters: `, .NAME(1)`.
+// the module and its target, LANES can change the physical lanes of the target, and PARAMETERS can set
+// more parameters: `, .NAME(1)`.
 
 `ifndef PARAMETERS
 `define PARAMETERS
@@ -7,7 +8,15 @@
 
 module tb_top;
   import core_pkg::*, target_pkg::*;
-  localparam target_t T = `TARGET;
+  function automatic target_t target();
+    target_t t = `TARGET;
+`ifdef LANES
+    t.phys_lanes = `LANES;
+    t.fma_units  = `LANES;
+`endif
+    return t;
+  endfunction
+  localparam target_t T = target();
 
   /* verilator public_flat_rw_on */
   logic clk, rst;

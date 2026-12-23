@@ -1,7 +1,7 @@
 # Costs of instructions, for estimates by tools/trace only (SIM-014).
 #
-# Those of ecp5_85f are measured on the RTL (DEC-077): `python -m tools.study_timing` repeats that and
-# compares. `memory` is measured with the SDRAM of the ULX3S and a core at 75 MHz. The simulator never
+# Those of ecp5_85f are measured on the RTL (DEC-077): `python -m tools.study_instructions` repeats
+# that and compares. `memory` is measured with the SDRAM of the ULX3S and a core at 75 MHz. The simulator never
 # reads this file. The costs are not in isa.yaml, because they describe an implementation and not the
 # ISA: they differ between targets, and changing them does not change any program.
 

@@ -31,6 +31,7 @@ from tools.trace.reader import (
 )
 from tools.trace.report import write_report
 from tools.trace.state import WarpState
+from tools.trace.times import PARTS, Times
 from tools.trace.warps import WarpAnalysis, WarpHistory
 
 
@@ -206,6 +207,36 @@ def cost_command(args: argparse.Namespace) -> int:
         left=1,
     )
     print("\nwaits: cycles in which no warp could issue, because this result was late")
+    return 0
+
+
+def times_command(args: argparse.Namespace) -> int:
+    trace = Trace(args.trace, args.program, args.target)
+    times = Times(trace.program)
+    follow(trace, times)
+    cycles = times.cycles or 1
+    print(f"{args.trace}: {trace.outcome()}, measured on the RTL")
+    print(f"{times.cycles} cycles, {times.beats / cycles:.0%} of them with a beat\n")
+    pcs = sorted(times.at)
+    if args.top:
+        spent = {pc: sum(found.waits.values()) + found.beats for pc, found in times.at.items()}
+        pcs = sorted(pcs, key=lambda pc: -spent[pc])[: args.top]
+    rows = []
+    for pc in pcs:
+        found = times.at[pc]
+        waits = [
+            number(found.waits[name] / found.count, ".1f") if name in found.waits else None
+            for name, *_ in PARTS
+        ]
+        busy = number(found.beats / cycles, ".1%")
+        rows.append([pc, found.count, busy, *waits, trace.program.text(pc)])
+    names = [name for name, *_ in PARTS]
+    print_table(["pc", "count", "beats", *names, "instruction"], rows, left=1)
+    print(
+        "\nMean cycles of one execution. blocked: by results of its own warp. queued: behind other"
+    )
+    print("warps, or behind too many memory instructions. enters: until the memory unit takes it.")
+    print("memory: in the memory unit. writes: until its result can be written.")
     return 0
 
 
@@ -591,6 +622,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         metavar="NAME=VALUE",
         help="replace a cost of spec/costs.yaml, such as memory=100",
     )
+    sub = command(
+        "times", times_command, "Where instructions waited, in a trace of `just rtl-trace`"
+    )
+    sub.add_argument("--top", type=int, help="only the N instructions with the most cycles")
     sub = command("memory", memory_command, "GLOB and CONST accesses: patterns, lines, hits", 100)
     select_warp(sub)
     sub.add_argument("--space", choices=("glob", "const"))

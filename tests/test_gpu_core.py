@@ -26,7 +26,9 @@ from tb import cosim
 from tb.dram_model import BusError
 from tests import test_stage0, test_stage1, test_stage2, test_stage3
 from tests.test_encoding import VARIANTS, random_instr
-from tools import toolchain
+from tools import rtl_trace, study_instructions, toolchain
+from tools.trace.reader import Trace
+from tools.trace.times import PARTS, Times
 
 pytestmark = pytest.mark.skipif(
     not cosim.available(), reason="needs g++, make and the tools of `just toolchain`"
@@ -77,7 +79,7 @@ def test_yosys_accepts_the_core(tmp_path, target):
     lane, 2 of the sGPRs, the program, the cache, the LDS and the SFU tables for each two lanes."""
     lanes = load_target(target).phys_lanes
     memories = 2 * lanes + 2 + 1 + 2 + lanes // 2
-    files = cosim.sources("gpu_core")[:-1]
+    files = cosim.sources("gpu_core")[:-2]
     for path in files:  # relative names, because `read_slang` cannot read quoted ones
         shutil.copy(path, tmp_path)
     names = " ".join(path.name for path in files)
@@ -797,3 +799,80 @@ def test_stress_kernels(name, tmp_path, monkeypatch):
     monkeypatch.setattr(stress.host, "run", run)
     module = stress.KERNELS[name]
     assert differences(module.run(stress.host.Host(module.STAGE)), module.reference()) == []
+
+
+TIMED = """MOVI s0, 0x1000
+MOVI v0, 1
+ADD.u32 v1, v0, v0
+ADD.u32 v2, v1, v1
+LD.b32.glob s1, [s0 + sr_zero + 0]
+LD.b32.glob s2, [s1 + s0 + 4]
+BRA.z sr_zero, .on
+NOP
+.on:
+EXIT"""
+
+
+@pytest.mark.parametrize("lanes", study_instructions.CORES)
+def test_times(lanes, tmp_path):
+    """The trace says when each instruction passed the pipeline (SIM-013)."""
+    kernel, beats = KernelDescriptor((8, 1), 4), 8 // lanes
+    parameters = study_instructions.CORES[lanes][0]
+    traces = []
+    for times in (False, True):
+        memory = Memory(size=2 * BASE)
+        memory.write(memory.alloc(64), bytes(64))
+        options = {"parameters": parameters, "launches": 2, "latency": (20, 20), "times": times}
+        cosim.cosim(parse(TIMED).hex(), kernel, memory, tmp_path, **options)
+        text = (tmp_path / "rtl.jsonl").read_text(encoding="utf-8")
+        traces.append([json.loads(line) for line in text.splitlines()[1:-1]])
+    plain, timed = traces
+    cycles = {record["pc"]: record.pop("cycles") for record in timed}
+    assert timed == plain  # nothing else changes
+    order = (
+        "enter",
+        "ready",
+        "issue",
+        "first",
+        "last",
+        "lane",
+        "request",
+        "line",
+        "result",
+        "done",
+    )
+    for at in cycles.values():
+        passed = [at[name] for name in order if name in at]
+        assert passed == sorted(passed) and at["done"] <= at["write"]
+    assert [cycles[pc]["last"] - cycles[pc]["first"] + 1 for pc in (1, 2, 3, 4)] == [beats] * 3 + [
+        1
+    ]
+    assert cycles[3]["first"] - cycles[2]["last"] == 11
+    assert "request" in cycles[4] and cycles[4]["line"] - cycles[4]["request"] > 20
+    assert "request" not in cycles[5]  # it hits
+    assert "lane" not in cycles[3]
+
+
+def test_every_instruction_is_measured():
+    """The page about the instructions is current, and the cost model agrees with it."""
+    chosen, results = study_instructions.study()
+    assert {case.name for case in chosen} == {op.name for op in load().ops} - {"EXIT"}
+    assert study_instructions.problems(chosen, results) == []
+    page = study_instructions.PAGE.read_text(encoding="utf-8")
+    command = "uv run python -m tools.study_instructions"
+    assert study_instructions.page(chosen, results) == page, f"run `{command}`"
+
+
+def test_kernels_with_times(tmp_path):
+    [(path, cycles)] = rtl_trace.record("gradient", 4, 26, tmp_path)
+    trace = Trace(path)
+    times = Times(trace.program)
+    for record in trace:
+        times.add(record)
+    assert 0 < times.beats < times.cycles <= cycles
+    # No instruction is faster than the least that `times` assumes.
+    for record in trace:
+        at = record["cycles"]
+        for name, start, end, least in PARTS:
+            if start in at and end in at:
+                assert at[end] - at[start] >= least, (record["pc"], name)

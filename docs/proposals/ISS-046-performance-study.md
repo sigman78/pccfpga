@@ -1,7 +1,7 @@
 # Proposal: Measure where the cycles go
 
 Issue: ISS-046
-Status: approved as DEC-085. The steps of section 4 are done one after the other.
+Status: approved as DEC-085. The steps of section 4 are done one after the other. Steps 1 and 2 are done.
 
 **Goal:** for any kernel, say which instruction, which block and which limit costs how many cycles, with numbers from the
 RTL. Then make the estimates of the trace tools agree with them.
