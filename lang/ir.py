@@ -227,7 +227,12 @@ class Graph:
         self, op: str, a: Value, b: Value, products: tuple[bool, bool] = (False, False)
     ) -> Value:
         """An ALU instruction on two values of one type. Some exist only for u32."""
-        if a.type != "f16":
+        if a.type == "f16":  # 0.0 changes nothing but the sign of another zero (lang/README.md)
+            if op in ("ADD", "SUB") and b.op == "CONST" and not b.imm:
+                return a
+            if op == "ADD" and a.op == "CONST" and not a.imm:
+                return b
+        elif self.fast:
             if a.op == "CONST" and op in ("ADD", "MUL", "AND", "OR", "XOR", "MIN", "MAX"):
                 a, b, products = b, a, products[::-1]
             neutral = {"MUL": 1}.get(

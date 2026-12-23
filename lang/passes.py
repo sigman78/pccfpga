@@ -90,20 +90,28 @@ def find_varying(program: Block) -> None:
 # Products and sums --------------------------------------------------------------------------------
 
 
+def _is_product(v: Value) -> bool:
+    """`a * 1` is `a`, so what was written as a product may be an FMA with a sum in it."""
+    return v.op == "MUL" or v.op == "FMA" and v.args[2].op == "CONST" and not v.args[2].imm
+
+
 def fuse(program: Block, graph: Graph) -> None:
     """Turn a sum with a product into one FMA, if nothing has to be negated for it.
 
     If both sides are products, the varying one goes into the FMA, so that the other can move out of
     a loop. A uniform product stays on its own if the other side is varying.
+
+    Only for f16, this changes a result. The slow way does only what is needed to agree with that.
     """
     for item in walk(program):
         if not (isinstance(item, Value) and item.op in ("ADD", "SUB") and any(item.products)):
             continue
+        if not graph.fast and item.type != "f16":
+            continue
         a, b = item.args
         # A product of constants is a constant by now.
         first, second = (
-            flag and v.op in ("FMA", "MUL")
-            for flag, v in zip(item.products, item.args, strict=True)
+            flag and _is_product(v) for flag, v in zip(item.products, item.args, strict=True)
         )
         if not first and not second:
             continue
@@ -294,10 +302,7 @@ def split_addresses(program: Block, graph: Graph) -> None:
             if isinstance(item, Value) and item.op in MEMORY and item.args:
                 address(item)
             if isinstance(item, Loop):
-                inside = {id(i) for i in walk(item.body) if isinstance(i, Value)}
-                moves = (i.moves for i in walk(item.body) if isinstance(i, Set))
-                inside |= {id(phi) for each in moves for phi, _ in each}
-                loops.append(_Loop(item, _counters(item, sets), inside))
+                loops.append(_Loop(item, _counters(item, sets), computed_in(item)))
             for inner in blocks_of(item):
                 visit(inner)
                 graph.block = block
@@ -312,6 +317,106 @@ def split_addresses(program: Block, graph: Graph) -> None:
             block.items.append(item)
 
     visit(program)
+
+
+# Sums --------------------------------------------------------------------------------------------
+
+
+Term = tuple[int, Value, bool]  # 1 or -1, the value, and whether it is a product
+
+
+def regroup(program: Block, graph: Graph) -> None:
+    """Add up integer and fixed-point sums in the order that costs least.
+
+    These sums wrap around, so their order does not matter. What does not change in the loop comes
+    first, so that it can move out, and what is uniform before what is varying. A product comes
+    after another part, so that both become one FMA.
+    """
+    uses: dict[int, int] = defaultdict(int)
+    for item in walk(program):
+        for v in reads(item):
+            uses[id(v)] += 1
+    new: dict[int, Value] = {}
+
+    def is_sum(item: Item) -> bool:
+        if not isinstance(item, Value) or item.type == "f16":
+            return False
+        return item.op in ("ADD", "SUB") and item.varying
+
+    def total(terms: list[Term]) -> Term:
+        if terms[0][0] < 0 and not terms[0][1].varying:
+            terms = [(1, graph.constant(terms[0][1].type, 0), False), *terms]
+        elif terms[0][0] < 0:
+            terms = sorted(terms, key=lambda t: -t[0])
+        sign, value, product = terms[0]
+        for other, v, flag in terms[1:]:
+            op = "ADD" if other == sign else "SUB"
+            value, product = graph.binary(op, value, v, (product, flag)), False
+        return sign, value, product
+
+    def rebuild(terms: list[Term], inside: set[int]) -> Value:
+        def order(term: Term) -> tuple:
+            sign, v, product = term
+            return id(v) in inside, v.varying, v.op != "CONST", product, -sign
+
+        terms = sorted(terms, key=order)
+        moving = [t for t in terms if id(t[1]) in inside and not t[1].varying]
+        if len(moving) > 1:
+            at = terms.index(moving[0])
+            terms[at : at + len(moving)] = [total(moving)]
+        return total(terms)[1]
+
+    def visit(block: Block, inside: set[int]) -> None:
+        """`inside` has the ids of the values that may change in the innermost loop."""
+        here = {id(i) for i in block.items if is_sum(i)}
+        # Each of these is only a part of another sum in the same block.
+        parts = {
+            id(v)
+            for i in block.items
+            if id(i) in here
+            for v in i.args
+            if id(v) in here and uses[id(v)] == 1
+        }
+
+        def terms(item: Value, sign: int) -> list[Term]:
+            found = []
+            signs = (sign, -sign if item.op == "SUB" else sign)
+            for v, s, flag in zip(item.args, signs, item.products, strict=True):
+                found += terms(v, s) if id(v) in parts else [(s, v, flag)]
+            return found
+
+        old, block.items = block.items, []
+        for item in old:
+            around = changing(item) if isinstance(item, Loop) else inside
+            for inner in blocks_of(item):
+                visit(inner, around)
+            graph.block = block
+            if id(item) in here and id(item) not in parts and len(found := terms(item, 1)) > 2:
+                graph.at = item.at
+                new[id(item)] = rebuild(found, inside)
+            else:
+                block.items.append(item)
+
+    visit(program, set())
+    replace(program, new)
+
+
+def computed_in(loop: Loop) -> set[int]:
+    """The ids of the values that are computed in a loop, although some may move out of it."""
+    items = list(walk(loop.body))
+    found = {id(i) for i in items if isinstance(i, Value)}
+    return found | {id(phi) for i in items if isinstance(i, Set) for phi, _ in i.moves}
+
+
+def changing(loop: Loop) -> set[int]:
+    """The ids of those values that may be others in each round. `hoist` moves the rest out."""
+    items = list(walk(loop.body))
+    found = {id(phi) for i in items if isinstance(i, Set) for phi, _ in i.moves}
+    for item in items:  # the arguments of a value come before it, or are PHIs
+        if isinstance(item, Value):
+            if item.op in MEMORY or any(id(a) in found for a in item.args):
+                found.add(id(item))
+    return found
 
 
 # Uniform conditions -------------------------------------------------------------------------------
@@ -613,6 +718,9 @@ def prepare(program: Block, graph: Graph, fast: bool = True) -> None:
     find_varying(program)
     if fast:
         split_addresses(program, graph)
+        drop_dead(program)
+        share(program)  # a sum that is used twice should stay in one piece
+        regroup(program, graph)
         drop_dead(program)
         count_down(program, graph)
     fuse(program, graph)

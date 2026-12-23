@@ -171,6 +171,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | `a / b` | `f16`, rounded twice, or `u32` by a constant. There is no divider for anything else |
 | `a % b` | Only `u32` by a power of 2 |
 | `a * b + c` | May be rounded once, as one `FMA`. `fma` always is |
+| `a + 0.0`, `a - 0.0`, `a * 1.0` | Are `a`. For `f16`, C would turn -0.0 into 0.0 in the first one |
 | Fixed-point `a * b` | Rounds half up. `T.mul` rounds down without `.rnd` |
 | `a << b` | Uses the low 5 bits of `b` |
 | `c ? a : b`, `a && b` | Both sides are computed, unless one uses memory. This changes no result, and `i < n && a[i] > 0` never reads out of range |

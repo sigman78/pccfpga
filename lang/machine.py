@@ -167,10 +167,11 @@ class Lowering:
         return self.registers[id(value)]
 
     def constant(self, type_: str, bits: int) -> Register:
-        if (type_, bits) not in self.pool:
-            self.pool[type_, bits] = reg = Register("s", type_, constant=True)
+        kind = "f16" if type_ == "f16" else "word"  # a word can be read as any other type
+        if (kind, bits) not in self.pool:
+            self.pool[kind, bits] = reg = Register("s", type_, constant=True)
             self.constants.append(Node("MOVI", (), reg, [], bits))
-        return self.pool[type_, bits]
+        return self.pool[kind, bits]
 
     def operand(self, value: Value) -> Operand:
         if value.op == "NOT":

@@ -96,8 +96,10 @@ def _simplify(code: Code) -> Code:
         sets_exec = after is not None and after.name == "SETEXEC" and not after.mods
         if sets_exec and item.target and leads_to(n - 1, item.target):
             # EXEC is written again at once.
-            to_zero = item.name == "SETEXEC" and item.reads[0].reg == C.sr_zero
-            if to_zero or (item.name == "SAVEXEC" and not _reads(code, item.result)):
+            if item.name == "SAVEXEC" and not _reads(code, item.result):
+                continue
+        if sets_exec and item.name == "SETEXEC" and after.reads[0].reg != C.sr_exec:
+            if not item.target or leads_to(n - 1, item.target):
                 continue
         found.append(item)
         if item.name == "EXIT" or (item.name == "BRA" and not item.mods):

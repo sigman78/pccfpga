@@ -614,6 +614,11 @@ class Checker:
     def multiply(self, a: Value, b: Value, type_: str) -> Value:
         if type_ in INTEGERS:
             return self.graph.binary("MUL", a, b)
+        if type_ == "f16" or self.graph.fast:
+            for x, y in ((a, b), (b, a)):
+                one = f16.ONE if y.type == "f16" else 1 << FRACTIONS[y.type]
+                if y.op == "CONST" and y.imm == one and x.type == type_:
+                    return x
         return self.multiply_add(a, b, self.graph.constant(type_, 0))
 
     def multiply_add(self, a: Value, b: Value, c: Value) -> Value:

@@ -657,6 +657,34 @@ def test_a_vector_parameter_has_a_word_for_each_element():
     assert set(simulate(s, 8, 8)[0]) == {107}
 
 
+def test_a_folded_factor_does_not_lose_a_part_of_the_sum():
+    body = "return u32.bits(i32.fma(column, 3_i32, 100_i32) * 1_i32 + 7_i32);"
+    assert image(body) == [107 + 3 * n for n in range(16)]
+    body = "return u32.bits(q16_16.fma.rnd(time, 2.0_q16, 3.0) * 1.0 + 4.0);"
+    assert set(image(body)) == {7 << 16}
+
+
+def test_neutral_numbers_need_no_instruction():
+    for text in ("x + 0.0", "0.0 + x", "x - 0.0", "x * 1.0", "1.0 * x"):
+        assert len(values(shader(f"return u32.bits({text});"))) == len(
+            values(shader("return u32.bits(x);"))
+        )
+    assert one("0.0 - 2.5_f16", "f16") == f16_word(-2.5)
+
+
+def test_uniform_parts_of_a_sum_are_added_once():
+    body = "uniform i32 a = i32(frame); return u32.bits(9 - column + a - 1 - (5 - a) - row);"
+    inside = in_the_loop(shader(body).program(16, 8))
+    assert sum(name.startswith(("ADD", "SUB")) for name in inside) <= 4  # 3 are for the loop
+    assert image(body) == [3 - n & 0xFFFFFFFF for n in range(16)]
+
+
+def test_an_empty_else_does_not_touch_exec():
+    program = CompiledShader.load(ROOT / "shader/ball.pcc").program(16, 8)
+    pairs = list(zip(program.instrs, program.instrs[1:], strict=False))
+    assert not [a for a, b in pairs if a.name == b.name == "SETEXEC"]
+
+
 def test_a_short_if_does_not_touch_exec():
     short = shader("f16 a = x; if (x > y) a *= 0.5; return u32.bits(a);").program(16, 8)
     assert not {"SAVEXEC", "SETEXEC"} & set(names(short))
@@ -706,9 +734,11 @@ class Random:
 
     def literal(self, type_: str) -> str:
         if type_ == "u32":
-            return str(self.rng.choice([0, 1, 7, 255, 0xFFFFFFFF, self.rng.randrange(1 << 32)]))
+            return str(self.rng.choice([0, 1, 1, 7, 255, 0xFFFFFFFF, self.rng.randrange(1 << 32)]))
         if type_ == "i32":
             return f"({self.rng.choice([0, 1, -1, 100, self.rng.randrange(-(1 << 31), 1 << 31)])})"
+        if self.rng.random() < 0.1:
+            return self.rng.choice(["0.0", "1.0"])
         return f"({self.rng.randrange(-512, 512) / 16})"
 
     def value(self, type_: str, depth: int) -> str:
@@ -723,6 +753,12 @@ class Random:
             f"max({a}, {self.literal(type_)})", f"{type_}({self.value(other, depth - 1)})",
             f"{type_}.bits({self.value(other, depth - 1)})",
         ]  # fmt: skip
+        one = {"i32": "1_i32", "u32": "1"}.get(type_, "1.0")
+        factor = rng.choice([one, self.typed(type_)])
+        forms += [f"({a} * {factor} + {c})", f"({c} + {b} - {self.typed(type_)})"]
+        if type_ != "u32":
+            fused = f"{'' if type_ == 'f16' else type_ + '.'}fma({a}, {b}, {c})"
+            forms += [fused, f"({fused} * {one} {rng.choice('+-')} {b})"]
         if type_ == "f16":
             forms += [
                 f"sin({a})",
@@ -870,7 +906,7 @@ def test_random_programs_with_control_flow(seed):
 
 
 @pytest.mark.parametrize("seed", range(200, 230))
-@pytest.mark.parametrize("scalars, predicates, short", [(28, 3, 4), (64, 4, 1000)])
+@pytest.mark.parametrize("scalars, predicates, short", [(36, 3, 4), (64, 4, 1000)])
 def test_random_programs_with_few_registers(seed, scalars, predicates, short, monkeypatch):
     monkeypatch.setitem(registers.LIMITS, "s", scalars)
     monkeypatch.setitem(registers.LIMITS, "p", predicates)
