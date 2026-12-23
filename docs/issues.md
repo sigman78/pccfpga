@@ -10,6 +10,8 @@
 | **ISS-031** | First target with `HAS_FP32` or a texture unit | How do optional units reach the ISA? `f32` needs a type code (`110` and `111` are free), a stage and semantics. `STAGE_MAX` cannot say whether a target has `f32` or `TEX`, so a binary needs another way to declare them. | `HAS_FP32` is accepted and has no effect. There is no `HAS_TMU`. |
 | **ISS-035** | Not scheduled | Should special registers hold the position in the grid, `bid * bdim + tid`? Future proposal: `docs/proposals/ISS-035-grid-position.md`. | Kernels compute it |
 | **ISS-037** | RTL | How long do scalar, branch and `EXEC` instructions occupy the pipeline, and how long does their warp wait? This includes the branch of `SAVEXEC` and `SETEXEC`, which depends on the `EXEC` that the same instruction computes (ISA-044). | Not specified. The simulator has no timing (SIM-009) |
+| **ISS-038** | RTL | Which gaps and which dead weight in the ISA are worth a change? Working proposal: `docs/proposals/ISS-038-isa-usage.md`. | No change |
+| **ISS-039** | RTL | How do the L1 and `CONST` caches treat stores and `ATOM_ADD`, and how large is the `CONST` cache? The specs name only `L1_MODE`. | `tools/trace/memory.py` assumes a write-through L1 that does not allocate on a store, atomics that remove the line, and a `CONST` cache that never evicts |
 
 ## Closed
 

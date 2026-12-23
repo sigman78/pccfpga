@@ -1,7 +1,7 @@
 # Trace Tools
 
 Tools that analyze what a kernel did, from the trace that the simulator writes (SIM-007). They count
-instructions, never cycles, because the simulator has no timing (SIM-009).
+instructions, because the simulator has no timing (SIM-009). Only `cost` estimates cycles, from assumed costs.
 
 ```text
 just example mandelbrot --report    draw, record and open the report
@@ -22,6 +22,10 @@ name can be copied into `-w`.
 | Command | Question it answers |
 | :--- | :--- |
 | `profile` | Which instructions run most? How full are their lanes, and how do they use memory? |
+| `cost` | How many cycles might it take, and what would the core wait for? |
+| `cost --compare` | How would the other targets and made-up hardware do? |
+| `memory` | Which loads are scalar, uniform or scattered? How many lines and L1 hits do they need? |
+| `memory -w X/Y/N` | Which addresses did one warp access, in order? |
 | `warps` | Which warps lose lanes, which instruction caused it, and who waits at barriers? |
 | `warps -w X/Y/N` | How did `EXEC` change over the life of one warp? |
 | `show` | What did an instruction write? Who wrote this register or address? What led to a fault? |
@@ -38,6 +42,9 @@ just trace show --fault --tail 8                the last steps of the warp that 
 just trace show -w 0/0/1 --writes v5            history of one register
 just trace show --addr 0x1040                   every access to one byte
 just trace show --writes v5 --type q16_16       the same bits, read as another type
+just trace cost raster-2 --set memory=100       the same launch with slower memory
+just trace memory --space glob --pattern scalar --pattern uniform
+                                                loads of one value for a whole warp
 ```
 
 ## How to read the numbers
@@ -52,6 +59,54 @@ just trace show --writes v5 --type q16_16       the same bits, read as another t
 - **Resident warps** in the report are placed in the lowest free row. The rows need not match the warp slots
   of the hardware.
 - Lane 0 is on the left in text, and at the top in the report.
+
+## Estimated cycles
+`cost` replays the trace on a simple core with the costs in `spec/costs.yaml` (SIM-014). These costs are
+guesses until there is RTL (ISS-037). Use estimates to compare kernels, targets and ideas, not as a speed.
+
+- **The model:** one pipeline takes one instruction at a time, from the warp that is ready first. A warp waits
+  for the registers, predicates and `EXEC` that its next instruction reads. Workgroups launch as space becomes
+  free, as in SIM-010.
+- **Beats** are how long an instruction keeps the pipeline busy. Bank conflicts, several lines, shared
+  multipliers and a third vGPR add beats.
+- **Waits** are cycles in which no warp could issue. They are charged to the instruction whose result was
+  late. Latency that other warps hide does not appear.
+- **Not modeled:** instruction fetch, the time to launch a workgroup, and loads that hit a line which is still
+  on its way. A second pipeline can be tried only as `scalar_pipe`, which is its best case.
+- **Your own idea:** add a profile to `spec/costs.yaml`. It may change costs and target parameters.
+
+## Memory accesses
+| Pattern | Addresses of the active lanes |
+| :--- | :--- |
+| `scalar` | One, loaded into an sGPR |
+| `uniform` | The same for all lanes, but loaded into a vGPR |
+| `one lane` | Only one lane is active |
+| `consecutive` | Neighboring elements |
+| `strided` | A constant distance apart |
+| `scattered` | Anything else |
+
+- **Read-only** is the share of loads whose bytes the launch never writes. If such a load is scalar or
+  uniform, `CONST` could hold its data.
+- **Hits** come from a direct-mapped L1 of the target (`L1_MODE`), in the order of the trace. ISS-039 lists what
+  this assumes.
+- **Addresses** counts different ones. Many loads of few addresses mean that warps repeat each other.
+- **Step** is the usual distance between two executions by one warp.
+
+## All kernels at once
+`just bench --open` runs every stress and example kernel and puts the results on one page: estimated time
+lines of the pipeline, the memory bus and each resident warp, what warps wait for, memory accesses, cost
+profiles and use of the ISA. `--profile` chooses other costs or hardware.
+
+- **Black in a warp row** means that the warp issues, and **gray** that it is queued behind another warp.
+  Colors are the kinds of blocking.
+- **Warp time and pipeline idle** differ, because other warps hide most waits. The first says how long warps
+  are blocked, and the second what it costs.
+
+## Files for scripts and language models
+Every HTML page comes with two files of the same name, made from the same data:
+
+- **`.md`** has the main results as compact tables.
+- **`.json`** has all the data of the page. `build/bench.md` ends with a description of its fields.
 
 ## The program in the report
 - **Loops** come from the program: a branch to itself or backward closes one. A loop covers every pc

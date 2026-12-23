@@ -1,0 +1,52 @@
+# Assumed costs of instructions, for estimates by tools/trace only (SIM-014).
+#
+# No RTL exists yet, so every number here is a guess that ISS-037 will replace. The simulator never
+# reads this file. The costs are not in isa.yaml, because they describe an implementation and not the
+# ISA: they differ between targets, and changing them does not change any program. One beat is assumed
+# to take one cycle.
+
+# A profile with the name of a target describes that target. The others are made up, to try out an
+# idea. A profile starts from the costs below and may replace any of them. `target` names the
+# hardware, if it is not the name of the profile, and `parameters` changes that hardware
+# (docs/fpga_target_profiles.md).
+profiles:
+  ecp5_85f: {mhz: 75}
+  reference: {mhz: 150, memory: 60}  # the same DRAM takes more cycles of a faster clock
+  slow_scalar:  # scalar instructions wait for all beats of a warp, as vector ones do
+    {target: ecp5_85f, mhz: 75, scalar: 4}
+  scalar_pipe:  # a second pipeline for scalar instructions, at its best: they never delay the other
+    {target: ecp5_85f, mhz: 75, scalar: 0}
+  four_lanes:
+    {target: ecp5_85f, mhz: 75, parameters: {PHYS_LANES: 4, LDS_BANKS: 8, FMA_UNITS: 4}}
+  slow_memory:
+    {target: ecp5_85f, mhz: 75, memory: 100}
+
+occupancy:  # beats that an instruction keeps the pipeline busy
+  scalar: 1       # scalar and control instructions; vector ones take WARP_SIZE / PHYS_LANES
+  third_vgpr: 1   # extra, to fetch a third vGPR through two read ports (TGT-004)
+  iterations: 4   # beats per multiplication with FMA_MODE = ITER4
+
+latency:  # cycles after the last beat until the result can be used
+  alu: 2          # integer, compare, select, move, predicates, SHFL
+  multiply: 5     # MUL, MULHI and fixed-point FMA; 5 to 6 pipeline stages (FMA_MODE)
+  f16: 4          # f16 and f16x2 arithmetic, and CVT to or from f16
+  sfu: 6
+  lds: 3
+  const: 3        # hit in the CONST cache
+  l1_hit: 4
+  memory: 30      # GLOB access that misses, before its lines are transferred
+  branch: 3       # until the next instruction of a warp can issue after a branch
+  exec: 2         # the same after a write to EXEC without a branch
+  barrier: 2      # after the last warp has arrived
+
+# The latency that applies to each instruction. Three rules come first: accesses use `lds`, `const`,
+# `l1_hit` or `memory`; arithmetic with f16 or f16x2 uses `f16`; and SAVEXEC or SETEXEC with a target
+# uses `branch`.
+classes:
+  alu: [ADD, SUB, MIN, MAX, CVT, AND, OR, XOR, SHL, SHR, PACK, UNPACK, MOVI, SEL, SHFL, CMP, PLOG, VOTE, NOP]
+  multiply: [MUL, MULHI, FMA]
+  sfu: [SFU]
+  memory: [LD, ST, ATOM_ADD]
+  branch: [BRA, CALL, RET, EXIT]
+  exec: [SAVEXEC, SETEXEC]
+  barrier: [BAR]

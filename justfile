@@ -46,5 +46,15 @@ sim *args:
 trace *args:
     @uv run python -m tools.trace {{args}}
 
+# Study how all kernels use the ISA: just usage chains. Without arguments: every section
+[no-exit-message]
+usage *args:
+    @uv run python -m tools.usage {{args}}
+
+# Build the HTML page about all kernels: just bench --open. Also writes build/bench.md and .json
+[no-exit-message]
+bench *args:
+    @uv run python -m tools.bench {{args}}
+
 # Everything that must pass before a commit
 check: lint test

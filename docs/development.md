@@ -20,7 +20,8 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 ## Working rules
 - **Encodings and parameters:** edit `spec/isa.yaml` or `spec/targets.yaml` and run `just docs`. Never
   hard-code them in Python, and never edit the tables between `gen` markers.
-- **Timing:** never add cycles to the simulator or its tools (SIM-009).
+- **Timing:** never add cycles to the simulator or its trace records (SIM-009). Tools may estimate them from
+  a finished trace, only with the costs in `spec/costs.yaml` (SIM-014).
 - **Machine-readable output:** every page or chart for people also gets a counterpart for scripts and
   language models, from the same data: a compact Markdown summary and the full data as JSON. `write_page` in
   `tools/page.py` writes all three.
@@ -40,6 +41,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | :--- | :--- |
 | `spec/isa.yaml` | Only source for opcodes, bitfields, legal modifiers, stages and static types |
 | `spec/targets.yaml` | Only source for target parameters and profiles |
+| `spec/costs.yaml` | Assumed costs per profile, for estimates by the trace tools |
 | `docs/architecture.md`, `docs/isa.md`, `docs/verification.md` | Specs (`ARCH`, `ISA`, `SIM` requirements) |
 | `docs/fpga_target_profiles.md` | Target profiles and launch limits (`TGT` requirements) |
 | `docs/decisions.md`, `docs/issues.md` | Decision register (`DEC`) and open questions (`ISS`) |
@@ -53,7 +55,9 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `sim/target.py` | Loads and validates target profiles |
 | `examples/` | Kernels that draw into a framebuffer, with plain Python references |
 | `stress/` | Stress kernels with NumPy references, and what they revealed about the ISA |
-| `tools/trace/` | Trace analysis: profile, warps, show, state, diff, HTML report |
+| `tools/trace/` | Trace analysis: profile, costs, memory, warps, show, state, diff, HTML report |
+| `tools/usage.py` | What all kernels together use of the ISA |
+| `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |
 | `tools/page.py`, `tools/page.css`, `tools/page.js` | Shared parts of the HTML pages, and their counterparts |
 | `tools/` | Doc table generator, ID checker, and exact `f16` reference (`study_f16.py`) |
 | `tests/` | Tests, including the proof kernels of each stage |

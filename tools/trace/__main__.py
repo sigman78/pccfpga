@@ -16,7 +16,9 @@ from statistics import median
 from sim.isa import load
 from sim.target import load_targets
 from tools.page import open_page
+from tools.trace.cost import CostAnalysis, Costs, estimate_all, load_costs
 from tools.trace.diff import compare
+from tools.trace.memory import PATTERNS, Access, MemoryAnalysis
 from tools.trace.profile import Profile
 from tools.trace.reader import (
     Trace,
@@ -80,7 +82,10 @@ def list_command(args: argparse.Namespace) -> int:
             target = "?"
         rows.append([trace_label(path), target, f"{path.stat().st_size / 1e6:.1f} MB", written])
     print_table(["trace", "target", "size", "written"], rows)
-    print("\nAnalyze one: just trace profile|warps|show|state|report NAME, or diff NAME NAME")
+    print(
+        "\nAnalyze one: just trace COMMAND NAME, with profile, cost, memory, warps, show, state "
+        "or report. Compare two: just trace diff NAME NAME"
+    )
     return 0
 
 
@@ -119,6 +124,168 @@ def profile_command(args: argparse.Namespace) -> int:
         ],
         left=2,
     )
+    return 0
+
+
+def changed_costs(name: str, changes: list[tuple[str, int]]) -> Costs:
+    if name not in load_costs():
+        known = ", ".join(load_costs())
+        raise TraceError(f"no costs for {name}; choose a --profile from {known}")
+    costs = load_costs()[name]
+    try:
+        for change in changes:
+            costs = costs.change(*change)
+    except ValueError as e:
+        raise TraceError(str(e)) from None
+    return costs
+
+
+def compare_costs(trace: Trace, changes: list[tuple[str, int]]) -> None:
+    """The same launch under every profile."""
+    found = estimate_all(trace, [changed_costs(name, changes) for name in load_costs()])
+    results = [result for _, _, result in found if result]
+    first = results[0].cycles if results else 0
+    rows = []
+    for costs, refusal, result in found:
+        if not result:
+            rows.append([costs.name, *[None] * 5, refusal])
+            continue
+        cycles = result.cycles or 1
+        waits = [f"{why} {n / cycles:.0%}" for why, n in result.waits.most_common(2)]
+        numbers = [result.cycles, f"{result.cycles / (first or 1):.2f}", costs.mhz]
+        lines = [f"{result.cycles / costs.mhz:.0f}", f"{result.busy / cycles:.0%}"]
+        rows.append([costs.name, *numbers, *lines, ", ".join(waits)])
+    print(f"{origin(trace)}: estimates with the profiles of spec/costs.yaml\n")
+    header = ["profile", "est. cycles", "ratio", "MHz", "time us", "busy", "waits for"]
+    print_table(header, rows, left=1)
+
+
+def origin(trace: Trace) -> str:
+    return f"{trace.path}, recorded on {trace.program.target.name}"
+
+
+def cost_command(args: argparse.Namespace) -> int:
+    trace = Trace(args.trace, args.program, args.target)
+    if args.compare:
+        compare_costs(trace, args.set)
+        return 0
+    costs = changed_costs(args.profile or trace.program.target.name, args.set)
+    kernel = trace.header.get("kernel", {})
+    stage = trace.header.get("stage", 0)
+    if refusal := costs.refusal(len(trace.program.words), stage, kernel):
+        raise TraceError(f"{costs.name} cannot run this launch: it {refusal}")
+    analysis = CostAnalysis(trace.program, costs, kernel)
+    follow(trace, analysis)
+    result = analysis.estimate()
+    cycles = result.cycles or 1
+    print(f"{origin(trace)}: {trace.outcome()}")
+    print(
+        f"About {result.cycles} cycles, or {result.cycles / costs.mhz:.0f} us at {costs.mhz} MHz, "
+        f"with the profile {costs.name}" + "".join(f", {name} = {n}" for name, n in args.set)
+    )
+    print(f"{result.busy / cycles:.0%} busy, {1 - result.busy / cycles:.0%} waiting", end="")
+    waits = [f"{name} {n / cycles:.1%}" for name, n in result.waits.most_common()]
+    print(f" for: {', '.join(waits)}\n" if waits else "\n")
+    pcs = sorted(result.beats_at)
+    if args.top:
+        spent = {pc: result.beats_at[pc] + result.waits_at[pc] for pc in pcs}
+        pcs = sorted(pcs, key=lambda pc: -spent[pc])[: args.top]
+    print_table(
+        ["pc", "beats", "share", "waits", "share", "instruction"],
+        [
+            [
+                pc,
+                result.beats_at[pc],
+                number(result.beats_at[pc] / cycles, ".1%"),
+                result.waits_at[pc] or None,
+                number(result.waits_at[pc] / cycles, ".1%") if result.waits_at[pc] else None,
+                trace.program.text(pc),
+            ]
+            for pc in pcs
+        ],
+        left=1,
+    )
+    print("\nwaits: cycles in which no warp could issue, because this result was late")
+    return 0
+
+
+def share(part: int, whole: int) -> str | None:
+    return f"{part / whole:.0%}" if whole else None
+
+
+def print_stream(trace: Trace, accesses: list[Access], limit: int) -> None:
+    """The accesses of one warp, one line each."""
+    rows = []
+    for a in accesses[:limit]:
+        lanes = sorted(a.addresses, key=lambda lane: lane or 0)
+        first = a.addresses[lanes[0]]
+        steps = " ".join(f"{a.addresses[lane] - first:+d}" for lane in lanes[1:])
+        regular = a.pattern in ("scalar", "uniform", "one lane", "consecutive")
+        found = "" if a.op != "LD" else f"{a.hits}/{a.lines}"
+        place = [a.seq, a.pc, a.space, a.op, a.pattern, f"{first:#x}", a.lines, found]
+        rows.append([*place, "" if regular else steps])
+    header = ["seq", "pc", "space", "op", "pattern", "address", "lines", "hits", "other lanes"]
+    print_table(header, rows, left=1)
+    if len(accesses) > limit:
+        print(f"... {len(accesses) - limit} more; raise --limit to see them")
+
+
+def memory_command(args: argparse.Namespace) -> int:
+    trace = Trace(args.trace, args.program, args.target)
+    analysis = MemoryAnalysis(trace.program)
+    total = 0
+    for record in trace:
+        total += 1
+        analysis.add(record)
+    chosen = [
+        a
+        for a in analysis.accesses
+        if (args.space is None or a.space == args.space)
+        and (args.op is None or a.op == args.op)
+        and (not args.pattern or a.pattern in args.pattern)
+        and matches_warp(a.key, args)
+    ]
+    target = trace.program.target
+    print(f"{args.trace} on {target.name}: {trace.outcome()}")
+    print(f"{len(chosen)} of {len(analysis.accesses)} GLOB and CONST accesses selected\n")
+    if not chosen:
+        return 0
+    if args.warp and len(args.warp) == 3:
+        print_stream(trace, chosen, args.limit)
+        return 0
+
+    def cells(group, op: str) -> list:
+        loads = op == "LD"
+        return [
+            group.count,
+            number(group.count / total, ".1%"),
+            len(group.addresses),
+            number(group.lines / group.count),
+            share(group.hits, group.lines) if loads else None,
+            share(group.read_only, group.count) if loads else None,
+        ]
+
+    columns = ["count", "steps", "addresses", "lines", "hits", "read-only"]
+    kinds = analysis.groups(chosen, lambda a: (a.space, a.op, a.pattern))
+    order = sorted(kinds, key=lambda k: (k[0], k[1], PATTERNS.index(k[2])))
+    rows = [[*kind, *cells(kinds[kind], kind[1])] for kind in order]
+    print_table(["space", "op", "pattern", *columns], rows)
+    loads = [a for a in chosen if a.space == "glob" and a.op == "LD"]
+    single = [kinds[k] for k in kinds if k[:2] == ("glob", "LD") and k[2] in PATTERNS[:2]]
+    if count := sum(group.count for group in single):
+        movable = sum(group.read_only for group in single)
+        print(f"\n{count} of {len(loads)} GLOB loads fetch one value for the whole warp.")
+        print(f"{movable} of them read data that this launch never writes, so CONST could hold it.")
+    print()
+    steps = analysis.strides(chosen)
+    rows = []
+    for pc, group in sorted(analysis.groups(chosen, lambda a: a.pc).items()):
+        step = f"{steps[pc][0]:+d} ({steps[pc][1]:.0%})" if pc in steps else None
+        kind = group.patterns.most_common(1)[0][0]
+        op = trace.program.instr(pc).name
+        rows.append([pc, *cells(group, op), step, kind, trace.program.text(pc)])
+    print_table(["pc", *columns, "step", "pattern", "instruction"], rows, left=2)
+    print("\nstep: how far a warp usually moves between two executions of the instruction")
     return 0
 
 
@@ -359,6 +526,14 @@ def bounds(text: str) -> tuple[int, int]:
     return int(first, 0), int(last or first, 0)
 
 
+def cost_change(text: str) -> tuple[str, int]:
+    """Parse NAME=VALUE."""
+    name, _, value = text.partition("=")
+    if int(value) < 0:
+        raise ValueError
+    return name, int(value)
+
+
 def warp_id(text: str) -> tuple[int, ...]:
     """Parse X/Y or X/Y/N."""
     parts = tuple(int(part) for part in text.split("/"))
@@ -404,6 +579,23 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     types = list(load().type_tables["types"])
     sub = command("profile", profile_command, "Totals and an annotated listing of the program")
     sub.add_argument("--top", type=int, help="only the N most executed instructions")
+    sub = command("cost", cost_command, "Estimated cycles, and what the core waits for")
+    sub.add_argument("--profile", choices=load_costs(), help="default: that of the target")
+    sub.add_argument("--compare", action="store_true", help="estimate with every profile")
+    sub.add_argument("--top", type=int, help="only the N most expensive instructions")
+    sub.add_argument(
+        "--set",
+        type=cost_change,
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="replace a cost of spec/costs.yaml, such as memory=100",
+    )
+    sub = command("memory", memory_command, "GLOB and CONST accesses: patterns, lines, hits", 100)
+    select_warp(sub)
+    sub.add_argument("--space", choices=("glob", "const"))
+    sub.add_argument("--op", choices=("LD", "ST", "ATOM_ADD"))
+    sub.add_argument("--pattern", choices=PATTERNS, action="append", help="may be repeated")
     sub = command("warps", warps_command, "Divergence, barriers and paths of all warps or one", 20)
     select_warp(sub)
     sub = command("show", show_command, "List instructions with the values they wrote", 100)

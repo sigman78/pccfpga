@@ -87,7 +87,7 @@ Two columns list other words for a term:
 | **Beat** | The time in which the physical lanes start one group of lanes. A vector instruction needs `WARP_SIZE / PHYS_LANES` beats | | Cycle, pass |
 | **Occupancy** | The number of beats an instruction keeps the lanes busy, so that no other instruction can start there | | Latency, cost |
 | **Latency** | The cycles until the result of an instruction can be used | | Occupancy |
-| **Cycle** | One period of the core clock. The simulator has none (SIM-009) | Clock, clock cycle | Beat, step |
+| **Cycle** | One period of the core clock. The simulator has none (SIM-009), and trace tools only estimate them (SIM-014) | Clock, clock cycle | Beat, step |
 | **Resident** | A warp or workgroup that holds registers in the core. It may be waiting | | In flight, which is about instructions. Active, which is about lanes |
 | **Ready** | A resident warp that may issue: it has not ended and does not wait at a barrier | Runnable, eligible | |
 | **Warp slot** | A place for one resident warp. There are `MAX_WARPS` | Warp context | Slot alone |
@@ -107,6 +107,12 @@ Two columns list other words for a term:
 | **Program error** | The program broke a rule that hardware need not notice, such as a race. The simulator reports it and stops, and a trace then ends with `fault` | | Undefined behavior, simulator error |
 | **Poison** | The state of a value that was never written. Reading it is a program error (SIM-002) | Uninitialized value | Garbage |
 | **Trace** | The file with a record for each step (SIM-013) | Execution trace | Log |
+| **Cost profile** | Hardware with assumed occupancies and latencies, for estimates (SIM-014). It is a target or a made-up variant of one | Cost model | Target, unless it is one |
+| **Estimated cycles** | The result of replaying a trace with a cost profile. Never "cycles" alone | | Cycles, run time |
+| **Queued** | A resident warp could issue its next instruction, but another warp has the pipeline | | Stalled |
+| **Blocked** | A resident warp waits for a result, a branch or a barrier | Stalled | Queued, idle |
+| **Access pattern** | How the addresses of one memory instruction relate to its lanes, such as `consecutive` or `scattered` | | |
+| **Chain** | Instructions in which each result is read only by the next one, so that they could be one instruction | Idiom | N-gram |
 | **Lane utilization** | The share of lanes that `EXEC` leaves on, over all vector instructions (SIM-006) | Lane use, SIMD efficiency | Occupancy |
 | **Lost lanes** | The lanes that `EXEC` switched off in vector instructions | Idle lanes | Lost slots |
 | **Proof kernel** | A test kernel that proves a stage. An **example** is a kernel in `examples/` that draws an image | | Demo |

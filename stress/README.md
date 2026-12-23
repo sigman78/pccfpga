@@ -40,6 +40,7 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 
 ## Findings on `ecp5_85f`
 Shares are shares of the steps of that kernel, not of time. No instruction below has been added.
+`docs/proposals/ISS-038-isa-usage.md` weighs the candidates, with `just usage` as its source.
 
 **Costs of the ISA**
 - **No absolute value.** `sad` needs `SUB`, `SUB` and `MAX` per pixel. An `ABS` would save 12% of its steps,

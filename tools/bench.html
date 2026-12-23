@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kernel bench</title>
+<style>
+/*PAGE_STYLE*/
+nav { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
+a { color: inherit; text-decoration-color: var(--axis); text-underline-offset: 3px; }
+h3 { font-size: 14px; margin: 20px 0 2px; }
+.pair { display: grid; gap: 0 32px;
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); }
+.pair > div { min-width: 0; }
+#about { color: var(--ink); margin: 6px 0; max-width: 75ch; }
+.picker { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis);
+  border-radius: 6px; padding: 4px 8px; }
+select:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--bar);
+  outline-offset: 2px; }
+.stack { display: flex; gap: 1px; width: 100%; min-width: 220px; height: 12px; }
+.stack i { display: block; height: 100%; }
+td.bar { width: 40%; }
+.scroll { max-height: none; }
+.heat { width: auto; }
+.heat td, .heat th { padding: 2px 4px; }
+.heat td.cell { min-width: 34px; border: 1px solid var(--surface); border-radius: 3px; }
+.heat th.up { vertical-align: bottom; }
+.heat th.up span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; }
+.heat td.text { padding-right: 12px; }
+.views { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.views button { text-decoration: none; border: 1px solid var(--axis); border-radius: 6px;
+  padding: 4px 10px; }
+.views button[aria-pressed="true"] { background: var(--ink); color: var(--surface);
+  border-color: var(--ink); }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 10px; }
+.filters span { color: var(--muted); }
+.name { font-size: 12px; margin-top: 12px; }
+.name + canvas { margin-top: 2px; }
+tr.mean td { font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Kernel bench</h1>
+    <p id="subtitle"></p>
+    <nav>
+      <a href="#kernels-section">Kernels</a> <a href="#one">One kernel</a>
+      <a href="#profiles-section">Cost profiles</a> <a href="#scalar-section">Scalar share</a>
+      <a href="#isa">ISA use</a> <a href="#chains-section">Chains</a>
+      <a href="#constants-section">Constants</a> <a href="#costs-section">Assumed costs</a>
+    </nav>
+  </header>
+  <div class="tiles" id="tiles"></div>
+  <section id="kernels-section">
+    <h2>Kernels</h2>
+    <p>Bars show what kind of instruction keeps the pipeline busy. Point at a name to see what the kernel does, and choose it to see more below.</p>
+    <div class="legend" id="groups"></div>
+    <div class="scroll"><table id="kernels"></table></div>
+  </section>
+  <section id="one">
+    <div class="picker"><h2>One kernel</h2><select id="pick" aria-label="Kernel"></select></div>
+    <p id="about"></p>
+    <p id="one-note"></p>
+    <h3>Estimated time line</h3>
+    <p id="line-note"></p>
+    <p class="name">Pipeline, by kind of instruction. Empty: no warp could issue.</p>
+    <canvas id="pipeline" tabindex="0" role="img" aria-label="Pipeline occupancy over estimated time"></canvas>
+    <p class="name">Memory bus</p>
+    <canvas id="bus" tabindex="0" role="img" aria-label="Memory bus occupancy over estimated time"></canvas>
+    <p class="name">Resident warps, one row each</p>
+    <canvas id="warps" tabindex="0" role="img" aria-label="State of each resident warp over estimated time"></canvas>
+    <div class="ends"><span>0</span><span id="line-end"></span></div>
+    <div class="legend" id="states"></div>
+    <div class="pair">
+      <div>
+        <h3>What warps wait for</h3>
+        <p>Warp time counts every resident warp. Pipeline idle is the part that no other warp could hide.</p>
+        <div class="scroll"><table id="causes"></table></div>
+      </div>
+      <div>
+        <h3>Most expensive instructions</h3>
+        <p>Share of the estimated time, with the waits that each one causes.</p>
+        <div class="scroll"><table id="spent"></table></div>
+      </div>
+    </div>
+    <h3>GLOB and CONST accesses</h3>
+    <p id="memory-note"></p>
+    <div class="scroll"><table id="memory"></table></div>
+    <div id="map-part">
+      <h3>GLOB addresses over the run</h3>
+      <p id="map-note"></p>
+      <canvas id="map" tabindex="0" role="img" aria-label="GLOB addresses in issue order"></canvas>
+      <div class="ends"><span>first instruction issued</span><span>last</span></div>
+      <div class="legend" id="map-legend"></div>
+    </div>
+  </section>
+  <section id="profiles-section">
+    <h2>Cost profiles</h2>
+    <p id="profiles-note"></p>
+    <div class="scroll"><table id="profiles" class="heat"></table></div>
+  </section>
+  <section id="scalar-section">
+    <h2>Scalar share</h2>
+    <p>Bars show steps. If slow: extra beats if scalar and control instructions took as long as vector
+      ones. If free: beats that a separate scalar pipeline could save at most.</p>
+    <div class="legend" id="split-legend"></div>
+    <div class="scroll"><table id="split"></table></div>
+  </section>
+  <section id="isa">
+    <h2>ISA use</h2>
+    <p>Share of the beats of each kernel. Mean gives every kernel the same weight.</p>
+    <div class="views" id="views" role="group" aria-label="Part of the ISA"></div>
+    <div class="filters">
+      <label id="kind-part">Kind <select id="kind"></select></label>
+      <label><input type="checkbox" id="unused"> Show unused ones</label>
+      <span id="features-note"></span>
+    </div>
+    <div class="legend" id="heat-legend"></div>
+    <div class="scroll"><table id="features" class="heat"></table></div>
+  </section>
+  <section id="chains-section">
+    <h2>Chains</h2>
+    <p id="chains-note"></p>
+    <div class="scroll"><table id="chains"></table></div>
+  </section>
+  <section id="constants-section">
+    <h2>Constants loaded with MOVI</h2>
+    <p id="constants-note"></p>
+    <div class="scroll"><table id="constants"></table></div>
+  </section>
+  <section id="costs-section">
+    <h2>Assumed costs</h2>
+    <p>All of them are guesses from spec/costs.yaml. Instruction fetch is not modeled, a second pipeline
+      only at its best, and a run ends with its last instruction, even if stores are still on their way.</p>
+    <div class="scroll"><table id="costs"></table></div>
+  </section>
+</main>
+<div id="tip"></div>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+"use strict";
+/*PAGE_SCRIPT*/
+const sum = list => list.reduce((a, b) => a + b, 0);
+const mean = f => sum(D.kernels.map(f)) / D.kernels.length;
+const GROUPS = D.groups.map(g => g[0]);
+const time = cycles => {
+  const us = cycles / D.mhz;
+  return us < 1000 ? us.toFixed(0) + " µs" : (us / 1000).toFixed(2) + " ms";
+};
+const STATE = {
+  issuing: ["--ink", "issuing"],
+  memory: ["--load", "waits for a memory result"],
+  math: ["--math", "waits for another result"],
+  barrier: ["--flow", "waits at a barrier"],
+  control: ["--lanes", "waits for a branch or EXEC"],
+  queued: ["--grid", "ready, but another warp issues"],
+};
+const CAUSE = { memory: "GLOB access", lds: "LDS access", const: "CONST access", alu: "simple integer result",
+  multiply: "multiplication", f16: "f16 result", sfu: "SFU result", barrier: "barrier",
+  branch: "branch", exec: "write to EXEC" };
+
+function legend(id, items) {
+  $(id).replaceChildren(...items.map(([color, text, title]) => {
+    const item = make("span"), swatch = make("i");
+    swatch.style.background = `var(${color})`;
+    item.append(swatch, text);
+    if (title) item.title = title;
+    return item;
+  }));
+}
+function stack(shares, colors, names) {
+  const e = make("div", null, "stack");
+  shares.forEach((share, n) => {
+    if (!share) return;
+    const part = make("i");
+    part.style.flex = `${share} 0 0`;
+    part.style.background = `var(${colors[n]})`;
+    e.append(part);
+  });
+  e.addEventListener("pointermove", event =>
+    tip(event, [names.title, ...shares.map((s, n) => `${names.list[n]}: ${percent(s)}`)]));
+  e.addEventListener("pointerleave", () => tip());
+  return e;
+}
+const meanRow = rows => rows[rows.length - 1].classList.add("mean");
+
+// Overview
+$("subtitle").textContent = `${D.kernels.length} kernels · times are estimates for ${D.profile} at ` +
+  `${D.mhz} MHz, from assumed costs. ${D.sizes}`;
+const unused = D.isa.features.filter(f => !f[3]).length;
+for (const [label, value, note] of [
+  ["Pipeline busy", percent(mean(k => k.busy / k.cycles)), "estimated, mean"],
+  ["Lane utilization", percent(mean(k => k.utilization)), "of vector instructions, mean"],
+  ["Scalar and control", percent(mean(k => k.split[0] + k.split[1])), "of all steps, mean"],
+  ["Memory bus busy", percent(mean(k => sum(k.bus) / k.cycles)), "estimated, mean"],
+  ["Unused ISA features", unused, `of ${D.isa.features.length}, such as types and sub-ops`],
+]) {
+  const tile = make("section");
+  tile.append(make("p", label), make("strong", value), make("p", note));
+  $("tiles").append(tile);
+}
+legend("groups", D.groups.map(([name, text]) => ["--" + name, text]));
+const hits = k => {
+  const loads = k.memory.kinds.filter(m => m[0] === "glob" && m[1] === "LD");
+  const lines = sum(loads.map(m => m[5]));
+  return lines ? percent(sum(loads.map(m => m[6])) / lines, 0) : "";
+};
+const kernelRows = table("kernels", ["kernel", "est. time", "steps", "busy", "lanes", "L1 hits", "beats by kind"],
+  D.kernels.map((k, n) => {
+    const b = make("button", k.name);
+    b.addEventListener("pointermove", e => tip(e, [k.name, k.about]));
+    b.addEventListener("pointerleave", () => tip());
+    b.addEventListener("click", () => { choose(n); $("one").scrollIntoView(); });
+    return [b, time(k.cycles), count(k.instructions), percent(k.busy / k.cycles, 0),
+      percent(k.utilization, 0), hits(k),
+      stack(k.groups, GROUPS.map(g => "--" + g), { title: k.name, list: D.groups.map(g => g[1]) })];
+  }), [0]);
+kernelRows.forEach(row => row.cells[6].className = "bar");
+
+// One kernel
+let K = D.kernels[0];
+const ROW = 22, GAP = 2;
+D.kernels.forEach((k, n) => $("pick").append(new Option(k.name, n)));
+$("pick").addEventListener("change", e => choose(+e.target.value));
+const cyclesIn = column => Math.min(K.width, K.cycles - column * K.width);
+const edges = (column, width, columns) => {
+  const left = Math.floor(column * width / columns);
+  return [left, Math.max(1, Math.floor((column + 1) * width / columns) - left)];
+};
+function marks(c, width, height) {
+  if (K.starts.length > 40) return;
+  c.fillStyle = css("--muted");
+  for (const start of K.starts.slice(1)) c.fillRect(Math.round(start / K.cycles * width), 0, 1, height);
+}
+function drawStrip(id, height, columns, colors) {
+  const [c, width] = fit($(id), height);
+  columns.forEach((parts, column) => {
+    const [left, size] = edges(column, width, columns.length);
+    let y = height;
+    parts.forEach((cycles, n) => {
+      const part = cycles / cyclesIn(column) * height;
+      c.fillStyle = colors[n];
+      c.fillRect(left, y - part, size, part);
+      y -= part;
+    });
+  });
+  c.fillStyle = css("--axis");
+  c.fillRect(0, height - 1, width, 1);
+  marks(c, width, height);
+}
+let cells = new Map();
+function drawWarps() {
+  const height = K.rows * (ROW + GAP), [c, width] = fit($("warps"), height);
+  const colors = D.states.map(s => css(STATE[s][0]));
+  for (const [row, column, parts] of K.warps) {
+    const [left, size] = edges(column, width, K.pipeline.length);
+    let y = row * (ROW + GAP);
+    parts.forEach((cycles, n) => {
+      const part = cycles / cyclesIn(column) * ROW;
+      c.fillStyle = colors[n];
+      c.fillRect(left, y, size, part);
+      y += part;
+    });
+  }
+  marks(c, width, height);
+}
+function drawMap() {
+  const M = K.memory.map, rows = M.spans.length;
+  $("map-part").hidden = !rows;
+  if (!rows) return;
+  const size = Math.max(3, Math.min(12, Math.floor(288 / rows)));
+  const [c, width] = fit($("map"), rows * size);
+  const load = css("--load"), store = css("--store");
+  for (const [row, column, loads, stores] of M.cells) {
+    const [left, wide] = edges(column, width, M.columns), split = loads && stores ? wide / 2 : wide;
+    c.fillStyle = loads ? load : store;
+    c.fillRect(left, row * size, split, size - (size > 4 ? 1 : 0));
+    if (loads && stores) {
+      c.fillStyle = store;
+      c.fillRect(left + split, row * size, split, size - (size > 4 ? 1 : 0));
+    }
+  }
+}
+function drawKernel() {
+  drawStrip("pipeline", 96, K.pipeline, GROUPS.map(g => css("--" + g)));
+  drawStrip("bus", 28, K.bus.map(n => [n]), [css("--bar")]);
+  drawWarps();
+  drawMap();
+}
+const columnAt = (id, x) => Math.min(K.pipeline.length - 1,
+  Math.floor(x * K.pipeline.length / $(id).clientWidth));
+const span = column => `cycles ${count(column * K.width)} to ${count(column * K.width + cyclesIn(column))}`;
+const step = (id, rows) => () => [$(id).clientWidth / K.pipeline.length, rows()];
+explore($("pipeline"), step("pipeline", () => 0), x => {
+  const column = columnAt("pipeline", x), parts = K.pipeline[column], all = cyclesIn(column);
+  return [percent(sum(parts) / all, 0) + " busy", span(column),
+    ...parts.map((n, g) => n ? `${D.groups[g][1]}: ${percent(n / all, 0)}` : "").filter(Boolean)];
+});
+explore($("bus"), step("bus", () => 0), x => {
+  const column = columnAt("bus", x);
+  return [percent(K.bus[column] / cyclesIn(column), 0) + " busy", span(column)];
+});
+explore($("warps"), step("warps", () => ROW + GAP), (x, y) => {
+  const column = columnAt("warps", x), cell = cells.get(Math.floor(y / (ROW + GAP)) + "," + column);
+  if (!cell) return ["no warp", span(column)];
+  return ["warp " + cell[3].replace(/^warp /, ""), span(column), ...cell[2].map((n, s) =>
+    n ? `${STATE[D.states[s]][1]}: ${percent(n / cyclesIn(column), 0)}` : "").filter(Boolean)];
+});
+const hex = n => "0x" + n.toString(16);
+let mapCells = new Map();
+explore($("map"), () => [$("map").clientWidth / K.memory.map.columns,
+  $("map").clientHeight / K.memory.map.spans.length], (x, y) => {
+  const M = K.memory.map, row = Math.min(M.spans.length - 1, Math.floor(y * M.spans.length / $("map").clientHeight));
+  const cell = mapCells.get(row + "," + Math.floor(x * M.columns / $("map").clientWidth));
+  const [low, high] = M.spans[row];
+  return [`${hex(low)} to ${hex(high)}`, cell ? `${count(cell[2])} loads, ${count(cell[3])} stores and atomics`
+    : "not used at this time"];
+});
+
+function choose(n) {
+  K = D.kernels[n];
+  $("pick").value = n;
+  kernelRows.forEach((row, m) => row.classList.toggle("chosen", m === n));
+  cells = new Map(K.warps.map(c => [c[0] + "," + c[1], c]));
+  mapCells = new Map(K.memory.map.cells.map(c => [c[0] + "," + c[1], c]));
+  const launches = K.starts.length;
+  $("about").textContent = K.about;
+  $("one-note").textContent = `${count(K.instructions)} steps in ${launches} launch${launches === 1 ? "" : "es"}` +
+    `, about ${count(K.cycles)} cycles or ${time(K.cycles)}. ` +
+    (K.lds ? `${count(K.lds)} LDS accesses caused ${count(K.conflicts)} bank conflicts.` : "It does not use LDS.");
+  $("line-note").textContent = `Each column covers ${count(K.width)} cycle${K.width === 1 ? "" : "s"}. ` +
+    "A color fills the share of the column that it took." +
+    (launches > 1 && launches <= 40 ? " A vertical line starts the next launch." : "");
+  $("line-end").textContent = count(K.cycles) + " cycles (estimated)";
+  const all = sum(K.states);
+  legend("states", D.states.map((s, i) => [STATE[s][0], `${STATE[s][1]} ${percent(K.states[i] / all, 0)}`]));
+  const idle = cause => K.idle[cause] || 0;
+  table("causes", ["waits for", "warp time", "pipeline idle"], K.causes.map(([cause, cycles]) =>
+    [CAUSE[cause], meter(cycles / K.causes[0][1], percent(cycles / all)),
+      idle(cause) ? percent(idle(cause) / K.cycles) : ""]), [0]);
+  const longest = Math.max(...K.spent.map(row => row[3] + row[4])) / K.cycles;
+  table("spent", ["pc", "est. time", "instruction"], K.spent.map(([pc, text, group, beats, waits]) => {
+    const code = make("code", text), share = (beats + waits) / K.cycles;
+    return [pc, meter(share / longest, percent(share)), code];
+  }), [2]);
+  const kinds = K.memory.kinds, single = kinds.filter(m =>
+    m[0] === "glob" && m[1] === "LD" && (m[2] === "scalar" || m[2] === "uniform"));
+  const loads = sum(kinds.filter(m => m[0] === "glob" && m[1] === "LD").map(m => m[3]));
+  $("memory-note").textContent = !loads ? "This kernel loads nothing from GLOB." :
+    `${count(sum(single.map(m => m[3])))} of ${count(loads)} GLOB loads fetch one value for a whole warp. ` +
+    `${count(sum(single.map(m => m[7])))} of these read data that the launch never writes, so CONST could hold it.`;
+  table("memory", ["space", "op", "pattern", "count", "addresses", "lines each", "L1 hits", "read-only"],
+    kinds.map(([space, op, pattern, n, addresses, lines, hit, readOnly]) => [space, op, pattern, count(n),
+      count(addresses), (lines / n).toFixed(2), op === "LD" ? percent(hit / lines, 0) : "",
+      op === "LD" ? percent(readOnly / n, 0) : ""]), [0, 1, 2]);
+  $("map-note").textContent = "Lines that no instruction used are left out. " +
+    "The lowest address is at the top.";
+  drawKernel();
+}
+legend("map-legend", [["--load", "loads"], ["--store", "stores and atomics"]]);
+
+// Cost profiles: blue is faster and red slower than the first one
+$("profiles-note").textContent = `Estimated time relative to ${D.profiles[0]}. Blue is faster, red is slower. ` +
+  "An empty cell means that the hardware cannot run the kernel.";
+const ratioRows = table("profiles", ["kernel", ...D.profiles], D.ratios.map((row, n) =>
+  [n < D.kernels.length ? D.kernels[n].name : "mean", ...row.map(r => r === null ? "" : r.toFixed(2))]), [0]);
+meanRow(ratioRows);
+ratioRows.forEach((tr, n) => D.ratios[n].forEach((ratio, m) => {
+  const cell = tr.cells[m + 1];
+  cell.className = "cell";
+  if (ratio === null) return;
+  const part = Math.min(1, Math.abs(Math.log2(ratio)) / 2) * 60;
+  cell.style.background = `color-mix(in srgb, var(${ratio < 1 ? "--bar" : "--bad"}) ${part}%, var(--surface))`;
+}));
+
+// Scalar share
+const KINDS = [["--store", "scalar"], ["--flow", "control"], ["--bar", "vector"]];
+legend("split-legend", KINDS);
+const splits = [...D.kernels.map(k => [k.name, k.split]),
+  ["mean", D.kernels[0].split.map((_, n) => mean(k => k.split[n]))]];
+const splitRows = table("split", ["kernel", "scalar and control steps", "their beats", "if slow", "if free", "steps"],
+  splits.map(([name, s]) => [name, percent(s[0] + s[1], 0), percent(s[3] + s[4], 0), "+" + percent(s[6], 0),
+    "−" + percent(s[7], 0), stack(s.slice(0, 3), KINDS.map(k => k[0]),
+      { title: name + ", steps", list: KINDS.map(k => k[1]) })]), [0]);
+splitRows.forEach(row => row.cells[5].className = "bar");
+meanRow(splitRows);
+
+// ISA use
+const LEVELS = [0, .002, .005, .01, .02, .05, .1, .2];
+const level = share => LEVELS.filter(l => share > l).length;
+legend("heat-legend", LEVELS.map((l, n) => ["--r" + (n + 1), l ? `over ${percent(l, l < .01 ? 1 : 0)}` : "less"]));
+const VIEWS = { op: "Instructions", type: "Types", "sub-op": "Sub-ops", conversion: "Conversions",
+  shift: "FMA shift", modifier: "Modifiers and addresses", register: "Special registers and constants" };
+const BY_OP = ["op", "type", "sub-op"];  // their names start with an instruction
+const average = f => sum(f[2]) / f[2].length;
+const inView = view => D.isa.features.filter(f => f[0] === view);
+let view = "op";
+const viewButtons = Object.entries(VIEWS).map(([name, text]) => {
+  const all = inView(name), b = make("button", `${text} ${all.filter(f => f[3]).length}/${all.length}`);
+  b.title = "used / possible";
+  b.addEventListener("click", () => { view = name; drawFeatures(); });
+  $("views").append(b);
+  return [name, b];
+});
+$("kind").append(new Option("all", ""), ...D.groups.map(([name, text]) => new Option(text, name)));
+$("kind").addEventListener("change", () => drawFeatures());
+$("unused").addEventListener("change", () => drawFeatures());
+function drawFeatures() {
+  for (const [name, b] of viewButtons) b.setAttribute("aria-pressed", name === view);
+  const byOp = BY_OP.includes(view), kind = byOp ? $("kind").value : "";
+  $("kind-part").hidden = !byOp;
+  const all = inView(view).filter(f => !kind || D.groupOf[f[1].split(".")[0]] === kind);
+  const shown = all.filter(f => f[3] || $("unused").checked);
+  shown.sort((a, b) => average(b) - average(a));
+  $("features-note").textContent = `${all.filter(f => f[3]).length} of ${all.length} used`;
+  const t = $("features"), head = make("tr");
+  head.append(make("th", "", "text"), make("th", "mean"));
+  for (const k of D.kernels) {
+    const th = make("th", null, "up");
+    th.append(make("span", k.name));
+    head.append(th);
+  }
+  t.replaceChildren(head);
+  for (const f of shown) {
+    const tr = make("tr", null, f[3] ? "" : "never");
+    tr.append(make("td", f[1], "text"), make("td", f[3] ? percent(average(f)) : "unused"));
+    f[2].forEach((share, n) => {
+      const td = make("td", null, "cell");
+      if (share) td.style.background = `var(--r${level(share)})`;
+      td.addEventListener("pointermove", e => tip(e, [share ? percent(share, 2) : "not used",
+        `${f[1]} in ${D.kernels[n].name}`]));
+      td.addEventListener("pointerleave", () => tip());
+      tr.append(td);
+    });
+    t.append(tr);
+  }
+}
+drawFeatures();
+
+// Chains and constants
+$("chains-note").textContent = "Instructions whose result has a single reader, so that they could be one " +
+  "instruction. Saved assumes that it takes as long as one of them. Chains overlap, so shares do not add up, " +
+  `and those of three instructions are upper bounds. From ${percent(D.isa.candidate, 0)} on, a chain is a candidate.`;
+table("chains", ["chain", "mean beats", "saved", "kernels", "highest", "in"], D.isa.chains.map(
+  ([name, share, saved, kernels, highest, where]) => [name, meter(Math.min(1, share / D.isa.chains[0][1]),
+    percent(share)), percent(saved), kernels, percent(highest), where]), [0, 5]).forEach((row, n) => {
+    if (D.isa.chains[n][1] < D.isa.candidate) row.classList.add("never");
+  });
+$("constants-note").textContent = "Values that more than one kernel loads. Inline constants that no kernel uses: " +
+  (D.isa.unusedConstants.join(", ") || "none") + ".";
+table("constants", ["value", "bits", "words", "kernels", "used by"], D.isa.constants.map(
+  ([value, words, users, inline]) => [count(value | 0) + (inline ? ` (same as ${inline})` : ""),
+    "0x" + value.toString(16).padStart(8, "0"), words, users.length, users.join(", ")]), [0, 4]);
+table("costs", ["cost", "value", "unit"], Object.entries(D.costs).flatMap(([unit, costs]) =>
+  Object.entries(costs).map(([name, value]) => [name, value, unit])), [0, 2]);
+
+choose(0);
+addEventListener("resize", drawKernel);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawKernel);
+</script>
+</body>
+</html>

@@ -1,14 +1,14 @@
 # Simulator & Verification Specification
 
-Rev: 0.9
-Last changed: 2026.12.22
+Rev: 0.10
+Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.
 
 ## 1. Role of the Python Simulator
 The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **strict SIMT sanitizer**: it defines the correct result of a program and reports every program error it can detect.
 
-**SIM-009** The simulator is functional (instruction-accurate) only. Each step executes one whole instruction of one warp, atomically across its 8 lanes. It models no cycles, beats or latencies, except that the bank conflict counter groups lanes into beats (SIM-006, DEC-051). Cycle accuracy belongs to SystemVerilog and Verilator later, verified by step-on-commit tandem co-simulation against this simulator.
+**SIM-009** The simulator is functional (instruction-accurate) only. Each step executes one whole instruction of one warp, atomically across its 8 lanes. It models no cycles, beats or latencies, except that the bank conflict counter groups lanes into beats (SIM-006, DEC-051). Estimates made from a trace afterwards are not part of the simulator (SIM-014). Cycle accuracy belongs to SystemVerilog and Verilator later, verified by step-on-commit tandem co-simulation against this simulator.
 
 ---
 
@@ -34,6 +34,10 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - Tools must also accept files without the first and last lines, such as traces from RTL, if they are given the program.
 
 ---
+- **SIM-014** **Cost Estimates:** Tools may estimate cycles from a finished trace, using the assumed costs in `spec/costs.yaml`. The file has profiles for the targets of interest, and made-up profiles that change costs or target parameters. (DEC-069)
+  - The simulator does not read the costs, and traces do not contain them, so an estimate never changes a result or the comparison with RTL.
+  - Time lines and occupancy views are estimates too.
+  - Every estimate names its profile and says that it is an estimate. The costs are guesses until ISS-037 is answered.
 
 ## 3. Coverage
 
@@ -42,11 +46,12 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 | SIM-001 to SIM-006 | Done for every encoded instruction |
 | SIM-007 | JSONL done, analyzed by `tools/trace`. CSV not implemented |
 | SIM-008 | Injection hook done. The harness comes with the RTL |
-| SIM-009 to SIM-013 | Done |
+| SIM-009 to SIM-014 | Done |
 
 ---
 
 ## Changelog
+- **0.10** (2026.12.23): Applied DEC-069: added SIM-014. SIM-013 allows an explanation in the first line.
 - **0.9** (2026.12.22): Wording follows `docs/glossary.md` (DEC-065).
 - **0.8** (2026.12.22): Applied DEC-062: added SIM-013.
 - **0.7** (2026.12.22): Applied DEC-058: SIM-002 and SIM-007 track register halves.

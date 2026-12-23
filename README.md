@@ -43,6 +43,8 @@ just trace show squares
 | `just example NAME` | Draw an example into `build/`; `all` draws every one. See [`examples/README.md`](examples/README.md) |
 | `just stress` | Run small real workloads that stress the ISA. See [`stress/README.md`](stress/README.md) |
 | `just sim FILE` | Run a `.s` or `.hex` kernel. `--trace` records it in `build/trace` |
+| `just bench --open` | Compare all these kernels on one page: estimated time lines, occupancy, memory and use of the ISA. Also writes `build/bench.md` and `build/bench.json` for scripts and language models |
+| `just usage` | Show which parts of the ISA all these kernels use, and what they are missing |
 | `just trace [COMMAND NAME]` | List or analyze traces. See [`tools/trace/README.md`](tools/trace/README.md) |
 | `uv run python -m sim.asm kernel.s -o kernel.hex --stage 1` | Assemble to `.hex` |
 
