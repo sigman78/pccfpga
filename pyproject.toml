@@ -2,6 +2,7 @@
 name = "pccfpga"
 version = "0.1.0"
 description = "SIMT GPU core for consumer FPGAs: ISA spec, assembler and functional simulator"
+license = "MIT"
 requires-python = ">=3.13"
 dependencies = ["pyyaml>=6"]
 

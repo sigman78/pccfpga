@@ -93,3 +93,6 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tests/` | Tests, including the proof kernels of each stage |
 
 `build/` holds generated files and is not in git.
+
+## License
+MIT, see `LICENSE`.
