@@ -70,6 +70,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `rtl/pvrfpga/` | Copies from the project pvrfpga (MIT): SDRAM, display, serial port, clock crossings. The first line of each names its source and what was changed. Fix errors there first |
 | `synth/`, `tools/synth.py` | Places and routes the core alone for the ULX3S and reports its size and clock |
 | `synth/ulx3s_shader.sv`, `tools/bitstream.py` | The shader unit on the board, and its bitstream |
+| `synth/floorplan.py` | Where its block RAMs go. A renamed RAM stops the build until its name is changed here too |
 | `shader/` | Shaders, the DSL around them, and the host of the board. `shader/README.md` |
 | `tb/shader_tb.sv`, `tb/shader_sim.py`, `tb/shader_bench.py`, `tb/sdram_model.sv` | The whole shader unit in simulation, driven by a list of host steps |
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
@@ -100,6 +101,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just toolchain` | Install the hardware tools into `.tools/`, or show their versions |
 | `just synth` | Place and route the core for the ULX3S. Writes `report.md` and `report.json` to `build/synth/`. Not part of `just check` |
 | `just bitstream --load` | Build the shader unit and load it into the board. Writes `report.md` and `report.json` to `build/shader/<name>/` |
+| `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 5 minutes |
 | `just shader --board PORT --check` | Compare the board with the simulator |
 | `uv run python -m tools.study_timing` | Measure latencies on the RTL and compare them with `spec/costs.yaml`. Run it after a change to the pipeline |
 | `uv run python -m tools.check_ids` | Check the IDs in docs and code |

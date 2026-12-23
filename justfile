@@ -40,7 +40,7 @@ toolchain *args:
 synth *args:
     @uv run python -m tools.synth {{args}}
 
-# Build the shader unit for the ULX3S: just bitstream --load. Writes build/shader/
+# Build the shader unit for the ULX3S: just bitstream --load, or see if it is fast enough: --check
 [no-exit-message]
 bitstream *args:
     @uv run python -m tools.bitstream {{args}}

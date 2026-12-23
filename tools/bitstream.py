@@ -1,11 +1,16 @@
-"""Build the shader unit for the ULX3S, and load it into the board.
+"""Build the shader unit for the ULX3S, check its clocks, and load it into the board.
 
-Usage: python -m tools.bitstream [--mhz F] [--lanes N] [--scale N] [--seeds N] [--load]
+Usage: python -m tools.bitstream [--mhz F] [--lanes N] [--scale N] [--seeds M] [--need N]
+                                 [--check | --load]
 
 Several placements run side by side, and the one with the most room on its tightest clock becomes
 `build/shader/<name>/shader.bit`. If none reaches every clock, the build fails: choose a lower
 `--mhz`. Only the core has this clock; memory runs at 100 MHz and the display at 25. `report.md` and
 `report.json` next to it have the results of all placements.
+
+`--check` makes no bitstream. It asks whether the design is fast enough or was only lucky: of M
+placements, at least N must reach every clock, or the command fails. A placement that does not end
+counts as one that fails.
 """
 
 import argparse
@@ -17,6 +22,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
+from statistics import median
 
 from tools import toolchain
 from tools.synth import BOARD, CELLS, KEEP_COPIES, LIMIT, PACKAGES, ROOT, TARGET, location, run_tool
@@ -69,6 +75,7 @@ def place(folder: Path, seed: int) -> dict | None:
             "nextpnr-ecp5",
             *BOARD,
             *("--json", "netlist.json", "--lpf", ROOT / "synth" / f"{TOP}.lpf"),
+            *("--pre-place", ROOT / "synth" / "floorplan.py"),
             *("--seed", str(seed), "--timing-allow-fail"),
             *("--textcfg", f"seed{seed}.config", "--report", report.name),
             timeout=LIMIT,
@@ -92,6 +99,38 @@ def clocks_of(report: dict) -> dict[str, tuple[float, float]]:
     return found
 
 
+def required(core_hz: float) -> dict[str, float]:
+    """The clocks of the hardware in MHz: those of synth/pll_sys.sv, and that of the core."""
+    return {"core": core_hz / 1e6, "memory": 100.0, "display x5": 125.0, "pixels": 25.0}
+
+
+def failures(report: dict, wanted: dict[str, float]) -> list[str]:
+    """Why a placement does not work. A clock without the right goal would pass unseen."""
+    clocks, found = clocks_of(report), []
+    for name, mhz in wanted.items():
+        if name not in clocks:
+            found.append(f"no result for the clock {name}")
+            continue
+        reached, goal = clocks[name]
+        if goal < mhz * 0.999:  # the tools round the periods
+            found.append(f"{name} was placed for {goal:.1f} MHz and not for {mhz:.1f}")
+        if reached < mhz:
+            found.append(f"{name} reaches {reached:.1f} of {mhz:.1f} MHz")
+    return found
+
+
+def verdict(placements: list[dict], seeds: int, need: int) -> tuple[bool, str]:
+    """Whether at least `need` of `seeds` placements reach every clock, and a sentence about it."""
+    good = sum(not run["failures"] for run in placements)
+    text = f"{good} of {seeds} placements reach every clock, {need} must"
+    if placements:
+        core = [run["clocks"]["core"][0] for run in placements if "core" in run["clocks"]]
+        text += f"; core {min(core):.1f} / {median(core):.1f} / {max(core):.1f} MHz" if core else ""
+    if len(placements) < seeds:
+        text += f"; {seeds - len(placements)} did not end"
+    return good >= need, f"{'PASS' if good >= need else 'FAIL'}: {text}"
+
+
 def slowest_path(report: dict) -> str:
     """Start and end of the slowest path inside the core."""
     paths = [p for p in report["critical_paths"] if p["from"] == p["to"] and "core" in p["from"]]
@@ -108,7 +147,9 @@ def margin(report: dict) -> float:
 
 def markdown(title: str, data: dict) -> str:
     names = list(data["placements"][0]["clocks"])
-    lines = [f"# {title}", "", f"The bitstream is from seed {data['seed']}.", ""]
+    lines = [f"# {title}", "", data["verdict"], ""]
+    if data["seed"]:
+        lines[2] += f". The best placement is that of seed {data['seed']}."
     lines += ["| Resource | Used |", "| :--- | ---: |"]
     lines += [f"| {name} | {count:,} |" for name, count in data["cells"].items()]
     lines += ["", f"| Seed | {' | '.join(names)} | Slowest path of the core |"]
@@ -121,7 +162,10 @@ def markdown(title: str, data: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build(name: str, mhz: float, lanes: int, scale: int, seeds: int) -> Path | None:
+def build(
+    name: str, mhz: float, lanes: int, scale: int, seeds: int, need: int, check: bool = False
+) -> tuple[bool, Path | None]:
+    """Whether enough placements reach every clock, and the bitstream of the best one."""
     folder = BUILD / name
     folder.mkdir(parents=True, exist_ok=True)
     dividers = pll(mhz)
@@ -130,6 +174,7 @@ def build(name: str, mhz: float, lanes: int, scale: int, seeds: int) -> Path | N
     parameters = {"PHYS_LANES": lanes, "SCALE": scale, "CORE_HZ": round(clock)}
     names = ("PLL_REFERENCE", "PLL_FEEDBACK", "PLL_OUTPUT")
     synthesize(folder, parameters | dict(zip(names, dividers, strict=True)))
+    wanted = required(float(clock))
     placements: list[dict] = []
     best: tuple[float, int] | None = None
     used: dict[str, int] = {}
@@ -142,16 +187,22 @@ def build(name: str, mhz: float, lanes: int, scale: int, seeds: int) -> Path | N
             clocks, path = clocks_of(report), slowest_path(report)
             text = ", ".join(f"{n} {reached:.1f}" for n, (reached, _) in clocks.items())
             print(f"seed {seed}: {text} MHz; {path}", flush=True)
-            placements.append({"seed": seed, "clocks": clocks, "path": path})
+            wrong = failures(report, wanted)
+            if wrong:
+                print(f"seed {seed} fails: {', '.join(wrong)}", flush=True)
+            placements.append({"seed": seed, "clocks": clocks, "path": path, "failures": wrong})
             used = {CELLS[cell]: report["utilization"][cell]["used"] for cell in CELLS}
-            if margin(report) >= 1 and (best is None or margin(report) > best[0]):
+            if not wrong and (best is None or margin(report) > best[0]):
                 best = margin(report), seed
+    passed, text = verdict(placements, seeds, need)
+    print(text)
     if not placements:
-        return None
+        return False, None
     data = {
         "core_hz": round(clock),
         "lanes": lanes,
         "scale": scale,
+        "verdict": text,
         "seed": best and best[1],
         "cells": used,
         "placements": placements,
@@ -160,14 +211,14 @@ def build(name: str, mhz: float, lanes: int, scale: int, seeds: int) -> Path | N
     (folder / "report.md").write_text(markdown(title, data), encoding="utf-8", newline="\n")
     text = json.dumps(data, indent=1) + "\n"
     (folder / "report.json").write_text(text, encoding="utf-8", newline="\n")
-    if best is None:
-        return None
+    if best is None or check:
+        return passed, None
     print(", ".join(f"{name}: {count:,}" for name, count in used.items()))
     bitstream = folder / "shader.bit"
     config = f"seed{best[1]}.config"
     run_tool(folder / "ecppack.log", "ecppack", "--compress", config, bitstream.name)
     print(f"seed {best[1]} is in {bitstream}")
-    return bitstream
+    return passed, bitstream
 
 
 def load(bitstream: Path) -> None:
@@ -183,11 +234,21 @@ def main() -> None:
     parser.add_argument("--lanes", type=int, default=4, choices=(2, 4))
     parser.add_argument("--scale", type=int, default=2, choices=(1, 2), help="1: 640 x 480 pixels")
     parser.add_argument("--seeds", type=int, default=8, help="number of placements (default 8)")
+    parser.add_argument("--need", type=int, help="that must reach every clock (default: 3 of 4)")
+    parser.add_argument("--check", action="store_true", help="only see whether enough of them do")
     parser.add_argument("--name", default="default", help="folder in build/shader/")
     parser.add_argument("--load", action="store_true", help="load it into the board as well")
     args = parser.parse_args()
+    need = -(-3 * args.seeds // 4) if args.need is None else args.need
+    if not 1 <= need <= args.seeds:
+        parser.error("--need must be from 1 to the number of --seeds")
+    if args.check and args.load:
+        parser.error("--check makes no bitstream that --load could take")
     try:
-        bitstream = build(args.name, args.mhz, args.lanes, args.scale, args.seeds)
+        options = (args.name, args.mhz, args.lanes, args.scale, args.seeds, need, args.check)
+        passed, bitstream = build(*options)
+        if args.check:
+            sys.exit(not passed)
         if bitstream is None:
             sys.exit("no placement is fast enough; try a lower --mhz or more --seeds")
         if args.load:

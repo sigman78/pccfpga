@@ -108,19 +108,19 @@ multiplier would limit the clock.
 ## Size and speed of the core
 The whole core, with all stages, 8 warps, caches and `LDS` **[M]**. The first two columns are `rtl/gpu_core.sv` placed
 and routed alone between registers, which are not counted (`just synth`, and `--set PHYS_LANES=4 --name lanes4`). The
-third is everything on the board (`just bitstream --seeds 12`).
+third is everything on the board (`just bitstream --seeds 16`), with the floorplan below.
 
 | | 2 lanes (`ecp5_85f`) | 4 lanes | Shader unit, 4 lanes |
 | :--- | ---: | ---: | ---: |
-| Clock of the core, all seeds | 80.2 to 85.8 MHz | 72.3 to 82.0 MHz | 66.2 to 79.6 MHz |
-| Median | 83.5 MHz | 76.5 MHz | about 75 MHz |
-| LUTs, with those for carries and LUT memory | 15,950 (19%) | 25,681 (31%) | 28,521 (34%) |
-| Flip-flops | 7,549 (9%) | 11,241 (13%) | 13,152 (16%) |
+| Clock of the core, all seeds | 80.2 to 85.8 MHz | 72.3 to 82.0 MHz | 78.7 to 84.4 MHz |
+| Median | 83.5 MHz | 76.5 MHz | 81.4 MHz |
+| LUTs, with those for carries and LUT memory | 15,950 (19%) | 25,681 (31%) | 28,510 (34%) |
+| Flip-flops | 7,549 (9%) | 11,241 (13%) | 13,192 (16%) |
 | EBRs | 36 (17%) | 40 (19%) | 43 (21%) |
 | `18x18` multipliers | 12 (8%) | 24 (15%) | 24 (15%) |
 
-- **The board runs at 75 MHz.** 4 of 12 placements of the shader unit reached all clocks, and the best one is used. At
-  80 MHz none of 8 did, so a change to the RTL needs several seeds.
+- **The board runs at 75 MHz.** All 16 placements of the shader unit reach every clock. After a change to the RTL,
+  `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
 - **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
 - **Routing takes about three quarters of the slowest paths**, so fewer steps in one cycle help more than faster
   logic. Copies of control registers for each lane helped, too. Yosys merges equal registers, so `tools/synth.py` marks
@@ -129,6 +129,27 @@ third is everything on the board (`just bitstream --seeds 12`).
   this path was never the slowest.
 - **The router sometimes does not finish.** The tools stop it after 900 s and go on with the other seeds.
 - **The first core** (milestone M3, Stage 0 only) had 6,386 LUTs and reached 91 MHz.
+
+## Floorplan of the shader unit
+`synth/floorplan.py` gives 19 of the 43 EBRs their places before nextpnr starts **[M]** (DEC-083). The idea comes from the
+projects vgafpga and pvrfpga. All rows are the same netlist, for a core at 75 MHz and memory at 100 MHz. MHz are those of
+the worst, the middle and the best seed.
+
+| Placed by hand | Seeds that reach every clock | Core | Memory |
+| :--- | ---: | ---: | ---: |
+| Nothing | 8 of 16 | 75.5 / 78.7 / 82.1 | 93.7 / 99.9 / 106.2 |
+| Line buffer and answers of the memory | 9 of 16 | 69.8 / 77.1 / 82.1 | 114.3 / 121.8 / 132.3 |
+| **Those, and the vGPRs, two lanes above two** | **16 of 16** | 78.7 / 81.4 / 84.4 | 108.7 / 118.1 / 124.2 |
+| The same, 4 sites further left | 8 of 8 | 77.8 / 80.2 / 81.9 | 113.2 / 118.2 / 124.2 |
+| The same, 4 sites further right | 8 of 8 | 77.1 / 81.7 / 83.6 | 113.8 / 115.9 / 127.2 |
+| The same, and each lane's multipliers kept near | 8 of 8 | 75.6 / 80.8 / 82.7 | 109.1 / 114.6 / 125.8 |
+| The same, and all other EBRs of the core | 6 of 8 | 71.3 / 76.8 / 83.7 | 113.6 / 119.0 / 128.8 |
+| Line buffer and answers, and the vGPRs in one row | 8 of 8 | 76.8 / 78.9 / 81.3 | 109.6 / 120.6 / 128.0 |
+
+- **The memory clock was the problem, not the core.** The line buffer stood at the pins of the display, about 55 columns
+  and 55 rows from the SDRAM logic that fills it. Those paths had 1.2 ns of logic and 9 ns of wire.
+- **Moving only these RAMs costs the core its margin**, because other logic takes their old place.
+- **More is not better.** The placer needs freedom for the rest. The position of the lanes matters little.
 
 ## Clocks
 | PLL limit **[D]** | From | To |
