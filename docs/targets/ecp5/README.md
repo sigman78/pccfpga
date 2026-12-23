@@ -123,7 +123,8 @@ third is everything on the board (`just bitstream --seeds 16`), with the floorpl
   `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
 - **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
 - **What limits the core now** is the way from a branch or shuffle to `pc`, and the bookkeeping of the scoreboard and the
-  dispatcher. Rounding an `f16` was the slowest path of most placements until it got a stage of its own (DEC-084).
+  dispatcher. Rounding an `f16` was among the slowest paths of every placement until it got a stage of its own
+  (DEC-084).
 - **Routing takes about three quarters of the slowest paths**, so fewer steps in one cycle help more than faster
   logic. Copies of control registers for each lane helped, too. Yosys merges equal registers, so `tools/synth.py` marks
   them to be kept.
@@ -134,8 +135,8 @@ third is everything on the board (`just bitstream --seeds 16`), with the floorpl
 
 ## Floorplan of the shader unit
 `synth/floorplan.py` gives 19 of the 43 EBRs their places before nextpnr starts **[M]** (DEC-083). The idea comes from the
-projects vgafpga and pvrfpga. All rows are the same netlist, from before DEC-084, for a core at 75 MHz and memory at 100 MHz. MHz are those of
-the worst, the middle and the best seed.
+projects vgafpga and pvrfpga. All rows are the same netlist, from before DEC-084, for a core at 75 MHz and
+memory at 100 MHz. MHz are those of the worst, the middle and the best seed.
 
 | Placed by hand | Seeds that reach every clock | Core | Memory |
 | :--- | ---: | ---: | ---: |
