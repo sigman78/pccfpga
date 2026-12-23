@@ -102,6 +102,7 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 
 **ARCH-052** **Faults:** `fault_valid` is 1 from the first fault until `rst`. `fault` then has its cause, pc, workgroup and `sr_warp_id`. (DEC-079)
 - Causes are an illegal instruction word (ISA-003), a misaligned address (ARCH-042), and an access outside `CONST` (ARCH-041) or outside the `LDS` of the workgroup (ARCH-045). If an access is both misaligned and outside, the second counts.
+- Within a warp, the first wrong instruction in program order counts. An illegal word is reported only when all instructions before it have finished.
 - The wrong instruction writes no register, and its warp stops. In a store, the lanes before the wrong one may have stored already. Other warps go on, so memory may still change. The launch does not end, and the host has to use `rst`.
 - Hardware does not find other program errors, such as a register number above `vgpr_count` or an address that nobody allocated. The simulator does.
 

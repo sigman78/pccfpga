@@ -89,7 +89,8 @@ module scanout #(
   );
 
   logic [COLUMN_BITS+1:0] requested, arrived;  // halves of words
-  logic [22:0] line_base;
+  logic [22:0] line_base;  // of the line after the last one that was asked for
+  logic [22:0] start_base;  // of the line that `start` asks for
   logic half, busy;
   logic we;
   logic [COLUMN_BITS:0] waddr;
@@ -105,8 +106,11 @@ module scanout #(
     got_data <= resp_data;
   end
 
+  assign start_base = start_first ? base : line_base;
   always_ff @(posedge clk) begin
     late <= start && busy && show;
+    // Also for a line that is dropped because the one before is late, or all below would move down.
+    if (start && show) line_base <= start_base + 23'(WIDTH);
     if (req_valid && req_ready) begin
       req_half <= req_half + 1;
       requested <= requested + 1;
@@ -126,8 +130,7 @@ module scanout #(
       requested <= '0;
       arrived <= '0;
       req_valid <= 1'b1;
-      req_half <= {start_first ? base : line_base, 1'b0};
-      line_base <= (start_first ? base : line_base) + 23'(WIDTH);
+      req_half <= {start_base, 1'b0};
     end
     if (rst) begin
       busy <= 1'b0;

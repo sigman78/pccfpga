@@ -128,14 +128,22 @@ class Board:
         """Draw images until something else is written to CONTROL."""
         self.set(Register.CONTROL, Control.RUN)
 
-    def watch(self, seconds: float = 2.0) -> Watched:
-        """Look at a running shader for a while."""
+    def watch(self, seconds: float = 2.0, timeout: float = 30.0) -> Watched:
+        """Look at a running shader for a while, from the end of an image on.
+
+        Until then, CYCLES may be that of the shader before: a reset of the core keeps it.
+        """
+        before, end = self.get(Register.FRAME), time.monotonic() + timeout
+        while self.get(Register.FRAME) == before:
+            self.check()
+            if time.monotonic() > end:
+                raise BoardError(f"no image is done after {timeout:g} s")
         self.set(Register.CONTROL, Control.RUN)  # forgets lines that were late before
         first, start = self.get(Register.FRAME), time.monotonic()
-        cycles = []
+        cycles = [self.get(Register.CYCLES)]
         while (now := time.monotonic()) < start + seconds:
-            cycles.append(self.get(Register.CYCLES))
             time.sleep(0.01)
+            cycles.append(self.get(Register.CYCLES))
         images = self.get(Register.FRAME) - first
         self.check()
         late = bool(self.get(Register.STATUS) & Status.LATE)

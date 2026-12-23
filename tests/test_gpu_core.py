@@ -383,6 +383,44 @@ def test_faults(name, tmp_path):
     assert error.value.__notes__ == [f"The RTL reports it too, as fault {cause}."]
 
 
+def run_until_fault(source, folder, warps=1, **options):
+    """Runs a program in which each NOP stands for an illegal word. Returns the error."""
+    nop = parse("NOP").words()[0]
+    words = [0 if word == nop else word for word in parse(source + "\nEXIT").words()]
+    memory = Memory(size=4096)
+    memory.write(memory.alloc(64), bytes(64))
+    kernel = KernelDescriptor((8, warps), 4, lds_bytes=16)
+    program = "\n".join(f"{word:016x}" for word in words)
+    with pytest.raises((SimError, IllegalInstruction)) as error:
+        cosim.cosim(program, kernel, memory, folder, timeout=2000, **options)
+    return error.value
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("between", [0, 1, 2, 3])
+@pytest.mark.parametrize("latency", [1, 40])
+def test_the_first_fault_of_a_warp_counts(target, between, latency, tmp_path):
+    """ARCH-052: an illegal word is found in decode, long before an older access is checked."""
+    good = f"MOVI s0, {BASE}\nLD.b32.glob s1, [s0 + sr_zero + 0]\n"
+    source = good + "LD.b32.glob s2, [s0 + sr_zero + 2]\n" + "ADD.u32 s3, s0, s0\n" * between
+    options = {"target": target, "latency": (latency, latency)}
+    error = run_until_fault(source + "NOP", tmp_path / "access", **options)
+    assert "misaligned" in str(error)
+    assert error.__notes__ == ["The RTL reports it too, as fault 2."]
+    # Without the wrong access, the core still finds the illegal word.
+    source = good * 3 + "ADD.u32 s3, s0, s0\n" * between
+    error = run_until_fault(source + "NOP", tmp_path / "word", **options)
+    assert isinstance(error, IllegalInstruction)
+    assert error.__notes__ == ["The RTL reports it too, as fault 1."]
+
+
+def test_all_warps_have_an_illegal_word(tmp_path):
+    """They all wait for the same time, and one of them is reported with its own pc and warp."""
+    source = "MOVI v0, 1\nMUL.u32 v1, v0, v0\nCMP.u32.eq p1, v1, v0\nNOP"
+    error = run_until_fault(source, tmp_path, warps=8)
+    assert error.__notes__ == ["The RTL reports it too, as fault 1."]
+
+
 @pytest.mark.parametrize("space", ["const", "lds"])
 def test_regions_smaller_than_an_access(space, tmp_path):
     """Most kernels have no LDS at all. The limit minus the size must not wrap around."""

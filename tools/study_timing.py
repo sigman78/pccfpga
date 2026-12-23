@@ -4,8 +4,8 @@ Usage: python -m tools.study_timing
 
 First come cycles counted on the RTL in co-simulation, for single instructions, small loops and
 several variants of the core. Then come estimates (SIM-014) for the larger kernels, with the costs
-in spec/costs.yaml and with changed ones. The command fails if that file does not have the measured
-latencies.
+in spec/costs.yaml and with changed ones. The command fails if the cost model does not have the
+measured latencies.
 """
 
 import json
@@ -20,8 +20,8 @@ from sim.core import KernelDescriptor
 from sim.memory import Memory
 from sim.target import load_target
 from tb import cosim
-from tools.trace.cost import CostAnalysis, Costs, estimate_all, load_costs
-from tools.trace.reader import Trace
+from tools.trace.cost import CostAnalysis, CostModel, Costs, estimate_all, load_costs
+from tools.trace.reader import Program, Trace
 from tools.usage import KERNELS, measure
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,13 +35,15 @@ VARIANTS: dict[str, tuple[str, cosim.Parameters]] = {
 # One instruction, repeated. {n} counts, {r} is one of 8 registers in turn.
 ALU, BRANCH, EXEC = "scalar, each needs the one before", "BRA.z, taken", "SETEXEC"
 THIRD = "vector, 3 different vGPRs"
+VECTOR, VECTOR_SFU = "vector, independent", "vector SFU, independent"
 LOADS = {"lds": "LD.lds, each needs the one before", "const": "LD.const, the same"}
 LOADS |= {"l1_hit": "LD.glob that hits, the same"}
 REPEATED = {
     "scalar, independent": "ADD.u32 s{r}, s0, c_one",
     ALU: "ADD.u32 s1, s1, c_one",
     "scalar SFU, each needs the one before": "SFU.f16.sin s1, s1",
-    "vector, independent": "ADD.u32 v{r}, v0, c_one",
+    VECTOR: "ADD.u32 v{r}, v0, c_one",
+    VECTOR_SFU: "SFU.f16.sin v{r}, v0",
     "vector, each needs the one before": "ADD.u32 v1, v1, c_one",
     THIRD: "FMA.f16 v{r}, v0, v9, v10",
     BRANCH: "BRA.z sr_zero, .l{n}\n.l{n}:",
@@ -195,7 +197,10 @@ def main() -> None:
     measured = {name: round(cycles[line, "default", 1]) - 1 for name, line in found.items()}
     measured["third_vgpr"] = round(cycles[THIRD, "default", 8] / 8) - beats
     wanted = {name: {**used.latency, **used.occupancy}[name] for name in measured}
-    print(f"\nmeasured: {measured}\nin spec/costs.yaml: {wanted}")
+    program = Program(parse(REPEATED[VECTOR_SFU].format(r=1)).words(), target)
+    measured["beats of a vector SFU"] = round(cycles[VECTOR_SFU, "default", 8] / 8)
+    wanted["beats of a vector SFU"] = CostModel(program, used).use(0).beats
+    print(f"\nmeasured: {measured}\nin the cost model: {wanted}")
     data = {
         "cycles_per_instruction": [[*key, value] for key, value in cycles.items()],
         "loops": [[*key, *value] for key, value in rounds.items()],

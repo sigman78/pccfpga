@@ -23,7 +23,7 @@ parameters:
   - {name: FMA_MODE, group: arithmetic, values: [PIPE, ITER4], used_by: rtl, desc: "`PIPE`: 4x `18x18` DSPs per unit, 1 result/cycle (5–6 stages). `ITER4`: 1x `18x18` DSP per unit, 4 cycles/result"}
   - {name: HAS_FP16, group: arithmetic, values: [0, 1], used_by: rtl, desc: "Stage 3 `f16` / `f16x2` execution pipe (1x `18x18` DSP per `f16` lane)"}
   - {name: HAS_FP32, group: arithmetic, values: [0, 1], used_by: rtl, desc: "Single-precision `f32` pipe, for larger targets. The ISA has no `f32` yet (ISS-031)"}
-  - {name: HAS_SFU, group: arithmetic, values: [0, 1], used_by: rtl, desc: "Single shared BRAM-LUT `SFU` (`RCP`, `RSQ`, `SIN`, `COS`) in Stage 3"}
+  - {name: HAS_SFU, group: arithmetic, values: [0, 1], used_by: rtl, desc: "BRAM-LUT `SFU` (`RCP`, `RSQ`, `SIN`, `COS`) in Stage 3, one result per physical lane and cycle"}
 
   - {name: L1_MODE, group: external, values: [BYPASS, DM_2KB, DM_4KB], used_by: rtl, desc: "`BYPASS`: 1-warp coalescing request buffer only; `DM_*`: direct-mapped L1 data cache"}
   - {name: MEM_BUS_WIDTH, group: external, values: [32, 64, 128], used_by: rtl, desc: "External AXI/Wishbone memory bus width in bits (matches the board's memory controller)"}

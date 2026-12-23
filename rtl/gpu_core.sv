@@ -199,7 +199,7 @@ module gpu_core
   logic [ENTRY_BITS-1:0] decode_entry;
   logic choice_valid, issue, hold, memory_busy;
   logic [WARP_BITS-1:0] choice;
-  logic [WARPS-1:0] is_memory;  // the next instruction of each warp
+  logic [WARPS-1:0] is_memory, wrong;  // the next instruction of each warp
   logic [1:0] done;
   op_t [STAGES:1] x;  // stage registers, further below
   /* verilator lint_off UNUSEDSIGNAL */
@@ -590,7 +590,9 @@ module gpu_core
     arrive_slot <= x1.warp;
     if (select_valid) paused[select_warp] <= 1'b1;
     if (decode_valid) begin
-      pc[decode_warp] <= decode_pc + 1 + (decoded.is_jump ? PC_BITS'(decode_instr.imm16) : '0);
+      // At an illegal word the pc stays, for the report.
+      if (legal)
+        pc[decode_warp] <= decode_pc + 1 + (decoded.is_jump ? PC_BITS'(decode_instr.imm16) : '0);
       if (legal && !decoded.is_branch && decode_instr.op != OP_EXIT)
         paused[decode_warp] <= 1'b0;
     end
@@ -690,17 +692,22 @@ module gpu_core
   // Faults --------------------------------------------------------------------------------------
   //
   // The warp of a wrong instruction stops, and so does the memory pipeline at a wrong access. The
-  // launch then never ends, and only a reset helps.
+  // launch then never ends, and only a reset helps. An illegal word counts when all instructions
+  // before it have finished, so the first wrong instruction of a warp is the one that is reported.
 
   logic illegal;
-  logic [WARP_BITS-1:0] illegal_warp, fault_warp;
+  logic [WARP_BITS-1:0] wrong_warp, illegal_warp, fault_warp;
   logic [PC_BITS-1:0] illegal_pc;
+  always_comb begin
+    wrong_warp = '0;
+    for (int n = WARPS - 1; n >= 0; n--) if (wrong[n]) wrong_warp = WARP_BITS'(n);
+  end
   assign fault_warp = lsu_fault != FAULT_NONE ? failed.warp : illegal_warp;
 
   always_ff @(posedge clk) begin
-    illegal <= decode_valid && !legal && !rst;
-    illegal_warp <= decode_warp;
-    illegal_pc <= decode_pc;
+    illegal <= wrong != '0 && !rst;
+    illegal_warp <= wrong_warp;
+    illegal_pc <= pc[wrong_warp];
     if (!fault_valid) begin
       fault_valid <= illegal || lsu_fault != FAULT_NONE;
       fault <= '{

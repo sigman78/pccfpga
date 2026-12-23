@@ -125,12 +125,15 @@ module shader_tb;
 
   always @(posedge save) $writememh("save.hex", sdram.mem, from, from + count - 1);
 
+  // Counted with this clock: the pixel clock is slower, and sees such a short pulse only at some
+  // phases.
+  always_ff @(posedge clk_core) if (unit.late_core) lates <= lates + 1;
+
   // What the display gets: the top left of every group of SCALE x SCALE pixels
   logic [23:0] seen[640*480];
   int unsigned at = 0;
   logic vsync_before = 0;
   always @(posedge clk_pixel) begin
-    if (unit.late_core) lates <= lates + 1;
     vsync_before <= vsync;
     if (de && at < 640 * 480) begin
       seen[at] <= {blue, green, red};

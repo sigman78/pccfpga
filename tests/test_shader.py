@@ -4,9 +4,11 @@ import random
 import re
 import struct
 import subprocess
+from pathlib import Path
 
 import pytest
 
+from shader.board import Board, BoardError
 from shader.gallery import SHADERS
 from shader.toy import Shader, Toy, Uniform
 from shader.unit import (
@@ -208,18 +210,73 @@ def test_the_unit_recovers_from_a_fault(tmp_path):
     assert result.images[0] == simulate(SHADERS["gradient"], 320, 240, 9)[0]
 
 
+def run_small_bench(name: str, folder: Path, *modules: str) -> str:
+    """Build a bench of tb/ that needs no cocotb, with these files of rtl/. Returns its output."""
+    files = [cosim.ROOT / "rtl" / f"{module}.sv" for module in modules]
+    files.append(cosim.ROOT / "tb" / f"{name}.sv")
+    options = ("--binary", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--top-module", name)
+    built = toolchain.run("verilator", *options, "--Mdir", folder / "o", *files, cwd=folder)
+    assert built.returncode == 0, built.stderr
+    return subprocess.run([folder / "o" / f"V{name}"], capture_output=True, text=True).stdout
+
+
 @needs_tools
 def test_memory_port_keeps_every_answer(tmp_path):
     """DEC-078: three users at once, and a memory that answers without a pause."""
-    rtl, folder = cosim.ROOT / "rtl", tmp_path / "o"
-    files = [rtl / "pvrfpga" / "pipe_reg.sv", rtl / "shader" / "memory_port.sv"]
-    files.append(cosim.ROOT / "tb" / "memory_port_tb.sv")
-    options = ("--binary", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--top-module", files[-1].stem)
-    built = toolchain.run("verilator", *options, "--Mdir", folder, *files, cwd=tmp_path)
-    assert built.returncode == 0, built.stderr
-    bench = subprocess.run([folder / f"V{files[-1].stem}"], capture_output=True, text=True)
-    sent, received, errors = map(int, re.findall(r"(\d+) (?:req|ans|err)", bench.stdout))
+    printed = run_small_bench("memory_port_tb", tmp_path, "pvrfpga/pipe_reg", "shader/memory_port")
+    sent, received, errors = map(int, re.findall(r"(\d+) (?:req|ans|err)", printed))
     assert (received, errors) == (sent, 0) and sent >= 20000
+
+
+@needs_tools
+def test_a_late_line_does_not_move_the_lines_below(tmp_path):
+    """A line that memory delays costs itself and the one that could not be requested meanwhile."""
+    parts = ("sync_ff", "cdc_event", "ram_dual_clock", "video_timing")
+    modules = [*(f"pvrfpga/{part}" for part in parts), "shader/scanout"]
+    printed = run_small_bench("scanout_tb", tmp_path, *modules)
+    wrong = re.findall(r"^image \d wrong:(.*)$", printed, re.MULTILINE)
+    # The memory stops at line 50 of image 1, and at the last line of image 2 until image 3 begins.
+    assert [[int(n) for n in lines.split()] for lines in wrong] == [[50, 51], [239], [0]]
+    assert "2 late" in printed
+
+
+class FakeBoard(Board):
+    """The registers of a board that finishes an image at some of the reads of FRAME."""
+
+    def __init__(self, cycles: list[int], fault: bool = False):
+        self.images, self.fault = iter(cycles), fault
+        self.registers = {Register.FRAME: 0, Register.CYCLES: 0, Register.CLOCK_HZ: 75_000_000}
+        self.reads = 0
+
+    def get(self, register: Register) -> int:
+        if register == Register.STATUS:
+            return Status.READY | (Status.FAULT if self.fault else 0)
+        if register == Register.FRAME:
+            self.reads += 1
+            if self.reads % 3 == 0 and (cycles := next(self.images, None)) is not None:
+                self.registers[Register.FRAME] += 1
+                self.registers[Register.CYCLES] = cycles
+        return self.registers.get(register, 0)
+
+    def set(self, register: Register, value: int) -> None:
+        self.registers[register] = value
+
+
+@pytest.mark.parametrize("before", [0, 123])
+@pytest.mark.parametrize("seconds", [0.0, 0.03])
+def test_watch_waits_for_an_image_of_this_shader(before, seconds):
+    """CYCLES keeps the value of the shader before, or 0 after power-up, until an image is done."""
+    board = FakeBoard([5000])
+    board.registers[Register.CYCLES] = before
+    seen = board.watch(seconds)
+    assert (seen.fewest_cycles, seen.most_cycles) == (5000, 5000)
+
+
+def test_watch_without_an_image():
+    with pytest.raises(BoardError, match="no image"):
+        FakeBoard([]).watch(0.0, timeout=0.05)
+    with pytest.raises(BoardError, match="fault"):
+        FakeBoard([], fault=True).watch(0.0)
 
 
 @needs_tools

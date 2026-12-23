@@ -160,8 +160,6 @@ class CostModel:
         if unit == "multiply":
             each = occupancy["iterations"] if self.target.fma_mode == "ITER4" else 1
             beats = max(beats, -(-lanes // self.target.fma_units) * each)
-        elif unit == "sfu":
-            beats = max(beats, lanes)  # one unit for all lanes (HAS_SFU)
         if len({r for r in reads if r[0] == "v"}) > self.target.vgpr_read_ports:
             beats += occupancy["third_vgpr"]
         return Use(beats, unit, tuple(reads), tuple(writes))

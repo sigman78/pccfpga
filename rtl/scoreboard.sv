@@ -37,6 +37,7 @@ module scoreboard
     output logic [WARPS-1:0] ready,
     output logic [WARPS-1:0] is_memory,  // it accesses memory
     output logic [WARPS-1:0][ENTRY_BITS-1:0] next,
+    output logic [WARPS-1:0] wrong,  // it is illegal, and all before it have finished
     input logic issue,
     input logic [WARP_BITS-1:0] issue_warp,
     // Instructions finish: one in the pipeline, and one that accessed memory. The earliest read by
@@ -49,6 +50,7 @@ module scoreboard
   typedef struct packed {
     logic used;
     logic waiting;  // to be issued
+    logic illegal;
     logic is_memory;
     logic [ENTRIES-1:0] waits_for;  // entries of the same warp
   } entry_t;
@@ -75,6 +77,7 @@ module scoreboard
       is_memory[w] <= entries[w][next[w]].is_memory;
       free[w] <= !rst && entries[w][next[w]].waiting && entries[w][next[w]].waits_for == '0
           && !(issue && issue_warp == WARP_BITS'(w));
+      wrong[w] <= !rst && entries[w][next[w]].illegal && entries[w][next[w]].waits_for == '0;
     end
 
   for (genvar e = 0; e < ENTRIES; e++) begin : g_entry
@@ -100,8 +103,9 @@ module scoreboard
     assign hit = writes_rd && ({add_decoded.writes_rd, add_decoded.reads} & same) != '0
         || writes_pd && (add_decoded.preds[0] && same_guard || add_decoded.preds[1] && same_a
         || add_decoded.preds[2] && same_b);
-    // EXIT and BAR are the last of their warp to finish (SIM-015).
-    assign conflicts[e] = entries[add_warp][e].used && (hit || add_decoded.is_last)
+    // EXIT and BAR are the last of their warp to finish (SIM-015). An illegal word waits too, because
+    // an access before it may still turn out to be wrong (ARCH-052).
+    assign conflicts[e] = entries[add_warp][e].used && (hit || add_decoded.is_last || !add_legal)
         && !finished[add_warp][e];
   end
 
@@ -119,6 +123,7 @@ module scoreboard
       entries[add_warp][add_entry] <= '{
           used: 1'b1,
           waiting: add_legal,  // or it stays here for ever (ISS-043)
+          illegal: !add_legal,
           is_memory: add_decoded.is_load || add_decoded.is_store || add_decoded.is_atomic,
           waits_for: conflicts
       };

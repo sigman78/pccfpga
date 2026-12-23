@@ -10,7 +10,6 @@ and compares them with the simulator, bit for bit.
 
 import argparse
 import sys
-import time
 from pathlib import Path
 
 from examples.host import write_png
@@ -86,7 +85,6 @@ def main() -> None:
                     continue
                 board.load(SHADERS[name])
                 board.run()
-                time.sleep(0.2)
                 seen = board.watch(args.seconds)
                 least, most = seen.fewest_cycles, seen.most_cycles
                 print(

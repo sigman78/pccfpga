@@ -62,7 +62,7 @@ These parameters define a hardware build. They are passed to the Python simulato
 | `FMA_MODE` | `PIPE`, `ITER4` | — | `PIPE`: 4x `18x18` DSPs per unit, 1 result/cycle (5–6 stages). `ITER4`: 1x `18x18` DSP per unit, 4 cycles/result |
 | `HAS_FP16` | `0`, `1` | — | Stage 3 `f16` / `f16x2` execution pipe (1x `18x18` DSP per `f16` lane) |
 | `HAS_FP32` | `0`, `1` | — | Single-precision `f32` pipe, for larger targets. The ISA has no `f32` yet (ISS-031) |
-| `HAS_SFU` | `0`, `1` | — | Single shared BRAM-LUT `SFU` (`RCP`, `RSQ`, `SIN`, `COS`) in Stage 3 |
+| `HAS_SFU` | `0`, `1` | — | BRAM-LUT `SFU` (`RCP`, `RSQ`, `SIN`, `COS`) in Stage 3, one result per physical lane and cycle |
 <!-- /gen -->
 
 No current profile sets `HAS_FP32`, because wide barrel shifters and leading-zero counters are prohibitive on 4-LUT consumer FPGAs. The parameter is there for larger targets. The ISA has no `f32` type yet, so setting it has no effect on software. (DEC-049, ISS-031)
