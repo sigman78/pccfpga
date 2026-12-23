@@ -1,7 +1,7 @@
 # Proposal: Measure where the cycles go
 
 Issue: ISS-046
-Status: approved as DEC-085. The steps of section 4 are done one after the other. Steps 1 to 4 are done.
+Status: approved as DEC-085. The steps of section 4 are done one after the other. Steps 1 to 5 are done.
 
 **Goal:** for any kernel, say which instruction, which block and which limit costs how many cycles, with numbers from the
 RTL. Then make the estimates of the trace tools agree with them.
@@ -74,6 +74,32 @@ They are shares of all cycles. They say where time was lost, and step 5 has to s
 - **Shaders are different:** five of the six keep the lanes busy for 89% to 98% of the time. Only fewer or shorter
   instructions, or a faster clock, make them much faster.
 - **The estimates** of `just trace cost` are within 10% for 9 of 31 launches. The others are 11% to 80% too low.
+
+### What step 5 says
+The numbers are in `docs/targets/ecp5/limits.md`: cycles of a copy of the core in which one limit is relaxed, with the
+result of every kernel checked. This is the ranked list, by what we get for the work:
+
+| Rank | Change | Stress kernels | Examples | Shaders | Work, as a guess | Issue |
+| :---: | :--- | ---: | ---: | ---: | :--- | :--- |
+| 1 | A store needs no gap (11) | -1% | - | **-4%** | Small | ISS-048 |
+| 2 | 8 `SLOTS` (1) | -5% | -6% | -1% | Small | ISS-047 |
+| 3 | All lanes of a line at once (2, 3) | -6% | -7% | - | Large: 8 banks for the cache and `LDS`, and a crossbar | ISS-044 |
+| 4 | Faster `ATOM_ADD` (7) | -8%, all from `histogram` and `bfs` | - | - | Medium | ISS-049 |
+| - | A faster SDRAM (3, 4, 8) | -2% | -3% | - | Not studied. Twice as fast was only a test | |
+| - | 8 `ENTRIES` (9) | -1% | - | - | | |
+| - | A line copied at once (10) | - | - | - | | |
+
+- **The first two are first because they are cheap**, and because only the first one helps the shaders. Together: -6%, -6%
+  and -3%.
+- **2 and 3 need each other** in `bitonic`: -3% and -14% alone, but -37% together. In `matmul` they do not add up:
+  -13% each, and -9% to -14% together, depending on how its warps line up. Then a load that misses is the limit,
+  because all accesses behind it wait.
+- **Step 4 could not predict this.** Only 9% of the cycles of `sad` were charged to `SLOTS`, but 8 of them save 24%.
+  Its warps then wait for arithmetic in 2,300 cycles instead of 18,200, because others have something to run.
+- **Merging stores is refuted:** even an SDRAM that is twice as fast saves 2% for the shaders with an image on the display,
+  and 6% for the one that stores most. Merging alone can only win less.
+- **Longer latency costs little** (12): results that come one cycle later cost about 1% in the mean, and 4% at most. So one
+  more pipeline stage pays off if it makes the clock faster than that. This is a hint for step 7.
 
 ## 4. Plan
 Each step gives a result of its own, so we can stop after any of them.

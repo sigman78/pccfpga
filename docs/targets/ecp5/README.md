@@ -12,7 +12,8 @@ facts with their source.
 
 The cycles of every instruction are in `docs/targets/ecp5/instructions.md`, and those of every kind of
 memory access in `docs/targets/ecp5/memory.md`. What real kernels wait for is in
-`docs/targets/ecp5/bottlenecks.md`.
+`docs/targets/ecp5/bottlenecks.md`, and what they would gain from other limits in
+`docs/targets/ecp5/limits.md`.
 
 ## Resources
 | Resource | LFE5U-85F | Estimate for the core (`docs/fpga_target_profiles.md`) |

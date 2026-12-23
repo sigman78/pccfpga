@@ -1,0 +1,607 @@
+diff --git a/rtl/gpu_core.sv b/rtl/gpu_core.sv
+--- a/rtl/gpu_core.sv
++++ b/rtl/gpu_core.sv
+@@ -25,7 +25,7 @@ module gpu_core
+   import isa_pkg::*, core_pkg::*, target_pkg::*;
+ #(
+     parameter target_t T = DEFAULT_TARGET,
+-    parameter int unsigned ENTRIES = 4  // of each warp in the scoreboard
++    parameter int unsigned ENTRIES = 16  // of each warp in the scoreboard
+ ) (
+     input logic clk,
+     input logic rst,
+@@ -61,7 +61,7 @@ module gpu_core
+   localparam int unsigned SGPR_BITS = $clog2(32'(SGPR_LAST) - 32'(SGPR_FIRST) + 1);
+ 
+   localparam int unsigned STAGES = 7;  // x1 to x7
+-  localparam int unsigned SLOTS = 4;  // memory instructions that are issued and not finished
++  localparam int unsigned SLOTS = 16;  // memory instructions that are issued and not finished
+   localparam int unsigned SLOT_BITS = $clog2(SLOTS);
+ 
+   if (T.reg_ram_outreg != 1 || T.vgpr_read_ports != 2 || T.fma_mode != FMA_MODE_PIPE
+@@ -206,6 +206,20 @@ module gpu_core
+   op_t written, write;  // `written` is `write` in the next cycle
+   /* verilator lint_on UNUSEDSIGNAL */
+ 
++  // Limits: how many slots are used, whether a store is done without a gap, and by how many cycles
++  // the results of the pipeline are late.
++  int limit_slots = 4, limit_later = 0;
++  bit free_stores = 0;
++  initial begin
++    void'($value$plusargs("slots=%d", limit_slots));
++    void'($value$plusargs("later=%d", limit_later));
++    free_stores = $test$plusargs("stores") != 0;
++  end
++  logic store_take, lsu_write, store_done;
++  op_t finished;  // of the memory unit
++  logic late_done[4];
++  logic [WARP_BITS-1:0] late_warp[4];
++  logic [ENTRY_BITS-1:0] late_entry[4];
+   scoreboard #(
+       .WARPS(WARPS),
+       .ENTRIES(ENTRIES)
+@@ -220,8 +234,8 @@ module gpu_core
+       .add_legal(legal),
+       .add_entry(decode_entry),
+       .issue_warp(choice),
+-      .done_warp({write.warp, x[STAGES-2].warp}),
+-      .done_entry({write.entry, x[STAGES-2].entry}),
++      .done_warp({finished.warp, late_warp[limit_later]}),
++      .done_entry({finished.entry, late_entry[limit_later]}),
+       .*
+   );
+ 
+@@ -616,6 +630,10 @@ module gpu_core
+   // makes one.
+ 
+   op_t accesses[SLOTS];
++  logic [SLOTS-1:0][WARP_BITS+ENTRY_BITS-1:0] access_ids;  // for tb/core_probe.sv
++  for (genvar n = 0; n < SLOTS; n++) begin : g_ids
++    assign access_ids[n] = {accesses[n].warp, accesses[n].entry};
++  end
+   /* verilator lint_off UNUSEDSIGNAL */
+   op_t x2, access, failed;
+   /* verilator lint_on UNUSEDSIGNAL */
+@@ -636,7 +654,9 @@ module gpu_core
+   assign next_issued = issued + (SLOT_BITS + 1)'(issue && is_memory[choice])
+       - (SLOT_BITS + 1)'(done[1]);
+   assign hold = lsu_age[3];
+-  assign lsu_take = lsu_valid && !x_valid[STAGES];
++  assign store_take = free_stores && lsu_valid && access.decoded.is_store;
++  assign lsu_write = lsu_valid && !store_take && !x_valid[STAGES];
++  assign lsu_take = lsu_write || store_take;
+   assign lds_slot = x2.warp;
+   assign push_access = '{
+       store: x2.decoded.is_store,
+@@ -680,7 +700,7 @@ module gpu_core
+     if (x2_push && x2.beat == '0) accesses[push_slot] <= x2;
+     if (x2_push && x2.last) push_slot <= push_slot + 1;
+     issued <= next_issued;
+-    memory_busy <= next_issued == (SLOT_BITS + 1)'(SLOTS) && !rst;
++    memory_busy <= 32'(next_issued) >= limit_slots && !rst;
+     lsu_age <= !lsu_valid || lsu_take ? '0 : hold ? lsu_age : lsu_age + 1;
+     if (rst) begin
+       push_slot <= '0;
+@@ -723,11 +743,21 @@ module gpu_core
+ 
+   // Writeback -----------------------------------------------------------------------------------
+ 
+-  assign done[0] = x_valid[STAGES-2] && x[STAGES-2].last;
++  assign done[0] = late_done[limit_later];
++  assign late_done[0] = x_valid[STAGES-2] && x[STAGES-2].last;
++  assign late_warp[0] = x[STAGES-2].warp;
++  assign late_entry[0] = x[STAGES-2].entry;
++  for (genvar n = 1; n < 4; n++) begin : g_late
++    always_ff @(posedge clk) begin
++      late_done[n] <= late_done[n-1] && !rst;
++      late_warp[n] <= late_warp[n-1];
++      late_entry[n] <= late_entry[n-1];
++    end
++  end
+ 
+   always_comb begin
+     written = x[STAGES];
+-    if (lsu_take) begin
++    if (lsu_write) begin
+       written = access;
+       written.beat = lsu_beat;
+       written.last = lsu_last;
+@@ -736,10 +766,12 @@ module gpu_core
+ 
+   always_ff @(posedge clk) begin
+     write <= written;
++    finished <= access;
++    store_done <= store_take && !rst;
+     done[1] <= lsu_take && lsu_last && !rst;  // one cycle late, because `lsu_last` is
+-    write_valid <= (lsu_take || x_valid[STAGES]) && !rst;
+-    write_lanes <= of_beat(lsu_take ? lsu_lanes : x[STAGES].lanes, written.beat);
+-    write_data <= lsu_take ? lsu_data : result;
++    write_valid <= (lsu_write || x_valid[STAGES]) && !rst;
++    write_lanes <= of_beat(lsu_write ? lsu_lanes : x[STAGES].lanes, written.beat);
++    write_data <= lsu_write ? lsu_data : result;
+     write_preds <= pred_result;
+   end
+ 
+@@ -803,7 +835,7 @@ module gpu_core
+   end
+ 
+   always_ff @(posedge clk) begin
+-    write_is_access <= lsu_take;
++    write_is_access <= lsu_write;
+     access_lanes <= lsu_lanes;
+     access_addr <= lsu_all_addr;
+     access_data <= lsu_all_data;
+diff --git a/rtl/lsu.sv b/rtl/lsu.sv
+--- a/rtl/lsu.sv
++++ b/rtl/lsu.sv
+@@ -77,7 +77,24 @@ module lsu
+   localparam int unsigned FILLS = 4;  // lines on their way
+   localparam int unsigned FILL_WORDS = FILLS * LINE_REQUESTS;
+   localparam int unsigned FILL_BITS = $clog2(FILL_WORDS);
+-  localparam int unsigned QUEUE = 16;
++  localparam int unsigned QUEUE = 128;
++  logic [$clog2(QUEUE):0] queue_head, queue_tail;
++  logic [FILL_BITS:0] fill_head, fill_tail;
++
++  // Limits: all lanes that use one line pass at once, a line is copied at once, an atomic addition
++  // takes one cycle, and the length of the queue
++  logic [$clog2(QUEUE):0] queued;
++  logic [FILL_BITS:0] arrived_words;
++  assign queued = queue_tail - queue_head;
++  assign arrived_words = fill_tail - fill_head;
++  bit whole_lines = 0, fast_copy = 0, fast_atomic = 0;
++  int limit_queue = 16;
++  initial begin
++    whole_lines = $test$plusargs("lines") != 0;
++    fast_copy = $test$plusargs("copy") != 0;
++    fast_atomic = $test$plusargs("atomic") != 0;
++    void'($value$plusargs("queue=%d", limit_queue));
++  end
+   localparam int unsigned REQUESTS = 16;  // waiting for the bus
+   localparam int unsigned ANSWERS = 32;  // on their way
+ 
+@@ -93,6 +110,9 @@ module lsu
+     access_t access;
+     logic [31:0] addr;
+     logic [31:0] data;
++    // Limits: the lanes that pass with this one, itself included
++    logic [WARP_SIZE-1:0] group;
++    logic [WARP_SIZE-1:0][31:0] addrs, datas;
+   } step_t;
+ 
+   function automatic logic [3:0] bytes_of(mem_type_e element);
+@@ -130,7 +150,18 @@ module lsu
+   logic [LANES-1:0][31:0] beat_addr, beat_data;
+ 
+   assign {next_access, next_lanes} = headers[SLOT_BITS'(taken)];
+-  assign lane_last = (pending & (pending - 1)) == '0;
++  logic [WARP_SIZE-1:0] group;
++  logic [WARP_SIZE-1:0][31:0] group_addr, group_data;
++  logic [31:0] group_base;
++  assign lane_last = (pending & ~group) == '0;
++  assign group_base = access.space == LD_CONST ? const_base
++      : access.space == LD_LDS ? 32'(access.lds_base) : '0;
++  always_comb begin
++    group = '0;
++    for (int n = 0; n < WARP_SIZE; n++)
++      if (pending[n]) group[n] = n == 32'(lane) || whole_lines && !access.atomic
++          && (group_base + group_addr[n]) >> LINE_BITS == (group_base + group_addr[lane]) >> LINE_BITS;
++  end
+ 
+   always_comb begin
+     lane = '0;
+@@ -142,6 +173,9 @@ module lsu
+     always_ff @(posedge clk)
+       if (push) beats[32'(push_slot)*BEATS+32'(push_beat)] <= {push_addr[n], push_data[n]};
+     assign {beat_addr[n], beat_data[n]} = beats[32'(lane_slot)*BEATS+32'(lane)/LANES];
++    for (genvar b = 0; b < BEATS; b++) begin : g_all
++      assign {group_addr[b*LANES+n], group_data[b*LANES+n]} = beats[32'(lane_slot)*BEATS+b];
++    end
+   end
+ 
+   step_t check, tag, compare, act;
+@@ -153,7 +187,7 @@ module lsu
+       arrived <= arrived + 1;
+     end
+     if (feed) begin
+-      pending[lane] <= 1'b0;
++      pending <= pending & ~group;
+       if (!lane_valid || lane_last) begin
+         lane_valid <= arrived != taken;
+         if (arrived != taken) taken <= taken + 1;
+@@ -169,6 +203,9 @@ module lsu
+       check.access <= access;
+       check.addr <= beat_addr[32'(lane)%LANES];
+       check.data <= beat_data[32'(lane)%LANES];
++      check.group <= group;
++      check.addrs <= group_addr;
++      check.datas <= group_data;
+     end
+     if (rst) begin
+       arrived <= '0;
+@@ -228,6 +265,11 @@ module lsu
+       default: ;
+     endcase
+     located.data <= check.data << {check.addr[1:0], 3'd0};
++    for (int n = 0; n < WARP_SIZE; n++) begin
++      located.addrs[n] <= check.addrs[n] + (check.access.space == LD_CONST ? const_base
++          : check.access.space == LD_LDS ? 32'(check.access.lds_base) : '0);
++      located.datas[n] <= check.datas[n] << {check.addrs[n][1:0], 3'd0};
++    end
+     located_strobe <= bytes_of(check.access.element) << check.addr[1:0];
+     located_cause <= cause;
+     located_valid <= feed && check_valid && !rst;
+@@ -308,23 +350,54 @@ module lsu
+       is_cached <= compare_cached;
+       miss <= compare_cached && !compare.access.store && !hit;
+       needs_request <= compare_cached && (compare.access.store || !hit);
+-      is_atomic_act <= compare.access.atomic && !compare.none;
++      // Nothing has to wait for a fast addition in LDS, because it sends no request.
++      is_atomic_act <= compare.access.atomic && !compare.none
++          && !(fast_atomic && compare.access.space == LD_LDS);
+       has_cause <= compare_cause != FAULT_NONE;
+     end
+   assign stopped = act_valid && has_cause;
+-  assign last_request = !miss || requested == '1;
+-  assign fill_ready = fills < ($clog2(FILLS) + 1)'(FILLS) || requested != '0;
++  logic act_added;
++  assign act_added = atomic_done && !(fast_atomic && entry.in_lds);
++  // Limits: the words that the lanes of a store write, and which of them have been requested
++  logic [LINE_WORDS-1:0] words, sent_words;
++  logic [LINE_WORDS-1:0][31:0] word_data;
++  logic [LINE_WORDS-1:0][3:0] word_strobe;
++  logic [$clog2(LINE_WORDS)-1:0] store_word;
++  logic first_request;
++  always_comb begin
++    words = '0;
++    word_data = '0;
++    word_strobe = '0;
++    for (int n = 0; n < WARP_SIZE; n++)
++      if (act.group[n])
++        for (int b = 0; b < 4; b++)
++          if ((4'(bytes_of(act.access.element) << act.addrs[n][1:0]) >> b & 4'd1) != '0) begin
++            words[act.addrs[n][LINE_BITS-1:2]] = 1'b1;
++            word_strobe[act.addrs[n][LINE_BITS-1:2]][b] = 1'b1;
++            word_data[act.addrs[n][LINE_BITS-1:2]][b*8+:8] = act.datas[n][b*8+:8];
++          end
++    store_word = '0;
++    for (int w = LINE_WORDS - 1; w >= 0; w--)
++      if (words[w] && !sent_words[w]) store_word = ($clog2(LINE_WORDS))'(w);
++  end
++  assign first_request = requested == '0 && sent_words == '0;
++  assign last_request = miss ? requested == '1
++      : (words & ~sent_words & ~(LINE_WORDS'(1) << store_word)) == '0;
++  always_ff @(posedge clk)
++    if (rst || advance) sent_words <= '0;
++    else if (act.access.store && request_valid && request_ready) sent_words[store_word] <= 1'b1;
++  assign fill_ready = fills < ($clog2(FILLS) + 1)'(FILLS) || !first_request;
+   assign request_valid = act_valid && !stopped && !waiting && needs_request && fill_ready
+-      && (queue_ready || requested != '0);
++      && (queue_ready || !first_request);
+   // A miss enters the queue with its first request.
+-  assign enqueue = act_valid && !stopped && !waiting && requested == '0 && queue_ready
++  assign enqueue = act_valid && !stopped && !waiting && first_request && queue_ready
+       && (!needs_request || request_ready && fill_ready);
+   assign allocate = enqueue && miss;
+ 
+   always_comb begin
+     if (!act_valid) advance = 1'b1;
+     else if (stopped) advance = 1'b0;
+-    else if (waiting) advance = atomic_done;
++    else if (waiting) advance = act_added;
+     else if (is_atomic_act) advance = 1'b0;
+     else if (needs_request) advance = request_valid && request_ready && last_request;
+     else advance = queue_ready;
+@@ -336,7 +409,7 @@ module lsu
+     if (act_valid && is_atomic_act && !waiting && !stopped
+         && (miss ? request_valid && request_ready && last_request : enqueue))
+       waiting <= 1'b1;
+-    if (atomic_done) waiting <= 1'b0;
++    if (act_added) waiting <= 1'b0;
+     if (rst) begin
+       requested <= '0;
+       waiting <= 1'b0;
+@@ -410,14 +483,13 @@ module lsu
+ 
+   // Lines that have arrived
+   logic [BUS_WIDTH-1:0] filled[FILL_WORDS];
+-  logic [FILL_BITS:0] fill_head, fill_tail;
+   logic line_done, fill_take;
+   always_ff @(posedge clk) begin
+     if (answered && answers[answer_head]) begin
+       filled[FILL_BITS'(fill_tail)] <= mem_resp_data;
+       fill_tail <= fill_tail + 1;
+     end
+-    if (fill_take) fill_head <= fill_head + 1;
++    if (fill_take) fill_head <= fill_head + (fast_copy ? (FILL_BITS + 1)'(LINE_WORDS) : 1);
+     fills <= fills + ($clog2(FILLS) + 1)'(allocate) - ($clog2(FILLS) + 1)'(line_done);
+     if (rst) begin
+       fill_head <= '0;
+@@ -438,7 +510,6 @@ module lsu
+ 
+   entry_t queue[QUEUE];
+   entry_t entry;
+-  logic [$clog2(QUEUE):0] queue_head, queue_tail;
+   logic entry_valid, entry_done;
+ 
+   always_ff @(posedge clk) begin
+@@ -452,7 +523,7 @@ module lsu
+       };
+       queue_tail <= queue_tail + 1;
+     end
+-    queue_ready <= queue_tail - queue_head < ($clog2(QUEUE) + 1)'(QUEUE - 1);
++    queue_ready <= 32'(queued) < limit_queue - 1;
+     if (!entry_valid || entry_done) begin
+       entry <= queue[$clog2(QUEUE)'(queue_head)];
+       entry_valid <= queue_head != queue_tail;
+@@ -490,9 +561,16 @@ module lsu
+   assign is_store = entry.step.access.store && !entry.step.none;
+   assign is_atomic = entry.step.access.atomic && !entry.step.none;
+   assign copying = entry_valid && entry.miss && phase == NEW;
+-  assign line_ready = fill_head != fill_tail;
+-  assign line_done = copying && line_ready && copied == '1;
+-  assign reading = entry_valid && (phase == COPIED || phase == NEW && !entry.miss);
++  assign line_ready = fast_copy ? 32'(arrived_words) >= LINE_WORDS : fill_head != fill_tail;
++  assign line_done = copying && line_ready && (fast_copy || copied == '1);
++  // Limits: these memories read any words at once, two cycles after the address like a block RAM.
++  logic [31:0] cache[2*HALF_BYTES/4], lds[T.lds_bytes/4];
++  logic [31:0] old;
++  assign old = entry.in_lds ? lds[lds_word] : cache[cache_word];
++  logic adds;  // Limits: a fast addition, in the only cycle that it takes
++  assign reading = entry_valid && (phase == COPIED || phase == NEW && !entry.miss)
++      && !(fast_atomic && is_atomic && !entry.in_lds && !request_ready);
++  assign adds = fast_atomic && reading && is_atomic;
+   assign cache_word = {entry.step.access.space == LD_CONST, entry.step.addr[HALF_BITS-1:2]};
+   assign lds_word = entry.step.addr[LDS_BITS-1:2];
+ 
+@@ -506,7 +584,7 @@ module lsu
+   end
+ 
+   always_comb begin
+-    write_word = phase == ADDED ? sum : entry.step.data;
++    write_word = phase == ADDED ? sum : adds ? old + entry.step.data : entry.step.data;
+     cache_write_word = cache_word;
+     cache_we = '0;
+     lds_we = '0;
+@@ -514,54 +592,69 @@ module lsu
+       write_word = fill_word;
+       cache_write_word[$clog2(LINE_WORDS)-1:0] = copied;
+       cache_we = {4{line_ready}};
+-    end else if (entry_valid && (reading && is_store || phase == ADDED && atomic_done)) begin
++    end else if (entry_valid && (reading && is_store || atomic_done)) begin
+       if (entry.in_lds) lds_we = entry.strobe;
+       else if (entry.present) cache_we = entry.strobe;
+     end
+   end
+ 
+-  assign atomic_request = phase == ADDED && !entry.in_lds;
+-  assign atomic_done = phase == ADDED && (entry.in_lds || request_ready);
++  assign atomic_request = (phase == ADDED || adds) && !entry.in_lds;
++  assign atomic_done = adds || phase == ADDED && (entry.in_lds || request_ready);
+   assign entry_done = atomic_done || reading && !is_atomic;
+ 
+   assign request = atomic_request ?
+-      '{write: 1'b1, word: entry.step.addr[31:2], data: sum, strobe: 4'b1111}
++      '{write: 1'b1, word: entry.step.addr[31:2], data: adds ? old + entry.step.data : sum, strobe: 4'b1111}
+       : miss ?
+       '{write: 1'b0,
+         word: 30'({act.addr[31:LINE_BITS], requested}) << (BUS_BITS - 2),
+         data: '0,
+         strobe: '0}
+-      : '{write: 1'b1, word: act.addr[31:2], data: act.data, strobe: act_strobe};
+-
+-  ram_1r1w #(
+-      .DEPTH(2 * HALF_BYTES / 4)
+-  ) cache (
+-      .we(cache_we),
+-      .waddr(cache_write_word),
+-      .wdata(write_word),
+-      .raddr(cache_word),
+-      .rdata(cache_data),
+-      .*
+-  );
+-  ram_1r1w #(
+-      .DEPTH(T.lds_bytes / 4)
+-  ) lds (
+-      .we(lds_we),
+-      .waddr(lds_word),
+-      .wdata(write_word),
+-      .raddr(lds_word),
+-      .rdata(lds_data),
+-      .*
+-  );
++      : '{
++          write: 1'b1,
++          word: {act.addr[31:LINE_BITS], store_word},
++          data: word_data[store_word],
++          strobe: word_strobe[store_word]
++      };
++
++  logic [WARP_SIZE-1:0][31:0] read1_words, read2_words;
++  assign cache_data = read2_words[read2.lane];
++  assign lds_data = read2_words[read2.lane];
++  always_ff @(posedge clk) begin
++    if (copying && line_ready && fast_copy)
++      for (int w = 0; w < LINE_WORDS; w++)
++        cache[{cache_word[HALF_BITS-2:$clog2(LINE_WORDS)], ($clog2(LINE_WORDS))'(w)}]
++            <= filled[FILL_BITS'(32'(fill_head) + w)];
++    else if (reading && is_store) begin
++      for (int n = 0; n < WARP_SIZE; n++)
++        if (entry.step.group[n])
++          for (int b = 0; b < 4; b++)
++            if ((4'(bytes_of(entry.step.access.element) << entry.step.addrs[n][1:0]) >> b & 4'd1) != '0) begin
++              if (entry.in_lds)
++                lds[entry.step.addrs[n][LDS_BITS-1:2]][b*8+:8] <= entry.step.datas[n][b*8+:8];
++              else if (entry.present)
++                cache[{1'b0, entry.step.addrs[n][HALF_BITS-1:2]}][b*8+:8]
++                    <= entry.step.datas[n][b*8+:8];
++            end
++    end else begin
++      for (int b = 0; b < 4; b++) begin
++        if (cache_we[b]) cache[cache_write_word][b*8+:8] <= write_word[b*8+:8];
++        if (lds_we[b]) lds[lds_word][b*8+:8] <= write_word[b*8+:8];
++      end
++    end
++    for (int n = 0; n < WARP_SIZE; n++)
++      read1_words[n] <= entry.in_lds ? lds[entry.step.addrs[n][LDS_BITS-1:2]]
++          : cache[{entry.step.access.space == LD_CONST, entry.step.addrs[n][HALF_BITS-1:2]}];
++    read2_words <= read1_words;
++  end
+ 
+   assign value = read2.access.store ? read2.data : read2_in_lds ? lds_data : cache_data;
+ 
+   always_ff @(posedge clk) begin
+-    if (copying && line_ready) copied <= copied + 1;
++    if (copying && line_ready && !fast_copy) copied <= copied + 1;
+     case (phase)
+       NEW: if (line_done) phase <= COPIED;
+-      else if (reading && is_atomic) phase <= ADDING;
+-      COPIED: phase <= is_atomic ? ADDING : NEW;
++      else if (reading && is_atomic && !adds) phase <= ADDING;
++      COPIED: if (reading) phase <= is_atomic && !adds ? ADDING : NEW;
+       ADDING: if (aligned_valid && aligned.access.atomic && !aligned.none) phase <= ADDED;
+       default: if (atomic_done) phase <= NEW;
+     endcase
+@@ -574,6 +667,9 @@ module lsu
+     aligned_valid <= read2_valid;
+     aligned <= read2;
+     aligned.data <= extend(value >> {read2.addr[1:0], 3'd0}, read2.access.element);
++    for (int n = 0; n < WARP_SIZE; n++)
++      aligned.datas[n] <= extend((read2.access.store ? read2.datas[n] : read2_words[n])
++          >> {read2.addrs[n][1:0], 3'd0}, read2.access.element);
+     if (phase == ADDING) sum <= aligned.data + entry.step.data;
+     if (rst) begin
+       copied <= '0;
+@@ -594,8 +690,9 @@ module lsu
+   for (genvar n = 0; n < LANES; n++) begin : g_results
+     logic [31:0] results[SLOTS*BEATS];
+     always_ff @(posedge clk)
+-      if (aligned_valid && 32'(aligned.lane) % LANES == n)
+-        results[32'(aligned.slot)*BEATS+32'(aligned.lane)/LANES] <= aligned.data;
++      for (int b = 0; b < BEATS; b++)
++        if (aligned_valid && aligned.group[b*LANES+n])
++          results[32'(aligned.slot)*BEATS+b] <= aligned.datas[b*LANES+n];
+     assign data[n] = results[32'(slot)*BEATS+32'(beat)];
+   end
+ 
+diff --git a/rtl/scoreboard.sv b/rtl/scoreboard.sv
+--- a/rtl/scoreboard.sv
++++ b/rtl/scoreboard.sv
+@@ -63,8 +63,11 @@ module scoreboard
+ 
+   assign add_entry = tail[add_warp];
+ 
++  int limit = 4;
++  initial void'($value$plusargs("entries=%d", limit));
++
+   always_comb begin
+-    for (int w = 0; w < WARPS; w++) has_room[w] = !entries[w][tail[w]].used;
++    for (int w = 0; w < WARPS; w++) has_room[w] = !entries[w][ENTRY_BITS'(32'(tail[w]) - limit)].used;
+     finished = '0;
+     for (int d = 0; d < 2; d++) if (done[d]) finished[done_warp[d]][done_entry[d]] = 1'b1;
+   end
+diff --git a/tb/core_probe.sv b/tb/core_probe.sv
+--- a/tb/core_probe.sv
++++ b/tb/core_probe.sv
+@@ -46,7 +46,14 @@ module core_probe #(
+     input logic [31:0] bid_y,
+     input logic [2:0] warp_id,
+     input logic [31:0] seq,
+-    input logic [31:0] pc
++    input logic [31:0] pc,
++    input logic store,
++    input logic [ID_BITS-1:0] store_id,
++    input logic [31:0] store_x,
++    input logic [31:0] store_y,
++    input logic [2:0] store_warp,
++    input logic [31:0] store_seq,
++    input logic [31:0] store_pc
+ );
+   // Cycles since the launch, or -1. tb/cosim.py has the same list.
+   typedef struct {
+@@ -91,16 +98,19 @@ module core_probe #(
+       if (line) times[access_id[line_slot]].line <= now;
+       if (result) times[access_id[result_slot]].result <= now;
+       for (int d = 0; d < 2; d++) if (done[d]) times[done_id[d]].done <= now;
+-      if (write && !rst) begin
+-        $fwrite(file, "%0d %0d %0d %0d %0d", bid_x, bid_y, warp_id, seq, pc);
+-        $fwrite(file, " %0d %0d %0d", times[write_id].enter, times[write_id].ready, times[write_id].issue);
+-        $fwrite(file, " %0d %0d", times[write_id].first, times[write_id].last);
+-        $fwrite(file, " %0d %0d", times[write_id].lane, times[write_id].request);
+-        $fwrite(file, " %0d %0d", times[write_id].line, times[write_id].result);
+-        // `done` of a memory instruction is in the cycle of its last write.
+-        $fdisplay(file, " %0d %0d", done[1] && done_id[1] == write_id ? now : times[write_id].done, now);
+-      end
++      if (write && !rst) report(write_id, bid_x, bid_y, warp_id, seq, pc);
++      // Limits: a store that does not wait for the write port
++      if (store && !rst) report(store_id, store_x, store_y, store_warp, store_seq, store_pc);
+     end
++
++  task automatic report(logic [ID_BITS-1:0] id, int x, int y, logic [2:0] warp, int number, int at);
++    $fwrite(file, "%0d %0d %0d %0d %0d", x, y, warp, number, at);
++    $fwrite(file, " %0d %0d %0d", times[id].enter, times[id].ready, times[id].issue);
++    $fwrite(file, " %0d %0d %0d", times[id].first, times[id].last, times[id].lane);
++    $fwrite(file, " %0d %0d %0d", times[id].request, times[id].line, times[id].result);
++    // `done` of a memory instruction is in the cycle of its last write.
++    $fdisplay(file, " %0d %0d", done[1] && done_id[1] == id ? now : times[id].done, now);
++  endtask
+ endmodule
+ 
+ bind gpu_core core_probe #(
+@@ -121,13 +131,8 @@ bind gpu_core core_probe #(
+     .beat_last,
+     .beat_id({beat.warp, beat.entry}),
+     .done,
+-    .done_id({write.warp, write.entry, x[STAGES-2].warp, x[STAGES-2].entry}),
+-    .access_id({
+-      accesses[3].warp, accesses[3].entry,
+-      accesses[2].warp, accesses[2].entry,
+-      accesses[1].warp, accesses[1].entry,
+-      accesses[0].warp, accesses[0].entry
+-    }),
++    .done_id({finished.warp, finished.entry, late_warp[limit_later], late_entry[limit_later]}),
++    .access_id(access_ids),
+     .lane(memory.lane_valid),
+     .lane_slot(memory.lane_slot),
+     .request(memory.request_push && !memory.atomic_request),
+@@ -142,5 +147,12 @@ bind gpu_core core_probe #(
+     .bid_y(positions[write.warp].bid_y),
+     .warp_id(positions[write.warp].warp_id),
+     .seq(write.seq),
+-    .pc(32'(write.pc))
++    .pc(32'(write.pc)),
++    .store(store_done),
++    .store_id({finished.warp, finished.entry}),
++    .store_x(positions[finished.warp].bid_x),
++    .store_y(positions[finished.warp].bid_y),
++    .store_warp(positions[finished.warp].warp_id),
++    .store_seq(finished.seq),
++    .store_pc(32'(finished.pc))
+ );
+diff --git a/tb/sdram_model.sv b/tb/sdram_model.sv
+--- a/tb/sdram_model.sv
++++ b/tb/sdram_model.sv
+@@ -146,7 +146,7 @@ module sdram_model #(
+         automatic logic [3:0]    command = {csn, rasn, casn, wen};
+         automatic int            b       = int'(ba);
+         automatic logic [AW-1:0] addr    = {ba, bank_row[ba], a[COL_BITS-1:0]};
+-        now = $realtime;
++        now = $realtime * shader_tb.memory_speed;
+ 
+         if (power_off) begin
+             power_up();
+diff --git a/tb/shader_tb.sv b/tb/shader_tb.sv
+--- a/tb/shader_tb.sv
++++ b/tb/shader_tb.sv
+@@ -42,7 +42,10 @@ module shader_tb;
+   /* verilator public_off */
+   logic clk_core = 0, clk_memory = 0, clk_pixel = 0;
+   always #(500_000_000.0 / CORE_HZ) clk_core = !clk_core;
+-  always #5 clk_memory = !clk_memory;
++  // Limits: how much faster the SDRAM and its clock are
++  int memory_speed = 1;
++  initial void'($value$plusargs("memory=%d", memory_speed));
++  always #(5.0 / memory_speed) clk_memory = !clk_memory;
+   always #20 clk_pixel = !clk_pixel;
+ 
+   logic [7:0] status, red, green, blue;

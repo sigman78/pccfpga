@@ -50,4 +50,4 @@ Each of these can hold back the parts before it. The names are those in the RTL.
 | Requests between the clocks | FIFO in `sdram_port` | 16 |
 
 Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What they cost real kernels is in
-`docs/targets/ecp5/bottlenecks.md`.
+`docs/targets/ecp5/bottlenecks.md`, and what a larger limit would gain in `docs/targets/ecp5/limits.md`.

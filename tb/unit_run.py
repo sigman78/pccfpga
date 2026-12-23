@@ -34,9 +34,16 @@ class Launch:
 
 
 def run(
-    words: list[int], kernel: KernelDescriptor, base: int, image: bytes, display: bool = False
+    words: list[int],
+    kernel: KernelDescriptor,
+    base: int,
+    image: bytes,
+    display: bool = False,
+    relaxed: dict[str, int] | None = None,
 ) -> Launch:
     """Run a launch on memory that has `image` from address `base` on.
+
+    `relaxed` is that of shader_sim.run.
 
     Nothing here checks the program or its result: the simulator has to run the launch, too.
     """
@@ -55,7 +62,9 @@ def run(
         ("save", base, len(image)),
     ]
     with tempfile.TemporaryDirectory() as folder:
-        result = shader_sim.run(steps, Path(folder), *UNIT, times=True, show=display)
+        result = shader_sim.run(
+            steps, Path(folder), *UNIT, times=True, show=display, relaxed=relaxed
+        )
     if result.error or result.faults:
         raise RuntimeError(result.error or f"the core reports a fault: {result.faults}")
     # The display reads one line of the image every 6,350 cycles of the memory clock.

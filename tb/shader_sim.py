@@ -1,6 +1,9 @@
 """Builds the whole shader unit with Verilator, and runs it with its host at the serial port."""
 
 import pickle
+import shutil
+import subprocess
+import tempfile
 from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cache
@@ -23,6 +26,7 @@ from tb.cosim import (
 from tools import toolchain
 
 PROBED = ("times", "limits", "sdram", "states")
+LIMITS = ROOT / "tb" / "limits.patch"
 THIRD_PARTY = ROOT / "rtl" / "pvrfpga"
 
 
@@ -62,6 +66,7 @@ Step = tuple
 
 
 def sources() -> list[Path]:
+    """All of them are in `rtl/` and `tb/`."""
     design = sorted(set((ROOT / "rtl").glob("*.sv")) - set(PACKAGES))
     design += sorted(THIRD_PARTY.glob("*.sv")) + sorted((ROOT / "rtl" / "shader").glob("*.sv"))
     return [
@@ -75,21 +80,47 @@ def sources() -> list[Path]:
     ]
 
 
+def relaxed_sources(folder: Path) -> list[Path]:
+    """A copy of the sources with tb/limits.patch, which makes the limits of the core plusargs."""
+    found = []
+    with tempfile.TemporaryDirectory() as work:
+        for name in (source.relative_to(ROOT) for source in sources()):
+            (Path(work) / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, Path(work) / name)
+            found.append(name)
+        command = ["git", "apply", str(LIMITS)]
+        result = subprocess.run(command, cwd=work, capture_output=True, text=True)
+        if result.returncode:
+            raise toolchain.ToolError(f"{LIMITS.name} does not fit the RTL:\n{result.stderr}")
+        for name in found:  # another process may use this copy, so it changes only if it has to
+            text, place = (Path(work) / name).read_bytes(), folder / name
+            if not place.exists() or place.read_bytes() != text:
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.write_bytes(text)
+    return [folder / name for name in found]
+
+
+def build(lanes: int, scale: int, core_hz: int, relaxed: bool = False) -> Path:
+    return _build(lanes, scale, core_hz, relaxed)
+
+
 @cache
-def build(lanes: int, scale: int, core_hz: int) -> Path:
-    folder = BUILD / f"shader-{lanes}-{scale}-{core_hz}"
+def _build(lanes: int, scale: int, core_hz: int, relaxed: bool) -> Path:
+    folder = BUILD / f"shader-{lanes}-{scale}-{core_hz}{'-relaxed' if relaxed else ''}"
     folder.mkdir(parents=True, exist_ok=True)
+    files = relaxed_sources(folder / "sources") if relaxed else sources()
     libraries = config.libs_dir
     parameters = {"LANES": lanes, "SCALE": scale, "CORE_HZ": core_hz}
     result = toolchain.run(
         "verilator",
         *("--cc", "--exe", "--build", "-j", "0", "--vpi", "--prefix", "Vtop", "-o", "shader_tb"),
-        *("--timing", "--timescale", "1ns/1ps", "--assert", "-Wall", "--top-module", "shader_tb"),
+        *("--timing", "--timescale", "1ns/1ps", "--assert", "--top-module", "shader_tb"),
+        *(("-Wno-ZERODLY",) if relaxed else ("-Wall",)),
         *(f"-G{name}={value}" for name, value in parameters.items()),
         *("--Mdir", folder),
         *("-LDFLAGS", f"-Wl,-rpath,{libraries} -L{libraries} -lcocotbvpi_verilator"),
         config.share_dir / "lib" / "verilator" / "verilator.cpp",
-        *sources(),
+        *files,
     )
     if result.returncode:
         raise toolchain.ToolError(f"cannot build shader_tb:\n{result.stdout}{result.stderr}")
@@ -105,12 +136,15 @@ def run(
     buttons: int = 0,
     times: bool = False,
     show: bool = False,
+    relaxed: dict[str, int] | None = None,
 ) -> Result:
     """Let the host do `steps` on the unit in simulation. A failed step is in `error`.
 
     With `show`, the display reads buffer 0 all the time, even if no image was drawn.
+    `relaxed` runs a copy of the unit with other limits: the plusargs of tb/limits.patch.
     """
-    binary, folder = build(lanes, scale, core_hz), folder.resolve()
+    binary = build(lanes, scale, core_hz, relaxed is not None)
+    folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     outcome, log = folder / "result.pickle", folder / "bench.log"
     outcome.unlink(missing_ok=True)
@@ -118,6 +152,7 @@ def run(
     probes = {name: folder / f"{name}.txt" for name in PROBED}
     plusargs = [f"+{name}={path}" for name, path in probes.items()] if times else []
     plusargs += ["+show"] if show else []
+    plusargs += [f"+{name}={value}" for name, value in (relaxed or {}).items()]
     with suppress(SystemExit, RuntimeError):  # what counts is the result that the bench writes
         get_runner("verilator").test(
             test_module="tb.shader_bench",

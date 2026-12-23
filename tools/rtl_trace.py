@@ -37,18 +37,26 @@ class Setup:
     display: bool = False
     latency: int | None = None  # of a simple memory behind the core alone. None: the shader unit
     lanes: int = unit_run.LANES
+    relaxed: tuple[tuple[str, int], ...] | None = None  # limits of the unit (tb/limits.patch)
 
     def build(self) -> None:
         if self.latency is None:
-            shader_sim.build(*unit_run.UNIT)
+            shader_sim.build(*unit_run.UNIT, relaxed=self.relaxed is not None)
         else:
             cosim.build("gpu_core", TARGET, CORES[self.lanes][0])
+
+    @property
+    def entries(self) -> int:
+        """Instructions of a warp in the scoreboard."""
+        return dict(self.relaxed or ()).get("entries", 4)
 
     @property
     def description(self) -> dict:
         """The field `rtl` of the first line of a trace (SIM-013)."""
         described = {"cost_profile": CORES[self.lanes][1], "phys_lanes": self.lanes}
         memory = "sdram and display" if self.display else "sdram"
+        if self.relaxed is not None:
+            described["relaxed"] = dict(self.relaxed)
         return described | {"memory": memory if self.latency is None else f"{self.latency} cycles"}
 
 
@@ -62,11 +70,17 @@ class Recorded:
 
 
 def on_the_unit(
-    path: Path, words: list[int], kernel: KernelDescriptor, memory: Memory, about: str, **options
+    path: Path,
+    words: list[int],
+    kernel: KernelDescriptor,
+    memory: Memory,
+    about: str,
+    setup: Setup,
+    **options,
 ) -> tuple[Counters, unit_run.Launch]:
     """The simulator repeats what the unit did and writes the trace, and the unit adds the times."""
-    display = options.pop("display")
-    launch = unit_run.run(words, kernel, memory.base, memory.image(), display)
+    relaxed = None if setup.relaxed is None else dict(setup.relaxed)
+    launch = unit_run.run(words, kernel, memory.base, memory.image(), setup.display, relaxed)
     counters = run_traced(path, words, kernel, memory, about, launch.order, **options)
     if wrong := memory.mismatches(launch.image):
         raise RuntimeError(f"{path.stem}: {len(wrong)} bytes differ, first at {wrong[0]:#x}")
@@ -107,8 +121,7 @@ def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
         path: Path, words: list[int], kernel: KernelDescriptor, memory: Memory, about="", **options
     ) -> Counters:
         if setup.latency is None:
-            options["display"] = setup.display
-            counters, launch = on_the_unit(path, words, kernel, memory, about, **options)
+            counters, launch = on_the_unit(path, words, kernel, memory, about, setup, **options)
             found.append(Recorded(path, launch.cycles, launch.limits, launch.sdram, launch.states))
         else:
             outcome = on_the_core(path, words, kernel, memory, setup, **options)
