@@ -1,0 +1,187 @@
+"""Static register types (ISA-082 to ISA-085).
+
+Each register write is a definition with a set of candidate types: one if the type is known, all of
+them if it is untyped. A forward pass over the control-flow graph finds which definitions reach each
+use. Every use then narrows the candidates of those definitions, and an empty set is a conflict.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from sim.isa import AsmError, Instr
+
+if TYPE_CHECKING:
+    from sim.asm import Line, Program
+
+INTEGERS = frozenset({"u32", "i32"})
+
+Defs = dict[int, frozenset[int]]  # register -> instruction indexes that may have written it
+
+
+@dataclass(frozen=True)
+class State:
+    """What may hold before an instruction.
+
+    `active` covers lanes in EXEC and `inactive` the others. `full` means EXEC is known to be the
+    launch mask, and `full_masks` are the sGPRs known to hold it.
+    """
+
+    active: Defs
+    inactive: Defs
+    full: bool
+    full_masks: frozenset[int]
+
+
+def _union(a: Defs, b: Defs) -> Defs:
+    return {reg: a.get(reg, frozenset()) | b.get(reg, frozenset()) for reg in a.keys() | b.keys()}
+
+
+def _join(a: State | None, b: State) -> State:
+    if a is None:
+        return b
+    return State(
+        _union(a.active, b.active),
+        _union(a.inactive, b.inactive),
+        a.full and b.full,
+        a.full_masks & b.full_masks,
+    )
+
+
+class _Checker:
+    def __init__(self, program: Program):
+        self.program = program
+        self.isa = program.isa
+        self.all_types = frozenset(self.isa.type_tables["types"])
+        self.candidates: dict[int, frozenset[str]] = {}
+        self.return_points = [pc + 1 for pc, i in enumerate(program.instrs) if i.name == "CALL"]
+
+    def allowed(self, i: Instr, operand: str) -> frozenset[str]:
+        """Types the instruction accepts or yields for one register operand."""
+        op = self.isa.by_name[i.name]
+        rule = op.operand_types.get(operand, i.type)
+        if rule in ("load", "store"):
+            rule = getattr(op.types[i.type], rule)
+        return {"any": self.all_types, "int": INTEGERS}.get(rule) or frozenset({rule})
+
+    def define(self, pc: int, line: Line) -> None:
+        """Record the candidate types of the register that `line` writes."""
+        reg = line.regs.get("rd")
+        if reg is None:
+            if line.annotation:
+                raise AsmError(f"{line.where}: {line.instr.name} has no result to annotate")
+            return
+        result = self.allowed(line.instr, "rd")
+        if line.annotation and len(result) == 1:
+            raise AsmError(f"{line.where}: only untyped results can be annotated")
+        for declared in filter(None, (line.annotation, reg.type)):
+            if declared not in result:
+                raise AsmError(
+                    f"{line.where}: result is {self.show(result)}, "
+                    f"but {self.isa.reg_name(reg.id)} is declared {declared}"
+                )
+            result = frozenset({declared})
+        self.candidates[pc] = result
+
+    def show(self, types: frozenset[str]) -> str:
+        return " or ".join(sorted(types))
+
+    def step(self, pc: int, state: State) -> State:
+        i = self.program.instrs[pc]
+        active, inactive = state.active, state.inactive
+        full, masks = state.full, state.full_masks
+
+        if i.name == "SAVEXEC":
+            masks = masks | {i.rd} if full else masks - {i.rd}
+            inactive, full = _union(active, inactive), False
+        elif i.name == "SETEXEC":
+            # Any lane may now be active, so its value may come from either side.
+            full = i.rs1 in masks
+            active = _union(active, inactive)
+            inactive = {} if full else active
+
+        if pc in self.candidates:
+            here = frozenset({pc})
+            if i.rd in self.isa.sgpr and i.name != "SAVEXEC":
+                masks = masks - {i.rd}
+            if i.pred and i.rd in self.isa.vgpr:
+                here |= active.get(i.rd, frozenset())
+            active = {**active, i.rd: here}
+            if i.rd in self.isa.sgpr:
+                inactive = {reg: defs for reg, defs in inactive.items() if reg != i.rd}
+        return State(active, inactive, full, masks)
+
+    def successors(self, pc: int) -> list[int]:
+        i = self.program.instrs[pc]
+        target = pc + 1 + i.imm
+        if i.name == "EXIT":
+            return []
+        if i.name == "RET":
+            return self.return_points
+        if i.name == "CALL" or (i.name == "BRA" and i.space == "always"):
+            return [target]
+        return [target, pc + 1] if i.name == "BRA" else [pc + 1]
+
+    def flow(self) -> dict[int, State]:
+        """State before each reachable instruction."""
+        states: dict[int, State] = {}
+        size = len(self.program.instrs)
+        pending = [(0, State({}, {}, True, frozenset()))] if size else []
+        while pending:
+            pc, incoming = pending.pop()
+            if pc >= size:
+                continue
+            merged = _join(states.get(pc), incoming)
+            if merged == states.get(pc):
+                continue
+            states[pc] = merged
+            after = self.step(pc, merged)
+            pending += [(successor, after) for successor in self.successors(pc)]
+        return states
+
+    def use(self, line: Line, operand: str, state: State) -> None:
+        """Check one source register and narrow the definitions that reach it."""
+        reg = line.regs[operand]
+        name = self.isa.reg_name(reg.id)
+        allowed = self.allowed(line.instr, operand)
+        if reg.type:
+            if reg.type not in allowed:
+                raise AsmError(
+                    f"{line.where}: {operand} of {line.instr.name} needs {self.show(allowed)}, "
+                    f"but {name} is {reg.type}"
+                )
+            if reg.cast:
+                return
+            allowed = frozenset({reg.type})
+        if named := self.isa.named_by_id.get(reg.id):
+            held = {"any": self.all_types, "int": INTEGERS}.get(named.static, {named.static})
+            if not allowed & held:
+                raise AsmError(
+                    f"{line.where}: {operand} of {line.instr.name} needs {self.show(allowed)}, "
+                    f"but {name} is {self.show(held)}"
+                )
+            return
+        for pc in sorted(state.active.get(reg.id, ())):
+            narrowed = self.candidates[pc] & allowed
+            if not narrowed:
+                raise AsmError(
+                    f"{line.where}: {operand} of {line.instr.name} needs {self.show(allowed)}, "
+                    f"but {name} is {self.show(self.candidates[pc])} "
+                    f"from {self.program.lines[pc].where}; use a bitcast to reinterpret it"
+                )
+            self.candidates[pc] = narrowed
+
+    def run(self) -> None:
+        for pc, line in enumerate(self.program.lines):
+            self.define(pc, line)
+        for pc, state in sorted(self.flow().items()):
+            line = self.program.lines[pc]
+            for operand in line.regs:
+                if operand != "rd":
+                    self.use(line, operand, state)
+
+
+def check_types(program: Program) -> None:
+    """Raise AsmError at the first use that conflicts with the type of the value it reads."""
+    _Checker(program).run()

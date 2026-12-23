@@ -22,7 +22,7 @@ VARIANTS = [
 
 def variant_id(variant):
     op, type_, space = variant
-    return ".".join(x for x in (op.name, space, type_) if x)
+    return ".".join(x for x in (op.name, type_, space) if x)
 
 
 def random_instr(rng, op, type_, space):
@@ -38,6 +38,7 @@ def random_instr(rng, op, type_, space):
         "pdst": range(1, 8),
         "psrc": range(16),
         "s16": range(-(1 << 15), 1 << 15),
+        "rel16": range(-(1 << 15), 1 << 15),
         "u32": range(1 << 32),
     }
     values = {name: rng.choice(pools[kind]) for name, kind in used.items()}
@@ -50,12 +51,12 @@ def random_instr(rng, op, type_, space):
 GOLDEN = [
     (0x0200_00_00_00_00_0000, "NOP"),
     (0x2124_02_00_01_00_0000, "@~p1 ADD.i32 v2, v0, v1"),
-    (0x6005_83_81_C0_00_FFFC, "LD.LDS.u8 s3, [s1 + sr_zero + -4]"),
+    (0x6005_83_81_C0_00_FFFC, "LD.u8.lds s3, [s1 + sr_zero + -4]"),
     (0x4000_07_00_DEADBEEF, "MOVI v7, 0xdeadbeef"),
     (0x0600_00_00_00_00_FFFF, "BRA -1"),
-    (0x0601_00_C9_00_00_0005, "BRA.Z sr_exec, 5"),
+    (0x0601_00_C9_00_00_0005, "BRA.z sr_exec, 5"),
     (0x4200_01_02_03_0A_0000, "SEL.u32 v1, v2, v3, ~p2"),
-    (0x5006_03_00_80_00_0000, "CMP.LT.i32 p3, v0, s0"),
+    (0x5006_03_00_80_00_0000, "CMP.i32.lt p3, v0, s0"),
 ]
 
 
@@ -113,20 +114,22 @@ def test_illegal_opcodes_fault():
 
 
 ILLEGAL = {
-    "DEC-001 p0 destination": Instr("CMP", "i32", "EQ", rd=0),
-    "DEC-002 signed store": Instr("ST", "i8", "GLOB"),
+    "DEC-001 p0 destination": Instr("CMP", "i32", "eq", rd=0),
+    "DEC-002 signed store": Instr("ST", "i8", "glob"),
     "DEC-004 vector source in scalar op": Instr("ADD", "u32", rd=S, rs1=V, rs2=S),
     "DEC-004 predicated scalar op": Instr("ADD", "u32", pred=1, rd=S, rs1=S, rs2=S),
     "DEC-004 predicated control op": Instr("EXIT", pred=1),
     "DEC-005 reserved special register": Instr("ADD", "u32", rs1=203),
     "DEC-005 reserved constant": Instr("ADD", "u32", rs1=224),
     "DEC-005 write to read-only register": Instr("MOVI", rd=REG["sr_exec"]),
-    "DEC-008 fixed-point MUL": Instr("MUL", "q16.16"),
+    "DEC-008 fixed-point MUL": Instr("MUL", "q16_16"),
     "DEC-009 inverted p0 guard": Instr("ADD", "u32", pred=8),
     "DEC-012 varying source in scalar op": Instr("ADD", "u32", rd=S, rs1=REG["sr_tid_x"], rs2=S),
     "ISS-003 scalar SEL": Instr("SEL", "u32", rd=S, rs1=S, rs2=S),
-    "constant memory store": Instr("ST", "b32", "CONST"),
-    "immediate out of range": Instr("BRA", space="ALWAYS", imm=1 << 15),
+    "DEC-031 signed SHL": Instr("SHL", "i32"),
+    "DEC-031 signed ATOM_ADD": Instr("ATOM_ADD", "i32", "glob"),
+    "constant memory store": Instr("ST", "b32", "const"),
+    "immediate out of range": Instr("BRA", space="always", imm=1 << 15),
 }
 
 
@@ -137,10 +140,10 @@ def test_illegal_instructions_are_rejected(instr):
 
 
 STAGES = [
-    (0, Instr("LD", "b32", "GLOB")),
-    (1, Instr("LD", "b32", "LDS")),
-    (1, Instr("CMP", "i32", "EQ", rd=1)),
-    (2, Instr("ADD", "q16.16")),
+    (0, Instr("LD", "b32", "glob")),
+    (1, Instr("LD", "b32", "lds")),
+    (1, Instr("CMP", "i32", "eq", rd=1)),
+    (2, Instr("ADD", "q16_16")),
     (2, Instr("ADD", "u32", rs1=REG["c_q16_one"])),
     (3, Instr("SEL", "f16x2")),
 ]

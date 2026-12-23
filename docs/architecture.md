@@ -1,6 +1,6 @@
 # Architecture Specification
 
-Rev: 0.2
+Rev: 0.3
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`.
@@ -33,7 +33,7 @@ Graphics rendering is performed via **tile-based compute rasterization** on the 
 - **Grid:** Collection of Workgroups dispatched via a Kernel Descriptor.
 - **ARCH-010** **Workgroup (Thread Block):** Up to 8 warps (64 threads) executing on one core, sharing a single 16 KB LDS allocation and synchronizing via `BAR`.
 - **ARCH-011** **Warp:** 8 threads executing in lockstep under a single PC and an 8-bit `EXEC` mask.
-- **ARCH-012** **Thread mapping:** Threads fill warps in row-major order: `tid.y * bdim.x + tid.x = warp * 8 + lane`. Shaders that want $2 \times 2$ quads swizzle `lane_id` in software. (DEC-022)
+- **ARCH-012** **Thread mapping:** Threads fill warps in row-major order: `tid.y * bdim.x + tid.x = sr_warp_id * 8 + sr_lane_id`. `sr_warp_id` is the warp's index within its workgroup, not its hardware slot. Shaders that want $2 \times 2$ quads swizzle `lane_id` in software. (DEC-022, DEC-032)
 
 ### 3.2 Scalar vs. Vector Split
 Inspired by AMDGCN/RDNA:
@@ -49,8 +49,8 @@ Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must 
 ### 3.4 Divergence & Reconvergence
 **ARCH-030** v1 omits a hardware IPDOM stack. Structured `if/else` divergence is managed explicitly by saving and restoring `EXEC` in `sGPR`s:
 1. `SAVEXEC s_save, p_cond`: Saves current `EXEC` into `s_save`, then sets `EXEC = EXEC & p_cond`.
-2. `BRA.NONE .else`: Skips the `then` block if `EXEC == 0`.
-3. `XOR s_else, s_save, sr_exec` + `SETEXEC s_else`: Flips to the inactive lanes *within* `s_save`.
+2. `BRA.none .else`: Skips the `then` block if `EXEC == 0`.
+3. `XOR.u32 s_else, s_save, sr_exec` + `SETEXEC s_else`: Flips to the inactive lanes *within* `s_save`.
 4. `SETEXEC s_save`: Restores original `EXEC` at reconvergence.
 
 **ARCH-031** `SETEXEC` executes whatever the current `EXEC`, so a warp can recover from `EXEC == 0`. (DEC-004)
@@ -89,5 +89,6 @@ Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must 
 ---
 
 ## Changelog
+- **0.3** (2026.12.22): Applied DEC-030 and DEC-032.
 - **0.2** (2026.12.22): Added requirement IDs. Applied DEC-004, DEC-010, DEC-012 to DEC-014 and DEC-018 to DEC-023.
 - **0.1** (2026.12.22): Seed draft.

@@ -1,4 +1,7 @@
-"""64-bit instruction word to assembly text."""
+"""64-bit instruction word to canonical assembly text (ISA-080).
+
+Aliases, labels and type annotations are not encoded, so they never appear here.
+"""
 
 from sim.isa import MAX_STAGE, Instr, Isa
 
@@ -22,8 +25,8 @@ def format_instr(isa: Isa, i: Instr) -> str:
             text[name] = isa.reg_name(getattr(i, name))
 
     space = i.space if i.space and not op.spaces[i.space].implicit else None
-    mnemonic = ".".join(part for part in (i.name, space, i.type) if part)
-    operands = op.syntax.format(**text) if op.syntax else ", ".join(text.values())
+    mnemonic = ".".join(part for part in (i.name, i.type, space) if part)
+    operands = op.template(i.space).format(**text)
     guard = f"@{pred_name(i.pred)} " if i.pred else ""
     return f"{guard}{mnemonic} {operands}".rstrip()
 

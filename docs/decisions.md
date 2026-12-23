@@ -1,7 +1,8 @@
 # Decision Register
 
 The source of DEC-001 to DEC-026 is the review of the Rev 0.1 drafts, answered on 2026-12-22 in
-`docs/open-questions-answr.md`. The Source column gives the item number used there.
+`docs/open-questions-answr.md`. The Source column gives the item number used there. Later decisions
+name the issue they close.
 
 | ID | Source | Decision | Applied in |
 | :--- | :---: | :--- | :--- |
@@ -33,3 +34,7 @@ The source of DEC-001 to DEC-026 is the review of the Rev 0.1 drafts, answered o
 | **DEC-026** | D3 | `sr_clock` is volatile. Co-simulation injects the value from the RTL trace. | SIM-008 |
 | **DEC-027** | User, 2026-12-22 | Python runs only through uv, in the project's `.venv`. | `CLAUDE.md` |
 | **DEC-028** | User, 2026-12-22 | Specs, decisions and issues carry unique IDs. | `docs/conventions.md` |
+| **DEC-029** | ISS-012 | `MOVI` and `LD.b32` results are untyped until annotated or first used, which pins the type. Sub-word loads are typed at once. Reinterpreting needs a bitcast. Untyped `FMA` `rs1`/`rs2` are rejected. | ISA-082 to ISA-086 |
+| **DEC-030** | ISS-013 | Assembly text is `[@[~]pN] OP[.type][.space][.mod]`, with `~` for inversion and no `@p0`. | ISA-080, ISA-081 |
+| **DEC-031** | ISS-014 | `AND`, `OR`, `XOR`, `SHL` and `ATOM_ADD` are `u32`-only. This narrows item C7, the source of DEC-021, which also allowed `i32` on `ATOM_ADD`. Sub-word `LD`/`ST` are Stage 0. `type` is 0 on untyped instructions. | ISA-021, `spec/isa.yaml` |
+| **DEC-032** | ISS-006 | `sr_warp_id` is the warp's index in its workgroup. A hardware slot number, if ever needed, gets its own ID from 203–207. | ARCH-012 |

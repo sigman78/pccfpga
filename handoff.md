@@ -27,7 +27,8 @@ Bootstrap the repository with the following structure:
 │   └── isa.yaml              # Single source of truth for all opcodes & rules
 ├── sim/
 │   ├── isa.py                # Auto-generated or YAML-driven encode/decode
-│   ├── asm.py                # Python assembler DSL + static type checker + .hex exporter
+│   ├── asm.py                # Python assembler DSL + text parser + .hex exporter
+│   ├── typecheck.py          # Static register type checker used by asm.py
 │   ├── disasm.py             # 64-bit word -> assembly string
 │   ├── core.py               # Functional SIMT warp interpreter
 │   ├── memory.py             # Flat Global, Constant, and Shared (LDS) memory spaces
@@ -35,6 +36,8 @@ Bootstrap the repository with the following structure:
 ├── tests/
 │   ├── test_encoding.py      # Round-trip & disjointness tests
 │   ├── test_docs.py          # Generated tables and ID consistency
+│   ├── test_asm.py           # Text round-trip, DSL, .hex export
+│   ├── test_typecheck.py     # Static type rules
 │   ├── test_stage0.py        # Vector add, strided fill, 2D gradient
 │   ├── test_stage1.py        # Divergent if/else, parallel reduction, tile binner
 │   └── test_stage2.py        # Fixed-point FMA corner cases, GEMM, 64x64 compute rasterizer
@@ -47,7 +50,7 @@ Bootstrap the repository with the following structure:
 
 ## 3. Core Architectural Invariants (Do Not Violate)
 1. **Default Topology:** 4 physical execution lanes, 8-thread logical warp (pumped over 2 beats in hardware; atomic 8-lane step in functional sim), 8 resident warps per core (`MAX_WARPS`, configurable up to 16), 16 KB banked Shared Memory (LDS). (ARCH-001, ARCH-002, ARCH-006, ARCH-008)
-2. **Untyped Register File:** Hardware registers (`v0`–`v127`, `s0`–`s63`) are raw 32-bit untyped words. Data types (`u32`, `i32`, `q16.16`, `q8.24`, `f16`, `f16x2`) are carried strictly by the instruction word and checked statically in `sim/asm.py`. (ISA-020)
+2. **Untyped Register File:** Hardware registers (`v0`–`v127`, `s0`–`s63`) are raw 32-bit untyped words. Data types (`u32`, `i32`, `q16.16`, `q8.24`, `f16`, `f16x2`) are carried strictly by the instruction word and checked statically by the assembler. (ISA-020, ISA-082 to ISA-086)
 3. **Windowed `vGPR` Addressing:** `phys_reg = warp_base[warp_id] + v_idx`. The simulator must enforce `v_idx < warp_vgpr_count` at runtime. The pool is 1024 words per *logical* lane. (ARCH-003, ARCH-023)
 4. **Explicit `EXEC` Mask Divergence:** No hardware IPDOM stack in v1. Structured divergence uses `SAVEXEC` / `SETEXEC` with masks saved in `sGPR`s. (ARCH-030)
 5. **Fixed-Point `FMA` Shift Rule:** Signed fixed-point `FMA` (`rs1 * rs2 + rs3`) does not encode per-source types. It encodes a single byte-aligned shift $S \in \{0, 8, 16, 24, 32\}$ in `imm16`, where $S = f_1 + f_2 - f_d$. The accumulator is 65 bits wide. (ISA-060, ISA-061)
@@ -70,8 +73,8 @@ The Python interpreter (`sim/core.py`) must act as both a **golden architectural
 
 ## 5. Immediate Next Steps (Sprint 1: Stage 0 & Stage 1)
 1. *(Done)* **Create `spec/isa.yaml`** covering Stage 0 and Stage 1 instructions as defined in `docs/isa.md`.
-2. *(Done, except the text half of SIM-001, which needs `sim/asm.py`)* **Implement `sim/isa.py` & `sim/disasm.py`** driven directly from `spec/isa.yaml`, plus `tests/test_encoding.py`.
-3. **Implement `sim/asm.py`** with a clean Python DSL, static register type checker, `with warp_if(p):` helper (emitting `SAVEXEC`/`XOR`/`SETEXEC`), and `$readmemh`-compatible `.hex` export.
+2. *(Done)* **Implement `sim/isa.py` & `sim/disasm.py`** driven directly from `spec/isa.yaml`, plus `tests/test_encoding.py`.
+3. *(Done)* **Implement `sim/asm.py`** with a clean Python DSL, static register type checker, `with warp_if(p):` helper (emitting `SAVEXEC`/`XOR`/`SETEXEC`), and `$readmemh`-compatible `.hex` export.
 4. **Implement `sim/core.py`, `sim/memory.py`, and `sim/sanitizers.py`** for Stage 0 + Stage 1.
 5. **Write & pass proof-of-life tests (`tests/test_stage0.py`, `tests/test_stage1.py`):**
    - Stage 0: Vector addition ($C = A + B$) verified against NumPy.

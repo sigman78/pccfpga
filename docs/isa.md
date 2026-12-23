@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 0.2
+Rev: 0.3
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -52,7 +52,7 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 | :--- | :--- | :--- | :--- |
 | `192` | `sr_zero` | uniform | Reads 0; writes are discarded |
 | `193` | `sr_lane_id` | varying | Lane within the warp |
-| `194` | `sr_warp_id` | uniform | Warp within the workgroup (ISS-006) |
+| `194` | `sr_warp_id` | uniform | Warp within the workgroup (DEC-032) |
 | `195` | `sr_tid_x` | varying | Thread x within the workgroup |
 | `196` | `sr_tid_y` | varying | Thread y within the workgroup |
 | `197` | `sr_bid_x` | uniform | Workgroup x within the grid |
@@ -97,20 +97,20 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 ## 3. Data Types & Typing Rules
 
 ### 3.1 Formats
-**ISA-020** Registers are **untyped** 32-bit words in hardware. The `type` field defines how the instruction interprets them. Codes not listed are reserved: `110` for `f32` or `q24.8`, and `111` for `u8x4` or `unorm16x2`.
+**ISA-020** Registers are **untyped** 32-bit words in hardware. The `type` field defines how the instruction interprets them. Assembly text writes `q16.16` as `q16_16` and `q8.24` as `q8_24`. Codes not listed are reserved: `110` for `f32` or `q24.8`, and `111` for `u8x4` or `unorm16x2`.
 
 <!-- gen:types -->
 | `type` | Mnemonic | Stage | Description |
 | :--- | :--- | :--- | :--- |
 | `000` | `u32` | 0 | Unsigned integer, pointer or raw bits (assembler alias `b32`) |
 | `001` | `i32` | 0 | Signed two's-complement integer |
-| `010` | `q16.16` | 2 | Signed fixed-point, 16 fractional bits |
-| `011` | `q8.24` | 2 | Signed fixed-point, 24 fractional bits |
+| `010` | `q16_16` | 2 | Signed fixed-point, 16 fractional bits |
+| `011` | `q8_24` | 2 | Signed fixed-point, 24 fractional bits |
 | `100` | `f16` | 3 | IEEE-754 half precision in one half of the register |
 | `101` | `f16x2` | 3 | Two f16 values, in `[15:0]` and `[31:16]` |
 <!-- /gen -->
 
-**ISA-021** `ADD`, `SUB`, `CMP`, `MIN` and `MAX` treat `q16.16` and `q8.24` exactly as `i32`. There is no saturating `ADD`: `FMA.sat rd, a, c_one, b` with $S = 0$ does the same job. `MUL` accepts only `u32` and `i32`. `SEL` is a bitwise mux for every type. (DEC-008)
+**ISA-021** `ADD`, `SUB`, `CMP`, `MIN` and `MAX` treat `q16.16` and `q8.24` exactly as `i32`. There is no saturating `ADD`: `FMA.type.sat rd, a, c_one, b, 0` does the same job. `MUL` and `SHR` accept only `u32` and `i32`. `AND`, `OR`, `XOR`, `SHL` and `ATOM_ADD` accept only `u32`. `SEL` is a bitwise mux for every type. (DEC-008, DEC-031)
 
 **ISA-022** On `LD` and `ST`, `type` selects a memory element format instead. `ST` accepts only `b32`, `u8` and `u16`. (DEC-002)
 
@@ -149,17 +149,17 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 - **ISA-030** **Addresses:** Memory instructions compute `rs1 + rs2 + sext(imm16)` in bytes. Use `sr_zero` when there is no index. (DEC-002, DEC-016)
 - **ISA-031** **`ST` is always vector**, even when every operand is uniform. To store once per warp, guard it with a single-lane predicate such as `lane_id == 0`. (DEC-004)
 - **ISA-040** **Program counter:** PC, branch offsets and links count instruction words. A branch target is `pc + 1 + sext(imm16)`, and a `CALL` link is `pc + 1`. (DEC-015)
-- **ISA-041** **Branch conditions:** `BRA` tests one uniform value, `rs1`. `BRA.ALWAYS`, written `BRA`, has `rs1 = 0`. (DEC-003)
-- **ISA-042** **Votes:** `VOTE` looks only at lanes in `EXEC`. When `EXEC == 0`, `BALLOT` and `ANY` return 0 and `ALL` returns 1. (DEC-020)
+- **ISA-041** **Branch conditions:** `BRA` tests one uniform value, `rs1`. `BRA.always`, written `BRA`, has `rs1 = 0`. (DEC-003)
+- **ISA-042** **Votes:** `VOTE` looks only at lanes in `EXEC`. When `EXEC == 0`, `ballot` and `any` return 0 and `all` returns 1. (DEC-020)
 - **ISA-043** **Control instructions:** `NOP`, `EXIT`, `BRA`, `CALL`, `RET`, `BAR`, `SAVEXEC`, `SETEXEC` and `VOTE` run once per warp and must have `pred = 0`. (DEC-004)
 
 **ISA-050** The assembler provides these aliases, which have no encoding of their own:
 
 | Alias | Encoded as | Source |
 | :--- | :--- | :--- |
-| `BRA.NONE target` | `BRA.Z sr_exec, target` | DEC-003 |
-| `CMP.GT pd, a, b` | `CMP.LT pd, b, a` | DEC-001 |
-| `CMP.GE pd, a, b` | `CMP.LE pd, b, a` | DEC-001 |
+| `BRA.none target` | `BRA.z sr_exec, target` | DEC-003 |
+| `CMP.type.gt pd, a, b` | `CMP.type.lt pd, b, a` | DEC-001 |
+| `CMP.type.ge pd, a, b` | `CMP.type.le pd, b, a` | DEC-001 |
 
 ---
 
@@ -173,30 +173,30 @@ $$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) 
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `0x01` | `NOP` | 0 | — | — | — | No operation |
 | `0x02` | `EXIT` | 0 | — | — | — | End the whole warp |
-| `0x03` | `BRA` | 0 | `rs1, imm16` | — | `00` `ALWAYS`, `01` `Z`, `10` `NZ` | If the condition on `rs1` holds, `pc = pc + 1 + imm16` |
+| `0x03` | `BRA` | 0 | `rs1, imm16` | — | `00` `always`, `01` `z`, `10` `nz` | If the condition on `rs1` holds, `pc = pc + 1 + imm16` |
 | `0x04` | `CALL` | 1 | `sd, imm16` | — | — | `rd = pc + 1; pc = pc + 1 + imm16` |
 | `0x05` | `RET` | 1 | `rs1` | — | — | `pc = rs1` |
 | `0x06` | `BAR` | 1 | — | — | — | Workgroup barrier; orders `LDS` and `GLOB` accesses |
 | `0x07` | `SAVEXEC` | 1 | `sd, ps1` | — | — | `rd = EXEC; EXEC = EXEC & ps1` |
 | `0x08` | `SETEXEC` | 1 | `rs1` | — | — | `EXEC = rs1[7:0]`, even when `EXEC == 0` |
-| `0x10` | `ADD` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16.16` (S2), `q8.24` (S2) | — | `rs1 + rs2`, wrapping |
-| `0x11` | `SUB` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16.16` (S2), `q8.24` (S2) | — | `rs1 - rs2`, wrapping |
+| `0x10` | `ADD` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | `rs1 + rs2`, wrapping |
+| `0x11` | `SUB` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | `rs1 - rs2`, wrapping |
 | `0x12` | `MUL` | 0 | `rd, rs1, rs2` | `u32`, `i32` | — | Low 32 bits of `rs1 * rs2` |
-| `0x14` | `MIN` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16.16` (S2), `q8.24` (S2) | — | Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed |
-| `0x15` | `MAX` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16.16` (S2), `q8.24` (S2) | — | Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed |
+| `0x14` | `MIN` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed |
+| `0x15` | `MAX` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | — | Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed |
 | `0x18` | `AND` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 & rs2` |
 | `0x19` | `OR` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 \| rs2` |
 | `0x1A` | `XOR` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 ^ rs2` |
-| `0x1B` | `SHL` | 0 | `rd, rs1, rs2` | `u32`, `i32` | — | `rs1 << rs2[4:0]` |
+| `0x1B` | `SHL` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 << rs2[4:0]` |
 | `0x1C` | `SHR` | 0 | `rd, rs1, rs2` | `u32`, `i32` | — | `rs1 >> rs2[4:0]`; logical for `u32`, arithmetic for `i32` |
 | `0x20` | `MOVI` | 0 | `rd, imm32` | — | — | `rd = imm32` |
-| `0x21` | `SEL` | 1 | `rd, rs1, rs2, ps3` | `u32`, `i32`, `q16.16` (S2), `q8.24` (S2), `f16` (S3), `f16x2` (S3) | — | `ps3 ? rs1 : rs2`, bitwise for every type |
-| `0x28` | `CMP` | 1 | `pd, rs1, rs2` | `u32`, `i32`, `q16.16` (S2), `q8.24` (S2) | `00` `EQ`, `01` `NE`, `10` `LT`, `11` `LE` | Per-lane compare; unsigned for `u32`, otherwise signed |
-| `0x29` | `PLOG` | 1 | `pd, ps1, ps2` | — | `00` `AND`, `01` `OR`, `10` `XOR` | Per-lane predicate logic |
-| `0x2A` | `VOTE` | 1 | `sd, ps1` | — | `00` `BALLOT`, `01` `ANY`, `10` `ALL` | `BALLOT`: `EXEC & ps1`. `ANY`: `(EXEC & ps1) != 0`. `ALL`: `(EXEC & ~ps1) == 0` |
-| `0x30` | `LD` | 0 | `rd, [rs1 + rs2 + imm16]` | `b32`, `u8`, `i8`, `u16`, `i16` | `00` `GLOB`, `01` `LDS` (S1), `10` `CONST` (S1) | Load, extended to 32 bits |
-| `0x31` | `ST` | 0 | `[rs1 + rs2 + imm16], rs3` | `b32`, `u8`, `u16` | `00` `GLOB`, `01` `LDS` (S1) | Store the low bits of `rs3` |
-| `0x32` | `ATOM_ADD` | 1 | `rd, [rs1 + rs2 + imm16], rs3` | `u32`, `i32` | `00` `GLOB`, `01` `LDS` | Atomic wrapping add of `rs3`; `rd` gets the old value |
+| `0x21` | `SEL` | 1 | `rd, rs1, rs2, ps3` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `ps3 ? rs1 : rs2`, bitwise for every type |
+| `0x28` | `CMP` | 1 | `pd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2) | `00` `eq`, `01` `ne`, `10` `lt`, `11` `le` | Per-lane compare; unsigned for `u32`, otherwise signed |
+| `0x29` | `PLOG` | 1 | `pd, ps1, ps2` | — | `00` `and`, `01` `or`, `10` `xor` | Per-lane predicate logic |
+| `0x2A` | `VOTE` | 1 | `sd, ps1` | — | `00` `ballot`, `01` `any`, `10` `all` | `ballot`: `EXEC & ps1`. `any`: `(EXEC & ps1) != 0`. `all`: `(EXEC & ~ps1) == 0` |
+| `0x30` | `LD` | 0 | `rd, [rs1 + rs2 + imm16]` | `b32`, `u8`, `i8`, `u16`, `i16` | `00` `glob`, `01` `lds` (S1), `10` `const` (S1) | Load, extended to 32 bits |
+| `0x31` | `ST` | 0 | `[rs1 + rs2 + imm16], rs3` | `b32`, `u8`, `u16` | `00` `glob`, `01` `lds` (S1) | Store the low bits of `rs3` |
+| `0x32` | `ATOM_ADD` | 1 | `rd, [rs1 + rs2 + imm16], rs3` | `u32` | `00` `glob`, `01` `lds` | Atomic wrapping add of `rs3`; `rd` gets the old value |
 <!-- /gen -->
 
 ### 5.2 Stage 2: Fixed-Point Graphics & Compute
@@ -222,6 +222,42 @@ Not yet in `spec/isa.yaml`; the opcodes are reserved.
 
 ---
 
+## 6. Assembly Language
+
+### 6.1 Text
+**ISA-080** Canonical form, which the disassembler prints and the assembler reads back to the same word (DEC-030):
+
+```text
+[@[~]pN] OP[.type][.space][.mod...] operands
+
+@~p1 ADD.i32 v2, v0, v1
+LD.b32.glob v2, [s0 + v0 + 16]
+ST.b32.glob [s0 + v0 + 0], v3
+CMP.i32.lt p1, v0, v1
+PLOG.and p3, p1, ~p2
+SEL.u32 v2, v0, v1, ~p1
+BRA.nz s4, -7
+FMA.q16_16.rnd.sat v3, v0, v1, v2, 24      (Stage 2)
+```
+
+- Opcodes are upper case. Types, sub-ops and modifiers are lower case.
+- Addresses always show all three terms. `MOVI` immediates are 8-digit hex and all others are decimal.
+- An instruction without a guard has no `@p0`. `BRA.always` is written `BRA`.
+
+**ISA-081** The assembler also accepts these, which the disassembler never prints: labels (`.loop:`) as `BRA` and `CALL` targets, the aliases of ISA-050, `@p0`, `//` comments, and the type marks of ISA-083 and ISA-084. (DEC-030, ISS-016)
+
+### 6.2 Static Types
+The assembler tracks the type of every register value. Types are not encoded, so a program that fails these checks still has a well-defined encoding. (DEC-029)
+
+- **ISA-082** **Known results:** A typed instruction yields its own type. `LD.u8` and `LD.u16` yield `u32`. `LD.i8` and `LD.i16` yield `i32`. `CALL`, `SAVEXEC` and `VOTE` yield `u32`. (ISS-016)
+- **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:q16_16 v0, 0x00018000` or `LD.b32.glob:f16x2 v1, [s0 + v0 + 0]`. A typed register declared in the Python DSL does the same. Annotations and bitcasts also accept the spellings `q16.16` and `q8.24`.
+- **ISA-084** **Bitcast:** `v0:u32` on a source operand reads the bits as that type, for that use only. It emits no instruction.
+- **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. (ISS-017)
+- **ISA-086** **`FMA` sources (Stage 2):** `rs1` and `rs2` of a fixed-point `FMA` must have a known type, because `S` depends on their formats. An untyped value there is an error. (ISS-015)
+
+---
+
 ## Changelog
+- **0.3** (2026.12.22): Added section 6. Applied DEC-029 to DEC-032.
 - **0.2** (2026.12.22): Added requirement IDs and generated tables. Applied DEC-001 to DEC-009, DEC-011, DEC-013, DEC-015 to DEC-017, DEC-020, DEC-024 and DEC-025.
 - **0.1** (2026.12.22): Seed draft.

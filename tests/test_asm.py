@@ -1,0 +1,199 @@
+"""Assembler tests: text round trip (SIM-001), syntax (DEC-030), DSL, .hex export and the CLI."""
+
+import random
+from dataclasses import replace
+
+import pytest
+from test_encoding import ISA, VARIANTS, random_instr
+
+from sim import asm
+from sim.asm import AsmError, C, Kernel, parse
+from sim.disasm import disasm
+
+
+def words(source):
+    return parse(source).words()
+
+
+def test_text_round_trip_for_every_variant():
+    """SIM-001: word -> text -> word -> text, with branches kept inside the program."""
+    rng = random.Random(1)
+    instrs = [random_instr(rng, *variant) for variant in VARIANTS for _ in range(20)]
+    rng.shuffle(instrs)
+    for pc, i in enumerate(instrs):
+        if "rel16" in ISA.by_name[i.name].operands.values():
+            instrs[pc] = replace(i, imm=rng.randrange(len(instrs)) - (pc + 1))
+    encoded = [ISA.encode(i) for i in instrs]
+    text = "".join(disasm(ISA, w) + "\n" for w in encoded)
+    program = parse(text)
+    assert program.words() == encoded
+    assert program.text() == text
+
+
+# Each pair is non-canonical source and the canonical text it stands for.
+EQUIVALENT = [
+    ("@p0 ADD.u32 v0, v1, v2", "ADD.u32 v0, v1, v2"),
+    ("ADD.b32 v0,v1,v2 // comment", "ADD.u32 v0, v1, v2"),
+    ("LD.b32.glob v2,[s0+v0+16]", "LD.b32.glob v2, [s0 + v0 + 16]"),
+    ("MOVI v0, -1", "MOVI v0, 0xffffffff"),
+    ("MOVI:q16_16 v0, 65536", "MOVI v0, 0x00010000"),
+    ("MOVI:q16.16 v0, 65536", "MOVI v0, 0x00010000"),
+    ("LD.b32.glob:f16x2 v2, [s0 + v0 + 0]", "LD.b32.glob v2, [s0 + v0 + 0]"),
+    ("ADD.i32 v0, v1:i32, v2", "ADD.i32 v0, v1, v2"),
+    ("CMP.i32.gt p1, v0, v1", "CMP.i32.lt p1, v1, v0"),
+    ("CMP.u32.ge p1, v0, v1", "CMP.u32.le p1, v1, v0"),
+    (".a: BRA.none .a", "BRA.z sr_exec, -1"),
+    ("BRA .b\n.b:\nEXIT", "BRA 0\nEXIT"),
+]
+
+
+@pytest.mark.parametrize(("source", "canonical"), EQUIVALENT)
+def test_accepted_spellings(source, canonical):
+    program = parse(source)
+    assert program.text() == canonical + "\n"
+    assert words(canonical) == program.words()
+
+
+REJECTED = {
+    "FOO v0": "unknown instruction",
+    "ADD v0, v1, v2": "needs a type",
+    "LD.glob.b32 v0, [s0 + s0 + 0]": "needs a type",
+    "LD.b32 v0, [s0 + s0 + 0]": "needs one of",
+    "ADD.u32.rnd v0, v1, v2": "does not take",
+    "ADD.u32 v0, v1": "must look like",
+    "ADD.u32 v0, v1, v2, v3": "must look like",
+    "ADD.u32 v0, v1, v128": "no register",
+    "ADD.u32 v0, v1, x2": "not a register",
+    "ADD.u32 v0:i32, v1, v2": "destination",
+    "BRA .nowhere": "undefined label",
+    "BRA 5": "outside the program",
+    ".a:\n.a: EXIT": "already defined",
+    "NOP\n@~p0 ADD.u32 v0, v1, v2": "line 2.*~p0 is illegal",
+    "ADD.u32 s0, v1, s2": "must be uniform",
+}
+
+
+@pytest.mark.parametrize(("source", "message"), REJECTED.items())
+def test_rejected_source(source, message):
+    with pytest.raises(AsmError, match=message):
+        words(source)
+
+
+def test_stage_limit():
+    program = parse("BAR")
+    assert program.words(1)
+    with pytest.raises(AsmError, match="stage"):
+        program.words(0)
+
+
+def test_dsl_matches_text():
+    k = Kernel()
+    base, n = k.sreg("u32"), k.sreg("u32")
+    x, p, q = k.vreg(), k.preg(), k.preg()
+    k.MOVI(base, 0x1000)
+    k.MOVI(n, 8)
+    k.label("loop")
+    k.LD.b32.glob(x, base, C.sr_zero, 4)
+    k.CMP.i32.gt(p, x, C.c_one)
+    k.PLOG.and_(q, p, ~p)
+    k.ADD.i32(x, x, C.c_one, guard=~q)
+    k.SUB.u32(n, n, C.c_one)
+    k.BRA.nz(n, "loop")
+    k.EXIT()
+    program = k.program()
+    program.check()
+    assert program.vgpr_count == 1
+    assert program.words() == words("""
+        MOVI s0, 0x1000
+        MOVI s1, 8
+    .loop:
+        LD.b32.glob v0, [s0 + sr_zero + 4]
+        CMP.i32.gt p1, v0, c_one
+        PLOG.and p2, p1, ~p1
+        @~p2 ADD.i32 v0, v0, c_one
+        SUB.u32 s1, s1, c_one
+        BRA.nz s1, .loop
+        EXIT
+    """)
+
+
+def test_warp_if_else():
+    """ARCH-030: the sequence from docs/architecture.md, with scratch registers returned."""
+    k = Kernel()
+    p, x = k.preg(), k.vreg("u32")
+    with k.warp_if(p) as block:
+        k.MOVI(x, 1)
+        block.otherwise()
+        k.MOVI(x, 2)
+    k.EXIT()
+    assert k.sreg().id == ISA.sgpr.start
+    program = k.program()
+    program.check()
+    assert program.words() == words("""
+        SAVEXEC s0, p1
+        BRA.none .else
+        MOVI v0, 1
+    .else:
+        XOR.u32 s1, s0, sr_exec
+        SETEXEC s1
+        BRA.none .end
+        MOVI v0, 2
+    .end:
+        SETEXEC s0
+        EXIT
+    """)
+
+
+def test_warp_if_nests_and_rejects_second_else():
+    k = Kernel()
+    p, q = k.preg(), k.preg()
+    with k.warp_if(p) as outer:
+        with k.warp_if(q):
+            k.NOP()
+        outer.otherwise()
+        with pytest.raises(AsmError, match="already has"):
+            outer.otherwise()
+    k.EXIT()
+    text = k.program().text()
+    assert "SAVEXEC s0, p1" in text and "SAVEXEC s1, p2" in text
+
+
+def test_dsl_misuse():
+    k = Kernel()
+    v = k.vreg()
+    with pytest.raises(AttributeError):
+        k.FOO(v)
+    with pytest.raises(AttributeError):
+        _ = C.c_nothing
+    with pytest.raises(AsmError, match="must be a register"):
+        k.ADD.u32(v, v, 1)
+    k.free(v)
+    with pytest.raises(AsmError, match="already free"):
+        k.free(v)
+
+
+def readmemh(text):
+    """Read hex text the way `$readmemh` does: drop comments, then split on whitespace."""
+    return [int(w, 16) for line in text.splitlines() for w in line.split("//")[0].split()]
+
+
+def test_cli_writes_readmemh_file(tmp_path):
+    source, output = tmp_path / "k.s", tmp_path / "k.hex"
+    source.write_text("MOVI v0, 3\nEXIT\n", encoding="utf-8")
+    assert asm.main([str(source), "-o", str(output), "--stage", "0"]) == 0
+    raw = output.read_bytes()
+    assert b"\r" not in raw
+    assert raw.splitlines()[0] == b"4000000000000003 // MOVI v0, 0x00000003"
+    assert readmemh(raw.decode()) == words("MOVI v0, 3\nEXIT")
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [("BAR", "stage"), ("MOVI:i32 v0, 1\nADD.u32 v1, v0, v0", "bitcast")],
+)
+def test_cli_reports_errors(tmp_path, capsys, source, message):
+    path = tmp_path / "k.s"
+    path.write_text(source, encoding="utf-8")
+    assert asm.main([str(path), "--stage", "0"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and message in err

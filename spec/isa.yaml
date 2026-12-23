@@ -2,7 +2,7 @@
 # Covers Stage 0 and Stage 1 instructions. The rules are explained in docs/isa.md, whose tables are
 # generated from this file by tools/gen_docs.py. DEC-nnn: docs/decisions.md. ISS-nnn: docs/issues.md.
 
-rev: "0.2"
+rev: "0.3"
 
 # [msb, lsb]. Fields must be disjoint and cover all 64 bits.
 fields:
@@ -21,30 +21,33 @@ overlays:
   imm32: [31, 0]
 
 # Data formats carried by `type`. A stage here applies to every instruction using the type (DEC-007).
+# Names are the assembly spelling (DEC-030). `alias` is a second spelling the assembler accepts.
 types:
-  - {name: u32, code: 0, stage: 0, desc: "Unsigned integer, pointer or raw bits (assembler alias `b32`)"}
+  - {name: u32, code: 0, stage: 0, alias: b32, desc: "Unsigned integer, pointer or raw bits (assembler alias `b32`)"}
   - {name: i32, code: 1, stage: 0, desc: "Signed two's-complement integer"}
-  - {name: q16.16, code: 2, stage: 2, desc: "Signed fixed-point, 16 fractional bits"}
-  - {name: q8.24, code: 3, stage: 2, desc: "Signed fixed-point, 24 fractional bits"}
+  - {name: q16_16, code: 2, stage: 2, alias: q16.16, desc: "Signed fixed-point, 16 fractional bits"}
+  - {name: q8_24, code: 3, stage: 2, alias: q8.24, desc: "Signed fixed-point, 24 fractional bits"}
   - {name: f16, code: 4, stage: 3, desc: "IEEE-754 half precision in one half of the register"}
   - {name: f16x2, code: 5, stage: 3, desc: "Two f16 values, in `[15:0]` and `[31:16]`"}
 
 # Memory element formats carried by `type` on instructions with `type_table: mem_types` (DEC-002).
+# `load` is the static type of a loaded value and `store` is what may be stored (DEC-029).
 mem_types:
-  - {name: b32, code: 0, stage: 0, desc: "32-bit word"}
-  - {name: u8, code: 1, stage: 0, desc: "8 bits, zero-extended on load"}
-  - {name: i8, code: 2, stage: 0, desc: "8 bits, sign-extended on load"}
-  - {name: u16, code: 3, stage: 0, desc: "16 bits, zero-extended on load"}
-  - {name: i16, code: 4, stage: 0, desc: "16 bits, sign-extended on load"}
+  - {name: b32, code: 0, stage: 0, load: any, store: any, desc: "32-bit word"}
+  - {name: u8, code: 1, stage: 0, load: u32, store: int, desc: "8 bits, zero-extended on load"}
+  - {name: i8, code: 2, stage: 0, load: i32, desc: "8 bits, sign-extended on load"}
+  - {name: u16, code: 3, stage: 0, load: u32, store: int, desc: "16 bits, zero-extended on load"}
+  - {name: i16, code: 4, stage: 0, load: i32, desc: "16 bits, sign-extended on load"}
 
 registers:
   vgpr: [0, 127]
   sgpr: [128, 191]
   # IDs 203-207 are reserved. `uniform: false` registers differ per lane (DEC-005, DEC-012).
+  # `static` is the type the checker gives the value, `int` unless stated (ISS-016).
   special:
-    - {id: 192, name: sr_zero, uniform: true, stage: 0, desc: "Reads 0; writes are discarded"}
+    - {id: 192, name: sr_zero, uniform: true, stage: 0, static: any, desc: "Reads 0; writes are discarded"}
     - {id: 193, name: sr_lane_id, uniform: false, stage: 0, desc: "Lane within the warp"}
-    - {id: 194, name: sr_warp_id, uniform: true, stage: 0, desc: "Warp within the workgroup (ISS-006)"}
+    - {id: 194, name: sr_warp_id, uniform: true, stage: 0, desc: "Warp within the workgroup (DEC-032)"}
     - {id: 195, name: sr_tid_x, uniform: false, stage: 0, desc: "Thread x within the workgroup"}
     - {id: 196, name: sr_tid_y, uniform: false, stage: 0, desc: "Thread y within the workgroup"}
     - {id: 197, name: sr_bid_x, uniform: true, stage: 0, desc: "Workgroup x within the grid"}
@@ -62,15 +65,15 @@ registers:
     - {id: 212, name: c_four, bits: 0x00000004, stage: 0}
     - {id: 213, name: c_eight, bits: 0x00000008, stage: 0}
     - {id: 214, name: c_sixteen, bits: 0x00000010, stage: 0}
-    - {id: 215, name: c_q16_half, bits: 0x00008000, stage: 2}
-    - {id: 216, name: c_q16_one, bits: 0x00010000, stage: 2}
-    - {id: 217, name: c_q16_neg_one, bits: 0xFFFF0000, stage: 2}
-    - {id: 218, name: c_q8_half, bits: 0x00800000, stage: 2}
-    - {id: 219, name: c_q8_one, bits: 0x01000000, stage: 2}
-    - {id: 220, name: c_q8_neg_one, bits: 0xFF000000, stage: 2}
-    - {id: 221, name: c_f16x2_half, bits: 0x38003800, stage: 3}
-    - {id: 222, name: c_f16x2_one, bits: 0x3C003C00, stage: 3}
-    - {id: 223, name: c_f16x2_neg_one, bits: 0xBC00BC00, stage: 3}
+    - {id: 215, name: c_q16_half, bits: 0x00008000, stage: 2, static: q16_16}
+    - {id: 216, name: c_q16_one, bits: 0x00010000, stage: 2, static: q16_16}
+    - {id: 217, name: c_q16_neg_one, bits: 0xFFFF0000, stage: 2, static: q16_16}
+    - {id: 218, name: c_q8_half, bits: 0x00800000, stage: 2, static: q8_24}
+    - {id: 219, name: c_q8_one, bits: 0x01000000, stage: 2, static: q8_24}
+    - {id: 220, name: c_q8_neg_one, bits: 0xFF000000, stage: 2, static: q8_24}
+    - {id: 221, name: c_f16x2_half, bits: 0x38003800, stage: 3, static: f16x2}
+    - {id: 222, name: c_f16x2_one, bits: 0x3C003C00, stage: 3, static: f16x2}
+    - {id: 223, name: c_f16x2_neg_one, bits: 0xBC00BC00, stage: 3, static: f16x2}
 
 # exec:      by_rd    scalar if rd is an sGPR, otherwise vector (DEC-004)
 #            vector   always masked by EXEC & pred
@@ -79,9 +82,14 @@ registers:
 #            dst      vGPR, sGPR or sr_zero       vdst  vGPR or sr_zero       sdst  sGPR
 #            src      any readable register       pdst  p1-p7                 psrc  [~]p0-p7
 #            s16      signed 16-bit immediate     u32   32-bit immediate
+#            rel16    signed offset from pc + 1; the assembler accepts a label
+# operand_types: static types for the checker (DEC-029, ISS-016). Default: the instruction's type.
+#            int      u32 or i32                  any   not checked, or untyped for a result
+#            load, store    looked up in mem_types
 # types:     legal type names. Absent: the type field must be 0.
 # spaces:    legal sub-ops. Absent: the space field must be 0. `unused` drops operands for one sub-op,
 #            and `implicit` leaves its name out of assembly text.
+# aliases:   extra sub-op spellings for the assembler. `fixed` fills operands and `swap` exchanges two.
 # syntax:    operand text. Absent: operands separated by commas.
 # Opcode 0x00 is illegal. Opcode numbers other than 0x00 and 0x01 are provisional (ISS-001).
 instructions:
@@ -100,22 +108,27 @@ instructions:
     stage: 0
     exec: control
     spaces:
-      ALWAYS: {code: 0, unused: [rs1], implicit: true}
-      Z: {code: 1}
-      NZ: {code: 2}
-    operands: {rs1: src, imm16: s16}
+      always: {code: 0, unused: [rs1], implicit: true}
+      z: {code: 1}
+      nz: {code: 2}
+    operands: {rs1: src, imm16: rel16}
+    aliases:
+      none: {space: z, fixed: {rs1: sr_exec}}
+    operand_types: {rs1: any}
     semantics: "If the condition on `rs1` holds, `pc = pc + 1 + imm16`"
   - name: CALL
     op: 0x04
     stage: 1
     exec: control
-    operands: {rd: sdst, imm16: s16}
+    operands: {rd: sdst, imm16: rel16}
+    operand_types: {rd: u32}
     semantics: "`rd = pc + 1; pc = pc + 1 + imm16`"
   - name: RET
     op: 0x05
     stage: 1
     exec: control
     operands: {rs1: src}
+    operand_types: {rs1: u32}
     semantics: "`pc = rs1`"
   - name: BAR
     op: 0x06
@@ -127,26 +140,28 @@ instructions:
     stage: 1
     exec: control
     operands: {rd: sdst, rs1: psrc}
+    operand_types: {rd: u32}
     semantics: "`rd = EXEC; EXEC = EXEC & ps1`"
   - name: SETEXEC
     op: 0x08
     stage: 1
     exec: control
     operands: {rs1: src}
+    operand_types: {rs1: u32}
     semantics: "`EXEC = rs1[7:0]`, even when `EXEC == 0`"
 
   - name: ADD
     op: 0x10
     stage: 0
     exec: by_rd
-    types: [u32, i32, q16.16, q8.24]
+    types: [u32, i32, q16_16, q8_24]
     operands: {rd: dst, rs1: src, rs2: src}
     semantics: "`rs1 + rs2`, wrapping"
   - name: SUB
     op: 0x11
     stage: 0
     exec: by_rd
-    types: [u32, i32, q16.16, q8.24]
+    types: [u32, i32, q16_16, q8_24]
     operands: {rd: dst, rs1: src, rs2: src}
     semantics: "`rs1 - rs2`, wrapping"
   - name: MUL
@@ -160,14 +175,14 @@ instructions:
     op: 0x14
     stage: 1
     exec: by_rd
-    types: [u32, i32, q16.16, q8.24]
+    types: [u32, i32, q16_16, q8_24]
     operands: {rd: dst, rs1: src, rs2: src}
     semantics: "Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed"
   - name: MAX
     op: 0x15
     stage: 1
     exec: by_rd
-    types: [u32, i32, q16.16, q8.24]
+    types: [u32, i32, q16_16, q8_24]
     operands: {rd: dst, rs1: src, rs2: src}
     semantics: "Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed"
 
@@ -196,8 +211,9 @@ instructions:
     op: 0x1B
     stage: 0
     exec: by_rd
-    types: [u32, i32]
+    types: [u32]
     operands: {rd: dst, rs1: src, rs2: src}
+    operand_types: {rs2: int}
     semantics: "`rs1 << rs2[4:0]`"
   - name: SHR
     op: 0x1C
@@ -205,6 +221,7 @@ instructions:
     exec: by_rd
     types: [u32, i32]
     operands: {rd: dst, rs1: src, rs2: src}
+    operand_types: {rs2: int}
     semantics: "`rs1 >> rs2[4:0]`; logical for `u32`, arithmetic for `i32`"
 
   - name: MOVI
@@ -212,12 +229,13 @@ instructions:
     stage: 0
     exec: by_rd
     operands: {rd: dst, imm32: u32}
+    operand_types: {rd: any}
     semantics: "`rd = imm32`"
   - name: SEL
     op: 0x21
     stage: 1
     exec: vector  # an sGPR destination is illegal (ISS-003)
-    types: [u32, i32, q16.16, q8.24, f16, f16x2]
+    types: [u32, i32, q16_16, q8_24, f16, f16x2]
     operands: {rd: vdst, rs1: src, rs2: src, rs3: psrc}
     semantics: "`ps3 ? rs1 : rs2`, bitwise for every type"
 
@@ -225,12 +243,15 @@ instructions:
     op: 0x28
     stage: 1
     exec: vector
-    types: [u32, i32, q16.16, q8.24]
+    types: [u32, i32, q16_16, q8_24]
     spaces:
-      EQ: {code: 0}
-      NE: {code: 1}
-      LT: {code: 2}
-      LE: {code: 3}
+      eq: {code: 0}
+      ne: {code: 1}
+      lt: {code: 2}
+      le: {code: 3}
+    aliases:
+      gt: {space: lt, swap: [rs1, rs2]}
+      ge: {space: le, swap: [rs1, rs2]}
     operands: {rd: pdst, rs1: src, rs2: src}
     semantics: "Per-lane compare; unsigned for `u32`, otherwise signed"
   - name: PLOG
@@ -238,9 +259,9 @@ instructions:
     stage: 1
     exec: vector
     spaces:
-      AND: {code: 0}
-      OR: {code: 1}
-      XOR: {code: 2}
+      and: {code: 0}
+      or: {code: 1}
+      xor: {code: 2}
     operands: {rd: pdst, rs1: psrc, rs2: psrc}
     semantics: "Per-lane predicate logic"
   - name: VOTE
@@ -248,11 +269,12 @@ instructions:
     stage: 1
     exec: control
     spaces:
-      BALLOT: {code: 0}
-      ANY: {code: 1}
-      ALL: {code: 2}
+      ballot: {code: 0}
+      any: {code: 1}
+      all: {code: 2}
     operands: {rd: sdst, rs1: psrc}
-    semantics: "`BALLOT`: `EXEC & ps1`. `ANY`: `(EXEC & ps1) != 0`. `ALL`: `(EXEC & ~ps1) == 0`"
+    operand_types: {rd: u32}
+    semantics: "`ballot`: `EXEC & ps1`. `any`: `(EXEC & ps1) != 0`. `all`: `(EXEC & ~ps1) == 0`"
 
   - name: LD
     op: 0x30
@@ -261,10 +283,11 @@ instructions:
     type_table: mem_types
     types: [b32, u8, i8, u16, i16]
     spaces:
-      GLOB: {code: 0}
-      LDS: {code: 1, stage: 1}
-      CONST: {code: 2, stage: 1}
+      glob: {code: 0}
+      lds: {code: 1, stage: 1}
+      const: {code: 2, stage: 1}
     operands: {rd: dst, rs1: src, rs2: src, imm16: s16}
+    operand_types: {rd: load, rs1: int, rs2: int}
     syntax: "{rd}, [{rs1} + {rs2} + {imm16}]"
     semantics: "Load, extended to 32 bits"
   - name: ST
@@ -274,20 +297,22 @@ instructions:
     type_table: mem_types
     types: [b32, u8, u16]
     spaces:
-      GLOB: {code: 0}
-      LDS: {code: 1, stage: 1}
+      glob: {code: 0}
+      lds: {code: 1, stage: 1}
     operands: {rs1: src, rs2: src, rs3: src, imm16: s16}
+    operand_types: {rs1: int, rs2: int, rs3: store}
     syntax: "[{rs1} + {rs2} + {imm16}], {rs3}"
     semantics: "Store the low bits of `rs3`"
   - name: ATOM_ADD
     op: 0x32
     stage: 1
     exec: by_rd
-    types: [u32, i32]
+    types: [u32]
     spaces:
-      GLOB: {code: 0}
-      LDS: {code: 1}
+      glob: {code: 0}
+      lds: {code: 1}
     operands: {rd: dst, rs1: src, rs2: src, rs3: src, imm16: s16}
+    operand_types: {rs1: int, rs2: int}
     syntax: "{rd}, [{rs1} + {rs2} + {imm16}], {rs3}"
     semantics: "Atomic wrapping add of `rs3`; `rd` gets the old value"
 

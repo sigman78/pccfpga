@@ -15,7 +15,7 @@ MAX_STAGE = 3
 PRED_NEVER = 0b1000  # inverted p0
 
 REGISTER_KINDS = {"dst", "vdst", "sdst", "src"}
-OPERAND_KINDS = REGISTER_KINDS | {"pdst", "psrc", "s16", "u32"}
+OPERAND_KINDS = REGISTER_KINDS | {"pdst", "psrc", "s16", "rel16", "u32"}
 EXEC_CLASSES = {"by_rd", "vector", "control"}
 
 
@@ -25,6 +25,10 @@ class SpecError(ValueError):
 
 class IllegalInstruction(ValueError):
     """An instruction or word that the ISA does not allow."""
+
+
+class AsmError(ValueError):
+    """Assembly source is malformed, illegal or badly typed."""
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,9 @@ class Type:
     code: int
     stage: int
     desc: str
+    alias: str | None = None
+    load: str | None = None
+    store: str | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +67,15 @@ class Space:
 
 
 @dataclass(frozen=True)
+class Alias:
+    """An assembler-only sub-op that stands for a real one."""
+
+    space: str
+    fixed: dict[str, str] = field(default_factory=dict)
+    swap: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Register:
     """A special register or inline constant. `bits` is None for special registers."""
 
@@ -68,6 +84,7 @@ class Register:
     stage: int
     uniform: bool = True
     bits: int | None = None
+    static: str = "int"
     desc: str = ""
 
 
@@ -80,13 +97,19 @@ class Op:
     semantics: str
     types: dict[str, Type] = field(default_factory=dict)
     spaces: dict[str, Space] = field(default_factory=dict)
+    aliases: dict[str, Alias] = field(default_factory=dict)
     operands: dict[str, str] = field(default_factory=dict)
+    operand_types: dict[str, str] = field(default_factory=dict)
     syntax: str | None = None
 
     def used_operands(self, space: str | None) -> dict[str, str]:
         """Operands encoded by the given sub-op."""
         unused = self.spaces[space].unused if space else ()
         return {name: kind for name, kind in self.operands.items() if name not in unused}
+
+    def template(self, space: str | None) -> str:
+        """Operand text of the given sub-op, with a {field} placeholder for each operand."""
+        return self.syntax or ", ".join(f"{{{name}}}" for name in self.used_operands(space))
 
 
 class Isa:
@@ -104,7 +127,8 @@ class Isa:
         self.sgpr = range(regs["sgpr"][0], regs["sgpr"][1] + 1)
         self.named = [Register(**r) for r in regs["special"] + regs["constants"]]
         self.named_by_id = {r.id: r for r in self.named}
-        self.reg_zero = next(r.id for r in self.named if r.name == "sr_zero")
+        self.named_by_name = {r.name: r for r in self.named}
+        self.reg_zero = self.named_by_name["sr_zero"].id
         self.ops = [self._load_op(entry) for entry in spec["instructions"]]
         self.by_name = {op.name: op for op in self.ops}
         self.by_code = {op.op: op for op in self.ops}
@@ -122,6 +146,7 @@ class Isa:
             name: Space(name, **{**s, "unused": tuple(s.get("unused", ()))})
             for name, s in entry.get("spaces", {}).items()
         }
+        entry["aliases"] = {name: Alias(**a) for name, a in entry.get("aliases", {}).items()}
         return Op(**entry)
 
     def _check_spec(self, spec: dict) -> None:
@@ -173,6 +198,17 @@ class Isa:
                 fits(f"{op.name}.{s.name}", s.code, "space")
                 if not set(s.unused) <= set(op.operands):
                     raise SpecError(f"{op.name}.{s.name}: drops an operand it does not have")
+            statics = {*self.type_tables["types"], "int", "any", "load", "store"}
+            if not set(op.operand_types) <= set(op.operands):
+                raise SpecError(f"{op.name}: types an operand it does not have")
+            if not set(op.operand_types.values()) <= statics:
+                raise SpecError(f"{op.name}: unknown static type")
+            for name, alias in op.aliases.items():
+                named = set(alias.fixed) | set(alias.swap)
+                if name in op.spaces or alias.space not in op.spaces:
+                    raise SpecError(f"{op.name}.{name}: bad alias")
+                if not named <= set(op.used_operands(alias.space)):
+                    raise SpecError(f"{op.name}.{name}: names an operand it does not have")
             used = [b for name in op.operands for b in self._bits(name)]
             unique(f"{op.name} operand bit", used)
 
@@ -237,9 +273,12 @@ class Isa:
                 needed = max(needed, self._check_register(bad, name, kind, value, scalar))
 
         imm_kind = used.get("imm16") or used.get("imm32")
-        low, high = {None: (0, 0), "s16": (-(1 << 15), (1 << 15) - 1), "u32": (0, (1 << 32) - 1)}[
-            imm_kind
-        ]
+        low, high = {
+            None: (0, 0),
+            "s16": (-(1 << 15), (1 << 15) - 1),
+            "rel16": (-(1 << 15), (1 << 15) - 1),
+            "u32": (0, (1 << 32) - 1),
+        }[imm_kind]
         if not low <= i.imm <= high:
             raise bad(f"immediate {i.imm} outside {low}..{high}")
         if needed > stage:
@@ -304,7 +343,7 @@ class Isa:
             regs["rs2"] = regs["rs3"] = 0
         else:
             imm = raw["imm16"]
-            if op.operands.get("imm16") == "s16" and imm >> 15:
+            if op.operands.get("imm16") in ("s16", "rel16") and imm >> 15:
                 imm -= 1 << 16
         type_, space = modifier("type", op.types), modifier("space", op.spaces)
         i = Instr(op.name, type_, space, raw["pred"], **regs, imm=imm)

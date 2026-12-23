@@ -1,0 +1,170 @@
+"""Static type checker tests (DEC-029, ISA-082 to ISA-085)."""
+
+import pytest
+
+from sim.asm import AsmError, Kernel, bitcast, parse
+
+GOOD = {
+    "ISA-083 MOVI is untyped": "MOVI v0, 1\nADD.q16_16 v1, v0, v0",
+    "ISA-083 LD.b32 is untyped": "LD.b32.glob v0, [s0 + s0 + 0]\nADD.q8_24 v1, v0, v0",
+    "ISA-083 matching annotation": "MOVI:q16_16 v0, 1\nADD.q16_16 v1, v0, v0",
+    "ISA-082 LD.u16 is u32": "LD.u16.glob v0, [s0 + s0 + 0]\nADD.u32 v1, v0, v0",
+    "ISA-082 LD.i8 is i32": "LD.i8.glob v0, [s0 + s0 + 0]\nADD.i32 v1, v0, v0",
+    "ISA-084 bitcast": "ADD.q16_16 v0, v1, v1\nAND.u32 v2, v0:u32, v0:u32",
+    "ISA-085 unguarded write replaces": """
+        ADD.i32 v0, v1, v1
+        ADD.u32 v0, v2, v2
+        AND.u32 v3, v0, v0
+    """,
+    "ISA-085 reuse inside a narrowed block": """
+        ADD.i32 v0, v1, v1
+        SAVEXEC s0, p1
+        ADD.u32 v0, v2, v2
+        AND.u32 v3, v0, v0
+        SETEXEC s0
+    """,
+    "ISA-085 reuse after a restored block": """
+        ADD.i32 v0, v1, v1
+        SAVEXEC s0, p1
+        NOP
+        SETEXEC s0
+        ADD.u32 v0, v2, v2
+        SAVEXEC s0, p1
+        SETEXEC s0
+        AND.u32 v3, v0, v0
+    """,
+    "ISS-016 either integer as address": """
+        ADD.i32 v0, sr_tid_x, sr_lane_id
+        LD.b32.glob v1, [s0 + v0 + 0]
+        ST.b32.glob [s0 + v0 + 0], v1
+        ADD.q16_16 v2, v1, sr_zero
+    """,
+}
+
+BAD = {
+    "ISA-083 first use pins": "MOVI v0, 1\nADD.i32 v1, v0, v0\nADD.u32 v2, v0, v0",
+    "ISA-083 first use pins a load": """
+        LD.b32.glob v0, [s0 + s0 + 0]
+        ADD.q16_16 v1, v0, v0
+        ADD.q8_24 v2, v0, v0
+    """,
+    "ISA-083 wrong annotation": "MOVI:q16_16 v0, 1\nADD.i32 v1, v0, v0",
+    "ISA-083 annotated typed result": "ADD.i32:u32 v0, v1, v1",
+    "ISA-083 annotated sub-word load": "LD.u8.glob:u32 v0, [s0 + s0 + 0]",
+    "ISA-082 typed result": "ADD.i32 v0, v1, v1\nADD.u32 v2, v0, v0",
+    "ISA-082 LD.u16 is not i32": "LD.u16.glob v0, [s0 + s0 + 0]\nADD.i32 v1, v0, v0",
+    "ISA-082 LD.i8 is not u32": "LD.i8.glob v0, [s0 + s0 + 0]\nADD.u32 v1, v0, v0",
+    "DEC-031 bit operations on fixed-point": "ADD.q16_16 v0, v1, v1\nAND.u32 v2, v0, v0",
+    "ISA-084 bitcast to the wrong type": "ADD.u32 v0, v1:i32, v1",
+    "ISA-084 bitcast is for one use": """
+        ADD.q16_16 v0, v1, v1
+        AND.u32 v2, v0:u32, v0:u32
+        AND.u32 v3, v0, v0
+    """,
+    "ISA-085 guarded write merges": """
+        ADD.i32 v0, v1, v1
+        @p1 ADD.u32 v0, v2, v2
+        AND.u32 v3, v0, v0
+    """,
+    "ISA-085 branches merge": """
+        BRA.z s0, .other
+        ADD.i32 v0, v1, v1
+        BRA .join
+    .other:
+        ADD.u32 v0, v2, v2
+    .join:
+        AND.u32 v3, v0, v0
+    """,
+    "ISA-085 loop carries a type back": """
+        MOVI:u32 v0, 1
+    .loop:
+        AND.u32 v3, v0, v0
+        ADD.i32 v0, v1, v1
+        BRA.nz s0, .loop
+    """,
+    "ISA-085 inactive lanes keep the old value": """
+        ADD.i32 v0, v1, v1
+        SAVEXEC s0, p1
+        ADD.u32 v0, v2, v2
+        SETEXEC s0
+        AND.u32 v3, v0, v0
+    """,
+    "ISA-085 else part sees the value from before": """
+        ADD.i32 v0, v1, v1
+        SAVEXEC s0, p1
+        ADD.u32 v0, v2, v2
+        XOR.u32 s1, s0, sr_exec
+        SETEXEC s1
+        AND.u32 v3, v0, v0
+    """,
+    "ISA-085 call returns the callee's type": """
+        CALL s0, .f
+        AND.u32 v3, v0, v0
+        EXIT
+    .f:
+        ADD.i32 v0, v1, v1
+        RET s0
+    """,
+    "constant of another format": "ADD.q8_24 v0, v1, c_q16_one",
+    "fixed-point address": "ADD.q16_16 v0, v1, v1\nLD.b32.glob v2, [s0 + v0 + 0]",
+}
+
+
+@pytest.mark.parametrize("source", GOOD.values(), ids=GOOD.keys())
+def test_well_typed(source):
+    parse(source).check()
+
+
+@pytest.mark.parametrize("source", BAD.values(), ids=BAD.keys())
+def test_badly_typed(source):
+    program = parse(source)
+    program.words()  # legal to encode, so only the type check can reject it
+    with pytest.raises(AsmError):
+        program.check()
+
+
+def test_error_names_both_places():
+    with pytest.raises(AsmError, match=r"line 3: rs1 of ADD needs u32, but v0 is i32 from line 1"):
+        parse("MOVI v0, 1\nADD.i32 v1, v0, v0\nADD.u32 v2, v0, v0").check()
+
+
+def test_dsl_declarations_and_bitcast():
+    k = Kernel()
+    x, y = k.vreg("q16.16"), k.vreg("u32")
+    k.MOVI(x, 0x18000)
+    k.AND.u32(y, bitcast(x, "u32"), bitcast(x, "u32"))
+    k.program().check()
+    k.AND.u32(y, x, x)
+    with pytest.raises(AsmError, match="v0 is q16_16"):
+        k.program().check()
+
+
+def test_nested_warp_if_is_well_typed():
+    k = Kernel()
+    p, q, x, y = k.preg(), k.preg(), k.vreg("i32"), k.vreg("i32")
+    k.MOVI(x, 0)
+    with k.warp_if(p) as outer:
+        with k.warp_if(q) as inner:
+            k.MOVI(x, 1)
+            inner.otherwise()
+            k.MOVI(x, 2)
+        k.ADD.i32(y, x, x)
+        outer.otherwise()
+        k.ADD.i32(y, x, x)
+    k.ADD.i32(y, x, y)
+    # EXEC is known to be full again, so an unguarded write may change the type.
+    k.free(y)
+    z = k.vreg("u32")
+    assert z.id == y.id
+    k.MOVI(z, 3)
+    k.AND.u32(z, z, z)
+    k.EXIT()
+    k.program().check()
+
+
+def test_dsl_declaration_must_match_result():
+    k = Kernel()
+    x = k.vreg("i32")
+    k.ADD.u32(x, x, x)
+    with pytest.raises(AsmError, match="declared i32"):
+        k.program().check()
