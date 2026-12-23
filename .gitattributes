@@ -1,0 +1,2 @@
+# LF everywhere: .hex files feed $readmemh and generated files are diffed byte-for-byte.
+* text=auto eol=lf
