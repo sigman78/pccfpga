@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = ["*.md", "docs/**/*.md", "spec/*.yaml", "sim/*.py", "tests/*.py"]
+SOURCES = ["*.md", "docs/**/*.md", "spec/*.yaml", "sim/*.py", "tests/*.py", "rtl/*.sv"]
 FOLDERS = ("tools", "examples", "stress")
 SOURCES += [f"{folder}/**/*.{kind}" for folder in FOLDERS for kind in ("py", "md")]
 # The only file that may define each prefix.

@@ -25,8 +25,17 @@ Requested by the user on 2026-12-22. `tools/trace/README.md` describes them: pro
 analysis, register history and state, comparison of two runs, and an HTML report. `diff` is meant to
 become the comparison between RTL and simulator. SIM-013 defines the file format.
 
-## Later
-SystemVerilog comes later. `isa_pkg.sv` will be generated from `spec/isa.yaml`, and Verilator will check
-the RTL against the simulator (SIM-007, SIM-009). The stage at which it starts is not decided.
+## RTL: started
+The plan is `docs/rtl_bring_up_handoff.md`, in milestones M0 to M5. The ISA is final for it (DEC-071). Each
+milestone is checked against the simulator (SIM-007, SIM-009).
+
+| Milestone | Content | State |
+| :---: | :--- | :--- |
+| M0 | SystemVerilog packages from `spec/`, and the hardware tools | **Done** |
+| M1 | Test bench that runs the RTL and the simulator in step | Next |
+| M2 | One warp, Stage 0 | |
+| M3 | 8 warps, beats, scoreboard, first synthesis. ISS-037 is answered here | |
+| M4 | Stage 1 and the memory system. ISS-039 is answered here | |
+| M5 | Stages 2 and 3 | |
 
 Open issues that block a stage are listed in `docs/issues.md`.

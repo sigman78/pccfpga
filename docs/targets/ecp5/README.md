@@ -1,0 +1,143 @@
+# ECP5-85F reference
+
+What the RTL needs to know about the device of the target `ecp5_85f`. `spec/targets.yaml` has the target
+itself, and `docs/fpga_target_profiles.md` explains it. No rule here is a requirement: this page collects
+facts with their source.
+
+| Mark | Source |
+| :--- | :--- |
+| **[D]** | Lattice document, listed at the end. The PDFs are not in this repository, because Lattice owns them |
+| **[T]** | Timing or device data of Project Trellis, as shipped with the tools in `.tools/` |
+| **[M]** | Measured on 2026-12-23 with those tools: Yosys 0.72+113 and nextpnr-0.11.1-228 |
+
+## Resources
+| Resource | LFE5U-85F | Estimate for the core (`docs/fpga_target_profiles.md`) |
+| :--- | ---: | :--- |
+| 4-input LUTs **[T]** | 83,640 | below 25,000 |
+| Flip-flops **[T]** | 83,640 | |
+| EBR blocks of 18 Kbit **[D]** **[T]** | 208 | about 34 |
+| `18x18` multipliers **[D]** **[T]** | 156 | 10 to 12 |
+| 54-bit ALUs in the DSP slices **[T]** | 78 | |
+| PLLs **[D]** **[T]** | 4 | |
+
+The core voltage is 1.1 V **[D]**. Speed grades are 6, 7 and 8, and 8 is the fastest. The LFE5UM-85F has the
+same logic plus transceivers, but nextpnr needs a different option for it (`--um-85k` instead of `--85k`).
+
+## Block RAM (EBR)
+- **Shapes [D]:** `16384x1`, `8192x2`, `4096x4`, `2048x9`, `1024x18`, and `512x36` only in pseudo dual-port mode,
+  with one write port and one read port. That mode suits register files.
+- **Byte enables [D]:** only at 18 and 36 bits of width. A write of one `f16` half uses two of them.
+- **Reads are synchronous [D].** Address and data are always registered at the input. The output register is
+  optional.
+- **Contents [D]** can be loaded with the bitstream, for ROMs. Reset clears only the output, not the contents.
+
+Blocks that Yosys used, with one write and one read port **[M]**:
+
+| Memory | EBRs | Used for in `ecp5_85f` |
+| :--- | ---: | :--- |
+| `512x32`, 4 byte enables | 1 | One copy of the sGPRs |
+| `1024x32`, 4 byte enables | 2 | One of the 4 `LDS` banks |
+| `2048x32`, 4 byte enables | 4 | One copy of the vGPRs of one physical lane (4 lanes of the warp x 512) |
+| `1024x64` | 4 | Instruction memory |
+
+These sizes confirm the EBR estimate: 16 for vGPRs (2 physical lanes, 2 copies), 2 for sGPRs, 8 for `LDS` and 4
+for instructions.
+
+### Write block RAM like this
+```systemverilog
+(* no_rw_check *) logic [31:0] mem [512];
+always_ff @(posedge clk) begin
+  if (we)
+    for (int b = 0; b < 4; b++)
+      if (be[b]) mem[waddr][b*8 +: 8] <= wdata[b*8 +: 8];
+  rdata <= mem[raddr];
+end
+```
+
+- **`(* no_rw_check *)` matters.** Without it, Yosys adds logic so that a read of the address being written
+  returns the old value. For this `512x32` memory that is 60 LUTs and 81 flip-flops instead of 4 LUTs and
+  none **[M]**. With it, such a read returns an undefined value, so the scoreboard must prevent it or the
+  result must be unused.
+- **The output register is not used automatically.** Yosys left it off (`REGMODE` = `NOREG`) and put a
+  following register into 32 flip-flops **[M]**. `REG_RAM_OUTREG = 1` therefore needs the primitive `DP16KD` or
+  `PDPW16KD` written out. Otherwise it is a normal register after a slow path.
+
+| Clock to data output, slowest pin **[T]** | Grade 6 | Grade 8 |
+| :--- | ---: | ---: |
+| Without the output register | 5.8 ns | 4.3 ns |
+| With the output register | 1.0 ns | 0.7 ns |
+
+At 75 MHz a cycle has 13.3 ns, so without the output register a grade 6 device has about 7.5 ns left for
+routing and logic.
+
+## Small memories in LUTs
+An asynchronous read needs LUT memory, because an EBR cannot do it. A `16x32` memory with one write and one
+read port takes 8 `TRELLIS_DPR16X4` **[M]**. The device has room for 669 Kbit in total **[D]**. This suits short
+queues, but not register files.
+
+## Multipliers
+- **A DSP block [D]** does one `36x36`, four `18x18` or eight `9x9` multiplications. Each slice has two `18x18`
+  multipliers, optional pre-adders and a 54-bit adder with accumulator. That adder is narrower than the 65-bit
+  sum of `FMA` (ISA-061), so the top part needs LUTs or a second slice.
+- **Yosys** maps `32x32` and `33x33` signed products to 4 multipliers plus about 55 carry cells, and `18x18` and
+  `11x11` (an `f16` mantissa) to 1 **[M]**.
+- **Pipeline registers are not moved into the DSP.** The registers around the product stayed in flip-flops
+  **[M]**. For a fast `FMA`, write out `MULT18X18D` and set its register options.
+
+| `MULT18X18D`, grade 6 **[T]** | Delay to the product |
+| :--- | ---: |
+| No registers | 3.9 ns |
+| Input registers only | 3.9 ns after the clock |
+| Pipeline register | 1.3 ns after the clock |
+| Output register | 0.7 ns after the clock |
+
+## Speed of small designs
+One run each with nextpnr, grade 6, package CABGA381, seed 1, each design alone on the device **[M]**. A full core
+will be slower, and another seed changes the numbers.
+
+| Design | Maximum clock |
+| :--- | ---: |
+| `512x32` EBR, then a register | 146 MHz |
+| `18x18` product with 2 registers after it | 142 MHz |
+| `512x32` EBR, then a 32-bit adder | 112 MHz |
+| `32x32` product with 3 registers after it, inferred | 81 MHz |
+
+The last row is inside the target range of 60 to 90 MHz, but with little room. An inferred `FMA`
+multiplier would limit the clock.
+
+## Clocks
+| PLL limit **[D]** | From | To |
+| :--- | ---: | ---: |
+| Input | 8 MHz | 400 MHz |
+| Output | 3.125 MHz | 400 MHz |
+| Internal oscillator (VCO) | 400 MHz | 800 MHz |
+
+The primary clock network allows 257 MHz at grade 6, 303 MHz at grade 7 and 370 MHz at grade 8 **[D]**. `ecppll`
+in `.tools/` computes PLL settings.
+
+## From source to device
+| Step | Tool |
+| :--- | :--- |
+| Check | `verilator --lint-only -Wall` |
+| Synthesize | Yosys: `read_slang`, then `synth_ecp5` |
+| Place and route | `nextpnr-ecp5 --85k --package ... --speed ... --lpf pins.lpf` |
+| Bitstream | `ecppack` |
+| Load | `openFPGALoader` |
+
+- **Use `read_slang`, not `read_verilog -sv`.** The older reader rejects struct constants such as those in
+  `rtl/target_pkg.sv` **[M]**.
+- **One unexplained failure:** three of four `synth_ecp5` runs that started together once stopped with `Bad map file`
+  in the logic optimizer (ABC). 32 more runs, four at a time, were all fine. If it returns, run them one by one.
+
+## Still unknown
+The board, and with it the package, speed grade, pins, clock source and external memory. nextpnr needs the first
+three. The figures above assume the slowest grade.
+
+## Sources
+| Document | Revision | Used for |
+| :--- | :--- | :--- |
+| [ECP5 and ECP5-5G Family Data Sheet](https://www.latticesemi.com/view_document?document_id=50461), FPGA-DS-02012 | 3.4 | Resources, EBR shapes, clock limits |
+| [Memory User Guide](https://www.latticesemi.com/view_document?document_id=50466), FPGA-TN-02204 | 1.6 | Byte enables, output register, reset |
+| [sysDSP User Guide](https://www.latticesemi.com/view_document?document_id=50469), FPGA-TN-02205 | 1.3 | Multiplier modes |
+| [sysCLOCK PLL/DLL Design and User Guide](https://www.latticesemi.com/view_document?document_id=50465), FPGA-TN-02200 | 1.4 | Not used yet; for the clock setup |
+| [sysCONFIG User Guide](https://www.latticesemi.com/view_document?document_id=50462), FPGA-TN-02039 | 2.6 | Not used yet; for loading the device |

@@ -1,7 +1,7 @@
 # Proposal: What the kernels use of the ISA, and what they miss
 
 Issue: ISS-038
-Status: working draft. Nothing here is applied; every change needs a decision.
+Status: closed by DEC-071. The user decided on 2026-12-23 not to change the ISA. This stays as evidence for later.
 
 ## 1. How this was measured
 - **Kernels:** the 10 stress kernels and the 5 examples, on `ecp5_85f`. A mean gives each kernel the same weight.

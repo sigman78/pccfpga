@@ -19,6 +19,7 @@ addopts = "-ra --strict-markers"
 
 [tool.ruff]
 line-length = 100
+extend-exclude = [".tools"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]

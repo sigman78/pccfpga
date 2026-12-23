@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 0.10
+Rev: 0.11
 Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -291,7 +291,7 @@ ADD.i32 v0, v0, v1
 ## 5. Instruction Set
 
 ### 5.1 Encoded Instructions
-**ISA-051** Opcode numbers other than `0x00` and `0x01` are provisional (ISS-001). A sub-op or type marked `(Sn)` needs that stage.
+**ISA-051** The opcode numbers are final (DEC-071). A sub-op or type marked `(Sn)` needs that stage.
 
 <!-- gen:instructions -->
 | Code | Opcode | Stage | Operands | `type` | `space` | Semantics |
@@ -381,6 +381,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
+- **0.11** (2026.12.23): Applied DEC-071: the opcode numbers are final. No encoding changed.
 - **0.10** (2026.12.23): Applied DEC-068: added ISA-044. Encoded branch targets on `SAVEXEC` and `SETEXEC`, and `SETEXEC.xor`. Older encodings keep their meaning.
 - **0.9** (2026.12.22): Wording follows `docs/glossary.md` (DEC-065).
 - **0.8** (2026.12.22): Applied DEC-058 to DEC-061. Added ISA-071 to ISA-076, ISA-088 and ISA-089. Encoded `f16` and `f16x2` arithmetic, `f16` in `CVT`, `SFU` and `SHFL`, which completes Stage 3.

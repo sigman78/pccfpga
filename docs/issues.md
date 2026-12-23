@@ -6,12 +6,10 @@
 
 | ID | Needed before | Question | Current behavior |
 | :--- | :--- | :--- | :--- |
-| **ISS-001** | RTL | Are the opcode numbers final? DEC-006 fixes only `0x00` and `0x01`. | Numbers grouped by function in `spec/isa.yaml`, with later-stage opcodes reserved |
 | **ISS-031** | First target with `HAS_FP32` or a texture unit | How do optional units reach the ISA? `f32` needs a type code (`110` and `111` are free), a stage and semantics. `STAGE_MAX` cannot say whether a target has `f32` or `TEX`, so a binary needs another way to declare them. | `HAS_FP32` is accepted and has no effect. There is no `HAS_TMU`. |
 | **ISS-035** | Not scheduled | Should special registers hold the position in the grid, `bid * bdim + tid`? Future proposal: `docs/proposals/ISS-035-grid-position.md`. | Kernels compute it |
-| **ISS-037** | RTL | How long do scalar, branch and `EXEC` instructions occupy the pipeline, and how long does their warp wait? This includes the branch of `SAVEXEC` and `SETEXEC`, which depends on the `EXEC` that the same instruction computes (ISA-044). | Not specified. The simulator has no timing (SIM-009) |
-| **ISS-038** | RTL | Which gaps and which dead weight in the ISA are worth a change? Working proposal: `docs/proposals/ISS-038-isa-usage.md`. | No change |
-| **ISS-039** | RTL | How do the L1 and `CONST` caches treat stores and `ATOM_ADD`, and how large is the `CONST` cache? The specs name only `L1_MODE`. | `tools/trace/memory.py` assumes a write-through L1 that does not allocate on a store, atomics that remove the line, and a `CONST` cache that never evicts |
+| **ISS-037** | Milestone M3 (postponed) | How long do scalar, branch and `EXEC` instructions occupy the pipeline, and how long does their warp wait? This includes the branch of `SAVEXEC` and `SETEXEC`, which depends on the `EXEC` that the same instruction computes (ISA-044). Does a warp stop fetching at these two, as it does at `BRA`, or only if they have a target? The goal for scalar instructions is 1 beat, still to be proven in hardware. | Not specified. The simulator has no timing (SIM-009) |
+| **ISS-039** | Milestone M4 (postponed) | How do the L1 and `CONST` caches treat stores and `ATOM_ADD`, and how large is the `CONST` cache? The specs name only `L1_MODE`. | `tools/trace/memory.py` assumes a write-through L1 that does not allocate on a store, atomics that remove the line, and a `CONST` cache that never evicts |
 
 ## Closed
 
@@ -19,6 +17,7 @@ The Rev 0.1 review items A1–D3 were closed as DEC-001 to DEC-026.
 
 | ID | Question | Closed by |
 | :--- | :--- | :--- |
+| **ISS-001** | Final opcode numbers | DEC-071 |
 | **ISS-002** | List of inline constants | DEC-047 |
 | **ISS-003** | `SEL` with an `sGPR` destination | DEC-034 |
 | **ISS-004** | Scalar `ATOM_ADD` | DEC-035 |
@@ -52,3 +51,4 @@ The Rev 0.1 review items A1–D3 were closed as DEC-001 to DEC-026.
 | **ISS-033** | Contents of a trace file | DEC-062 |
 | **ISS-034** | Adjustments before RTL, from traces | DEC-063 |
 | **ISS-036** | `SAVEXEC` and `SETEXEC` with a branch | DEC-068 |
+| **ISS-038** | Gaps and unused parts of the ISA | DEC-071: no change. The evidence is in `docs/proposals/ISS-038-isa-usage.md` |

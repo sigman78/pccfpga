@@ -26,6 +26,15 @@ fmt:
 docs:
     uv run python -m tools.gen_docs
 
+# Regenerate the SystemVerilog packages from spec/isa.yaml and spec/targets.yaml
+rtl:
+    uv run python -m tools.gen_sv_pkg
+
+# Install the hardware tools into .tools/, or show their versions
+[no-exit-message]
+toolchain *args:
+    @uv run python -m tools.toolchain {{args}}
+
 # Draw an example kernel: just example mandelbrot --report
 [no-exit-message]
 example *args:
