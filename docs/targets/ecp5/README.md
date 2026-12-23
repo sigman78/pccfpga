@@ -11,7 +11,8 @@ facts with their source.
 | **[M]** | Measured on 2026-12-23 with those tools: Yosys 0.72+113 and nextpnr-0.11.1-228 |
 
 The cycles of every instruction are in `docs/targets/ecp5/instructions.md`, and those of every kind of
-memory access in `docs/targets/ecp5/memory.md`.
+memory access in `docs/targets/ecp5/memory.md`. What real kernels wait for is in
+`docs/targets/ecp5/bottlenecks.md`.
 
 ## Resources
 | Resource | LFE5U-85F | Estimate for the core (`docs/fpga_target_profiles.md`) |

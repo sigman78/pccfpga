@@ -3,63 +3,121 @@
 just rtl-trace mandelbrot           save build/trace/mandelbrot-rtl-1.jsonl
 just trace times mandelbrot-rtl     where its instructions waited
 
-The core runs alone, with a simple memory behind it: each answer comes after --latency cycles, and
-one word per cycle at best. The SDRAM of the ULX3S gives about 2 words in 3 cycles. By default, a
-single miss takes about as long as there. The simulator checks every instruction on the way.
-The last columns compare the cycles with the estimate of `just trace cost`.
+They run on the whole shader unit with its SDRAM: 4 lanes at 75 MHz. With --display, the display
+reads an image at the same time. With --latency, the core runs alone, and its memory answers after
+that many cycles. Either way, the results must be those of the simulator. The last columns compare
+the cycles with the estimate of `just trace cost`.
 """
 
 import argparse
 import json
 import sys
 import tempfile
-from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
 import examples.host
 import stress.host
-from sim.core import TRACES, KernelDescriptor
+from sim.core import TRACES, KernelDescriptor, run_traced
 from sim.memory import Memory
 from sim.sanitizers import Counters
-from tb import cosim
+from tb import cosim, shader_sim, unit_run
 from tools.study_instructions import CORES, TARGET
 from tools.trace.cost import CostAnalysis, load_costs
 from tools.trace.reader import Trace
 from tools.usage import EXAMPLE_SIZE, KERNELS, MODULES
 
 
-def record(name: str, lanes: int, latency: int, folder: Path = TRACES) -> list[tuple[Path, int]]:
-    """Run all launches of a kernel. Returns the trace and the cycles of each."""
+@dataclass(frozen=True)
+class Setup:
+    """What runs the kernels."""
+
+    display: bool = False
+    latency: int | None = None  # of a simple memory behind the core alone. None: the shader unit
+    lanes: int = unit_run.LANES
+
+    def build(self) -> None:
+        if self.latency is None:
+            shader_sim.build(*unit_run.UNIT)
+        else:
+            cosim.build("gpu_core", TARGET, CORES[self.lanes][0])
+
+    @property
+    def description(self) -> dict:
+        """The field `rtl` of the first line of a trace (SIM-013)."""
+        described = {"cost_profile": CORES[self.lanes][1], "phys_lanes": self.lanes}
+        memory = "sdram and display" if self.display else "sdram"
+        return described | {"memory": memory if self.latency is None else f"{self.latency} cycles"}
+
+
+@dataclass
+class Recorded:
+    path: Path
+    cycles: int
+    limits: dict[str, int]  # tb/memory_probe.sv
+    sdram: dict[str, int]  # tb/sdram_probe.sv, if there is an SDRAM
+    states: cosim.States  # the same
+
+
+def on_the_unit(
+    path: Path, words: list[int], kernel: KernelDescriptor, memory: Memory, about: str, **options
+) -> tuple[Counters, unit_run.Launch]:
+    """The simulator repeats what the unit did and writes the trace, and the unit adds the times."""
+    display = options.pop("display")
+    launch = unit_run.run(words, kernel, memory.base, memory.image(), display)
+    counters = run_traced(path, words, kernel, memory, about, launch.order, **options)
+    if wrong := memory.mismatches(launch.image):
+        raise RuntimeError(f"{path.stem}: {len(wrong)} bytes differ, first at {wrong[0]:#x}")
+    cosim.add_times(path, launch.times)
+    return counters, launch
+
+
+def on_the_core(
+    path: Path, words: list[int], kernel: KernelDescriptor, memory: Memory, setup: Setup, **options
+) -> cosim.Outcome:
+    text = "".join(f"{word:016x}\n" for word in words)
+    assert setup.latency is not None
+    with tempfile.TemporaryDirectory() as work:
+        outcome = cosim.cosim(
+            text,
+            kernel,
+            memory,
+            Path(work),
+            target=options["target"],
+            stage=options["stage"],
+            latency=(setup.latency, setup.latency),
+            depth=2 * setup.latency + 32,  # the core sends at most 32 requests without an answer
+            timeout=100_000,
+            parameters=CORES[setup.lanes][0],
+            times=True,
+        )
+        path.write_bytes((Path(work) / "rtl.jsonl").read_bytes())
+    memory.__dict__.update(outcome.memory.__dict__)
+    return outcome
+
+
+def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
+    """Run all launches of a kernel."""
     found = []
+    folder.mkdir(parents=True, exist_ok=True)
 
     def on_rtl(
         path: Path, words: list[int], kernel: KernelDescriptor, memory: Memory, about="", **options
     ) -> Counters:
-        text = "".join(f"{word:016x}\n" for word in words)
-        with tempfile.TemporaryDirectory() as work:
-            outcome = cosim.cosim(
-                text,
-                kernel,
-                memory,
-                Path(work),
-                target=options["target"],
-                stage=options["stage"],
-                latency=(latency, latency),
-                depth=2 * latency + 32,  # the core sends at most 32 requests without an answer
-                timeout=100_000,
-                parameters=CORES[lanes][0],
-                times=True,
-            )
-            first, rest = (Path(work) / "rtl.jsonl").read_text(encoding="utf-8").split("\n", 1)
-        how = {"cost_profile": CORES[lanes][1], "phys_lanes": lanes, "memory_latency": latency}
-        header = json.loads(first) | {"about": about, "rtl": how}
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if setup.latency is None:
+            options["display"] = setup.display
+            counters, launch = on_the_unit(path, words, kernel, memory, about, **options)
+            found.append(Recorded(path, launch.cycles, launch.limits, launch.sdram, launch.states))
+        else:
+            outcome = on_the_core(path, words, kernel, memory, setup, **options)
+            counters = outcome.counters
+            found.append(Recorded(path, outcome.cycles, outcome.limits, {}, []))
+        first, rest = path.read_text(encoding="utf-8").split("\n", 1)
+        header = json.loads(first) | {"about": about, "rtl": setup.description}
         path.write_text(f"{json.dumps(header)}\n{rest}", encoding="utf-8", newline="\n")
-        memory.__dict__.update(outcome.memory.__dict__)
-        found.append((path, outcome.cycles))
-        return outcome.counters
+        return counters
 
     path = folder / f"{name}-rtl"
     with (
@@ -75,19 +133,19 @@ def record(name: str, lanes: int, latency: int, folder: Path = TRACES) -> list[t
     return found
 
 
-def compare(name: str, lanes: int, latency: int) -> Iterator[tuple[Path, int, int]]:
-    """Record a kernel. For each launch: its trace, its cycles and the estimate."""
-    for path, cycles in record(name, lanes, latency):
-        trace = Trace(path)
-        costs = load_costs()[CORES[lanes][1]]
-        analysis = CostAnalysis(trace.program, costs, trace.header["kernel"])
-        for step in trace:
-            analysis.add(step)
-        yield path, cycles, analysis.estimate().cycles
+def estimate(trace: Trace, profile: str) -> int:
+    """Cycles, as in `just trace cost`."""
+    costs = load_costs()[profile]
+    analysis = CostAnalysis(trace.program, costs, trace.header["kernel"])
+    for step in trace:
+        analysis.add(step)
+    return analysis.estimate().cycles
 
 
-def rows(name: str, lanes: int, latency: int) -> list[tuple[Path, int, int]]:
-    return list(compare(name, lanes, latency))
+def rows(name: str, setup: Setup) -> list[tuple[Path, int, int]]:
+    """For each launch of a kernel: its trace, its cycles and the estimate."""
+    profile = CORES[setup.lanes][1]
+    return [(r.path, r.cycles, estimate(Trace(r.path), profile)) for r in record(name, setup)]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -97,18 +155,23 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("kernels", nargs="*", metavar="KERNEL", help=", ".join(KERNELS))
-    parser.add_argument("--lanes", type=int, choices=CORES, default=4, help="default: 4")
-    parser.add_argument("--latency", type=int, default=21, help="of the memory, default: 21")
+    parser.add_argument("--display", action="store_true", help="the display shows an image")
+    parser.add_argument("--latency", type=int, help="run the core alone with this memory")
+    parser.add_argument("--lanes", type=int, choices=CORES, help="of the core alone. Default: 4")
     args = parser.parse_args(argv)
     if unknown := set(args.kernels) - set(KERNELS):
         parser.error(f"no kernel named {', '.join(sorted(unknown))}")
-    cosim.build("gpu_core", TARGET, CORES[args.lanes][0])
+    if args.latency is None and args.lanes:
+        parser.error("--lanes needs --latency, because the shader unit always has 4")
+    if args.latency is not None and args.display:
+        parser.error("the core alone has no display")
+    setup = Setup(args.display, args.latency, args.lanes or unit_run.LANES)
+    setup.build()
     print(f"{'cycles':>9} {'estimate':>9} {'error':>6}  trace")
     with ProcessPoolExecutor(12) as pool:
-        names = args.kernels or KERNELS
-        for task in [pool.submit(rows, name, args.lanes, args.latency) for name in names]:
-            for path, cycles, estimate in task.result():
-                print(f"{cycles:9,} {estimate:9,} {estimate / cycles - 1:+6.0%}  {path}")
+        for task in [pool.submit(rows, name, setup) for name in args.kernels or KERNELS]:
+            for path, cycles, estimated in task.result():
+                print(f"{cycles:9,} {estimated:9,} {estimated / cycles - 1:+6.0%}  {path}")
     return 0
 
 

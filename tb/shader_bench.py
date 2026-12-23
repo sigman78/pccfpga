@@ -71,15 +71,19 @@ class Host:
         return list(struct.unpack(f"<{count}I", await answer))
 
 
+async def pulse(signal) -> None:
+    await Timer(1, "ns")
+    signal.value = 1
+    await Timer(1, "ns")
+    signal.value = 0
+    await Timer(1, "ns")
+
+
 async def save(dut, address: int, size: int) -> Words:
     """Read memory at once, and not over the serial port."""
     getattr(dut, "from").value = address // 2
     dut.count.value = size // 2
-    await Timer(1, "ns")
-    dut.save.value = 1
-    await Timer(1, "ns")
-    dut.save.value = 0
-    await Timer(1, "ns")
+    await pulse(dut.save)
     text = Path("save.hex").read_text().split()
     halves = [int(half, 16) for half in text if half[0] not in "/@"]
     return [low | high << 16 for low, high in zip(halves[::2], halves[1::2], strict=True)]
@@ -95,6 +99,7 @@ class Session:
     async def start(self, buttons: int) -> None:
         await Timer(300, "ns")
         self.dut.rst.value = 0
+        self.last_refresh = get_sim_time("us") - 1200  # it starts with the first line
         self.dut.buttons.value = buttons
         while not await self.get(Register.STATUS) & Status.READY:
             pass
@@ -108,6 +113,22 @@ class Session:
 
     async def write(self, address: int, words: Words) -> None:
         await self.host.write(address, words)
+
+    async def fill(self, address: int, data: bytes) -> None:
+        halves = memoryview(data).cast("H")
+        Path("fill.hex").write_text("\n".join(f"{half:04x}" for half in halves))
+        getattr(self.dut, "from").value = address // 2
+        self.dut.count.value = len(halves)
+        await pulse(self.dut.fill)
+
+    async def program(self, words: Words) -> None:
+        Path("program.hex").write_text("\n".join(f"{word:016x}" for word in words))
+        self.dut.count.value = len(words)
+        await pulse(self.dut.fill_program)
+
+    async def save(self, address: int, size: int) -> None:
+        words = await save(self.dut, address, size)
+        self.result.saved.append(struct.pack(f"<{len(words)}I", *words))
 
     async def read(self, address: int, count: int) -> None:
         self.result.answers.append(await self.host.read(address, count))

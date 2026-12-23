@@ -866,9 +866,11 @@ def test_every_instruction_is_measured():
 
 
 def test_kernels_with_times(tmp_path):
-    [(path, cycles)] = rtl_trace.record("gradient", 4, 26, tmp_path)
-    trace = Trace(path)
-    assert trace.header["rtl"]["phys_lanes"] == 4 and trace.header["about"]
+    setup = rtl_trace.Setup(latency=26)
+    setup.build()
+    [recorded] = rtl_trace.record("gradient", setup, tmp_path)
+    trace, cycles = Trace(recorded.path), recorded.cycles
+    assert trace.header["rtl"] == setup.description and trace.header["about"]
     times = Times(trace.program)
     spans = {}
     for record in trace:

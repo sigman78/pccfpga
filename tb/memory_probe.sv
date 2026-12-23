@@ -3,6 +3,9 @@
 // after a line `launch`. All are cycles of the core, unless the name says something else.
 //
 // The limits are counted one by one, so several can hold in the same cycle.
+//
+// With +states=FILE it also writes what happens in each cycle, as lines `cycle beat hold slots unit`
+// for each change. The cycles are those of tb/core_probe.sv, and `unit` is one of unit_e.
 
 module memory_probe #(
     parameter int unsigned KINDS = 12,
@@ -13,6 +16,10 @@ module memory_probe #(
     input logic launch_ready,
     input logic busy,  // a memory instruction was issued and is not finished
     input logic [KINDS-1:0] holds,  // in the order of NAMES
+    input logic beat,  // the lanes start something
+    input logic hold,  // results of the memory unit need a gap
+    input logic backed,  // a request waits, and the queue has at most one place for it
+    input logic delayed,  // a result of the memory unit cannot be written
     input logic sending,
     input logic sending_write,
     input logic answered
@@ -31,6 +38,42 @@ module memory_probe #(
       "copying",  // a line is copied into the cache
       "data"  // the oldest access gets or stores its data
   };
+
+  // What the oldest access is doing
+  typedef enum logic [2:0] {
+    MOVING,  // none is there, or it passes the stages around the memory unit, which take fixed time
+    ARRIVING,  // it waits for the next word of its line
+    COPYING,  // a word of its line is copied into the cache
+    SERVING,  // it gets or stores the data of a lane, and memory does not limit that
+    ADDING,  // it is an atomic addition
+    STUCK,  // none of these, and requests leave only as fast as memory takes them
+    WRITING  // its result is there, but the pipeline writes now
+  } unit_e;
+  unit_e unit;
+  always_comb begin
+    unit = MOVING;
+    if (delayed) unit = WRITING;
+    else if (holds[7]) unit = ADDING;
+    else if (holds[9]) unit = ARRIVING;
+    else if (holds[10]) unit = COPYING;
+    else if (backed) unit = STUCK;
+    else if (holds[11]) unit = SERVING;
+  end
+
+  int states_file = 0, states_now;
+  string states_path;
+  logic [5:0] state, state_before;
+  assign state = {beat, hold, holds[0], unit};
+  initial if ($value$plusargs("states=%s", states_path)) states_file = $fopen(states_path, "w");
+  final if (states_file != 0) $fclose(states_file);
+  always @(posedge clk)
+    if (states_file != 0) begin
+      states_now <= launched ? 1 : states_now + 1;
+      state_before <= state;
+      if (launched) $fdisplay(states_file, "launch\n0 0 0 0 0");
+      else if (state != state_before)
+        $fdisplay(states_file, "%0d %0d %0d %0d %0d", states_now, beat, hold, holds[0], unit);
+    end
 
   int file = 0;
   string path;
@@ -102,6 +145,11 @@ bind gpu_core memory_probe memory_limits (
       !memory.feed,
       memory_busy
     }),
+    .beat(beat_valid),
+    .hold,
+    .backed(memory.act_valid && memory.needs_request
+        && int'(memory.request_tail - memory.request_head) >= memory.REQUESTS - 2),
+    .delayed(lsu_valid && !lsu_take),
     .sending(memory.sending),
     .sending_write(memory.mem_req_write),
     .answered(memory.answered)

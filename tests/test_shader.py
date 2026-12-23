@@ -27,8 +27,8 @@ from shader.unit import (
 from sim.asm import C, parse
 from sim.core import KernelDescriptor, run
 from sim.memory import Memory
-from tb import cosim, shader_sim
-from tools import bitstream, study_memory, toolchain
+from tb import cosim, shader_sim, unit_run
+from tools import bitstream, bottlenecks, study_memory, toolchain
 
 needs_tools = pytest.mark.skipif(not cosim.available(), reason="needs the tools and a compiler")
 FREE = 0x300000  # memory that no shader uses
@@ -359,6 +359,43 @@ def test_layout():
     assert ends[-1] <= FREE
     with pytest.raises(ValueError, match="multiples of 8"):
         Layout(321, 240)
+
+
+# What limits an access was measured without this analysis, in docs/targets/ecp5/memory.md.
+@needs_tools
+@pytest.mark.parametrize(
+    "name, blocks",
+    [
+        ("`LD.glob` scalar, hit", {"stages", "lanes"}),
+        ("`LD.glob` 8 lanes, hit", {"lanes"}),
+        ("`LD.glob` 8 lanes, miss, same line", {"copy", "lanes"}),
+        ("`LD.glob` 8 lanes, miss, 8 lines", {"line"}),
+        ("`ST.glob` 8 lanes, same line", {"store"}),
+        ("`ATOM_ADD.glob` 8 lanes, hit", {"atomic"}),
+    ],
+)
+def test_bottlenecks_of_known_cases(name, blocks):
+    [case] = [c for c in study_memory.CASES if c.name == name]
+    words, kernel, size, *_ = study_memory.launch(case, study_memory.WARPS, 512, 0x1000)
+    memory = Memory(size=0x2000 + size)
+    memory.write(memory.alloc(size), bytes(size))
+    shader_sim.build(*unit_run.UNIT)
+    launch = bottlenecks.run_program("case", words, kernel, memory)
+    waits = launch.share(*bottlenecks.WAITS)
+    assert launch.share("slots") > 0.8 * waits > 0.4
+    assert sum(launch.share(block) for block in blocks) > 0.7 * waits
+
+
+@needs_tools
+def test_bottlenecks_page():
+    """The page is current for these launches. The result of `bfs` depends on the order of warps."""
+    names = ["bfs", "scan_shuffle", "shader-gradient"]
+    dark, shown = bottlenecks.run_all(names, (False, True))
+    page = bottlenecks.PAGE.read_text(encoding="utf-8").splitlines()
+    assert len(dark) == 7
+    for launch, other in zip(dark, shown, strict=True):
+        for row in bottlenecks.rows(launch, other):
+            assert row in page, "run `just bottlenecks`"
 
 
 @needs_tools

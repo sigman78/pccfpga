@@ -7,6 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 
 from cocotb_tools import config
 from cocotb_tools.runner import get_runner
@@ -27,6 +28,20 @@ TIMES = ("enter", "ready", "issue", "first", "last", "lane", "request", "line", 
 TIMES += ("write",)
 # By workgroup x and y, sr_warp_id and number in the warp: the pc and its `cycles`
 Times = dict[tuple[int, int, int, int], tuple[int, dict[str, int]]]
+
+
+class State(NamedTuple):
+    """What the core does from this cycle on, until the next one."""
+
+    cycle: int
+    beat: int
+    hold: int
+    slots: int
+    unit: int  # index of UNIT_STATES
+
+
+States = list[State]
+UNIT_STATES = ("moving", "arriving", "copying", "serving", "adding", "stuck", "writing")
 # Of the core, apart from the target. PHYS_LANES changes the lanes of the target.
 Parameters = tuple[tuple[str, int], ...]
 
@@ -119,6 +134,12 @@ def read_limits(path: Path) -> list[dict[str, int]]:
     launches = path.read_text(encoding="utf-8").split("launch\n")[1:]
     rows = [[line.split() for line in launch.splitlines()] for launch in launches]
     return [{name: int(value) for name, value in launch} for launch in rows]
+
+
+def read_states(path: Path) -> list[States]:
+    """What tb/memory_probe.sv wrote about each cycle, for each launch."""
+    launches = path.read_text(encoding="utf-8").split("launch\n")[1:]
+    return [[State(*map(int, line.split())) for line in text.splitlines()] for text in launches]
 
 
 def add_times(trace: Path, found: Times) -> None:

@@ -1,7 +1,7 @@
 # Proposal: Measure where the cycles go
 
 Issue: ISS-046
-Status: approved as DEC-085. The steps of section 4 are done one after the other. Steps 1 to 3 are done.
+Status: approved as DEC-085. The steps of section 4 are done one after the other. Steps 1 to 4 are done.
 
 **Goal:** for any kernel, say which instruction, which block and which limit costs how many cycles, with numbers from the
 RTL. Then make the estimates of the trace tools agree with them.
@@ -38,6 +38,8 @@ The measurements that exist, and the RTL, already suggest these limits. The stud
 | 8 | **The display** | It goes first and takes about 9% of the 200 MB/s. It asks for whole lines, so a load may wait much longer than usual |
 | 9 | **Only 4 instructions of a warp in the scoreboard** (`ENTRIES`) | Found in step 1. In `histogram`, a load waits 160 cycles because the `ATOM_ADD` 4 instructions before it is not done. With 8 entries `sobel` takes 8% fewer cycles, but `histogram`, `matmul` and `mandelbrot` gain nothing |
 | 10 | **A line is copied before its lanes are served** | Found in step 3, see below |
+| 11 | **A store waits for a gap in the pipeline** | Found in step 4. It writes no register, but it needs the write port for one cycle to say that it is done, and so it causes `hold` |
+| 12 | **A result comes 10 cycles after the last beat** | Found in step 4. If few warps can run, they all wait for arithmetic |
 
 ### What step 3 says
 The numbers are in `docs/targets/ecp5/memory.md`, for 8 warps that only access memory. Whether real kernels meet these
@@ -52,6 +54,26 @@ limits is the question of steps 4 and 5.
 | 5, 6, 9 | Not part of step 3 |
 | 7 | **Confirmed.** 56 cycles for 8 lanes, in `LDS` too, and everything behind it waits |
 | 8 | **Confirmed.** What the SDRAM limits takes about 11% longer. A single load may wait 550 cycles instead of 59, because the display reads a whole line of the image at once |
+
+### What step 4 says
+The numbers are in `docs/targets/ecp5/bottlenecks.md`, for the 15 kernels and the 6 shaders on the whole shader unit.
+They are shares of all cycles. They say where time was lost, and step 5 has to show what a change would win.
+
+| # | Verdict for real kernels |
+| :---: | :--- |
+| 1, 2 | **The largest loss.** Memory instructions wait for one of the 4 `SLOTS`: 76% of `histogram-1`, and 27% to 37% of `bitonic`, `matmul-1`, `matmul_tuned-1` and `raster-2`. In these four the memory unit serves one lane after the other for half of that time or more, so more slots alone may not help |
+| 3 | **Refuted as a gain.** While the display is dark, a full queue of stores costs 1% at most. With an image it is up to 9% (`gradient` shader), but in step 3 the SDRAM moved data for 86% of such a time, and a merged word still has two halves. So merging can win about 1% there. Only the byte stores of `histogram-2` have fewer halves if merged. What stores really cost is one cycle for each lane (2), and `hold` (11) |
+| 4, 10 | **Small.** Waiting for a line and its copy costs 21% in `histogram-2`, and 13% or less in all others |
+| 5 | **Small.** 11% in `scan`, 9% in `bitonic`, 6% or less in all others |
+| 6, 11 | **The main limit of the shaders** apart from their own work: `hold` takes 12% of the `gradient` shader and 2% to 4% of four others. Nearly all of it comes from their `ST` |
+| 7 | **Large where it is used:** 52% of `histogram-1`, 11% to 16% of `bfs` and `raster-1` |
+| 8 | **Confirmed.** `matmul` takes 10% longer while the display shows an image, `sobel` 7%, and five of the six shaders 3% or less |
+| 9 | **Not visible here.** A full scoreboard is almost never what the next instruction waited for. But with 8 entries `sobel` was 8% faster in step 1, because more warps then have something to run. Only step 5 can judge this one |
+| 12 | **Large with few warps or long chains:** 38% of `raster-1`, 19% to 25% of `bfs`, 21% of `sad`, 17% of `sphere_trace` |
+
+- **Shaders are different:** five of the six keep the lanes busy for 89% to 98% of the time. Only fewer or shorter
+  instructions, or a faster clock, make them much faster.
+- **The estimates** of `just trace cost` are within 10% for 9 of 31 launches. The others are 11% to 80% too low.
 
 ## 4. Plan
 Each step gives a result of its own, so we can stop after any of them.

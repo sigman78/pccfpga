@@ -71,6 +71,18 @@ class Memory:
         """Read bytes for inspection. Uninitialized ones read as 0."""
         return bytes(self._data[self._span(addr, size)])
 
+    def image(self) -> bytes:
+        """All bytes from `base` to the last buffer, for a copy in hardware. A multiple of 64."""
+        return bytes(self._data[: -(-self._next // 64) * 64])
+
+    def mismatches(self, image: bytes) -> list[int]:
+        """Addresses where such a copy differs. Bytes that no one has written may have any value."""
+        ours = self._data[: len(image)]
+        if ours == image:
+            return []
+        known = zip(ours, image, self._state, strict=False)
+        return [n for n, (a, b, state) in enumerate(known, self.base) if state == VALID and a != b]
+
     def differences(self, other: "Memory") -> list[int]:
         """Addresses of the bytes that differ between two copies of one memory.
 

@@ -86,7 +86,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |
 | `tools/page.py`, `tools/page.css`, `tools/page.js` | Shared parts of the HTML pages, and their counterparts |
 | `tools/toolchain.py` | Installs and runs the hardware tools |
-| `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and measurements on the RTL: instructions (`study_instructions.py`), memory accesses (`study_memory.py`), loops (`study_timing.py`) and whole kernels (`rtl_trace.py`) |
+| `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and measurements on the RTL: instructions (`study_instructions.py`), memory accesses (`study_memory.py`), loops (`study_timing.py`) and whole kernels (`rtl_trace.py`, `bottlenecks.py`) |
 | `tests/` | Tests, including the proof kernels of each stage |
 
 `build/` holds generated files and `.tools/` the hardware tools. Neither is in git.
@@ -107,7 +107,8 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just bitstream --load` | Build the shader unit and load it into the board. Writes `report.md` and `report.json` to `build/shader/<name>/` |
 | `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 5 minutes |
 | `just shader --board PORT --check` | Compare the board with the simulator |
-| `just rtl-trace [KERNEL ...]` | Run kernels on the RTL, save traces with real times, and compare the cycles with the estimates |
+| `just rtl-trace [KERNEL ...]` | Run kernels on the shader unit with its SDRAM, save traces with real times, and compare the cycles with the estimates. `--display` adds the reads of the display, and `--latency N` runs the core alone with a simple memory |
+| `just bottlenecks [NAME ...]` | Say what kernels and shaders wait for on the RTL. Without a name, all of them, and write `docs/targets/ecp5/bottlenecks.md`. Run it after a change to the core or the memory path: a test fails if the page is old |
 | `uv run python -m tools.study_instructions` | Measure every instruction on the RTL, write `docs/targets/ecp5/instructions.md` and compare it with `spec/costs.yaml`. Run it after a change to the pipeline: a test fails if the page is old |
 | `uv run python -m tools.study_memory` | Measure memory accesses on the RTL, with and without the SDRAM, and write `docs/targets/ecp5/memory.md`. Run it after a change to the memory path: a test fails if the page is old |
 | `uv run python -m tools.study_timing` | Measure loops on variants of the core, and estimate what changed costs would gain |

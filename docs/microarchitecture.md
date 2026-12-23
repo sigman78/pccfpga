@@ -49,5 +49,5 @@ Each of these can hold back the parts before it. The names are those in the RTL.
 | Requests of all users without an answer | `DEPTH` of `memory_port` | 64 |
 | Requests between the clocks | FIFO in `sdram_port` | 16 |
 
-Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What they cost real kernels is not known yet:
-ISS-046.
+Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What they cost real kernels is in
+`docs/targets/ecp5/bottlenecks.md`.

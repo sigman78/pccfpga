@@ -75,6 +75,11 @@ sim *args:
 rtl-trace *args:
     @uv run python -m tools.rtl_trace {{args}}
 
+# Say what kernels wait for on the RTL: just bottlenecks sobel. Without arguments: all, into docs/
+[no-exit-message]
+bottlenecks *args:
+    @uv run python -m tools.bottlenecks {{args}}
+
 # Analyze a trace: just trace warps mandelbrot. Without arguments: list them
 [no-exit-message]
 trace *args:
