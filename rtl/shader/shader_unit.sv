@@ -11,7 +11,8 @@ module shader_unit
     parameter int unsigned MEMORY_HZ = 100_000_000,
     parameter int unsigned BAUD = 3_000_000,
     parameter int unsigned READ_DELAY = 6,
-    parameter int unsigned SCALE = 2  // display pixels per pixel, in both directions
+    parameter int unsigned SCALE = 2,  // display pixels per pixel, in both directions
+    parameter int unsigned COUNTERS = 1  // 0: without performance counters, for a faster clock
 ) (
     input logic clk_core,
     input logic rst_core,
@@ -92,7 +93,7 @@ module shader_unit
   logic reg_we;
   logic [5:0] reg_index;
   logic [31:0] reg_data, setting, count;
-  assign reg_data = setting | count;  // the one that does not have this register gives 0
+  assign reg_data = setting | (COUNTERS != 0 ? count : '0);  // the one that does not have this register gives 0
   assign req_strobe[HOST] = '1;
   host_port #(
       .CLK_HZ(CORE_HZ),
@@ -138,6 +139,7 @@ module shader_unit
   perf_counters counters (
       .clk(clk_core),
       .rst(rst_core),
+      .events(COUNTERS != 0 ? events : '0),  // synthesis then removes all that belongs to them
       .reg_data(count),
       .*
   );

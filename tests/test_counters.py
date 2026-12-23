@@ -58,6 +58,8 @@ def test_every_cycle_has_one_kind():
         example(line=6)
     with pytest.raises(ValueError, match="33 counters"):
         parse([0] * 33, 0)
+    with pytest.raises(ValueError, match="no performance counters"):
+        parse([0] * COUNT, 100)  # just bitstream --no-counters
 
 
 def test_sums_and_words():
@@ -151,6 +153,8 @@ def test_measure(tmp_path, capsys):
         cycles=counts.cycles * 2,
         kinds=counts.kinds | {"slots": counts.kinds["slots"] + counts.cycles},
     )
+    [_, row] = measure.estimate_table([again])
+    assert row[0] == "shader-gradient" and row[1] == "-11.0%" and row[2] == "81% / 81%"
     [_, row] = measure.changes_table([replace(again, counts=slower, programs="x")], before)
     assert row[3:] == ["+100.0%", "ANOTHER PROGRAM, wait slot +100%"]
 

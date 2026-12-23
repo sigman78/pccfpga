@@ -106,7 +106,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just toolchain` | Install the hardware tools into `.tools/`, or show their versions |
 | `just synth` | Place and route the core for the ULX3S. Writes `report.md` and `report.json` to `build/synth/`. Not part of `just check` |
 | `just bitstream --load` | Build the shader unit and load it into the board. Writes `report.md` and `report.json` to `build/shader/<name>/` |
-| `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 5 minutes |
+| `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 5 minutes. `--no-counters` leaves out the performance counters |
 | `just shader --board PORT --check` | Compare the board with the simulator |
 | `just measure [NAME ...]` | Run kernels and shaders on the shader unit, and read from its performance counters what limited them. `--board PORT` does it on the board, `--against FILE` compares with an earlier run, and `--page` writes `docs/targets/ecp5/counters.md` from the two last full runs. Use this one first, before and after a change |
 | `just rtl-trace [KERNEL ...]` | Run kernels on the shader unit with its SDRAM, save traces with real times, and compare the cycles with the estimates. `--display` adds the reads of the display, and `--latency N` runs the core alone with a simple memory |

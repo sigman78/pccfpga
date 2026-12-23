@@ -8,7 +8,8 @@ just measure --page                   write docs/targets/ecp5/counters.md from s
 
 The counters are in the hardware (rtl/event_unit.sv), so simulation and board count the same things.
 The results of the kernels must be right, and the instructions and accesses those of the simulator.
-Each run is saved as JSON in build/measure/. The last columns are the estimate of `just trace cost`.
+The last table compares the estimate of `just trace cost`, which has the same kinds of idle cycles.
+Each run is saved as JSON in build/measure/.
 """
 
 import argparse
@@ -287,6 +288,29 @@ def events_table(found: list[Measured]) -> list[Row]:
     return rows
 
 
+ESTIMATED = {
+    "wait math": ("wait_math",),
+    "wait integer": ("wait_integer",),
+    "wait branch": ("wait_branch", "wait_fetch"),
+    "wait barrier": ("wait_barrier",),
+    "memory unit": counters.IN_MEMORY,
+}
+
+
+def estimate_table(found: list[Measured]) -> list[Row]:
+    """The estimate of `just trace cost`, and what was measured, as shares of the real cycles."""
+    rows = [["estimated / measured", "cycles", "beats", *ESTIMATED]]
+    for m in found:
+        cycles = m.counts.cycles
+        busy = (m.estimate - sum(m.estimated_idle.values())) / cycles
+        cells = [f"{busy:.0%} / {m.counts.busy:.0%}"]
+        for kinds in ESTIMATED.values():
+            guess = sum(m.estimated_idle.get(kind, 0) for kind in kinds) / cycles
+            cells.append(f"{percent(guess)} / {percent(m.counts.share(*kinds))}")
+        rows.append([m.name, change(m.estimate, cycles), *cells])
+    return rows
+
+
 def changes_table(found: list[Measured], before: dict[str, Measured]) -> list[Row]:
     """The cycles of each kernel in two runs, and which groups have changed by 1% of them."""
     rows = [["kernel", "before", "now", "change", "of all cycles before"]]
@@ -390,6 +414,7 @@ def main(argv: list[str] | None = None) -> int:
     output = args.output or FOLDER / f"{where}.json"
     save(output, found)
     tables = [kinds_table(found), states_table(found), events_table(found)]
+    tables.append(estimate_table(found))
     if before:
         tables.append(changes_table(found, before))
     print("\n\n".join(map(text, tables)))

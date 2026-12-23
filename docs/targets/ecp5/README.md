@@ -127,10 +127,13 @@ counters.
 
 - **The board runs at 75 MHz.** Before the counters, all 16 placements of the shader unit reached every
   clock. After a change to the RTL, `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
-- **The performance counters cost margin, not speed** (DEC-086). With them, 12 of 16 placements reach every clock, which
-  is just what `--check` asks for, and the core reaches 70.5 / 77.8 / 83.0 MHz. They take 1,500 LUTs, 550 flip-flops
-  and 1 EBR. With all counters in flip-flops it was 72.8 / 75.7 / 81.7, and without a register stage of their own between
-  them and the core 71.4 / 75.4 / 77.6 (8 seeds each).
+- **With the performance counters** (DEC-086), 7 of 8 placements reach every clock, and the core reaches 73.9 / 79.0 /
+  85.0 MHz. They take 1,400 LUTs, 640 flip-flops and 1 EBR. `just bitstream --no-counters` leaves them out.
+- **One synthesis says little about a small change.** The same unit without counters (`--no-counters`) reached 72.1 /
+  76.5 / 80.4 MHz, and only 5 of 8 placements were fast enough. Before the counters were in the source, it was 76.5 /
+  82.2 / 86.4. Both have the same flip-flops, and 150 of 28,500 LUTs differ. Five versions of the counters and of the
+  branch logic had middles from 73.7 to 79.0 MHz. So a difference of 5 MHz between two versions can be chance, however
+  many seeds it has. At 75 MHz, any change to the RTL may need a second look at this check (ISS-045).
 - **80 MHz is possible, but not reliable.** With `--mhz 80`, 4 of 8 placements reach every clock (core 73.6 / 80.1 / 82.4
   MHz), and with `--mhz 83.3` none does (73.4 / 77.1 / 80.4). A higher goal did not make the placements faster. ISS-045
   is the next step.

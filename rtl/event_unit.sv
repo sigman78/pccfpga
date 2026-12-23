@@ -48,8 +48,8 @@ module event_unit
     input lsu_events_t lsu_events,
     output events_t events
 );
-  // All inputs of one cycle, from registers. This stage gives the placer room: without it, the unit
-  // pulled the parts of the core that it watches towards each other, which made the core slower.
+  // All inputs of one cycle. Two registers one after the other, so that the parts of the core that this
+  // unit watches can stand far from it and from each other.
   typedef struct packed {
     logic launched;
     logic running;
@@ -78,9 +78,10 @@ module event_unit
     logic blocked;
     lsu_events_t lsu_events;
   } seen_t;
-  seen_t seen;
+  seen_t early, seen;
+  always_ff @(posedge clk) seen <= early;
   always_ff @(posedge clk)
-    seen <= '{
+    early <= '{
         launched: launched,
         running: running,
         load: load,

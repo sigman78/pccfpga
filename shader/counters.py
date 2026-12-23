@@ -72,6 +72,8 @@ def parse(words: Sequence[int], cycles: int) -> Counts:
         dict(zip(STATES, words[states_at:events_at], strict=True)),
         dict(zip(EVENTS, words[events_at:], strict=True)),
     )
+    if cycles and not any(words):
+        raise ValueError("this hardware has no performance counters (`just bitstream`)")
     if (total := sum(counts.kinds.values())) != cycles:
         raise ValueError(f"the counters have {total} cycles, but the launch took {cycles}")
     waits = sum(counts.kinds[name] for name in IN_MEMORY)

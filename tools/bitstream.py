@@ -163,7 +163,14 @@ def markdown(title: str, data: dict) -> str:
 
 
 def build(
-    name: str, mhz: float, lanes: int, scale: int, seeds: int, need: int, check: bool = False
+    name: str,
+    mhz: float,
+    lanes: int,
+    scale: int,
+    seeds: int,
+    need: int,
+    check: bool = False,
+    count: bool = True,
 ) -> tuple[bool, Path | None]:
     """Whether enough placements reach every clock, and the bitstream of the best one."""
     folder = BUILD / name
@@ -172,6 +179,7 @@ def build(
     clock = frequency(dividers)
     print(f"core at {float(clock) / 1e6:.2f} MHz with {lanes} lanes", flush=True)
     parameters = {"PHYS_LANES": lanes, "SCALE": scale, "CORE_HZ": round(clock)}
+    parameters["COUNTERS"] = int(count)
     names = ("PLL_REFERENCE", "PLL_FEEDBACK", "PLL_OUTPUT")
     synthesize(folder, parameters | dict(zip(names, dividers, strict=True)))
     wanted = required(float(clock))
@@ -233,6 +241,7 @@ def main() -> None:
     parser.add_argument("--mhz", type=float, default=75, help="clock of the core (default 75)")
     parser.add_argument("--lanes", type=int, default=4, choices=(2, 4))
     parser.add_argument("--scale", type=int, default=2, choices=(1, 2), help="1: 640 x 480 pixels")
+    parser.add_argument("--no-counters", action="store_true", help="leave out the counters")
     parser.add_argument("--seeds", type=int, default=8, help="number of placements (default 8)")
     parser.add_argument("--need", type=int, help="that must reach every clock (default: 3 of 4)")
     parser.add_argument("--check", action="store_true", help="only see whether enough of them do")
@@ -246,7 +255,7 @@ def main() -> None:
         parser.error("--check makes no bitstream that --load could take")
     try:
         options = (args.name, args.mhz, args.lanes, args.scale, args.seeds, need, args.check)
-        passed, bitstream = build(*options)
+        passed, bitstream = build(*options, not args.no_counters)
         if args.check:
             sys.exit(not passed)
         if bitstream is None:

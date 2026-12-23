@@ -31,19 +31,27 @@ def draw(name: str, size: tuple[int, int], at: float, png: Path) -> None:
     print(f"{name}: {each:.0f} instructions for 8 pixels, {png}")
 
 
+def counted(board) -> str:
+    """What the last image spent its cycles on."""
+    try:
+        return describe(board.counts())
+    except ValueError as e:  # a bitstream without counters still draws
+        return str(e)
+
+
 def check(board, name: str, png: Path) -> bool:
     good = True
     for frame, at in CHECKED:
         now = round(at * SECOND)
         board.load(SHADERS[name], frame, now)
         cycles = board.launch(Control.IMAGE)
-        counts = board.counts()
+        counts = counted(board)
         pixels = board.image()
         wanted, _ = simulate(SHADERS[name], board.width, board.height, frame, now)
         wrong = sum(a != b for a, b in zip(pixels, wanted, strict=True))
         verdict = "equal to the simulator" if not wrong else f"{wrong} PIXELS ARE WRONG"
         print(f"{name}, image {frame}: {verdict}, {cycles:,} cycles")
-        print(f"  {describe(counts)}", flush=True)
+        print(f"  {counts}", flush=True)
         good &= not wrong
     write_png(png, board.width, board.height, pixels, scale=max(1, 640 // board.width))
     return good
@@ -97,7 +105,8 @@ def main() -> None:
                     f"{'LINES WERE LATE' if seen.late else 'no line was late'}"
                 )
                 board.launch(Control.IMAGE)  # one image alone, for its counters
-                print(f"  {describe(board.counts())}", flush=True)
+                print(f"  {counted(board)}", flush=True)
+                board.run()  # it stays on the display
                 good &= not seen.late
     except BoardError as e:
         sys.exit(str(e))
