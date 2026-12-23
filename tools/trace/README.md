@@ -4,31 +4,40 @@ Tools that analyze what a kernel did, from the trace that the simulator writes (
 instructions, never cycles, because the simulator has no timing (SIM-009).
 
 ```text
-uv run python -m examples mandelbrot --trace build/trace        one file per launch
-uv run python -m sim.core kernel.hex --trace run.jsonl.gz       .gz files are compressed
+just example mandelbrot --report    draw, record and open the report
+just example mandelbrot --trace     only record, in build/trace
+just sim kernel.s --trace           the same for your own kernel
 
-uv run python -m tools.trace profile build/trace/mandelbrot-1.jsonl
+just trace                          list the recorded traces, newest first
+just trace profile mandelbrot       analyze one by name
+just trace warps                    analyze the newest one
 ```
+
+`just trace` stands for `uv run python -m tools.trace`. A trace can be given by path too. The launch number
+in a name, as in `matmul-2`, is needed only if there are several launches.
+
+A warp is written as `X/Y/N`: warp `N` of workgroup `(X, Y)`. The tools print warps in the same way, so a
+name can be copied into `-w`.
 
 | Command | Question it answers |
 | :--- | :--- |
 | `profile` | Which instructions run most? How full are their lanes, and how do they use memory? |
 | `warps` | Which warps lose lanes, which instruction caused it, and who waits at barriers? |
-| `warps --group X Y --warp N` | How did `EXEC` change over the life of one warp? |
+| `warps -w X/Y/N` | How did `EXEC` change over the life of one warp? |
 | `show` | What did an instruction write? Who wrote this register or address? What led to a fault? |
-| `state --group X Y --warp N --seq S` | What did every register hold after instruction `S` of a warp? |
+| `state -w X/Y/N --seq S` | What did every register hold after instruction `S` of a warp? |
 | `diff A B` | Where do two runs first differ? |
-| `report` | All of the above except `show`, `state` and `diff`, as one HTML page that works offline |
+| `report --open` | Profile and warps as one HTML page that works offline |
 
 `-h` after a command lists its options. The exit code is 1 if `diff` finds a difference, and 2 if a file
 cannot be analyzed.
 
 ## Examples
 ```text
-show run.jsonl --fault --tail 8                     the last steps of the warp that faulted
-show run.jsonl --group 0 0 --warp 1 --writes v5     history of one register
-show run.jsonl --addr 0x1040                        every access to one byte
-show run.jsonl --writes v5 --type q16_16            the same bits, read as another type
+just trace show --fault --tail 8                the last steps of the warp that faulted
+just trace show -w 0/0/1 --writes v5            history of one register
+just trace show --addr 0x1040                   every access to one byte
+just trace show --writes v5 --type q16_16       the same bits, read as another type
 ```
 
 ## How to read the numbers

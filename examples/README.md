@@ -4,9 +4,10 @@ Each example draws an image in the simulator, compares every pixel with a refere
 saves it as a PNG.
 
 ```text
-uv run python -m examples mandelbrot
-uv run python -m examples all --target ecp5_45f
-uv run python -m examples plasma --size 256 192 --seed 1 -o plasma.png
+just example mandelbrot
+just example all --target ecp5_45f
+just example plasma --size 256 192 --seed 1 -o plasma.png
+just example matmul --report        also analyze the run and open the result
 ```
 
 The image goes to `build/<name>.png` unless `-o` is given. The exit code is 1 if a pixel differs.

@@ -56,8 +56,9 @@ just sync                 install the locked environment
 just check                lint and all tests; must pass before a commit
 just test [pytest args]   tests only
 just fmt | just docs      format | regenerate doc tables
-uv run python -m examples all   draw the example kernels into build/
-uv run python -m tools.trace report run.jsonl   analyze a trace; see tools/trace/README.md
+just example all          draw the example kernels into build/; --report analyzes the run
+just sim kernel.s         run a .s or .hex kernel; --trace records it in build/trace
+just trace warps NAME     analyze a trace; see tools/trace/README.md
 uv run python -m sim.asm kernel.s -o kernel.hex --stage 1
-uv run python -m sim.core kernel.hex --target ecp5_45f --block 8 1 --lds 256 --buffer in.bin --dump out.bin
+just sim kernel.hex --target ecp5_45f --block 8 1 --lds 256 --buffer in.bin --dump out.bin
 ```

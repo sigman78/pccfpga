@@ -5,7 +5,7 @@ import struct
 from collections.abc import Iterator
 from pathlib import Path
 
-from sim.core import read_hex
+from sim.core import TRACES, read_hex
 from sim.disasm import format_instr
 from sim.isa import IllegalInstruction, Instr, load
 from sim.sanitizers import open_trace
@@ -24,8 +24,41 @@ def warp_key(record: dict) -> WarpKey:
 
 
 def warp_name(key: WarpKey) -> str:
+    """X/Y/N for warp N of workgroup (X, Y), as the --warp option takes it."""
     core, y, x, warp = key
-    return f"{f'core {core} ' if core else ''}group {x},{y} warp {warp}"
+    return f"{f'core {core} ' if core else ''}warp {x}/{y}/{warp}"
+
+
+def recorded_traces() -> list[Path]:
+    """Traces in build/trace, the newest first."""
+    found = [*TRACES.glob("*.jsonl"), *TRACES.glob("*.jsonl.gz")]
+    return sorted(found, key=lambda path: path.stat().st_mtime, reverse=True)
+
+
+def trace_label(path: Path) -> str:
+    return path.name.removesuffix(".gz").removesuffix(".jsonl")
+
+
+def find_trace(name: str | None) -> Path:
+    """Find a trace by path or by its name in build/trace. None selects the newest one.
+
+    The launch number may be left out if there is only one launch.
+    """
+    if name and Path(name).is_file():
+        return Path(name)
+    traces = recorded_traces()
+    if name is None and traces:
+        return traces[0]
+    found = [path for path in traces if trace_label(path) == name]
+    found = found or [path for path in traces if trace_label(path).rpartition("-")[0] == name]
+    if len(found) == 1:
+        return found[0]
+    if found:
+        names = ", ".join(sorted(map(trace_label, found)))
+        raise TraceError(f"{name} is not unique; choose one of {names}")
+    known = ", ".join(sorted(map(trace_label, traces))) or "none"
+    what = f"no trace named {name}" if name else "no trace"
+    raise TraceError(f"{what} in {TRACES}; recorded: {known}. Record one with --trace")
 
 
 class Program:

@@ -26,5 +26,20 @@ fmt:
 docs:
     uv run python -m tools.gen_docs
 
+# Draw an example kernel: just example mandelbrot --report
+[no-exit-message]
+example *args:
+    @uv run python -m examples {{args}}
+
+# Run a .s or .hex kernel: just sim kernel.s --block 8 2 --trace
+[no-exit-message]
+sim *args:
+    @uv run python -m sim.core {{args}}
+
+# Analyze a trace: just trace warps mandelbrot. Without arguments: list them
+[no-exit-message]
+trace *args:
+    @uv run python -m tools.trace {{args}}
+
 # Everything that must pass before a commit
 check: lint test

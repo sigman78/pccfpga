@@ -9,7 +9,10 @@ from pathlib import Path
 
 from examples import EXAMPLES
 from examples.host import Host, write_png
+from sim.core import TRACES
 from sim.target import DEFAULT_TARGET, load_target, load_targets
+from tools.trace.reader import Trace
+from tools.trace.report import open_report, write_report
 
 SHOWN_WIDTH = 512  # small images are enlarged to about this many pixels
 
@@ -18,7 +21,8 @@ def run_example(name: str, args: argparse.Namespace) -> bool:
     """Draw, save and check one example. Returns whether every pixel matches."""
     example = EXAMPLES[name]
     width, height = args.size or example.SIZE
-    host = Host(width, height, args.target, args.seed, args.trace and args.trace / name)
+    trace = TRACES / name if args.trace or args.report else None
+    host = Host(width, height, args.target, args.seed, trace)
     example.draw(host)
     pixels = host.pixels()
     path = args.output or Path("build") / f"{name}.png"
@@ -29,6 +33,14 @@ def run_example(name: str, args: argparse.Namespace) -> bool:
             f"  launch {number}: {counters.instructions} instructions, "
             f"{counters.lane_utilization:.0%} lane utilization"
         )
+
+    for trace in host.traces:
+        if args.report:
+            report = trace.with_suffix(".html")
+            write_report(Trace(trace), report)
+            open_report(report)
+            trace = report
+        print(f"  saved {trace}")
 
     expected = example.reference(width, height)
     wrong = [n for n, (a, b) in enumerate(zip(pixels, expected, strict=True)) if a != b]
@@ -51,7 +63,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, help="random warp scheduling; default: round-robin")
     parser.add_argument("--scale", type=int, help="PNG pixels per pixel; default: fit 512")
     parser.add_argument(
-        "--trace", type=Path, metavar="DIR", help="write DIR/<name>-<launch>.jsonl for tools.trace"
+        "--trace", action="store_true", help="write build/trace/<name>-<launch>.jsonl"
+    )
+    parser.add_argument(
+        "--report", action="store_true", help="write a trace and open its analysis in the browser"
     )
     parser.add_argument("-o", "--output", type=Path, help="default: build/<name>.png")
     args = parser.parse_args(argv)

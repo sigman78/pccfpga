@@ -4,6 +4,7 @@ tests/test_targets.py also checks the profile of every proof kernel on every tar
 """
 
 import json
+import os
 import re
 from collections import Counter
 
@@ -21,7 +22,7 @@ from sim.target import load_target
 from tools.trace.__main__ import main
 from tools.trace.diff import compare
 from tools.trace.profile import Profile
-from tools.trace.reader import Program, Trace, TraceError
+from tools.trace.reader import Program, Trace, TraceError, find_trace
 from tools.trace.report import report_data
 from tools.trace.state import WarpState
 from tools.trace.warps import Timeline, WarpAnalysis
@@ -386,7 +387,7 @@ def test_first_difference_of_a_warp(divergent, change, field, capsys):
     )
     assert main(["diff", str(divergent), str(other)]) == 1
     output = capsys.readouterr().out
-    assert f"group 1,0 warp 0: {first.position} instructions agree, then {field} differ" in output
+    assert f"warp 1/0/0: {first.position} instructions agree, then {field} differ" in output
     assert "no end line" in output
 
 
@@ -435,10 +436,10 @@ def test_text_commands(divergent, capsys):
     assert "4 warps with 11 to 17 instructions, median 14" in text
     assert re.search(r"6 +16 +100\.0% +SAVEXEC s1, p1", text)
     assert re.search(r"1 +52 +12 +18\.8%", text)
-    text = output_of(capsys, "warps", divergent, "--group", 0, 0, "--warp", 0)
+    text = output_of(capsys, "warps", divergent, "-w", "0/0/0")
     assert re.search(r"7 +8 +7-11 +####\.\.\.\.", text)
 
-    text = output_of(capsys, "state", divergent, "--group", 0, 0, "--warp", 0, "--seq", 9)
+    text = output_of(capsys, "state", divergent, "-w", "0/0/0", "--seq", 9)
     assert re.search(r"v1 +u32 +8 +1 1 1 1 0 0 0 0", text)
     assert "exec = ####...." in text
 
@@ -457,14 +458,14 @@ def test_show_filters(tmp_path, capsys):
 
     def shown(*args):
         text = output_of(capsys, "show", path, *args)
-        return [line for line in text.splitlines() if line.startswith("group")], text
+        return [line for line in text.splitlines() if line.startswith("warp")], text
 
     lines, text = shown("--addr", hex(BASE + 37))
-    assert len(lines) == 1 and "warp 1 seq 2 pc 2" in lines[0] and "1:[0x1024]=0x24" in text
+    assert len(lines) == 1 and "warp 0/0/1 seq 2 pc 2" in lines[0] and "1:[0x1024]=0x24" in text
     assert len(shown("--addr", hex(BASE + 28), "--bytes", 8)[0]) == 2
     assert len(shown("--addr", hex(BASE + 28), "--bytes", 4)[0]) == 1
     assert len(shown("--space", "glob")[0]) == 2
-    assert len(shown("--pc", "1-3", "--warp", 0)[0]) == 3
+    assert len(shown("--pc", "1-3", "-w", "0/0/0")[0]) == 3
     assert len(shown("--seq", 4)[0]) == 2
     lines, text = shown("--writes", "v1")
     assert len(lines) == 2 and "v1.h = 3 3 3 3 3 3 3 3" in text
@@ -487,22 +488,22 @@ def test_show_the_faulting_warp(tmp_path, capsys):
     with pytest.raises(PoisonError):
         record_run(path, source, block=(32, 1))
     text = output_of(capsys, "show", path, "--fault", "--tail", 2)
-    lines = [line for line in text.splitlines() if line.startswith("group")]
+    lines = [line for line in text.splitlines() if line.startswith("warp")]
     assert [line.split("exec")[0] for line in lines] == [
-        "group 0,0 warp 1 seq 1 pc 1 ",
-        "group 0,0 warp 1 seq 2 pc 2 ",
+        "warp 0/0/1 seq 1 pc 1 ",
+        "warp 0/0/1 seq 2 pc 2 ",
     ]
     assert "Run: fault: core 0 workgroup (0, 0) warp 1 pc 3" in text
 
 
 def test_errors(tmp_path, divergent, capsys):
-    warp = ["--group", "7", "7", "--warp", "0"]
+    warp = ["-w", "7/7/0"]
     for args, message in [
         (["profile", str(tmp_path / "none.jsonl")], "none.jsonl"),
         (["warps", str(divergent), *warp], "no such warp"),
         (["state", str(divergent), *warp], "no such warp"),
         (["show", str(divergent), "--fault"], "did not fault"),
-        (["state", str(divergent), "--group", "0", "0", "--warp", "0", "--seq", "99"], "only 17"),
+        (["state", str(divergent), "-w", "0/0/0", "--seq", "99"], "only 17"),
     ]:
         assert main(args) == 2
         assert message in capsys.readouterr().err
@@ -520,9 +521,86 @@ def test_report(tmp_path, divergent, capsys):
     assert "http" not in page  # it must work offline
 
 
+def test_traces_by_name(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert "No traces yet" in output_of(capsys)
+    assert main(["profile"]) == 2
+    assert "recorded: none" in capsys.readouterr().err
+
+    folder = tmp_path / "build" / "trace"
+    for seconds, name in enumerate(["one-1.jsonl", "two-1.jsonl.gz", "two-2.jsonl", "plain.jsonl"]):
+        record_run(folder / name, "EXIT", grid=(seconds + 1, 1))
+        os.utime(folder / name, (1000 + seconds, 1000 + seconds))
+    for name, trace in [
+        ("one", "one-1.jsonl"), ("one-1", "one-1.jsonl"), ("two-1", "two-1.jsonl.gz"),
+        ("plain", "plain.jsonl"), (None, "plain.jsonl"),
+        (str(folder / "one-1.jsonl"), "one-1.jsonl"),
+    ]:  # fmt: skip
+        assert find_trace(name).name == trace
+    for name, message in [("two", "choose one of two-1, two-2"), ("on", "recorded: one-1, plain")]:
+        with pytest.raises(TraceError, match=message):
+            find_trace(name)
+
+    lines = output_of(capsys, "list").splitlines()
+    assert [line.split()[0] for line in lines[1:5]] == ["plain", "two-2", "two-1", "one-1"]
+    assert main(["profile"]) == 0
+    captured = capsys.readouterr()
+    assert "newest trace: plain" in captured.err and "4 instructions" in captured.out
+    assert "1 instructions" in output_of(capsys, "profile", "one")
+    assert main(["diff", "one", "two-1"]) == 1
+
+
+def test_warp_notation(divergent, capsys):
+    """The tools print warps as they accept them."""
+    text = output_of(capsys, "warps", divergent)
+    names = re.findall(r"warp (\d+/\d+/\d+)$", text, re.M)
+    assert sorted(names) == ["0/0/0", "0/0/1", "1/0/0", "1/0/1"]
+    for name in names:
+        assert f"warp {name}: " in output_of(capsys, "warps", divergent, "-w", name)
+    text = output_of(capsys, "warps", divergent, "-w", "1/0")
+    assert re.findall(r"^warp (\S+):", text, re.M) == ["1/0/0", "1/0/1"]
+    assert main(["state", str(divergent), "-w", "1/0"]) == 2
+    for bad in ("1", "1,0,0", "a/b"):
+        with pytest.raises(SystemExit):
+            main(["warps", str(divergent), "-w", bad])
+
+
+def test_simulator_runs_sources_and_names_traces(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "k.s").write_text("ADD.i32 v20, sr_lane_id, sr_lane_id\nEXIT", encoding="utf-8")
+    assert core_module.main(["k.s", "--trace"]) == 0
+    trace = Trace(tmp_path / "build" / "trace" / "k.jsonl")
+    assert trace.header["kernel"]["vgpr_count"] == 21
+    assert len(list(trace)) == 2
+    assert "trace: " in capsys.readouterr().out
+    assert core_module.main(["k.s", "--vgprs", "20"]) == 1  # an explicit count is respected
+    (tmp_path / "k.s").write_text("SFU.f16.rcp v0, c_one\nEXIT", encoding="utf-8")
+    assert core_module.main(["k.s", "--target", "ecp5_45f"]) == 1
+    assert "stage" in capsys.readouterr().err
+
+    (tmp_path / "k.s").write_text("NOP\nADD.u32 v0, v0, v0\nEXIT", encoding="utf-8")
+    assert core_module.main(["k.s", "--trace"]) == 1
+    hint = capsys.readouterr().err.splitlines()[-1]
+    assert "seq 0 pc 0" in output_of(capsys, *hint.partition("just trace ")[2].split())
+
+
+def test_reports_open_in_the_browser(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    assert examples_main(["gradient", "--size", "8", "8", "--report"]) == 0
+    page = tmp_path / "build" / "trace" / "gradient-1.html"
+    assert page.is_file() and opened == [page.as_uri()]
+    capsys.readouterr()
+    output_of(capsys, "report", "gradient")
+    assert len(opened) == 1
+    output_of(capsys, "report", "gradient", "--open")
+    assert len(opened) == 2
+
+
 def test_examples_app_writes_traces(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    assert examples_main(["matmul", "--size", "8", "8", "--trace", "traces"]) == 0
+    assert examples_main(["matmul", "--size", "8", "8", "--trace"]) == 0
     capsys.readouterr()
     for n in (1, 2, 3):
-        assert "ran to completion" in output_of(capsys, "profile", f"traces/matmul-{n}.jsonl")
+        assert "ran to completion" in output_of(capsys, "profile", f"matmul-{n}")

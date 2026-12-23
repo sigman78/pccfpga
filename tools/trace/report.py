@@ -1,6 +1,7 @@
 """One self-contained HTML page about a trace. The page is tools/trace/report.html plus its data."""
 
 import json
+import webbrowser
 from pathlib import Path
 
 from tools.trace.profile import Profile
@@ -68,6 +69,10 @@ def report_data(trace: Trace) -> dict:
             for w in ordered[:DETAILED_WARPS]
         ],
     }
+
+
+def open_report(path: Path) -> None:
+    webbrowser.open(path.resolve().as_uri())
 
 
 def write_report(trace: Trace, path: Path) -> None:

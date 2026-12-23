@@ -6,7 +6,7 @@ Each step runs one whole instruction of one warp, across all of its lanes. There
     buffer = memory.alloc(256)
     counters = run(words, KernelDescriptor(block_dim=(8, 1), vgpr_count=4), memory)
 
-Command line: python -m sim.core kernel.hex --block 8 1 --vgprs 4 --buffer in.bin --dump out.bin
+Command line: python -m sim.core kernel.s --block 8 1 --buffer in.bin --dump out.bin
 """
 
 import argparse
@@ -20,6 +20,7 @@ from functools import partial
 from pathlib import Path
 
 from sim import f16
+from sim.asm import parse
 from sim.disasm import format_instr, pred_name
 from sim.isa import IllegalInstruction, Instr, Type, load
 from sim.memory import BUFFER_ALIGN, GUARD_BYTES, Memory
@@ -42,6 +43,7 @@ from sim.sanitizers import (
 from sim.target import DEFAULT_TARGET, Target, load_target, load_targets
 
 WORD = 0xFFFFFFFF
+TRACES = Path("build/trace")  # where the command lines keep traces, so that tools find them by name
 MAX_WARPS_PER_GROUP = 8  # architectural limit (ARCH-010); a target may allow fewer
 
 
@@ -817,6 +819,7 @@ def run_traced(
     the records of SIM-007.
     """
     core = Core(words, kernel, memory, **options)
+    path.parent.mkdir(parents=True, exist_ok=True)
     header = {
         "trace": 1,
         "isa_rev": core.isa.rev,
@@ -854,24 +857,34 @@ def read_hex(text: str) -> list[int]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="sim.core", description="Run a kernel .hex file")
-    parser.add_argument("program", type=Path)
+    parser = argparse.ArgumentParser(prog="sim.core", description="Run a kernel")
+    parser.add_argument("program", type=Path, help=".s source or .hex file")
     parser.add_argument("--target", default=DEFAULT_TARGET, choices=load_targets())
     parser.add_argument("--stage", type=int, help="default: the highest the target supports")
     parser.add_argument("--grid", type=int, nargs=2, default=(1, 1), metavar=("X", "Y"))
     parser.add_argument("--block", type=int, nargs=2, default=(8, 1), metavar=("X", "Y"))
-    parser.add_argument("--vgprs", type=int, default=16, help="vector registers per warp")
+    parser.add_argument(
+        "--vgprs", type=int, help="vector registers per warp; default: as used by a .s file, or 16"
+    )
     parser.add_argument("--lds", type=int, default=0, help="LDS bytes per workgroup")
     parser.add_argument("--const", type=Path, help="contents of the CONST space")
     parser.add_argument("--seed", type=int, help="random warp scheduling; default: round-robin")
     parser.add_argument("--buffer", type=Path, help="initial contents of the buffer at 0x1000")
     parser.add_argument("--buffer-bytes", type=int, help="buffer size; default: that of --buffer")
     parser.add_argument("--dump", type=Path, help="write the final buffer here")
-    parser.add_argument("--trace", type=Path, help="write a trace for tools.trace (.jsonl or .gz)")
+    parser.add_argument(
+        "--trace",
+        type=Path,
+        nargs="?",
+        const=TRACES,
+        help="write a trace for tools.trace (.jsonl or .gz); default: build/trace/<program>.jsonl",
+    )
     args = parser.parse_args(argv)
 
     initial = args.buffer.read_bytes() if args.buffer else b""
     size = max(len(initial), args.buffer_bytes or 0)
+    if args.trace == TRACES:
+        args.trace = TRACES / f"{args.program.stem}.jsonl"
     try:
         constants = args.const.read_bytes() if args.const else b""
         memory = Memory(size=size + len(constants) + 2 * (BUFFER_ALIGN + GUARD_BYTES))
@@ -881,12 +894,21 @@ def main(argv: list[str] | None = None) -> int:
         const_base = memory.alloc(len(constants)) if constants else 0
         if constants:
             memory.write(const_base, constants)
+        source = args.program.read_text(encoding="utf-8")
+        vgprs = 16 if args.vgprs is None else args.vgprs
+        if args.program.suffix == ".s":
+            program = parse(source)
+            limit = load_target(args.target).stage_max if args.stage is None else args.stage
+            words = read_hex(program.hex(limit))
+            vgprs = program.vgpr_count if args.vgprs is None else vgprs
+        else:
+            words = read_hex(source)
         launch = partial(run_traced, args.trace) if args.trace else run
         counters = launch(
-            read_hex(args.program.read_text(encoding="utf-8")),
+            words,
             KernelDescriptor(
                 tuple(args.block),
-                args.vgprs,
+                vgprs,
                 tuple(args.grid),
                 lds_bytes=args.lds,
                 const_base=const_base,
@@ -901,7 +923,11 @@ def main(argv: list[str] | None = None) -> int:
             args.dump.write_bytes(memory.peek(address, size))
     except (SimError, IllegalInstruction, ValueError) as e:
         print(f"{args.program}: {e}", file=sys.stderr)
+        if args.trace and isinstance(e, SimError):
+            print(f"last steps: just trace show {args.trace} --fault --tail 8", file=sys.stderr)
         return 1
+    if args.trace:
+        print(f"trace: {args.trace}")
     print(
         f"{counters.instructions} instructions, "
         f"{counters.lane_utilization:.0%} lane utilization, "

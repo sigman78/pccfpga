@@ -1,11 +1,14 @@
 """Analyze an execution trace.
 
-python -m examples mandelbrot --trace build/trace
-python -m tools.trace profile build/trace/mandelbrot-1.jsonl
+just example mandelbrot --trace     record a trace
+just trace                          list the recorded traces
+just trace warps mandelbrot         analyze one of them
+just trace show -w 3/1/7            warp 7 of workgroup (3, 1) in the newest trace
 """
 
 import argparse
 import sys
+import time
 from collections import deque
 from pathlib import Path
 from statistics import median
@@ -14,8 +17,16 @@ from sim.isa import load
 from sim.target import load_targets
 from tools.trace.diff import compare
 from tools.trace.profile import Profile
-from tools.trace.reader import Trace, TraceError, warp_key, warp_name
-from tools.trace.report import write_report
+from tools.trace.reader import (
+    Trace,
+    TraceError,
+    find_trace,
+    recorded_traces,
+    trace_label,
+    warp_key,
+    warp_name,
+)
+from tools.trace.report import open_report, write_report
 from tools.trace.state import WarpState
 from tools.trace.warps import WarpAnalysis, WarpHistory
 
@@ -45,6 +56,31 @@ def follow(trace: Trace, *analyses) -> None:
     for record in trace:
         for analysis in analyses:
             analysis.add(record)
+
+
+def age(seconds: float) -> str:
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "min")):
+        if seconds >= size:
+            return f"{seconds // size:.0f} {unit} ago"
+    return "just now"
+
+
+def list_command(args: argparse.Namespace) -> int:
+    traces = recorded_traces()
+    if not traces:
+        print("No traces yet. Record one: just example mandelbrot --trace")
+        return 0
+    rows = []
+    for path in traces:
+        written = age(time.time() - path.stat().st_mtime)
+        try:
+            target = Trace(path).program.target.name
+        except TraceError:
+            target = "?"
+        rows.append([trace_label(path), target, f"{path.stat().st_size / 1e6:.1f} MB", written])
+    print_table(["trace", "target", "size", "written"], rows)
+    print("\nAnalyze one: just trace profile|warps|show|state|report NAME, or diff NAME NAME")
+    return 0
 
 
 def profile_command(args: argparse.Namespace) -> int:
@@ -110,7 +146,7 @@ def warps_command(args: argparse.Namespace) -> int:
     analysis = WarpAnalysis(trace.program)
     follow(trace, analysis)
     warps = list(analysis.warps.values())
-    if args.warp is not None or args.group:
+    if args.warp:
         chosen = [w for w in warps if matches_warp(w.key, args)]
         if not chosen:
             raise TraceError("no such warp in this trace")
@@ -174,7 +210,7 @@ def warps_command(args: argparse.Namespace) -> int:
 
 def matches_warp(key: tuple[int, int, int, int], args: argparse.Namespace) -> bool:
     _, y, x, warp = key
-    return (args.group is None or [x, y] == args.group) and args.warp in (None, warp)
+    return args.warp is None or (x, y, warp)[: len(args.warp)] == args.warp
 
 
 def matches(record: dict, args: argparse.Namespace) -> bool:
@@ -229,7 +265,8 @@ def show_command(args: argparse.Namespace) -> int:
             pass
         if trace.faulting is None:
             raise TraceError("the run did not fault")
-        args.group, args.warp = trace.faulting
+        group, warp = trace.faulting
+        args.warp = (*group, warp)
     last: deque[dict] = deque(maxlen=args.tail)
     shown = found = 0
     for record in trace:
@@ -251,6 +288,8 @@ def show_command(args: argparse.Namespace) -> int:
 
 def state_command(args: argparse.Namespace) -> int:
     trace = Trace(args.trace, args.program, args.target)
+    if len(args.warp) != 3:
+        raise TraceError("state needs a single warp, such as -w 0/0/1")
     state = WarpState(trace.program)
     for record in trace:
         if matches_warp(warp_key(record), args) and (
@@ -308,6 +347,8 @@ def report_command(args: argparse.Namespace) -> int:
     path = args.output or args.trace.with_name(args.trace.name.split(".")[0] + ".html")
     write_report(trace, path)
     print(f"saved as {path}")
+    if args.open:
+        open_report(path)
     return 0
 
 
@@ -317,23 +358,47 @@ def bounds(text: str) -> tuple[int, int]:
     return int(first, 0), int(last or first, 0)
 
 
+def warp_id(text: str) -> tuple[int, ...]:
+    """Parse X/Y or X/Y/N."""
+    parts = tuple(int(part) for part in text.split("/"))
+    if len(parts) not in (2, 3):
+        raise ValueError
+    return parts
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="tools.trace", description=__doc__.splitlines()[0])
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(
+        prog="just trace",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.set_defaults(run=list_command)
+    commands = parser.add_subparsers(metavar="COMMAND")
+    commands.add_parser("list", help="List the recorded traces (default)")
 
     def command(name: str, run, text: str, limit: int | None = None) -> argparse.ArgumentParser:
         sub = commands.add_parser(name, help=text, description=text)
         sub.set_defaults(run=run)
-        sub.add_argument("trace", type=Path)
+        if name == "diff":
+            sub.add_argument("trace", help="path or name")
+            sub.add_argument("other")
+        else:
+            sub.add_argument("trace", nargs="?", help="path or name; default: the newest")
         sub.add_argument("--program", type=Path, help=".hex file, if the trace has no header")
         sub.add_argument("--target", choices=load_targets(), help="default: that of the trace")
         if limit:
-            sub.add_argument("--limit", type=int, default=limit, help=f"default: {limit}")
+            sub.add_argument("-n", "--limit", type=int, default=limit, help=f"default: {limit}")
         return sub
 
     def select_warp(sub: argparse.ArgumentParser, required: bool = False) -> None:
-        sub.add_argument("--group", type=int, nargs=2, metavar=("X", "Y"), required=required)
-        sub.add_argument("--warp", type=int, required=required)
+        sub.add_argument(
+            "-w",
+            "--warp",
+            type=warp_id,
+            metavar="X/Y/N",
+            required=required,
+            help="warp N of workgroup (X, Y)" + ("" if required else "; X/Y selects all its warps"),
+        )
 
     types = list(load().type_tables["types"])
     sub = command("profile", profile_command, "Totals and an annotated listing of the program")
@@ -355,10 +420,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     select_warp(sub, required=True)
     sub.add_argument("--seq", type=int, help="issue_seq_id; default: the last instruction")
     sub.add_argument("--type", choices=types, help="show all registers as this type")
-    sub = command("diff", diff_command, "Compare two traces, ignoring how warps interleave", 3)
-    sub.add_argument("other", type=Path)
+    command("diff", diff_command, "Compare two traces, ignoring how warps interleave", 3)
     sub = command("report", report_command, "Write an HTML page with charts")
     sub.add_argument("-o", "--output", type=Path, help="default: next to the trace")
+    sub.add_argument("--open", action="store_true", help="open it in the browser")
     return parser.parse_args(argv)
 
 
@@ -366,6 +431,13 @@ def main(argv: list[str] | None = None) -> int:
     """Returns 1 if `diff` finds a difference, and 2 if a file cannot be analyzed."""
     args = parse_args(argv)
     try:
+        if "trace" in args:
+            chosen = args.trace is None
+            args.trace = find_trace(args.trace)
+            if chosen:
+                print(f"newest trace: {trace_label(args.trace)}", file=sys.stderr)
+        if "other" in args:
+            args.other = find_trace(args.other)
         return args.run(args)
     except (TraceError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)

@@ -296,13 +296,13 @@ function chooseWarp(n) {
   const w = D.warps[n];
   if (!w) {
     $("warp-note").textContent = `${D.warpNames[n]} is not in this page, which holds the ` +
-      `${D.warps.length} warps that lost the most lanes. Use "tools.trace warps" for it.`;
+      `${D.warps.length} warps that lost the most lanes. Use "just trace warps" for it.`;
     return;
   }
   warpRows.forEach((row, m) => row.classList.toggle("chosen", m === n));
   chosen = n;
   $("warp-note").textContent = `${D.warpNames[n]}: ${count(w.instructions)} instructions. A filled ` +
-    "part means that the lane was active. Lane 0 is at the top. " + (D.warps.length < D.warpCount
+    "part means that the lane was active. Lane 0 is at the top. X/Y/N is warp N of workgroup X,Y. " + (D.warps.length < D.warpCount
       ? `The table lists the ${D.warps.length} warps of ${count(D.warpCount)} that lost the most lanes.`
       : "The table lists the warps by lost lanes.");
   $("warp").setAttribute("aria-label", "Active lanes of " + D.warpNames[n]);

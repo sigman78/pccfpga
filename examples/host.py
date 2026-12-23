@@ -36,6 +36,7 @@ class Host:
         self.target, self.seed, self.trace = target, seed, trace
         self.memory = Memory(size=4 * width * height + (1 << 20))
         self.launches: list[Counters] = []
+        self.traces: list[Path] = []
         if self.memory.alloc(4 * width * height) != FRAMEBUFFER:
             raise RuntimeError("the framebuffer must be the first buffer")
 
@@ -67,7 +68,7 @@ class Host:
         options = {"stage": stage, "target": self.target, "seed": self.seed}
         if self.trace:
             path = self.trace.with_name(f"{self.trace.name}-{len(self.launches) + 1}.jsonl")
-            path.parent.mkdir(parents=True, exist_ok=True)
+            self.traces.append(path)
             counters = run_traced(path, words, descriptor, self.memory, **options)
         else:
             counters = run(words, descriptor, self.memory, **options)
