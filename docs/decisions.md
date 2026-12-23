@@ -32,13 +32,13 @@ name the issue they close.
 | **DEC-024** | D1 | `FMA`: `space[0]` rounds half up, `space[1]` saturates, `imm16[5:0]` holds `S`. | ISA-060, ISA-061 |
 | **DEC-025** | D2 | Scalar `f16` half selectors are in `imm16[3:0]`. | ISA-070 |
 | **DEC-026** | D3 | `sr_clock` is volatile. Co-simulation injects the value from the RTL trace. | SIM-008 |
-| **DEC-027** | User, 2026-12-22 | Python runs only through uv, in the project's `.venv`. | `CLAUDE.md` |
+| **DEC-027** | User, 2026-12-22 | Python runs only through uv, in the project's `.venv`. | `docs/development.md` |
 | **DEC-028** | User, 2026-12-22 | Specs, decisions and issues carry unique IDs. | `docs/conventions.md` |
 | **DEC-029** | ISS-012 | `MOVI` and `LD.b32` results are untyped until annotated or first used, which pins the type. Sub-word loads are typed at once. Reinterpreting needs a bitcast. Untyped `FMA` `rs1`/`rs2` are rejected. | ISA-082 to ISA-086 |
 | **DEC-030** | ISS-013 | Assembly text is `[@[~]pN] OP[.type][.space][.mod]`, with `~` for inversion and no `@p0`. | ISA-080, ISA-081 |
 | **DEC-031** | ISS-014 | `AND`, `OR`, `XOR`, `SHL` and `ATOM_ADD` are `u32`-only. This narrows item C7, the source of DEC-021, which also allowed `i32` on `ATOM_ADD`. Sub-word `LD`/`ST` are Stage 0. `type` is 0 on untyped instructions. | ISA-021, `spec/isa.yaml` |
 | **DEC-032** | ISS-006 | `sr_warp_id` is the warp's index in its workgroup. A hardware slot number, if ever needed, gets its own ID from 203–207. | ARCH-012 |
-| **DEC-033** | User, 2026-12-22 | `handoff.md` is retired. Its context moved to `CLAUDE.md` (now `README.md`, DEC-066), its verification requirements to `docs/verification.md`, and its plan to `docs/roadmap.md`. | Those files |
+| **DEC-033** | User, 2026-12-22 | `handoff.md` is retired. Its context moved to `CLAUDE.md` (now `docs/development.md`, DEC-067), its verification requirements to `docs/verification.md`, and its plan to `docs/roadmap.md`. | Those files |
 | **DEC-034** | ISS-003 | `SEL` cannot write an `sGPR`. | ISA-016 |
 | **DEC-035** | ISS-004 | An `ATOM_ADD` with an `sGPR` destination adds once per warp, even when `EXEC == 0`. | ARCH-044 |
 | **DEC-036** | ISS-005 | `block_dim` holds a multiple of 8 threads, so every warp launches full. | ARCH-032, ARCH-050 |
@@ -70,5 +70,6 @@ name the issue they close.
 | **DEC-062** | ISS-033 | A trace file starts with a line that describes the launch and program, and ends with a line that says how the run ended. The records of SIM-007 are unchanged. | SIM-013 |
 | **DEC-063** | ISS-034 | Outcome of the design review: `CONST` must not change during a launch. Position registers are a future proposal (ISS-035) and `EXEC` branches a working proposal (ISS-036). The beats of scalar and control instructions stay open (ISS-037), and so do the opcode numbers (ISS-001). | `docs/issues.md` |
 | **DEC-064** | ISS-023 | A launch must not write its own `CONST` region. The simulator reports it, and hardware empties the `CONST` cache at every launch. | ARCH-046 |
-| **DEC-065** | User, 2026-12-22 | `docs/glossary.md` fixes the terms of the project. It also lists accepted synonyms, such as wavefront for warp, shader for kernel and jump for branch. Specs and technical documents generally use the main term. | `docs/conventions.md`, `CLAUDE.md` |
+| **DEC-065** | User, 2026-12-22 | `docs/glossary.md` fixes the terms of the project. It also lists accepted synonyms, such as wavefront for warp, shader for kernel and jump for branch. Specs and technical documents generally use the main term. | `docs/conventions.md`, `docs/development.md` |
 | **DEC-066** | User, 2026-12-22 | `CLAUDE.md` holds only direct instructions. Everything else about the repository is in `README.md`. This supersedes part of DEC-033. | `README.md`, `CLAUDE.md` |
+| **DEC-067** | User, 2026-12-23 | `CLAUDE.md` is dropped. `docs/development.md` has the design rules, working rules, file map and developer commands, and `README.md` is for users of the project. This supersedes DEC-066. | `docs/development.md`, `README.md` |
