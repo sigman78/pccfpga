@@ -8,15 +8,15 @@
 #   rtl       nowhere; it matters only to the hardware
 parameters:
   - {name: STAGE_MAX, group: topology, values: [0, 1, 2, 3], used_by: sim, desc: "Highest supported ISA stage (`0`: minimal int, `1`: SIMT/LDS, `2`: fixed-point, `3`: FP16/SFU/SHFL)"}
-  - {name: WARP_SIZE, group: topology, values: [8], used_by: sim, desc: "Logical threads per warp ($W$). Fixed in v1 so `EXEC` and `VOTE` masks stay 8-bit"}
+  - {name: WARP_SIZE, group: topology, values: [8], used_by: sim, desc: "Threads per warp ($W$). Fixed in v1 so `EXEC` and `VOTE` masks stay 8-bit"}
   - {name: PHYS_LANES, group: topology, values: [1, 2, 4, 8], used_by: counters, desc: "Physical SIMD execution lanes. A warp is pumped over `WARP_SIZE / PHYS_LANES` beats"}
   - {name: MAX_WARPS, group: topology, values: [4, 8, 16], used_by: sim, desc: "Maximum resident warps per core (hides BRAM, DSP and DRAM latency)"}
 
-  - {name: VGPR_POOL_PER_LANE, group: memory, values: [256, 512, 1024], used_by: sim, desc: "Vector registers per *logical* lane (`512` matches 18 Kb EBRs; `1024` matches 36 Kb BRAMs). Limits the sum of `vgpr_count` over resident warps"}
+  - {name: VGPR_POOL_PER_LANE, group: memory, values: [256, 512, 1024], used_by: sim, desc: "Vector registers per lane (`512` matches 18 Kb EBRs; `1024` matches 36 Kb BRAMs). Limits the sum of `vgpr_count` over resident warps"}
   - {name: VGPR_READ_PORTS, group: memory, values: [2, 3], used_by: rtl, desc: "Physical read ports per lane bank. `2` fetches `rs3` on a staggered beat (TGT-004)"}
   - {name: REG_RAM_OUTREG, group: memory, values: [0, 1], used_by: rtl, desc: "Use the BRAM/EBR output register (`1` adds a cycle of read latency for higher $F_{max}$)"}
   - {name: IMEM_DEPTH, group: memory, values: [512, 1024, 2048], used_by: sim, desc: "Instruction memory depth in 64-bit words (`512` = 4 KB = 1x 36 Kb BRAM or 2x 18 Kb EBRs)"}
-  - {name: LDS_BYTES, group: memory, values: [8192, 16384], used_by: sim, desc: "Shared Memory (LDS) capacity per core, in bytes"}
+  - {name: LDS_BYTES, group: memory, values: [8192, 16384], used_by: sim, desc: "`LDS` capacity per core, in bytes"}
   - {name: LDS_BANKS, group: memory, values: [2, 4, 8], used_by: counters, desc: "Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Fewer banks shrink the crossbar"}
 
   - {name: FMA_UNITS, group: arithmetic, values: [1, 2, 4], used_by: rtl, desc: "Number of 32x32 fixed-point `FMA` units shared across the physical lanes (Stage 2)"}

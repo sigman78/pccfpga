@@ -1,0 +1,119 @@
+# Glossary
+
+The words this project uses, each with one meaning. Use them in specs, code, comments, tool output and
+commit messages. If a needed term is missing, add it here first, and prefer a common industry term over a
+new one. The specs define the details; this page only fixes the names.
+
+Two columns list other words for a term:
+
+- **Also** has synonyms. They mean the same, and are fine in conversation, comments and commit messages.
+  Specs and technical documents generally use the term itself.
+- **Avoid** has words that mean something else here or would mislead. Do not use them for the term.
+
+## Work and threads
+| Term | Meaning | Also | Avoid |
+| :--- | :--- | :--- | :--- |
+| **Kernel** | A program that runs on the core, started at `entry_pc` | Shader, compute shader | |
+| **Program** | The instruction words of a kernel, or a host program if stated | | Binary, except for the encoded file |
+| **Kernel descriptor** | The parameters of a launch: sizes, registers, memory (ARCH-050) | Dispatch packet | |
+| **Launch** | One run of a kernel over a whole grid. As a verb also for a workgroup or warp that becomes resident | Dispatch of a kernel | Draw call |
+| **Dispatcher** | The hardware that launches workgroups as space becomes free (SIM-010) | | Scheduler, which picks the next warp to issue |
+| **Grid** | All workgroups of a launch, `grid_dim` | NDRange | |
+| **Workgroup** | Up to 8 warps that share `LDS` and synchronize with `BAR` (ARCH-010). `block_dim` is its size in threads | Thread group, thread block | Block or group alone |
+| **Warp** | 8 threads that execute together under one PC (ARCH-011) | Wavefront, wave, subgroup | |
+| **Thread** | One instance of the kernel. It has its own vGPR values and lives in one lane of a warp | Work item, invocation | Fiber |
+| **Lane** | The position of a thread in its warp, 0 to 7. Also that position in a vGPR, a predicate or `EXEC` | | Channel, slot |
+| **Quad** | 2 × 2 neighboring pixels, for derivatives. Software arranges them (ARCH-012) | Pixel quad | |
+
+## Execution
+| Term | Meaning | Also | Avoid |
+| :--- | :--- | :--- | :--- |
+| **SIMT** | Many threads run one instruction stream, and each may be switched off | | SIMD, except for the physical lanes |
+| **`EXEC`** | The mask of lanes that are switched on (ARCH-030) | Execution mask | Active mask, because the guard also decides which lanes are active |
+| **Active lane** | A lane where `EXEC` and the guard are both 1. Only active lanes write (ARCH-020). The lane counters look at `EXEC` alone (SIM-006) | | Live, which is about register values |
+| **Launch mask** | The lanes that hold a thread. It is always `0xFF` (ARCH-032) | | |
+| **Predicate** | A register with one bit per lane, `p0` to `p7` | Predicate register | Flag, condition code |
+| **Guard** | The predicate in the `pred` field, written `@p1`. It limits one instruction | Guard predicate | |
+| **Divergence** | The threads of a warp take different paths, so `EXEC` is narrowed | Divergent control flow | |
+| **Reconvergence** | The lanes run together again, after `SETEXEC` restores `EXEC` | Join | |
+| **Vector instruction** | Runs in every active lane (ARCH-020) | | |
+| **Scalar instruction** | Runs once per warp and writes an sGPR (ARCH-021) | | Uniform instruction |
+| **Control instruction** | Runs once per warp and steers it: branches, `EXEC`, `BAR`, `VOTE` and others (ISA-043) | | |
+| **Uniform** | A value that is the same in all lanes by construction, such as an sGPR (ARCH-022) | Warp-uniform | Constant, scalar |
+| **Varying** | A value that may differ between lanes | Divergent value | |
+| **Branch** | `BRA`. The whole warp takes it or not. `CALL` and `RET` are named separately | Jump | |
+| **Barrier** | `BAR`: all warps of a workgroup wait for each other (ARCH-043) | Workgroup barrier | Fence, which orders memory without waiting for other warps |
+
+## Instructions and data
+| Term | Meaning | Also | Avoid |
+| :--- | :--- | :--- | :--- |
+| **Stage** | The ISA level, 0 to 3, at which a feature is available (ISA-005). Write "pipeline stage" for hardware | | Level, tier |
+| **Opcode** | The 7-bit `op` number of an instruction | Primary opcode | |
+| **Sub-op** | The variant chosen by the `space` field, such as `.lt` or `.glob` | | Modifier, which also covers other suffixes |
+| **Type** | How an instruction reads its operands, such as `i32` or `f16` (ISA-020) | Data type | Format, except for `CVT` and memory elements |
+| **Fixed-point** | An integer with a set number of fraction bits. `q16.16` has 16, `q8.24` has 24 | | |
+| **vGPR** | Vector register: one 32-bit word per lane, `v0` to `v127` | Vector register | |
+| **sGPR** | Scalar register: one 32-bit word per warp, `s0` to `s63` | Scalar register | Uniform register |
+| **Special register** | Read-only hardware state, `sr_*` | System value, built-in | Named register, which also covers the inline constants |
+| **Inline constant** | A register ID that stands for a fixed value, `c_*` (ISA-012) | | Immediate |
+| **Immediate** | A value in the instruction word itself, such as `imm16` | Literal | Inline constant |
+| **Half** | The low or high 16 bits of a register, `v0` or `v0.h` (ISA-070) | Half register | |
+| **Element** | One value in memory or in a packed register, such as the byte that `UNPACK` extracts | | Lane, component |
+| **Static type** | The type that the assembler tracks for a register to find mistakes (ISA-082) | | |
+
+## Memory
+| Term | Meaning | Also | Avoid |
+| :--- | :--- | :--- | :--- |
+| **Address space** | `GLOB`, `LDS`, `CONST` or `LOCAL` (ARCH-040) | Memory space | |
+| **`GLOB`** | Global memory in DRAM, shared by all warps and the host | Global memory, external memory | VRAM |
+| **`LDS`** | On-chip memory of one workgroup | Shared memory, scratchpad | Local memory, because `LOCAL` is another address space |
+| **`CONST`** | Read-only view of part of global memory, for arguments and tables. It does not change during a launch (ARCH-046) | Constant memory | Uniform buffer, push constants |
+| **Argument** | A word that the host passes to a kernel through `CONST` | Kernel argument | Parameter, which means a target parameter |
+| **Line** | A block of `COALESCE_LINE_BYTES`, the unit of `GLOB` transfers | Coalescing line | Burst, except on the memory bus |
+| **Coalescing** | Merging the lanes' accesses to the same line into one | Merging | |
+| **Bank** | One of the `LDS_BANKS` memories that can be used in parallel | | |
+| **Bank conflict** | Two lanes need one bank in the same beat (SIM-006) | Bank collision | |
+| **Race** | Two accesses to the same bytes whose order is not fixed, at least one a write (SIM-005) | Data race | Hazard, which is about registers in a pipeline |
+| **Framebuffer** | The buffer in `GLOB` that holds an image | Render target | |
+| **Tile** | A square of pixels handled together by the rasterizer | Screen tile | Block, workgroup |
+
+## Hardware
+| Term | Meaning | Also | Avoid |
+| :--- | :--- | :--- | :--- |
+| **Core** | One complete processor with its warps, registers and `LDS` | Compute unit, shader core | |
+| **Target** | A hardware configuration, described by a **profile** in `spec/targets.yaml`. Write "branch target" for the other meaning | Hardware profile | Device, which is the FPGA chip |
+| **Target parameter** | A named value of a profile, such as `PHYS_LANES` | Hardware parameter | |
+| **Physical lane** | One hardware execution lane. "Lane" alone always means the thread's position | SIMD lane | Pipe |
+| **Beat** | The time in which the physical lanes start one group of lanes. A vector instruction needs `WARP_SIZE / PHYS_LANES` beats | | Cycle, pass |
+| **Occupancy** | The number of beats an instruction keeps the lanes busy, so that no other instruction can start there | | Latency, cost |
+| **Latency** | The cycles until the result of an instruction can be used | | Occupancy |
+| **Cycle** | One period of the core clock. The simulator has none (SIM-009) | Clock, clock cycle | Beat, step |
+| **Resident** | A warp or workgroup that holds registers in the core. It may be waiting | | In flight, which is about instructions. Active, which is about lanes |
+| **Ready** | A resident warp that may issue: it has not ended and does not wait at a barrier | Runnable, eligible | |
+| **Warp slot** | A place for one resident warp. There are `MAX_WARPS` | Warp context | Slot alone |
+| **Issue** | Sending the next instruction of a warp to execution | | Dispatch |
+| **Coalescer**, **LSU** | The part that merges `GLOB` accesses, and the load/store unit that contains it | | |
+| **SFU** | Special function unit: `rcp`, `rsq`, `sin` and `cos` by table (ISA-074) | | |
+| **EBR** | Embedded block RAM of the ECP5, 18 Kbit. Say **block RAM** (BRAM) for any FPGA | | |
+| **DSP** | A hardware multiplier block. On ECP5, count `18x18` multipliers, not slices | DSP block, hardware multiplier | DSP slice as a count on ECP5 |
+
+## Simulator and verification
+| Term | Meaning | Also | Avoid |
+| :--- | :--- | :--- | :--- |
+| **Simulator** | `sim/core.py`. It defines the correct result of a program | Interpreter, functional simulator | Emulator |
+| **Step** | One instruction of one warp in the simulator | Executed instruction | Cycle, tick |
+| **Reference** | The plain Python version of an example that its output must equal. The target of this name is always written `reference` | Golden reference, golden image | |
+| **Fault** | The spec forbids executing the instruction, and the run stops. Examples are illegal encodings and misaligned addresses | Trap, exception | |
+| **Program error** | The program broke a rule that hardware need not notice, such as a race. The simulator reports it and stops, and a trace then ends with `fault` | | Undefined behavior, simulator error |
+| **Poison** | The state of a value that was never written. Reading it is a program error (SIM-002) | Uninitialized value | Garbage |
+| **Trace** | The file with a record for each step (SIM-013) | Execution trace | Log |
+| **Lane utilization** | The share of lanes that `EXEC` leaves on, over all vector instructions (SIM-006) | Lane use, SIMD efficiency | Occupancy |
+| **Lost lanes** | The lanes that `EXEC` switched off in vector instructions | Idle lanes | Lost slots |
+| **Proof kernel** | A test kernel that proves a stage. An **example** is a kernel in `examples/` that draws an image | | Demo |
+
+## Project
+| Term | Meaning |
+| :--- | :--- |
+| **Requirement**, **decision**, **issue** | Tracked items with an ID (`docs/conventions.md`) |
+| **Proposal** | A draft in `docs/proposals/` that answers an issue. Its status is `future`, `working draft`, `approved` or `decided` |
+| **Spec** | One of the four requirement documents, or a file in `spec/` |

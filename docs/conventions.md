@@ -21,6 +21,7 @@ Every requirement, decision and issue has a permanent ID, so code, tests and com
 5. A decision is not edited after it is applied. A new decision supersedes it, and both say so.
 6. A spec change raises the revision and adds a changelog line that names its decisions.
 7. Tests name the requirement, decision or issue they check in a docstring or test ID.
+8. Names follow `docs/glossary.md`. A new term is added there before it is used.
 
 `just check` fails on an ID that is defined twice or used without a definition, and on generated tables
 that no longer match `spec/isa.yaml` or `spec/targets.yaml`. Run `just docs` to regenerate the tables.

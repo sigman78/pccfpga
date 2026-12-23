@@ -6,11 +6,11 @@ Last changed: 2026.12.22
 IDs follow `docs/conventions.md`.
 
 ## 1. Design Philosophy
-This GPU core is a **narrow, deep, BRAM-native SIMT processor** designed for consumer FPGAs. It targets parts such as Artix-7, Lattice ECP5-85F and mid-range UltraScale+. The ISA is a clean-sheet, fixed 64-bit design shaped around Block RAM and integer DSP slices, rather than a clone of a desktop core or SIMT added to a scalar RISC-V core. Instead of wide 32-lane execution units that cause routing congestion and BRAM port bottlenecks, the core time-shares a few physical execution lanes (**2** on the default target) between **8-thread logical warps**, and keeps several warps resident (**8** on the default target) to hide memory and DSP pipeline latency.
+This GPU core is a **narrow, deep, BRAM-native SIMT processor** designed for consumer FPGAs. It targets parts such as Artix-7, Lattice ECP5-85F and mid-range UltraScale+. The ISA is a clean-sheet, fixed 64-bit design shaped around Block RAM and integer DSP slices, rather than a clone of a desktop core or SIMT added to a scalar RISC-V core. Instead of wide 32-lane execution units that cause routing congestion and BRAM port bottlenecks, the core time-shares a few physical execution lanes (**2** on the default target) between **8-thread warps**, and keeps several warps resident (**8** on the default target) to hide memory and DSP pipeline latency.
 
 The ISA and the execution model are fixed. Names in capitals, such as `MAX_WARPS`, are parameters of the target, listed with their profiles in `docs/fpga_target_profiles.md`. (DEC-048, TGT-001)
 
-Graphics rendering is performed via **tile-based compute rasterization** on the generalized SIMT pipeline (vertex transform & tile binning in Pass 1; per-tile rasterization, early-Z, and shading in on-chip Shared Memory in Pass 2), eliminating hardware rasterizers and ROPs. A lightweight Texture Mapping Unit (`TEX`) and decoupled Display Scanout DMA are optional external helpers.
+Graphics rendering is performed via **tile-based compute rasterization** on the generalized SIMT pipeline (vertex transform & tile binning in Pass 1; per-tile rasterization, early-Z, and shading in on-chip `LDS` in Pass 2), eliminating hardware rasterizers and ROPs. A lightweight Texture Mapping Unit (`TEX`) and decoupled Display Scanout DMA are optional external helpers.
 
 ---
 
@@ -19,12 +19,12 @@ Graphics rendering is performed via **tile-based compute rasterization** on the 
 | ID | Parameter | Default Value | FPGA Rationale |
 | :--- | :--- | :--- | :--- |
 | **ARCH-001** | **Physical Lanes** | `PHYS_LANES = 2` | Keeps crossbars, coalescers, and BRAM register files compact for timing closure |
-| **ARCH-008** | **Logical Warp Size ($W$)** | `WARP_SIZE = 8` threads on every target | Pumped over `WARP_SIZE / PHYS_LANES` back-to-back beats; amortizes instruction fetch & decode |
+| **ARCH-008** | **Warp Size ($W$)** | `WARP_SIZE = 8` threads on every target | Pumped over `WARP_SIZE / PHYS_LANES` back-to-back beats; amortizes instruction fetch & decode |
 | **ARCH-002** | **Resident warps / core** | `MAX_WARPS = 8` | Interleaving warps hides DSP/BRAM latency and DDR stalls without out-of-order logic |
-| **ARCH-003** | **Vector Register File (`vGPR`)** | `VGPR_POOL_PER_LANE = 512` 32-bit words per *logical* lane | 8 $\times$ 18Kb EBR (`512 x 36`) per read port. The 1024-word option uses 8 $\times$ 36Kb BRAM (`1024 x 36`) on Artix-7 and UltraScale+ |
+| **ARCH-003** | **Vector Register File (`vGPR`)** | `VGPR_POOL_PER_LANE = 512` 32-bit words per lane | 8 $\times$ 18Kb EBR (`512 x 36`) per read port. The 1024-word option uses 8 $\times$ 36Kb BRAM (`1024 x 36`) on Artix-7 and UltraScale+ |
 | **ARCH-004** | **Scalar Register File (`sGPR`)** | 64 $\times$ 32-bit / warp | Shared single BRAM across all lanes for uniform pointers, loop bounds, and `EXEC` masks |
 | **ARCH-005** | **Predicate Registers** | 8 $\times$ $W$-bit / warp | `p0` hardwired to all-1s (unconditional); `p1`–`p7` writable per-lane bitmasks |
-| **ARCH-006** | **Shared Memory (LDS)** | `LDS_BYTES = 16384` in `LDS_BANKS = 4` banks of 32 bits | Holds a full $16 \times 16$ pixel tile (color + Z-buffer) on-chip |
+| **ARCH-006** | **Shared memory (`LDS`)** | `LDS_BYTES = 16384` in `LDS_BANKS = 4` banks of 32 bits | Holds a full $16 \times 16$ pixel tile (color + Z-buffer) on-chip |
 | **ARCH-007** | **Instruction Memory** | `IMEM_DEPTH = 1024` words of 64 bits | Two 18Kb EBRs (`512 x 36`) side by side, or one 36Kb BRAM in `512 x 72` SDP mode, deliver 1 instruction/cycle |
 
 ---
@@ -32,10 +32,10 @@ Graphics rendering is performed via **tile-based compute rasterization** on the 
 ## 3. Execution Model
 
 ### 3.1 Hierarchy
-- **Grid:** Collection of Workgroups dispatched via a Kernel Descriptor.
-- **ARCH-010** **Workgroup (Thread Block):** Up to 8 warps (64 threads), and at most `MAX_WARPS`, executing on one core, sharing a single LDS allocation and synchronizing via `BAR`.
+- **Grid:** All workgroups of one launch. The kernel descriptor gives its size.
+- **ARCH-010** **Workgroup:** Up to 8 warps (64 threads), and at most `MAX_WARPS`, executing on one core, sharing a single LDS allocation and synchronizing via `BAR`.
 - **ARCH-011** **Warp:** 8 threads executing in lockstep under a single PC and an 8-bit `EXEC` mask.
-- **ARCH-012** **Thread mapping:** Threads fill warps in row-major order: `tid.y * bdim.x + tid.x = sr_warp_id * 8 + sr_lane_id`. `sr_warp_id` is the warp's index within its workgroup, not its hardware slot. Shaders that want $2 \times 2$ quads swizzle `lane_id` in software. (DEC-022, DEC-032)
+- **ARCH-012** **Thread mapping:** Threads fill warps in row-major order: `tid.y * bdim.x + tid.x = sr_warp_id * 8 + sr_lane_id`. `sr_warp_id` is the warp's index within its workgroup, not its hardware slot. Kernels that want $2 \times 2$ quads swizzle `lane_id` in software. (DEC-022, DEC-032)
 
 ### 3.2 Scalar vs. Vector Split
 Inspired by AMDGCN/RDNA:
@@ -44,7 +44,7 @@ Inspired by AMDGCN/RDNA:
 - **ARCH-022** **Uniform broadcast:** When a vector instruction reads an `sGPR`, a uniform special register or an inline constant, the value is broadcast to all lanes. `sr_lane_id`, `sr_tid_x` and `sr_tid_y` are *varying*: they differ per lane, and scalar instructions reject them. (DEC-012)
 
 ### 3.3 Windowed `vGPR` Addressing
-**ARCH-023** At kernel launch, each warp is assigned a `warp_base` and `warp_vgpr_count` (e.g., 8 warps $\times$ 128 regs, or 16 warps $\times$ 64 regs when `MAX_WARPS = 16`). The address within each logical lane's pool is:
+**ARCH-023** At kernel launch, each warp is assigned a `warp_base` and `warp_vgpr_count` (e.g., 8 warps $\times$ 128 regs, or 16 warps $\times$ 64 regs when `MAX_WARPS = 16`). The address within each lane's pool is:
 $$\text{phys\_addr} = \text{warp\_base}[\text{warp\_id}] + \text{v\_idx}$$
 Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must fault in simulation. The counts of all resident warps must fit in `VGPR_POOL_PER_LANE`. (DEC-010)
 
@@ -81,13 +81,13 @@ Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must 
 
 ---
 
-## 5. Kernel Dispatch Contract (ABI)
+## 5. Kernel Launch Contract (ABI)
 **ARCH-050** To keep software, Python simulation, and future FPGA host drivers aligned, every kernel launch passes a **Kernel Descriptor**:
 - `entry_pc`: Starting instruction address, in instruction words.
 - `grid_dim`: `(gx, gy)` number of workgroups.
 - `block_dim`: `(bx, by)` threads per workgroup (multiple of warp size $W=8$).
 - `vgpr_count`: Number of `vGPR`s allocated per warp ($\le 128$).
-- `lds_bytes`: Shared memory allocation per workgroup ($\le$ `LDS_BYTES`).
+- `lds_bytes`: `LDS` allocation per workgroup ($\le$ `LDS_BYTES`).
 - `const_base`: Global address of the kernel arguments and constants (multiple of 4).
 - `const_size`: Size of the constant region in bytes.
 
@@ -96,7 +96,7 @@ The target refuses a launch that exceeds its limits (TGT-002).
 ---
 
 ## Changelog
-- **0.7** (2026.12.22): Applied DEC-064: added ARCH-046.
+- **0.7** (2026.12.22): Applied DEC-064: added ARCH-046. Wording follows `docs/glossary.md` (DEC-065).
 - **0.6** (2026.12.22): Applied DEC-049: section 2 now gives the values of the default target.
 - **0.5** (2026.12.22): Applied DEC-048: sizes are now parameters of the target.
 - **0.4** (2026.12.22): Added ARCH-045 and the alignment of `const_base`. Applied DEC-035 to DEC-038 and DEC-042.

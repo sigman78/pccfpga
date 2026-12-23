@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 0.8
+Rev: 0.9
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -177,7 +177,7 @@ PACK.i32.rgb8.sat v7, v4, v5, v6, 255
 
 **ISA-064** `UNPACK.elem rd, rs1, L` (`0x1E`) extracts one element of `rs1`.
 - `type` holds the memory element code (section 2): `u8`, `i8`, `u16` or `i16`. Codes `000` (`b32`) and `101` to `111` fault.
-- `L` is `imm16[1:0]`, and lane 0 is the least significant element. For 8-bit elements `L` is 0 to 3 and selects `rs1[8*L + 7 : 8*L]`. For 16-bit elements it is 0 or 1 and selects `rs1[16*L + 15 : 16*L]`. Other values fault.
+- `L` is `imm16[1:0]`, and element 0 is the least significant one. For 8-bit elements `L` is 0 to 3 and selects `rs1[8*L + 7 : 8*L]`. For 16-bit elements it is 0 or 1 and selects `rs1[16*L + 15 : 16*L]`. Other values fault.
 - `u8` and `u16` are zero-extended, and `i8` and `i16` are sign-extended.
 - `space`, `rs2`, `rs3` and `imm16[15:2]` must be 0.
 - Static types: the source is not checked. The result is `u32` for `u8` and `u16`, and `i32` for `i8` and `i16`, as for `LD`.
@@ -376,6 +376,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
+- **0.9** (2026.12.22): Wording follows `docs/glossary.md` (DEC-065).
 - **0.8** (2026.12.22): Applied DEC-058 to DEC-061. Added ISA-071 to ISA-076, ISA-088 and ISA-089. Encoded `f16` and `f16x2` arithmetic, `f16` in `CVT`, `SFU` and `SHFL`, which completes Stage 3.
 - **0.7** (2026.12.22): Applied DEC-055 to DEC-057.
 - **0.6** (2026.12.22): Applied DEC-050. Added ISA-063 and ISA-064. Encoded `PACK` and `UNPACK`, which completes Stage 2.

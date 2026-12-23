@@ -1,12 +1,12 @@
 # Simulator & Verification Specification
 
-Rev: 0.8
+Rev: 0.9
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`.
 
 ## 1. Role of the Python Simulator
-The Python interpreter (`sim/core.py`) is both a **golden architectural oracle** and a **strict SIMT sanitizer**: it defines the correct result of a program and reports every program error it can detect.
+The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **strict SIMT sanitizer**: it defines the correct result of a program and reports every program error it can detect.
 
 **SIM-009** The simulator is functional (instruction-accurate) only. Each step executes one whole instruction of one warp, atomically across its 8 lanes. It models no cycles, beats or latencies, except that the bank conflict counter groups lanes into beats (SIM-006, DEC-051). Cycle accuracy belongs to SystemVerilog and Verilator later, verified by step-on-commit tandem co-simulation against this simulator.
 
@@ -14,10 +14,10 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 
 ## 2. Requirements
 - **SIM-001** **Encoding Verification:** Bijective round-trip (`asm -> u64 -> disasm -> u64`), disjoint opcode/bitfield check, and fault-on-reserved-bits.
-- **SIM-002** **Poison / Uninitialized Tracking:** A `valid` shadow state per register lane, predicate lane and memory byte. Reading an uninitialized one in an active lane raises a simulator error. Registers are poisoned again for every new warp. Each half of a register has its own state, and an instruction faults only for a half that it reads: `f16` operands, `ST.u8`, `ST.u16`, `PACK` (except `.sat`) and `UNPACK` read only the halves they use. `SEL.f16` and `SHFL.f16` copy the state along and need only one valid half. (DEC-058)
-- **SIM-003** **SIMT Control-Flow Checks:** Detect `EXEC == 0` infinite loops (step budget watchdog), divergent `BAR` (active mask $\ne$ workgroup launch mask), partial-workgroup `BAR` deadlocks (one warp exits while another waits), `EXIT` with `EXEC` $\ne$ `launch_mask` (ARCH-032), and `SETEXEC` of lanes outside `launch_mask` (ARCH-031).
+- **SIM-002** **Poison / Uninitialized Tracking:** A `valid` shadow state per register lane, predicate lane and memory byte. Reading an uninitialized one in an active lane is a program error. Registers are poisoned again for every new warp. Each half of a register has its own state, and an instruction faults only for a half that it reads: `f16` operands, `ST.u8`, `ST.u16`, `PACK` (except `.sat`) and `UNPACK` read only the halves they use. `SEL.f16` and `SHFL.f16` copy the state along and need only one valid half. (DEC-058)
+- **SIM-003** **SIMT Control-Flow Checks:** Detect `EXEC == 0` infinite loops (step budget watchdog), divergent `BAR` (`EXEC` $\ne$ `launch_mask`), partial-workgroup `BAR` deadlocks (one warp exits while another waits), `EXIT` with `EXEC` $\ne$ `launch_mask` (ARCH-032), and `SETEXEC` of lanes outside `launch_mask` (ARCH-031).
 - **SIM-004** **Warp-Interleaving Fuzzer:** Support both deterministic round-robin and seeded **random ready-warp selection** per step to expose missing `BAR` or `ATOM_ADD` synchronization.
-- **SIM-005** **Memory Race Detector:** Flag intra-warp write-write conflicts (two active lanes writing different values to the same address in one `ST`) and cross-warp `LDS` or `GLOB` hazards within a workgroup without an intervening `BAR`, even if the values match. Also flag `GLOB` conflicts between workgroups of one launch. (ARCH-043, ARCH-044, DEC-042)
+- **SIM-005** **Memory Race Detector:** Flag intra-warp write-write conflicts (two active lanes writing different values to the same address in one `ST`) and cross-warp `LDS` or `GLOB` races within a workgroup without an intervening `BAR`, even if the values match. Also flag `GLOB` conflicts between workgroups of one launch. (ARCH-043, ARCH-044, DEC-042)
   - Cross-workgroup checks cover `GLOB` only: `LDS` is private to each workgroup.
   - `BAR` does not clear cross-workgroup `GLOB` conflicts. They last until the launch ends.
   - `ATOM_ADD` against `ATOM_ADD` is always race-free. Against an unordered `LD` or `ST` of the same bytes it is a race (DEC-045).
@@ -25,7 +25,7 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 - **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. (DEC-043) An `f16` write is listed as `v0.l` or `v0.h` with 16-bit values, because the RTL does not know the other half. A copy of a half-written register lists both halves, with `null` where a lane has no value. (DEC-058)
 - **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation harness injects the RTL trace value into the functional model. Without one it counts instructions issued by the core. (DEC-026, DEC-044)
 - **SIM-010** **Launch Order:** Workgroups launch in row-major order, each as soon as all its warps, registers and `LDS` fit, so several can be resident. Programs must not rely on it. (DEC-044)
-- **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated raises a simulator error. Address 0 is never mapped. (DEC-041)
+- **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated is a program error. Address 0 is never mapped. (DEC-041)
 - **SIM-012** **Target Profiles:** The simulator runs as one target from `spec/targets.yaml`. The target sets the launch limits (TGT-002), the number of resident warps and the counters of SIM-006. Other parameters have no effect, because they change only timing or area (SIM-009). (DEC-048)
 - **SIM-013** **Trace File:** A trace file is JSONL and can be read without any other file. (DEC-062)
   - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `stage`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits).
@@ -47,6 +47,7 @@ The Python interpreter (`sim/core.py`) is both a **golden architectural oracle**
 ---
 
 ## Changelog
+- **0.9** (2026.12.22): Wording follows `docs/glossary.md` (DEC-065).
 - **0.8** (2026.12.22): Applied DEC-062: added SIM-013.
 - **0.7** (2026.12.22): Applied DEC-058: SIM-002 and SIM-007 track register halves.
 - **0.6** (2026.12.22): Applied DEC-051: bank conflicts are counted per beat.

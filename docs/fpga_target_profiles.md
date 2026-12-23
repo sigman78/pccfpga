@@ -9,7 +9,7 @@ IDs follow `docs/conventions.md`. The tables are generated from `spec/targets.ya
 
 To keep the GPU core portable across consumer FPGAs—from a modest **Lattice ECP5** to a mid-range **AMD/Xilinx Artix-7 or UltraScale+**—we strictly separate the **Architectural Contract (ISA)** from the **Microarchitectural Profile (Target Parameters)**. (DEC-048)
 
-- **TGT-001** **What stays fixed (Binary Compatibility):** The 64-bit instruction encoding, 8-thread logical warp size ($W = 8$), untyped 32-bit register semantics, `EXEC`-mask divergence model, and memory-space semantics never change. A `.hex` binary compiled for Stage $N$ computes the same results on every target that supports Stage $N$ and accepts its launch (TGT-002), provided it has no races and does not depend on `sr_clock` or on the order of atomics.
+- **TGT-001** **What stays fixed (Binary Compatibility):** The 64-bit instruction encoding, 8-thread warp size ($W = 8$), untyped 32-bit register semantics, `EXEC`-mask divergence model, and memory-space semantics never change. A `.hex` binary compiled for Stage $N$ computes the same results on every target that supports Stage $N$ and accepts its launch (TGT-002), provided it has no races and does not depend on `sr_clock` or on the order of atomics.
 - **What scales (Hardware Profile):** Physical lane count (beats per warp), BRAM/EBR sizing, DSP multiplier sharing/pipelining, LDS bank count, and cache/coalescer complexity are parameterized. On smaller or slower 4-LUT FPGAs like ECP5, the core trades peak single-cycle width for **time-sliced multi-beat execution** and **deeper pipelining**—hiding the extra latency with resident warps while preserving the exact same software and verification flow.
 
 **TGT-002** **Launch limits:** A target refuses a launch that exceeds any of these. Nothing else about a target may make a valid program fail.
@@ -35,7 +35,7 @@ These parameters define a hardware build. They are passed to the Python simulato
 | Parameter | Values | Simulator | Description |
 | :--- | :--- | :--- | :--- |
 | `STAGE_MAX` | `0`, `1`, `2`, `3` | Limits | Highest supported ISA stage (`0`: minimal int, `1`: SIMT/LDS, `2`: fixed-point, `3`: FP16/SFU/SHFL) |
-| `WARP_SIZE` | `8` | Limits | Logical threads per warp ($W$). Fixed in v1 so `EXEC` and `VOTE` masks stay 8-bit |
+| `WARP_SIZE` | `8` | Limits | Threads per warp ($W$). Fixed in v1 so `EXEC` and `VOTE` masks stay 8-bit |
 | `PHYS_LANES` | `1`, `2`, `4`, `8` | Counters | Physical SIMD execution lanes. A warp is pumped over `WARP_SIZE / PHYS_LANES` beats |
 | `MAX_WARPS` | `4`, `8`, `16` | Limits | Maximum resident warps per core (hides BRAM, DSP and DRAM latency) |
 <!-- /gen -->
@@ -44,11 +44,11 @@ These parameters define a hardware build. They are passed to the Python simulato
 <!-- gen:params_memory -->
 | Parameter | Values | Simulator | Description |
 | :--- | :--- | :--- | :--- |
-| `VGPR_POOL_PER_LANE` | `256`, `512`, `1024` | Limits | Vector registers per *logical* lane (`512` matches 18 Kb EBRs; `1024` matches 36 Kb BRAMs). Limits the sum of `vgpr_count` over resident warps |
+| `VGPR_POOL_PER_LANE` | `256`, `512`, `1024` | Limits | Vector registers per lane (`512` matches 18 Kb EBRs; `1024` matches 36 Kb BRAMs). Limits the sum of `vgpr_count` over resident warps |
 | `VGPR_READ_PORTS` | `2`, `3` | — | Physical read ports per lane bank. `2` fetches `rs3` on a staggered beat (TGT-004) |
 | `REG_RAM_OUTREG` | `0`, `1` | — | Use the BRAM/EBR output register (`1` adds a cycle of read latency for higher $F_{max}$) |
 | `IMEM_DEPTH` | `512`, `1024`, `2048` | Limits | Instruction memory depth in 64-bit words (`512` = 4 KB = 1x 36 Kb BRAM or 2x 18 Kb EBRs) |
-| `LDS_BYTES` | `8192`, `16384` | Limits | Shared Memory (LDS) capacity per core, in bytes |
+| `LDS_BYTES` | `8192`, `16384` | Limits | `LDS` capacity per core, in bytes |
 | `LDS_BANKS` | `2`, `4`, `8` | Counters | Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Fewer banks shrink the crossbar |
 <!-- /gen -->
 
