@@ -7,7 +7,7 @@ Each stage adds instructions to `spec/isa.yaml`, then the simulator, then kernel
 | 0 | Integer ALU, `LD`/`ST` in `GLOB`, `BRA`, `EXIT` | Vector add, strided fill, 2D gradient (`tests/test_stage0.py`) | **Done** |
 | 1 | Predicates, `EXEC` control, calls, `LDS`/`CONST`, `ATOM_ADD`, `BAR` | Divergent `if/else`, parallel reduction in `LDS`, tile binner (`tests/test_stage1.py`), all passing under random warp scheduling | **Done** |
 | 2 | Fixed-point `FMA`, `MULHI`, `CVT`, `PACK`/`UNPACK` | `FMA` corner cases, GEMM, 64 × 64 compute rasterizer (`tests/test_stage2.py`, `tests/test_core_fma.py`) | **Done** |
-| 3 | `f16`, `SFU`, `SHFL`, `TEX` | Not chosen | **Next.** Outlined; needs ISS-010, ISS-011 and ISS-027 decided |
+| 3 | `f16`, `SFU`, `SHFL`, `TEX` | Not chosen | **Next.** Drafted; waits for ISS-032 |
 
 ## After Stage 3: example kernels
 Requested by the user on 2026-12-22. A set of examples that run in the simulator, from basic to advanced:

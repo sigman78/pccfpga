@@ -60,3 +60,6 @@ name the issue they close.
 | **DEC-052** | ISS-029 | `ecp5_25f` has `MAX_WARPS = 8`, with its 256-word vGPR pool unchanged. | `spec/targets.yaml` |
 | **DEC-053** | ISS-028 | Where the target proposal gave two values, the first applies. | `spec/targets.yaml` |
 | **DEC-054** | ISS-030 | `FMA_UNITS` divides `PHYS_LANES` in both modes. `LDS_BANKS` is a power of 2 and at least `PHYS_LANES`. Stage 3 requires `HAS_FP16` and `HAS_SFU`, and they require Stage 3. A future `HAS_TMU` would require Stage 3 but stay optional there. | TGT-003 |
+| **DEC-055** | ISS-010 | A scalar `f16` write keeps the other half of `rd`. In `CVT`, `imm16[3]` selects the source half and `imm16[4]` the destination half. | ISA-062, ISA-070 |
+| **DEC-056** | ISS-011 | `MIN` and `MAX` accept `f16x2`. `CMP` accepts only `f16`. | ISA-070 |
+| **DEC-057** | ISS-027 | The `FMA` checker details stay as built. | ISA-086 |
