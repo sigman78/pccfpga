@@ -182,7 +182,7 @@ class Core:
     and the counters. A program without races computes the same results on every target that it
     fits (TGT-001, SIM-012).
     `seed` selects random ready-warp scheduling; None is round-robin (SIM-004). `clock` supplies
-    `sr_clock` values, so a co-simulation harness can inject them (SIM-008). By default it counts
+    `sr_clock` values, so a co-simulation can inject them (SIM-008). By default it counts
     the instructions issued. `step_budget` limits the instructions of each warp.
     """
 
@@ -292,17 +292,25 @@ class Core:
         while self._ready:
             if self._rng:
                 self._ready.rotate(-self._rng.randrange(len(self._ready)))
-            warp = self._ready.popleft()
-            self.step(warp)
-            if warp.done:
-                self._free_slots.append(warp.slot)
-                self._free_slots.sort()
-                if warp.group.exited == self.warps_per_group:
-                    self._lds_free += self.kernel.lds_bytes
-                self.dispatch()
-            elif not warp.waiting:
-                self._ready.append(warp)
+            self.advance(self._ready[0])
         return self.counters
+
+    def advance(self, warp: Warp) -> None:
+        """Run one instruction of a ready warp, and launch what fits if the warp then ends.
+
+        The warp goes to the back of the queue unless it ended or waits at a barrier. A
+        co-simulation calls this with the warp that the RTL chose (SIM-015).
+        """
+        self._ready.remove(warp)
+        self.step(warp)
+        if warp.done:
+            self._free_slots.append(warp.slot)
+            self._free_slots.sort()
+            if warp.group.exited == self.warps_per_group:
+                self._lds_free += self.kernel.lds_bytes
+            self.dispatch()
+        elif not warp.waiting:
+            self._ready.append(warp)
 
     def step(self, warp: Warp) -> None:
         """Run one instruction of `warp`."""
@@ -543,7 +551,7 @@ class Core:
         if len(group.waiting) == self.warps_per_group:
             for other in group.waiting:
                 other.waiting = False
-                if other is not warp:  # run() puts the current warp back itself
+                if other is not warp:  # advance() puts the current warp back itself
                     self._ready.append(other)
             group.waiting = []
             group.epoch += 1
@@ -828,6 +836,20 @@ def run(words: list[int], kernel: KernelDescriptor, memory: Memory, **options) -
     return Core(words, kernel, memory, **options).run()
 
 
+def trace_header(core: Core, about: str = "", seed: int | None = None) -> dict:
+    """The first line of a trace file, which describes the launch (SIM-013)."""
+    header = {
+        "trace": 1,
+        "isa_rev": core.isa.rev,
+        "target": core.target.name,
+        "stage": core.stage,
+        "seed": seed,
+        "kernel": asdict(core.kernel),
+        "program": [f"{word:016x}" for word in core.words],
+    }
+    return header | ({"about": about} if about else {})
+
+
 def run_traced(
     path: Path,
     words: list[int],
@@ -843,17 +865,7 @@ def run_traced(
     """
     core = Core(words, kernel, memory, **options)
     path.parent.mkdir(parents=True, exist_ok=True)
-    header = {
-        "trace": 1,
-        "isa_rev": core.isa.rev,
-        "target": core.target.name,
-        "stage": core.stage,
-        "seed": options.get("seed"),
-        "kernel": asdict(kernel),
-        "program": [f"{word:016x}" for word in words],
-    }
-    if about:
-        header["about"] = about
+    header = trace_header(core, about, options.get("seed"))
     with open_trace(path, "w") as file:
         core.trace = jsonl_sink(file)
         core.trace(header)

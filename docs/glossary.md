@@ -106,6 +106,11 @@ Two columns list other words for a term:
 | **Fault** | The spec forbids executing the instruction, and the run stops. Examples are illegal encodings and misaligned addresses | Trap, exception | |
 | **Program error** | The program broke a rule that hardware need not notice, such as a race. The simulator reports it and stops, and a trace then ends with `fault` | | Undefined behavior, simulator error |
 | **Poison** | The state of a value that was never written. Reading it is a program error (SIM-002) | Uninitialized value | Garbage |
+| **Commit** | The report of the core that one instruction is finished, with all that it changed (SIM-015) | Retirement | Writeback, which is a pipeline stage |
+| **Co-simulation** | Running the RTL and the simulator in step and comparing each commit | Tandem, lockstep | |
+| **Test bench** | What surrounds the RTL in an HDL simulator: clock, memory, host and checks (`tb/`) | Bench, harness | |
+| **HDL simulator** | Verilator or Icarus Verilog, which runs the RTL. "Simulator" alone is always `sim/core.py` | | Simulator |
+| **Stub core** | A module with the ports of the core that only replays a recorded run (`tb/stub_core.sv`) | | Dummy |
 | **Trace** | The file with a record for each step (SIM-013) | Execution trace | Log |
 | **Cost profile** | Hardware with assumed occupancies and latencies, for estimates (SIM-014). It is a target or a made-up variant of one | Cost model | Target, unless it is one |
 | **Estimated cycles** | The result of replaying a trace with a cost profile. Never "cycles" alone | | Cycles, run time |

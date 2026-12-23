@@ -10,6 +10,8 @@
 | **ISS-035** | Not scheduled | Should special registers hold the position in the grid, `bid * bdim + tid`? Future proposal: `docs/proposals/ISS-035-grid-position.md`. | Kernels compute it |
 | **ISS-037** | Milestone M3 (postponed) | How long do scalar, branch and `EXEC` instructions occupy the pipeline, and how long does their warp wait? This includes the branch of `SAVEXEC` and `SETEXEC`, which depends on the `EXEC` that the same instruction computes (ISA-044). Does a warp stop fetching at these two, as it does at `BRA`, or only if they have a target? The goal for scalar instructions is 1 beat, still to be proven in hardware. | Not specified. The simulator has no timing (SIM-009) |
 | **ISS-039** | Milestone M4 (postponed) | How do the L1 and `CONST` caches treat stores and `ATOM_ADD`, and how large is the `CONST` cache? The specs name only `L1_MODE`. | `tools/trace/memory.py` assumes a write-through L1 that does not allocate on a store, atomics that remove the line, and a `CONST` cache that never evicts |
+| **ISS-040** | Milestone M4 | What does the bus to global memory look like? The specs give only its width and the line size. Open are the protocol (AXI or Wishbone), bursts for a line, several requests at a time with answers out of order, and where `ATOM_ADD` adds. | The test bench has a simple bus: valid/ready handshakes, one bus word per request, answers in order, and an answer for each write (`tb/dram_model.py`). It is enough for M2. The SDRAM of the board has a 16-bit bus, but `MEM_BUS_WIDTH` allows only 32 and more, so something must join two transfers |
+| **ISS-041** | Milestone M4 | How does the test bench learn the order in which the RTL performs the `ATOM_ADD`s of different warps? The old values that they return depend on it. | The simulator performs an `ATOM_ADD` when its commit is checked. A correct core would be reported if atomics commit in another order than memory performs them, or if one waits for an earlier instruction of its warp |
 
 ## Closed
 
@@ -52,3 +54,4 @@ The Rev 0.1 review items A1–D3 were closed as DEC-001 to DEC-026.
 | **ISS-034** | Adjustments before RTL, from traces | DEC-063 |
 | **ISS-036** | `SAVEXEC` and `SETEXEC` with a branch | DEC-068 |
 | **ISS-038** | Gaps and unused parts of the ISA | DEC-071: no change. The evidence is in `docs/proposals/ISS-038-isa-usage.md` |
+| **ISS-042** | Host side of the core | DEC-075 |

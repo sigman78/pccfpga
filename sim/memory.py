@@ -71,6 +71,17 @@ class Memory:
         """Read bytes for inspection. Uninitialized ones read as 0."""
         return bytes(self._data[self._span(addr, size)])
 
+    def differences(self, other: "Memory") -> list[int]:
+        """Addresses of the bytes that differ between two copies of one memory.
+
+        A byte that only one copy has written differs, whatever its value.
+        """
+        if (self._data, self._state) == (other._data, other._state):
+            return []
+        ours, theirs = (zip(m._data, m._state, strict=True) for m in (self, other))
+        pairs = enumerate(zip(ours, theirs, strict=True), self.base)
+        return [addr for addr, (a, b) in pairs if a != b]
+
     def store(self, addr: int, size: int, value: int) -> None:
         """Write the low `size` bytes of a register, as `ST` does."""
         self._check_aligned(addr, size)

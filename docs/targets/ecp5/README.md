@@ -129,9 +129,16 @@ in `.tools/` computes PLL settings.
 - **One unexplained failure:** three of four `synth_ecp5` runs that started together once stopped with `Bad map file`
   in the logic optimizer (ABC). 32 more runs, four at a time, were all fine. If it returns, run them one by one.
 
-## Still unknown
-The board, and with it the package, speed grade, pins, clock source and external memory. nextpnr needs the first
-three. The figures above assume the slowest grade.
+## The board
+A ULX3S (DEC-074). Its files are at [emard/ulx3s](https://github.com/emard/ulx3s).
+
+| Part | Value |
+| :--- | :--- |
+| FPGA | LFE5U-85F-6BG381C: `--85k --package CABGA381 --speed 6` |
+| Oscillator | 25 MHz, on pin G2 |
+| SDRAM | IS42S16160G-7, 32 MB, 16-bit bus, single data rate |
+
+The figures above are for speed grade 6, so they apply to this board.
 
 ## Sources
 | Document | Revision | Used for |

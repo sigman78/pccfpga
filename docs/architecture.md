@@ -1,6 +1,6 @@
 # Architecture Specification
 
-Rev: 0.8
+Rev: 0.9
 Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.
@@ -94,9 +94,16 @@ Without an `else` block, step 1 branches to `.end` and step 2 is left out. ISA-0
 
 The target refuses a launch that exceeds its limits (TGT-002).
 
+**ARCH-051** **Host port:** The host controls the core through these signals. (DEC-075)
+- It writes the program into the instruction memory, one 64-bit word per cycle, while no launch runs.
+- A launch starts in a cycle in which `launch_valid` and `launch_ready` are both 1. The descriptor is read in that cycle. Each of its fields has 32 bits.
+- `launch_ready` is 0 from the next cycle until every warp has exited and global memory has answered every request. So it also tells the host that the results are in memory.
+- `rst` is synchronous. It ends a launch at once and keeps the instruction memory. What is behind the memory bus must be reset with it, so that no answer to an old request is left.
+
 ---
 
 ## Changelog
+- **0.9** (2026.12.23): Applied DEC-075: added ARCH-051.
 - **0.8** (2026.12.23): Applied DEC-068: `if/else` uses the branches of `SAVEXEC` and `SETEXEC.xor`.
 - **0.7** (2026.12.22): Applied DEC-064: added ARCH-046. Wording follows `docs/glossary.md` (DEC-065).
 - **0.6** (2026.12.22): Applied DEC-049: section 2 now gives the values of the default target.

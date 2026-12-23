@@ -1,6 +1,6 @@
 # RTL Bring-Up Handoff: FPGA SIMT GPU Core
 
-**Status:** In progress. M0 is done  
+**Status:** In progress. M0 and M1 are done  
 **Upstream Sources of Truth:** `spec/isa.yaml`, `spec/targets.yaml`, `docs/architecture.md`, `docs/isa.md`, `docs/fpga_target_profiles.md`, `sim/core.py`  
 **Objective:** Translate the verified 64-bit SIMT ISA and target profiles into clean, synthesizable SystemVerilog RTL, verified bit-for-bit against `sim/core.py` via step-on-commit Verilator co-simulation.
 
@@ -63,7 +63,9 @@ Xilinx 36 Kb BRAMs and Lattice ECP5 18 Kb EBRs natively provide **1R1W** in simp
 
 **Do not build a cycle-accurate Python model.** Verify RTL directly against the existing functional oracle `sim/core.py` using **step-on-commit (tandem) co-simulation**:
 
-1. **Testbench Setup:** Verilator + `cocotb` (easiest direct Python integration) or Verilator C++ harness + behavioral DRAM model with configurable latency.
+The contract is SIM-015, and `rtl/core_pkg.sv` has the fields of the commit port. Points 2 and 4 were the first plan, which DEC-073 changed.
+
+1. **Testbench Setup:** Verilator + `cocotb`, with a behavioral DRAM model with configurable latency (`tb/`).
 2. **Commit Tap Interface:** Export a clean monitor port from the core's Commit stage:
    * `commit_valid`, `commit_warp_id`, `commit_pc`, `commit_exec_mask`
    * `commit_rd_en`, `commit_rd_id`, `commit_rd_data[warp_size-1:0]` (or per-beat assembled)
@@ -81,7 +83,7 @@ Build strictly in vertical slices. **Run a synthesis check (Yosys + `nextpnr-ecp
 | Milestone | Scope | Exit Criteria |
 | :--- | :--- | :--- |
 | **M0: Spec Codegen** | **Done.** `tools/gen_sv_pkg.py` reads `spec/isa.yaml` and `spec/targets.yaml` and writes `rtl/isa_pkg.sv` (opcodes, bitfield structs, `type`/`space` enums, special reg IDs, inline constant ROM) and `rtl/target_pkg.sv` (the targets as structs). | The packages pass `verilator --lint-only -Wall`, load in Yosys, match the assembler word for word, and stay 100% driven by YAML (`tests/test_rtl.py`). |
-| **M1: Co-Sim Harness** | Build `tb/` Verilator + `cocotb` testbench, behavioral DRAM model, `.hex` loader, and step-on-commit bridge to `sim/core.py`. | Dummy/stub core passes commit-tap plumbing test. |
+| **M1: Co-Sim Harness** | **Done.** `tb/` has the Verilator + `cocotb` testbench, behavioral DRAM model, `.hex` loader, and step-on-commit bridge to `sim/core.py`. | The stub core passes, and planted errors in every part of a commit are found (`tests/test_cosim.py`). |
 | **M2: 1-Warp Stage 0 Core** | Implement IRAM, Decoder, 1 warp context, 2R1W `vGPR`/`sGPR` BRAMs, 1-cycle INT ALU, `MOVI`, `BRA`, `EXIT`, and simple blocking global `LD`/`ST` (no scoreboard, no coalescer, no cache). | Existing Stage 0 `.hex` kernels (vector add, array fill, 2D gradient) pass bit-exact tandem co-sim. |
 | **M3: 8 Warps + Beats + Scoreboard** | Add 8-warp table, round-robin scheduler, 4-entry Pending-Destination CAM scoreboard, BRAM output registers, and beat-pumping FSM (`phys_lanes` = 4 or 2). | Stage 0 kernels pass with 8 warps and pumped beats; **first synthesis pass confirms BRAM/EBR inference and baseline Fmax**. |
 | **M4: Stage 1 SIMT + Memory** | Add `EXEC`, predicates (`p1–p7`), `CMP`/`PLOG`/`SEL`/`VOTE`/`SAVEXEC`/`SETEXEC`/`CALL`/`RET`, banked LDS with conflict replay, `BAR`, `ATOM_ADD`, coalescer + 4–8 entry MSHR, and FIFO write buffer. | Stage 1 kernels (Mandelbrot, histogram, parallel reduction, tile binner) pass tandem co-sim under randomized DRAM latency; synthesis check passes. |
@@ -97,6 +99,7 @@ tools/
 rtl/
   isa_pkg.sv             # Auto-generated; never hand-edit (done)
   target_pkg.sv          # Auto-generated; never hand-edit (done)
+  core_pkg.sv            # Kernel descriptor and commit port, by hand (done)
   gpu_core.sv            # Top-level single SIMT core
   fetch_unit.sv          # Warp picker, IBuffer, IRAM interface
   decode_unit.sv         # 64-bit decoder, scalar/vector classifier
@@ -107,9 +110,7 @@ rtl/
   fma_pipe.sv            # Stage 2 pipelined 65-bit fixed-point FMA
   lds_unit.sv            # Banked scratchpad + conflict replay crossbar
   lsu_global.sv          # Coalescer, MSHR table, FIFO write buffer
-tb/
-  test_core.py           # cocotb step-on-commit harness against sim/core.py
-  dram_model.py          # Behavioral DRAM with configurable latency/backpressure
+tb/                      # Test bench (done), see docs/development.md
 synth/
   ecp5_85f.ys            # Yosys + nextpnr-ecp5 area/Fmax check script
 ```

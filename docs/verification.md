@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.10
+Rev: 0.11
 Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.
@@ -23,7 +23,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - `ATOM_ADD` against `ATOM_ADD` is always race-free. Against an unordered `LD` or `ST` of the same bytes it is a race (DEC-045).
 - **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique lines of `COALESCE_LINE_BYTES` per `GLOB` instruction), and LDS bank conflicts. Lanes share a beat if `lane // PHYS_LANES` is equal; inactive lanes leave gaps, which assumes that the RTL does not compact them. In each beat, every access to a bank (`(addr >> 2) % LDS_BANKS`) beyond its first is a conflict. Lanes that share a word count once, except for `ATOM_ADD`. (DEC-051)
 - **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. (DEC-043) An `f16` write is listed as `v0.l` or `v0.h` with 16-bit values, because the RTL does not know the other half. A copy of a half-written register lists both halves, with `null` where a lane has no value. (DEC-058)
-- **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation harness injects the RTL trace value into the functional model. Without one it counts instructions issued by the core. (DEC-026, DEC-044)
+- **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation test bench injects the RTL trace value into the functional model. Without one it counts instructions issued by the core. (DEC-026, DEC-044)
 - **SIM-010** **Launch Order:** Workgroups launch in row-major order, each as soon as all its warps, registers and `LDS` fit, so several can be resident. Programs must not rely on it. (DEC-044)
 - **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated is a program error. Address 0 is never mapped. (DEC-041)
 - **SIM-012** **Target Profiles:** The simulator runs as one target from `spec/targets.yaml`. The target sets the launch limits (TGT-002), the number of resident warps and the counters of SIM-006. Other parameters have no effect, because they change only timing or area (SIM-009). (DEC-048)
@@ -38,6 +38,14 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - The simulator does not read the costs, and traces do not contain them, so an estimate never changes a result or the comparison with RTL.
   - Time lines and occupancy views are estimates too.
   - Every estimate names its profile and says that it is an estimate. The costs are guesses until ISS-037 is answered.
+- **SIM-015** **Co-Simulation:** The core has a commit port, `commit_t` in `rtl/core_pkg.sv`. For each commit, the test bench runs the next instruction of the same warp in the simulator and compares the two bit for bit. (DEC-073)
+  - A commit describes one whole instruction, whatever its number of beats. It has the contents of a SIM-007 record, plus the instruction word and the value of `sr_clock` that the instruction saw (SIM-008).
+  - It names the warp by workgroup and `sr_warp_id`, not by warp slot. The dispatcher may choose slots as it likes.
+  - Every instruction commits exactly once, even if no lane is active. Warps may commit in any order. Instructions of one warp may too, because `seq` gives their program order.
+  - `BAR` and `EXIT` commit after everything before them in their warp. Nothing after a `BAR` commits before all warps of the workgroup have committed theirs.
+  - The half of a register that the simulator calls uninitialized is not compared. Hardware copies it without knowing.
+  - After the launch, every warp must have exited, and global memory must be the same byte for byte. This finds stores that the commit port shows but the bus does not, or the reverse.
+  - The simulator runs with all its checks, so a program error is reported as such and not as a difference.
 
 ## 3. Coverage
 
@@ -45,12 +53,13 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 | :--- | :--- |
 | SIM-001 to SIM-006 | Done for every encoded instruction |
 | SIM-007 | JSONL done, analyzed by `tools/trace`. CSV not implemented |
-| SIM-008 | Injection hook done. The harness comes with the RTL |
-| SIM-009 to SIM-014 | Done |
+| SIM-008 to SIM-014 | Done |
+| SIM-015 | Test bench done, and tested with a stub core. There is no real core yet |
 
 ---
 
 ## Changelog
+- **0.11** (2026.12.23): Applied DEC-073: added SIM-015.
 - **0.10** (2026.12.23): Applied DEC-069: added SIM-014. SIM-013 allows an explanation in the first line.
 - **0.9** (2026.12.22): Wording follows `docs/glossary.md` (DEC-065).
 - **0.8** (2026.12.22): Applied DEC-062: added SIM-013.
