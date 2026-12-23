@@ -26,6 +26,11 @@ fmt:
 docs:
     uv run python -m tools.gen_docs
 
+# Draw the diagrams in docs/diagrams/ as SVG. Needs Firefox
+[no-exit-message]
+diagrams:
+    @uv run python -m tools.diagrams
+
 # Regenerate the SystemVerilog packages from spec/isa.yaml and spec/targets.yaml
 rtl:
     uv run python -m tools.gen_sv_pkg
@@ -69,6 +74,16 @@ stress *args:
 [no-exit-message]
 sim *args:
     @uv run python -m sim.core {{args}}
+
+# Run kernels on the RTL and save traces with real times: just rtl-trace sobel. Without arguments: all
+[no-exit-message]
+rtl-trace *args:
+    @uv run python -m tools.rtl_trace {{args}}
+
+# Say what kernels wait for on the RTL: just bottlenecks sobel. Without arguments: all, into docs/
+[no-exit-message]
+bottlenecks *args:
+    @uv run python -m tools.bottlenecks {{args}}
 
 # Analyze a trace: just trace warps mandelbrot. Without arguments: list them
 [no-exit-message]

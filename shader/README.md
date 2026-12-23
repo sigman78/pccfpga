@@ -62,13 +62,9 @@ In all but `gradient`, vector arithmetic fills more than 75% of the cycles (meas
 faster clock would help, and faster memory would not.
 
 ## The hardware
-```text
-serial port -> host_port ---+--> program and registers
-                            |
-        frame_sequencer ----+--> memory_port --> sdram_port --> SDRAM
-         |  launches        |                        |
-        gpu_core -----------+                     scanout --> display
-```
+[`docs/microarchitecture.md`](../docs/microarchitecture.md) has pictures of the unit, the core and the way to memory.
+
+![Blocks of the shader unit](../docs/diagrams/shader-unit.svg)
 
 - **`frame_sequencer`** writes the uniforms of an image, launches the kernel, waits, and hands the image to the display.
   Three framebuffers are used in turn.

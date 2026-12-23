@@ -92,6 +92,7 @@ Two columns list other words for a term:
 | **Beat** | The time in which the physical lanes start one group of lanes. A vector instruction needs `WARP_SIZE / PHYS_LANES` beats | | Cycle, pass |
 | **Occupancy** | The number of beats an instruction keeps the lanes busy, so that no other instruction can start there | | Latency, cost |
 | **Latency** | The cycles until the result of an instruction can be used | | Occupancy |
+| **Fetch interval** | The cycles from one instruction of a warp to its next, if that waits for no result | | Latency |
 | **Cycle** | One period of the core clock. The simulator has none (SIM-009), and trace tools only estimate them (SIM-014) | Clock, clock cycle | Beat, step |
 | **Resident** | A warp or workgroup that holds registers in the core. It may be waiting | | In flight, which is about instructions. Active, which is about lanes |
 | **Ready** | A resident warp that may issue: it has not ended and does not wait at a barrier | Runnable, eligible | |
@@ -116,6 +117,7 @@ Two columns list other words for a term:
 | **Co-simulation** | Running the RTL and the simulator in step and comparing each commit | Tandem, lockstep | |
 | **Test bench** | What surrounds the RTL in an HDL simulator: clock, memory, host and checks (`tb/`) | Bench, harness | |
 | **HDL simulator** | Verilator or Icarus Verilog, which runs the RTL. "Simulator" alone is always `sim/core.py` | | Simulator |
+| **Probe** | A module of the test bench that is bound into the core and notes when things happen (`tb/core_probe.sv`). Synthesis never sees it | | Monitor |
 | **Stub core** | A module with the ports of the core that only replays a recorded run (`tb/stub_core.sv`) | | Dummy |
 | **Trace** | The file with a record for each step (SIM-013) | Execution trace | Log |
 | **Cost profile** | Hardware with assumed occupancies and latencies, for estimates (SIM-014). It is a target or a made-up variant of one | Cost model | Target, unless it is one |

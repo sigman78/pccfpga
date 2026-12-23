@@ -26,6 +26,8 @@ module shader_tb;
   int unsigned model_errors;
   // The bench sets `save` to copy memory to a file, one 16-bit half per line.
   logic save = 0;
+  // It sets these to fill memory from such a file, and the program from a .hex file.
+  logic fill = 0, fill_program = 0;
   int unsigned from = 0, count = 0;  // halves of words
   int unsigned images = 0;  // that were shown completely
   int unsigned lates = 0;
@@ -124,6 +126,11 @@ module shader_tb;
   );
 
   always @(posedge save) $writememh("save.hex", sdram.mem, from, from + count - 1);
+  always @(posedge fill) $readmemh("fill.hex", sdram.mem, from, from + count - 1);
+  always @(posedge fill_program) $readmemh("program.hex", unit.core.imem, 0, count - 1);
+
+  // With +show, the display reads buffer 0 from the start, and not only when an image is finished.
+  initial if ($test$plusargs("show")) force unit.sequencer.show = 1'b1;
 
   // Counted with this clock: the pixel clock is slower, and sees such a short pulse only at some
   // phases.

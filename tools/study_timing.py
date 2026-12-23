@@ -2,15 +2,13 @@
 
 Usage: python -m tools.study_timing
 
-First come cycles counted on the RTL in co-simulation, for single instructions, small loops and
-several variants of the core. Then come estimates (SIM-014) for the larger kernels, with the costs
-in spec/costs.yaml and with changed ones. The command fails if the cost model does not have the
-measured latencies.
+First come cycles counted on the RTL in co-simulation, for small loops and several variants of the
+core. Then come estimates (SIM-014) for the larger kernels, with the costs in spec/costs.yaml and
+with changed ones. `tools.study_instructions` measures single instructions.
 """
 
 import json
 import struct
-import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -18,10 +16,9 @@ from pathlib import Path
 from sim.asm import parse
 from sim.core import KernelDescriptor
 from sim.memory import Memory
-from sim.target import load_target
 from tb import cosim
-from tools.trace.cost import CostAnalysis, CostModel, Costs, estimate_all, load_costs
-from tools.trace.reader import Program, Trace
+from tools.trace.cost import CostAnalysis, Costs, estimate_all, load_costs
+from tools.trace.reader import Trace
 from tools.usage import KERNELS, measure
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,30 +28,6 @@ VARIANTS: dict[str, tuple[str, cosim.Parameters]] = {
     "4 lanes (`reference`)": ("reference", ()),
     "2 scoreboard entries": (TARGET, (("ENTRIES", 2),)),
     "8 scoreboard entries": (TARGET, (("ENTRIES", 8),)),
-}
-# One instruction, repeated. {n} counts, {r} is one of 8 registers in turn.
-ALU, BRANCH, EXEC = "scalar, each needs the one before", "BRA.z, taken", "SETEXEC"
-THIRD = "vector, 3 different vGPRs"
-VECTOR, VECTOR_SFU = "vector, independent", "vector SFU, independent"
-LOADS = {"lds": "LD.lds, each needs the one before", "const": "LD.const, the same"}
-LOADS |= {"l1_hit": "LD.glob that hits, the same"}
-REPEATED = {
-    "scalar, independent": "ADD.u32 s{r}, s0, c_one",
-    ALU: "ADD.u32 s1, s1, c_one",
-    "scalar SFU, each needs the one before": "SFU.f16.sin s1, s1",
-    VECTOR: "ADD.u32 v{r}, v0, c_one",
-    VECTOR_SFU: "SFU.f16.sin v{r}, v0",
-    "vector, each needs the one before": "ADD.u32 v1, v1, c_one",
-    THIRD: "FMA.f16 v{r}, v0, v9, v10",
-    BRANCH: "BRA.z sr_zero, .l{n}\n.l{n}:",
-    "BRA.nz, not taken": "BRA.nz sr_zero, .l{n}\n.l{n}:",
-    "BRA": "BRA .l{n}\n.l{n}:",
-    EXEC: "SETEXEC s9",
-    "BAR": "BAR",
-    LOADS["lds"]: "LD.b32.lds s10, [s10 + sr_zero + 0]",
-    LOADS["const"]: "LD.b32.const s10, [s10 + sr_zero + 0]",
-    LOADS["l1_hit"]: "LD.b32.glob s11, [s11 + sr_zero + 0]",
-    "vector LD.glob that hits, independent": "LD.b32.glob v{r}, [s11 + v11 + 0]",
 }
 LOOP_END = "ADD.u32 s0, s0, c_neg_one\nBRA.nz s0, .loop\nEXIT"
 # Loops of 40 rounds
@@ -93,15 +66,6 @@ def count(variant: str, source: str, warps: int) -> tuple[int, int]:
         for record in trace:
             analysis.add(record)
         return outcome.cycles, analysis.estimate().cycles
-
-
-def per_instruction(variant: str, line: str, warps: int) -> float:
-    """Cycles that one more copy of an instruction adds to the launch, for each warp."""
-    short, long = (
-        SETUP + "\n".join(line.format(n=n, r=n % 8 + 1) for n in range(copies)) + "\nEXIT"
-        for copies in (40, 80)
-    )
-    return (count(variant, long, warps)[0] - count(variant, short, warps)[0]) / 40
 
 
 def loop(variant: str, body: str, warps: int) -> tuple[int, int]:
@@ -152,12 +116,6 @@ def main() -> None:
         for task in [pool.submit(cosim.build, "gpu_core", *v) for v in VARIANTS.values()]:
             task.result()
     with ProcessPoolExecutor(12) as pool:
-        repeated = {
-            (line, v, w): pool.submit(per_instruction, v, REPEATED[line], w)
-            for line in REPEATED
-            for v in names[:2]
-            for w in (1, 8)
-        }
         loops = {
             (body, v, w): pool.submit(loop, v, LOOPS[body], w)
             for body in LOOPS
@@ -165,13 +123,9 @@ def main() -> None:
             for w in (1, 2, 4, 8)
         }
         large = {kernel: pool.submit(estimate, kernel) for kernel in KERNELS}
-        cycles = {key: task.result() for key, task in repeated.items()}
         rounds = {key: task.result() for key, task in loops.items()}
         estimates = {kernel: task.result() for kernel, task in large.items()}
 
-    for warps in (1, 8):
-        rows = {n: [f"{cycles[n, v, warps]:.2f}" for v in names[:2]] for n in REPEATED}
-        table(f"RTL: cycles for one more instruction in each of {warps} warps", names[:2], rows)
     for body in LOOPS:
         rows = {f"{w} warps": [f"{rounds[body, v, w][0]:,}" for v in names] for w in (1, 2, 4, 8)}
         table(f"RTL: cycles of `{body}`", names, rows)
@@ -191,24 +145,12 @@ def main() -> None:
     rows = {k: [f"{ratio:.2f}" for ratio in r] for k, r in ratios.items()}
     table("ESTIMATES: time relative to the core as built", shown, rows)
 
-    used, target = load_costs()[TARGET], load_target(TARGET)
-    beats = target.warp_size // target.phys_lanes
-    found = {"alu": ALU, "branch": BRANCH, "exec": EXEC, "barrier": "BAR", **LOADS}
-    measured = {name: round(cycles[line, "default", 1]) - 1 for name, line in found.items()}
-    measured["third_vgpr"] = round(cycles[THIRD, "default", 8] / 8) - beats
-    wanted = {name: {**used.latency, **used.occupancy}[name] for name in measured}
-    program = Program(parse(REPEATED[VECTOR_SFU].format(r=1)).words(), target)
-    measured["beats of a vector SFU"] = round(cycles[VECTOR_SFU, "default", 8] / 8)
-    wanted["beats of a vector SFU"] = CostModel(program, used).use(0).beats
-    print(f"\nmeasured: {measured}\nin the cost model: {wanted}")
     data = {
-        "cycles_per_instruction": [[*key, value] for key, value in cycles.items()],
         "loops": [[*key, *value] for key, value in rounds.items()],
         "estimated_cycles": estimates,
     }
     path = ROOT / "build" / "timing.json"
     path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
-    sys.exit(measured != wanted)
 
 
 if __name__ == "__main__":

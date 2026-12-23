@@ -1,7 +1,8 @@
 # Trace Tools
 
 Tools that analyze what a kernel did, from the trace that the simulator writes (SIM-007). They count
-instructions, because the simulator has no timing (SIM-009). Only `cost` estimates cycles, from assumed costs.
+instructions, because the simulator has no timing (SIM-009). Only `cost` estimates cycles, from assumed costs, and
+`times` shows real ones, from a trace of the RTL.
 
 ```text
 just example mandelbrot --report    draw, record and open the report
@@ -24,6 +25,7 @@ name can be copied into `-w`.
 | `profile` | Which instructions run most? How full are their lanes, and how do they use memory? |
 | `cost` | How many cycles might it take, and what would the core wait for? |
 | `cost --compare` | How would the other targets and made-up hardware do? |
+| `times` | Where did instructions really wait? Only for a trace of `just rtl-trace` |
 | `memory` | Which loads are scalar, uniform or scattered? How many lines and L1 hits do they need? |
 | `memory -w X/Y/N` | Which addresses did one warp access, in order? |
 | `warps` | Which warps lose lanes, which instruction caused it, and who waits at barriers? |
@@ -43,6 +45,8 @@ just trace show -w 0/0/1 --writes v5            history of one register
 just trace show --addr 0x1040                   every access to one byte
 just trace show --writes v5 --type q16_16       the same bits, read as another type
 just trace cost raster-2 --set memory=100       the same launch with slower memory
+just rtl-trace sobel                            the same kernel on the RTL, with real times
+just trace times sobel-rtl --top 10             the 10 instructions that cost the most cycles there
 just trace memory --space glob --pattern scalar --pattern uniform
                                                 loads of one value for a whole warp
 ```

@@ -49,6 +49,8 @@ just trace show squares
 | `just sim FILE` | Run a `.s` or `.hex` kernel. `--trace` records it in `build/trace` |
 | `just bench --open` | Compare all these kernels on one page: estimated time lines, occupancy, memory and use of the ISA. Also writes `build/bench.md` and `build/bench.json` for scripts and language models |
 | `just usage` | Show which parts of the ISA all these kernels use, and what they are missing |
+| `just rtl-trace [NAME ...]` | Run example and stress kernels on the RTL, and save traces that say when each instruction ran |
+| `just bottlenecks [NAME ...]` | Say which blocks and instructions of the core these kernels and the shaders wait for, on the RTL |
 | `just trace [COMMAND NAME]` | List or analyze traces. See [`tools/trace/README.md`](tools/trace/README.md) |
 | `uv run python -m sim.asm kernel.s -o kernel.hex --stage 1` | Assemble to `.hex` |
 
@@ -61,6 +63,7 @@ just sim kernel.hex --target reference --block 8 1 --lds 256 --buffer in.bin --d
 ## Documentation
 - [`docs/isa.md`](docs/isa.md): the instruction set
 - [`docs/architecture.md`](docs/architecture.md): warps, registers, memory and how a kernel is launched
+- [`docs/microarchitecture.md`](docs/microarchitecture.md): pictures of the pipeline, the memory path and the shader unit
 - [`docs/fpga_target_profiles.md`](docs/fpga_target_profiles.md): how the design scales to different FPGAs
 - [`docs/verification.md`](docs/verification.md): what the simulator checks, and the trace format
 - [`docs/glossary.md`](docs/glossary.md): the terms used here

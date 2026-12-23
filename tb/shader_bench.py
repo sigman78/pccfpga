@@ -8,6 +8,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.triggers import FallingEdge, First, RisingEdge, Timer
+from cocotb.utils import get_sim_time
 
 from shader.toy import Shader
 from shader.unit import (
@@ -70,15 +71,19 @@ class Host:
         return list(struct.unpack(f"<{count}I", await answer))
 
 
+async def pulse(signal) -> None:
+    await Timer(1, "ns")
+    signal.value = 1
+    await Timer(1, "ns")
+    signal.value = 0
+    await Timer(1, "ns")
+
+
 async def save(dut, address: int, size: int) -> Words:
     """Read memory at once, and not over the serial port."""
     getattr(dut, "from").value = address // 2
     dut.count.value = size // 2
-    await Timer(1, "ns")
-    dut.save.value = 1
-    await Timer(1, "ns")
-    dut.save.value = 0
-    await Timer(1, "ns")
+    await pulse(dut.save)
     text = Path("save.hex").read_text().split()
     halves = [int(half, 16) for half in text if half[0] not in "/@"]
     return [low | high << 16 for low, high in zip(halves[::2], halves[1::2], strict=True)]
@@ -88,10 +93,13 @@ class Session:
     def __init__(self, dut, scale: int, result: Result):
         self.dut, self.host, self.result = dut, Host(dut), result
         self.layout = Layout(640 // scale, 480 // scale)
+        self.last_refresh = -1e9  # us
+        cocotb.start_soon(self.watch())
 
     async def start(self, buttons: int) -> None:
         await Timer(300, "ns")
         self.dut.rst.value = 0
+        self.last_refresh = get_sim_time("us") - 1200  # it starts with the first line
         self.dut.buttons.value = buttons
         while not await self.get(Register.STATUS) & Status.READY:
             pass
@@ -105,6 +113,22 @@ class Session:
 
     async def write(self, address: int, words: Words) -> None:
         await self.host.write(address, words)
+
+    async def fill(self, address: int, data: bytes) -> None:
+        halves = memoryview(data).cast("H")
+        Path("fill.hex").write_text("\n".join(f"{half:04x}" for half in halves))
+        getattr(self.dut, "from").value = address // 2
+        self.dut.count.value = len(halves)
+        await pulse(self.dut.fill)
+
+    async def program(self, words: Words) -> None:
+        Path("program.hex").write_text("\n".join(f"{word:016x}" for word in words))
+        self.dut.count.value = len(words)
+        await pulse(self.dut.fill_program)
+
+    async def save(self, address: int, size: int) -> None:
+        words = await save(self.dut, address, size)
+        self.result.saved.append(struct.pack(f"<{len(words)}I", *words))
 
     async def read(self, address: int, count: int) -> None:
         self.result.answers.append(await self.host.read(address, count))
@@ -134,6 +158,17 @@ class Session:
     async def refreshes(self, count: int) -> None:
         for _ in range(count):
             await RisingEdge(self.dut.vsync)
+
+    async def visible(self) -> None:
+        """Lines are read from memory from 1.1 ms after `vsync` to 16.4 ms after it."""
+        if not 1200 < get_sim_time("us") - self.last_refresh < 8000:
+            await RisingEdge(self.dut.vsync)
+            await Timer(1200, "us")
+
+    async def watch(self) -> None:
+        while True:
+            await RisingEdge(self.dut.vsync)
+            self.last_refresh = get_sim_time("us")
 
     async def display(self) -> None:
         await self.refreshes(4)

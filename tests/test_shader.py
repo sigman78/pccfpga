@@ -4,6 +4,7 @@ import random
 import re
 import struct
 import subprocess
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -26,8 +27,8 @@ from shader.unit import (
 from sim.asm import C, parse
 from sim.core import KernelDescriptor, run
 from sim.memory import Memory
-from tb import cosim, shader_sim
-from tools import bitstream, toolchain
+from tb import cosim, shader_sim, unit_run
+from tools import bitstream, bottlenecks, study_memory, toolchain
 
 needs_tools = pytest.mark.skipif(not cosim.available(), reason="needs the tools and a compiler")
 FREE = 0x300000  # memory that no shader uses
@@ -358,3 +359,73 @@ def test_layout():
     assert ends[-1] <= FREE
     with pytest.raises(ValueError, match="multiples of 8"):
         Layout(321, 240)
+
+
+# What limits an access was measured without this analysis, in docs/targets/ecp5/memory.md.
+@needs_tools
+@pytest.mark.parametrize(
+    "name, blocks",
+    [
+        ("`LD.glob` scalar, hit", {"stages", "lanes"}),
+        ("`LD.glob` 8 lanes, hit", {"lanes"}),
+        ("`LD.glob` 8 lanes, miss, same line", {"copy", "lanes"}),
+        ("`LD.glob` 8 lanes, miss, 8 lines", {"line"}),
+        ("`ST.glob` 8 lanes, same line", {"store"}),
+        ("`ATOM_ADD.glob` 8 lanes, hit", {"atomic"}),
+    ],
+)
+def test_bottlenecks_of_known_cases(name, blocks):
+    [case] = [c for c in study_memory.CASES if c.name == name]
+    words, kernel, size, *_ = study_memory.launch(case, study_memory.WARPS, 512, 0x1000)
+    memory = Memory(size=0x2000 + size)
+    memory.write(memory.alloc(size), bytes(size))
+    shader_sim.build(*unit_run.UNIT)
+    launch = bottlenecks.run_program("case", words, kernel, memory)
+    waits = launch.share(*bottlenecks.WAITS)
+    assert launch.share("slots") > 0.8 * waits > 0.4
+    assert sum(launch.share(block) for block in blocks) > 0.7 * waits
+
+
+@needs_tools
+def test_bottlenecks_page():
+    """The page is current for these launches. The result of `bfs` depends on the order of warps."""
+    names = ["bfs", "scan_shuffle", "shader-gradient"]
+    dark, shown = bottlenecks.run_all(names, (False, True))
+    page = bottlenecks.PAGE.read_text(encoding="utf-8").splitlines()
+    assert len(dark) == 7
+    for launch, other in zip(dark, shown, strict=True):
+        for row in bottlenecks.rows(launch, other):
+            assert row in page, "run `just bottlenecks`"
+
+
+@needs_tools
+def test_memory_page_with_the_sdram():
+    """The page about memory is current: all cases without the display, and one session with it."""
+    size, cases = study_memory.PER_SESSION, study_memory.CASES
+    sessions = [cases[n : n + size] for n in range(0, len(cases), size)]
+    shader_sim.build(*study_memory.UNIT)
+    with ProcessPoolExecutor(4) as pool:
+        lit = pool.submit(study_memory.in_unit, sessions[1], True)
+        tasks = [pool.submit(study_memory.in_unit, session, False) for session in sessions]
+        dark = [pair for task in tasks for pair in task.result()]
+        shown = lit.result()
+    page = study_memory.PAGE.read_text(encoding="utf-8")
+    old = "run `uv run python -m tools.study_memory`"
+
+    def without_display(row: str) -> list[str]:
+        return [cell for n, cell in enumerate(row.split("|")) if n not in (3, 4, 6)]
+
+    rows = [without_display(line) for line in page.splitlines()]
+    for case, pair in zip(cases, dark, strict=True):
+        assert without_display(study_memory.unit_row(case, pair, pair)) in rows, old
+        assert study_memory.shares_row(case, pair) in page, old
+    for case, a, b in zip(sessions[1], dark[size:], shown, strict=False):
+        assert study_memory.unit_row(case, a, b) in page, old
+    for launch in (launch for pair in (*dark, *shown) for launch in pair):
+        sdram, limits = launch.sdram, launch.limits
+        parts = sum(sdram[name] for name in ("moving", "refresh", "row", "turn", "idle"))
+        assert parts == sdram["all"]
+        # Each word is two halves for the SDRAM. A store of bytes needs only one of them.
+        words = limits["read_requests"] + limits["write_requests"]
+        assert words <= sdram["core"] <= 2 * words + 2
+        assert abs(sdram["core"] + sdram["display"] - sdram["moving"]) <= 16

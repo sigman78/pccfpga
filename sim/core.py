@@ -14,7 +14,7 @@ import operator
 import random
 import sys
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
@@ -286,9 +286,20 @@ class Core:
                 pc = self.kernel.entry_pc
                 self._ready.append(Warp(slot, group, index, pc, base, mask, mask, sgprs, preds))
 
-    def run(self) -> Counters:
-        """Run every workgroup to completion."""
+    def run(self, order: Iterable[tuple[int, int, int]] | None = None) -> Counters:
+        """Run every workgroup to completion.
+
+        `order` says which warp runs each instruction, by workgroup x and y and warp number. This
+        repeats what hardware did, if the result depends on the order of the warps.
+        """
         self.dispatch()
+        for key in order or ():
+            found = [w for w in self._ready if (*w.group.id, w.index) == key]
+            if not found:
+                raise ValueError(f"warp {key} cannot run at this place of the order")
+            self.advance(found[0])
+        if order is not None and (self._ready or self._waiting):
+            raise ValueError("the order ends before the launch does")
         while self._ready:
             if self._rng:
                 self._ready.rotate(-self._rng.randrange(len(self._ready)))
@@ -856,12 +867,14 @@ def run_traced(
     kernel: KernelDescriptor,
     memory: Memory,
     about: str = "",
+    order: Iterable[tuple[int, int, int]] | None = None,
     **options,
 ) -> Counters:
     """Like `run`, and write a trace file that tools/trace can read on its own (SIM-013).
 
     The first line describes the launch and the last one says how it ended. The lines between are
     the records of SIM-007. `about` says in plain words what the kernel does.
+    `order` is that of `Core.run`.
     """
     core = Core(words, kernel, memory, **options)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -871,7 +884,7 @@ def run_traced(
         core.trace(header)
         end = {"end": "interrupted"}
         try:
-            counters = core.run()
+            counters = core.run(order)
             end = {"end": "exit"}
         except (SimError, IllegalInstruction) as e:
             warp = core.running

@@ -1,0 +1,38 @@
+flowchart TB
+  pc["Host computer"]
+  subgraph core_clock["Core clock, 75 MHz"]
+    host["host_port<br/>serial port, 3 Mbaud"]
+    sequencer["frame_sequencer<br/>registers, launches,<br/>3 framebuffers in turn"]
+    core["gpu_core<br/>8 warps, 4 physical lanes"]
+    shared["memory_port<br/>host first, then sequencer, then core<br/>up to 64 requests without an answer"]
+  end
+  subgraph memory_clock["Memory clock, 100 MHz"]
+    port["sdram_port<br/>makes two 16-bit halves of a word"]
+    scan["scanout<br/>fetches lines"]
+    arbiter["mem_arbiter<br/>the display goes first"]
+    control["sdram_ctrl<br/>one open row, refresh"]
+  end
+  subgraph pixel_clock["Pixel clock, 25 MHz"]
+    timing["scanout, video_timing<br/>640 x 480"]
+  end
+  sdram[("SDRAM<br/>16 bits")]
+  screen["Display"]
+
+  pc <--> host
+  host -- "registers" --> sequencer
+  host -- "program" --> core
+  sequencer -- "kernel descriptor" --> core
+  host <--> shared
+  sequencer -- "shader parameters" --> shared
+  core <-- "32-bit bus" --> shared
+  shared == "requests:<br/>async FIFO, 16" ==> port
+  port == "answers:<br/>async FIFO, 64" ==> shared
+  port <--> arbiter
+  scan <--> arbiter
+  arbiter <--> control
+  control <--> sdram
+  scan == "line buffer,<br/>2 lines" ==> timing
+  timing -. "next line" .-> scan
+  timing -. "end of the image" .-> sequencer
+  scan -. "late line" .-> sequencer
+  timing --> screen

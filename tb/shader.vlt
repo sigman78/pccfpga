@@ -2,3 +2,5 @@
 // Resets reach the FIFOs between two clocks without a clock, and everything else with one.
 lint_off -rule SYNCASYNCNET
 lint_off -rule UNUSEDSIGNAL -file "*/sdram_model.sv"
+// tb/shader_tb.sv forces `show` for tests that need the display without an image.
+lint_off -rule MULTIDRIVEN -file "*/frame_sequencer.sv" -match "*'show'*"

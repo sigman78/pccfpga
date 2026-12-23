@@ -47,6 +47,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `spec/targets.yaml` | Only source for target parameters and profiles |
 | `spec/costs.yaml` | Costs per profile, for estimates by the trace tools. Measured for `ecp5_85f` |
 | `docs/architecture.md`, `docs/isa.md`, `docs/verification.md` | Specs (`ARCH`, `ISA`, `SIM` requirements) |
+| `docs/microarchitecture.md`, `docs/diagrams/` | Block structure of the RTL, with pictures. `tools/diagrams.py` draws them |
 | `docs/fpga_target_profiles.md` | Target profiles and launch limits (`TGT` requirements) |
 | `docs/decisions.md`, `docs/issues.md` | Decision register (`DEC`) and open questions (`ISS`) |
 | `docs/glossary.md` | The terms of the project, and words to avoid |
@@ -74,6 +75,8 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `shader/` | Shaders in Python (`gallery.py`) and in the kernel language (`*.pcc`), the DSL around them, and the host of the board. `shader/README.md` |
 | `tb/shader_tb.sv`, `tb/shader_sim.py`, `tb/shader_bench.py`, `tb/sdram_model.sv` | The whole shader unit in simulation, driven by a list of host steps |
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
+| `tb/core_probe.sv` | Notes when each instruction passes the stages of the core. It reaches into `rtl/gpu_core.sv` and `rtl/lsu.sv` by name, so renaming a signal there breaks the build |
+| `tb/memory_probe.sv`, `tb/sdram_probe.sv` | The same for what holds back the memory unit, and for what the SDRAM of the shader unit does |
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
 | `lang/` | The kernel language and its compiler (DEC-086). `lang/README.md` describes the language. Steps: `syntax.py` (parser), `check.py` (types, inlining), `ir.py` (the tree of values and its interpreter), `passes.py` (uniform values, addresses, `FMA`, work out of loops), `machine.py` (`EXEC` and virtual registers), `registers.py` (their numbers), `emit.py` (instructions). `shader.py` and `kernel.py` are the ways in, and `build.py` has what they share. `listing.py` prints them next to the source. `prelude.pcc` has the functions written in the language |
@@ -84,7 +87,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |
 | `tools/page.py`, `tools/page.css`, `tools/page.js` | Shared parts of the HTML pages, and their counterparts |
 | `tools/toolchain.py` | Installs and runs the hardware tools |
-| `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and cycle measurements on the RTL (`study_timing.py`) |
+| `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and measurements on the RTL: instructions (`study_instructions.py`), memory accesses (`study_memory.py`), loops (`study_timing.py`) and whole kernels (`rtl_trace.py`, `bottlenecks.py`) |
 | `tests/` | Tests, including the proof kernels of each stage |
 
 `build/` holds generated files and `.tools/` the hardware tools. Neither is in git.
@@ -98,13 +101,18 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just test [pytest args]` | Tests only |
 | `just fmt` | Format, and apply safe lint fixes |
 | `just docs` | Regenerate the tables in the docs from `spec/` |
+| `just diagrams` | Draw `docs/diagrams/*.mmd` as SVG. Needs Firefox, and downloads Mermaid once |
 | `just rtl` | Regenerate the packages in `rtl/` from `spec/` |
 | `just toolchain` | Install the hardware tools into `.tools/`, or show their versions |
 | `just synth` | Place and route the core for the ULX3S. Writes `report.md` and `report.json` to `build/synth/`. Not part of `just check` |
 | `just bitstream --load` | Build the shader unit and load it into the board. Writes `report.md` and `report.json` to `build/shader/<name>/` |
 | `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 5 minutes |
 | `just shader --board PORT --check` | Compare the board with the simulator |
-| `uv run python -m tools.study_timing` | Measure latencies on the RTL and compare them with `spec/costs.yaml`. Run it after a change to the pipeline |
+| `just rtl-trace [KERNEL ...]` | Run kernels on the shader unit with its SDRAM, save traces with real times, and compare the cycles with the estimates. `--display` adds the reads of the display, and `--latency N` runs the core alone with a simple memory |
+| `just bottlenecks [NAME ...]` | Say what kernels and shaders wait for on the RTL. Without a name, all of them, and write `docs/targets/ecp5/bottlenecks.md`. Run it after a change to the core or the memory path: a test fails if the page is old |
+| `uv run python -m tools.study_instructions` | Measure every instruction on the RTL, write `docs/targets/ecp5/instructions.md` and compare it with `spec/costs.yaml`. Run it after a change to the pipeline: a test fails if the page is old |
+| `uv run python -m tools.study_memory` | Measure memory accesses on the RTL, with and without the SDRAM, and write `docs/targets/ecp5/memory.md`. Run it after a change to the memory path: a test fails if the page is old |
+| `uv run python -m tools.study_timing` | Measure loops on variants of the core, and estimate what changed costs would gain |
 | `uv run python -m tools.check_ids` | Check the IDs in docs and code |
 
 ## Co-simulation
@@ -113,7 +121,10 @@ difference (SIM-015). `tests/test_gpu_core.py` shows how to use it.
 
 - **Block RAM:** in simulation, a read of the address that is being written returns a wrong value on purpose
   (`rtl/ram_1r1w.sv`), because hardware returns an undefined one.
-- **Parameters** of the core other than the target: `parameters=(("ENTRIES", 8),)`.
+- **Parameters** of the core other than the target: `parameters=(("ENTRIES", 8),)`. `PHYS_LANES` works too, and changes
+  the target.
+- **Times:** with `times=True`, `rtl.jsonl` also says when each instruction passed the pipeline (SIM-013), and
+  `limits` of the outcome what held back the memory unit. `shader_sim.run` has the same option.
 - **A core** is a module in `rtl/` with the ports of `tb/stub_core.sv` (ARCH-051). `core=` names it.
 - **Results** are in the given folder: `bench.log`, and `rtl.jsonl` with the trace of the RTL. `just trace` reads it, so
   `just trace diff sim.jsonl rtl.jsonl` shows the instructions before a difference.

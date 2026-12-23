@@ -9,6 +9,7 @@ import json
 import random
 import shutil
 import subprocess
+from concurrent.futures import ProcessPoolExecutor
 
 import pytest
 
@@ -26,7 +27,9 @@ from tb import cosim
 from tb.dram_model import BusError
 from tests import test_stage0, test_stage1, test_stage2, test_stage3
 from tests.test_encoding import VARIANTS, random_instr
-from tools import toolchain
+from tools import rtl_trace, study_instructions, study_memory, toolchain
+from tools.trace.reader import Trace, warp_key
+from tools.trace.times import MEMORY_PARTS, Times
 
 pytestmark = pytest.mark.skipif(
     not cosim.available(), reason="needs g++, make and the tools of `just toolchain`"
@@ -77,7 +80,7 @@ def test_yosys_accepts_the_core(tmp_path, target):
     lane, 2 of the sGPRs, the program, the cache, the LDS and the SFU tables for each two lanes."""
     lanes = load_target(target).phys_lanes
     memories = 2 * lanes + 2 + 1 + 2 + lanes // 2
-    files = cosim.sources("gpu_core")[:-1]
+    files = [p for p in cosim.sources("gpu_core") if p.parent.name == "rtl"]
     for path in files:  # relative names, because `read_slang` cannot read quoted ones
         shutil.copy(path, tmp_path)
     names = " ".join(path.name for path in files)
@@ -797,3 +800,105 @@ def test_stress_kernels(name, tmp_path, monkeypatch):
     monkeypatch.setattr(stress.host, "run", run)
     module = stress.KERNELS[name]
     assert differences(module.run(stress.host.Host(module.STAGE)), module.reference()) == []
+
+
+TIMED = """MOVI s0, 0x1000
+MOVI v0, 1
+ADD.u32 v1, v0, v0
+ADD.u32 v2, v1, v1
+LD.b32.glob s1, [s0 + sr_zero + 0]
+LD.b32.glob s2, [s1 + s0 + 4]
+BRA.z sr_zero, .on
+NOP
+.on:
+EXIT"""
+
+
+@pytest.mark.parametrize("lanes", study_instructions.CORES)
+def test_times(lanes, tmp_path):
+    """The trace says when each instruction passed the pipeline (SIM-013)."""
+    kernel, beats = KernelDescriptor((8, 1), 4), 8 // lanes
+    parameters = study_instructions.CORES[lanes][0]
+    traces = []
+    for times in (False, True):
+        memory = Memory(size=2 * BASE)
+        memory.write(memory.alloc(64), bytes(64))
+        options = {"parameters": parameters, "launches": 2, "latency": (20, 20), "times": times}
+        cosim.cosim(parse(TIMED).hex(), kernel, memory, tmp_path, **options)
+        text = (tmp_path / "rtl.jsonl").read_text(encoding="utf-8")
+        traces.append([json.loads(line) for line in text.splitlines()[1:-1]])
+    plain, timed = traces
+    cycles = {record["pc"]: record.pop("cycles") for record in timed}
+    assert timed == plain  # nothing else changes
+    order = (
+        "enter",
+        "ready",
+        "issue",
+        "first",
+        "last",
+        "lane",
+        "request",
+        "line",
+        "result",
+        "done",
+    )
+    for at in cycles.values():
+        passed = [at[name] for name in order if name in at]
+        assert passed == sorted(passed) and at["done"] <= at["write"]
+    assert [cycles[pc]["last"] - cycles[pc]["first"] + 1 for pc in (1, 2, 3, 4)] == [beats] * 3 + [
+        1
+    ]
+    assert cycles[3]["first"] - cycles[2]["last"] == 11
+    assert "request" in cycles[4] and cycles[4]["line"] - cycles[4]["request"] > 20
+    assert "request" not in cycles[5]  # it hits
+    assert "lane" not in cycles[3]
+
+
+def test_every_instruction_is_measured():
+    """The page about the instructions is current, and the cost model agrees with it."""
+    chosen, results = study_instructions.study()
+    measured = {(case.name, case.instr.type, case.instr.space) for case in chosen}
+    assert measured == {(op.name, *rest) for op, *rest in VARIANTS if op.name != "EXIT"}
+    assert study_instructions.problems(chosen, results) == []
+    page = study_instructions.PAGE.read_text(encoding="utf-8")
+    command = "uv run python -m tools.study_instructions"
+    assert study_instructions.page(chosen, results) == page, f"run `{command}`"
+
+
+def test_kernels_with_times(tmp_path):
+    setup = rtl_trace.Setup(latency=26)
+    setup.build()
+    [recorded] = rtl_trace.record("gradient", setup, tmp_path)
+    trace, cycles = Trace(recorded.path), recorded.cycles
+    assert trace.header["rtl"] == setup.description and trace.header["about"]
+    times = Times(trace.program)
+    spans = {}
+    for record in trace:
+        times.add(record)
+        span, at = spans.setdefault(warp_key(record), []), record["cycles"]
+        span += [at["first"]] + ([at["enter"]] if record["issue_seq_id"] == 0 else [])
+    assert 0 < times.beats < times.cycles <= cycles
+    # Every cycle of a warp has one reason.
+    assert times.warp_cycles == sum(max(span) - min(span) for span in spans.values())
+    # No instruction is faster than the least that `times` assumes.
+    for record in trace:
+        at = record["cycles"]
+        for name, start, end, least in MEMORY_PARTS:
+            if start in at and end in at:
+                assert at[end] - at[start] >= least, (record["pc"], name)
+
+
+def test_memory_page_of_the_core_alone():
+    """One row of the page about memory is measured again. tests/test_shader.py has the others."""
+    [case] = [c for c in study_memory.CASES if c.name == "`LD.glob` 8 lanes, miss, same line"]
+    parameters = study_instructions.CORES[study_memory.LANES][0]
+    cosim.build("gpu_core", study_instructions.TARGET, parameters)
+    with ProcessPoolExecutor(4) as pool:
+        tasks = [
+            [pool.submit(study_memory.alone, case, warps, n) for warps in (1, study_memory.WARPS)]
+            for n in study_memory.LATENCIES
+        ]
+        runs = [(one.result(), many.result()) for one, many in tasks]
+    page = study_memory.PAGE.read_text(encoding="utf-8")
+    command = "uv run python -m tools.study_memory"
+    assert study_memory.alone_row(case, runs) in page, f"run `{command}`"

@@ -418,6 +418,25 @@ def test_schedules_are_reproducible_and_differ():
     assert len({tuple(sorted(t.splitlines())) for t in traces.values()}) == 1
 
 
+def test_order_of_the_warps_can_be_given():
+    """A schedule that another run had, such as one of the RTL, is repeated exactly."""
+    source = "MOVI v0, 1\nADD.u32 v0, v0, v0\nEXIT"
+    options = {"block": (16, 1), "grid": (2, 1)}
+    random = trace_of(source, seed=1, **options)
+    order = [(*r["workgroup"], r["warp_id"]) for r in map(json.loads, random.splitlines())]
+
+    def repeat(order):
+        out = io.StringIO()
+        start(source, trace=jsonl_sink(out), **options).run(order)
+        return out.getvalue()
+
+    assert repeat(order) == random != trace_of(source, **options)
+    with pytest.raises(ValueError, match="ends before"):
+        repeat(order[:-1])
+    with pytest.raises(ValueError, match="cannot run"):
+        repeat([*order, order[-1]])
+
+
 def test_cli(tmp_path, capsys):
     program, data, out = tmp_path / "k.hex", tmp_path / "in.bin", tmp_path / "out.bin"
     trace = tmp_path / "trace.jsonl"

@@ -843,3 +843,21 @@ def test_examples_app_writes_traces(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     for n in (1, 2, 3):
         assert "ran to completion" in output_of(capsys, "profile", f"matmul-{n}")
+
+
+def test_times_of_a_trace_from_the_rtl(divergent, tmp_path, capsys):
+    """`times` needs `cycles` in the records, and `diff` ignores them (SIM-013)."""
+    assert main(["times", str(divergent)]) == 2
+    assert "no times" in capsys.readouterr().err
+    records = [json.loads(line) for line in divergent.read_text(encoding="utf-8").splitlines()]
+    steps = records[1:-1]
+    passed = {"enter": 0, "ready": 5, "issue": 5, "first": 7, "last": 10, "done": 17, "write": 20}
+    for record in steps:
+        start = 10 * record["issue_seq_id"]
+        record["cycles"] = {name: start + at for name, at in passed.items()}
+    path = tmp_path / "timed.jsonl"
+    path.write_text("\n".join(map(json.dumps, records)) + "\n", encoding="utf-8")
+    text = output_of(capsys, "times", path, "--top", 1)
+    assert f"{10 * max(record['issue_seq_id'] for record in steps) + 20} cycles" in text
+    assert re.search(r" 3\.0 +5\.0 +2\.0 ", text)  # 10 cycles after the one before
+    output_of(capsys, "diff", divergent, path)  # no difference

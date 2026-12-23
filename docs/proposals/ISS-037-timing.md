@@ -3,7 +3,7 @@
 Issue: ISS-037
 Status: accepted as recommended (DEC-077). The numbers below are from milestone M3, a core with Stage 0 and 2
 execute stages. The full core has 6, so its latencies are longer: `spec/costs.yaml` has them, and
-`uv run python -m tools.study_timing` measures them. The parameters `SCALAR_BEATS` and `EARLY_JUMP` are gone.
+`uv run python -m tools.study_instructions` measures them. The parameters `SCALAR_BEATS` and `EARLY_JUMP` are gone.
 
 ## 1. Recommendations
 | # | Question | Evidence | Recommendation |
