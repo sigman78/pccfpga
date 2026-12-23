@@ -548,7 +548,8 @@ class Core:
         values = {}
         for lane, addr in addresses.items():
             values[lane] = memory.load(addr, element.bytes, element.load == "i32")
-            self._track(warp, i, addr, element.bytes, READ)
+            if i.space != "const":  # never written during the launch (ARCH-046)
+                self._track(warp, i, addr, element.bytes, READ)
             record["mem_ops"].append(self._mem_op(i, lane, addr, element.bytes, values[lane]))
         self._count(i, addresses)
         self._write(warp, i.rd, values, record)
@@ -560,6 +561,7 @@ class Core:
         read = self.read if size == 4 else self.read_half
         stores = [(lane, a, read(warp, i.rs3, lane) & mask) for lane, a in addresses.items()]
         check_store_conflicts(stores)
+        self._require_writable(i, addresses, size)
         for lane, addr, value in stores:
             self._memory(warp, i.space).store(addr, size, value)
             self._track(warp, i, addr, size, WRITE)
@@ -568,6 +570,7 @@ class Core:
 
     def _atom_add(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
         addresses = self._addresses(warp, i, lanes, 4)
+        self._require_writable(i, addresses, 4)
         addends = {lane: self.read(warp, i.rs3, lane) for lane in lanes}
         memory = self._memory(warp, i.space)
         old = {}
@@ -746,11 +749,19 @@ class Core:
                 )
         return {lane: self.kernel.const_base + offset for lane, offset in addresses.items()}
 
+    def _require_writable(self, i: Instr, addresses: dict[int, int], size: int) -> None:
+        """A launch must not write its own CONST region (ARCH-046)."""
+        start = self.kernel.const_base
+        end = start + self.kernel.const_size
+        for lane, addr in addresses.items():
+            if i.space == "glob" and addr < end and addr + size > start:
+                raise MemoryFault(f"lane {lane} writes {addr:#010x}, which is CONST in this launch")
+
     def _memory(self, warp: Warp, space: str) -> Memory:
         return warp.group.lds if space == "lds" else self.memory
 
     def _track(self, warp: Warp, i: Instr, addr: int, size: int, kind: str) -> None:
-        """Report the access to the race detector. CONST counts as global memory (ISS-023)."""
+        """Report the access to the race detector."""
         group = warp.group
         races = group.lds_races if i.space == "lds" else self._races
         races.access(group.id, group.epoch, warp.index, addr, size, kind)

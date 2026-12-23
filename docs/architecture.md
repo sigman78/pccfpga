@@ -1,6 +1,6 @@
 # Architecture Specification
 
-Rev: 0.6
+Rev: 0.7
 Last changed: 2026.12.22
 
 IDs follow `docs/conventions.md`.
@@ -77,6 +77,8 @@ Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must 
 - **ARCH-044** **Atomics:** `ATOM_ADD` works on 32-bit words in `GLOB` and `LDS`. Lanes that target the same address apply in ascending lane order. Concurrent `ATOM_ADD`s do not race with each other. With an `sGPR` destination it adds once per warp, even when `EXEC == 0`. (DEC-021, DEC-035, DEC-042)
 - **ARCH-045** **Shared addressing:** `LDS` addresses start at 0 for each workgroup and must stay below its `lds_bytes`. Its contents are undefined at launch. The allocations of all resident workgroups must fit in `LDS_BYTES`. (DEC-037)
 
+- **ARCH-046** **Constants do not change during a launch:** A `ST` or `ATOM_ADD` in `GLOB` that touches the `CONST` region of its own launch is a program error that the simulator reports. Hardware empties the `CONST` cache at every launch, so a launch sees what earlier launches and the host wrote there. (DEC-064)
+
 ---
 
 ## 5. Kernel Dispatch Contract (ABI)
@@ -94,6 +96,7 @@ The target refuses a launch that exceeds its limits (TGT-002).
 ---
 
 ## Changelog
+- **0.7** (2026.12.22): Applied DEC-064: added ARCH-046.
 - **0.6** (2026.12.22): Applied DEC-049: section 2 now gives the values of the default target.
 - **0.5** (2026.12.22): Applied DEC-048: sizes are now parameters of the target.
 - **0.4** (2026.12.22): Added ARCH-045 and the alignment of `const_base`. Applied DEC-035 to DEC-038 and DEC-042.

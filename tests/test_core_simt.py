@@ -8,6 +8,8 @@ from test_core import BASE, EDGE, start, trace_of, words_at
 
 from sim import core
 from sim.asm import parse
+from sim.core import KernelDescriptor, read_hex, run
+from sim.memory import Memory
 from sim.sanitizers import ControlFault, MemoryFault, PoisonError, RaceError
 from sim.target import load_targets
 
@@ -403,13 +405,57 @@ def test_scalar_atomic_adds_once_even_without_active_lanes():
 
 
 def test_const_is_relative_and_shared_by_workgroups():
-    """ARCH-041. Workgroups may all read it, but writing it is a race (ISS-023)."""
+    """ARCH-041."""
     load = "LD.u16.const s1, [sr_zero + c_two + 4]\n"
     c, warp = finish(load + "EXIT", grid=(3, 1), const=16, data=bytes(range(16)))
     assert warp.sgprs[1] == 0x0706
-    store = f"MOVI s0, {BASE}\nST.u8.glob [s0 + sr_zero + 6], c_one\nEXIT"
-    with pytest.raises(RaceError):
-        start(load + store, grid=(3, 1), const=16, data=bytes(range(16))).run()
+
+
+@pytest.mark.parametrize("space", ["glob", "lds"])
+@pytest.mark.parametrize(
+    ("write", "offset", "hits"),
+    [
+        ("ST.u8.{} [s0 + sr_zero + {}], c_one", 3, False),
+        ("ST.u8.{} [s0 + sr_zero + {}], c_one", 4, True),
+        ("ST.u8.{} [s0 + sr_zero + {}], c_one", 8, True),
+        ("ST.u8.{} [s0 + sr_zero + {}], c_one", 9, False),
+        ("ST.b32.{} [s0 + sr_zero + {}], c_one", 0, False),
+        ("ST.b32.{} [s0 + sr_zero + {}], c_one", 8, True),  # only its first byte is CONST
+        ("ATOM_ADD.u32.{} s1, [s0 + sr_zero + {}], c_one", 4, True),
+        ("ATOM_ADD.u32.{} v0, [s0 + sr_zero + {}], c_one", 8, True),
+        ("ATOM_ADD.u32.{} v0, [s0 + sr_zero + {}], c_one", 12, False),
+    ],
+)
+def test_a_launch_cannot_write_its_constants(space, write, offset, hits):
+    """ARCH-046: CONST is bytes 4 to 8 of the buffer. LDS has its own addresses."""
+    memory = Memory()
+    buffer = memory.alloc(16)
+    memory.write(buffer, bytes(16))
+    base = buffer if space == "glob" else 0
+    zero = "ST.b32.lds [sr_zero + sr_zero + {}], sr_zero\n"
+    source = "".join(zero.format(n) for n in range(0, 16, 4))
+    source += f"MOVI s0, {base}\n{write.format(space, offset)}\nEXIT"
+    words = read_hex(parse(source).hex(1))
+    launch = KernelDescriptor((8, 1), 1, lds_bytes=16, const_base=buffer + 4, const_size=5)
+    if hits and space == "glob":
+        with pytest.raises(MemoryFault, match="which is CONST in this launch"):
+            run(words, launch, memory)
+        assert memory.read(buffer, 16) == bytes(16)
+    else:
+        run(words, launch, memory)
+
+
+def test_a_launch_sees_constants_written_by_an_earlier_one():
+    """ARCH-046."""
+    memory = Memory()
+    table, result = memory.alloc(4), memory.alloc(4)
+    write = f"MOVI s0, {table}\nMOVI v0, 42\nST.b32.glob [s0 + sr_zero + 0], v0\nEXIT"
+    run(read_hex(parse(write).hex(1)), KernelDescriptor((8, 1), 1), memory)
+    copy = f"MOVI s0, {result}\nLD.b32.const s1, [sr_zero + sr_zero + 0]\n"
+    copy += "ST.b32.glob [s0 + sr_zero + 0], s1\nEXIT"
+    launch = KernelDescriptor((8, 1), 1, const_base=table, const_size=4)
+    run(read_hex(parse(copy).hex(1)), launch, memory)
+    assert memory.read(result, 4) == bytes([42, 0, 0, 0])
 
 
 def test_lds_bank_conflicts():

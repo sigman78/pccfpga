@@ -69,3 +69,4 @@ name the issue they close.
 | **DEC-061** | ISS-032, part D | `TEX` leaves Stage 3 and stays reserved. | ISA-076 |
 | **DEC-062** | ISS-033 | A trace file starts with a line that describes the launch and program, and ends with a line that says how the run ended. The records of SIM-007 are unchanged. | SIM-013 |
 | **DEC-063** | ISS-034 | Outcome of the design review: `CONST` must not change during a launch. Position registers are a future proposal (ISS-035) and `EXEC` branches a working proposal (ISS-036). The beats of scalar and control instructions stay open (ISS-037), and so do the opcode numbers (ISS-001). | `docs/issues.md` |
+| **DEC-064** | ISS-023 | A launch must not write its own `CONST` region. The simulator reports it, and hardware empties the `CONST` cache at every launch. | ARCH-046 |

@@ -7,7 +7,7 @@ Status: decided as DEC-063. The review covers `ecp5_85f`, the only board at hand
 | :--- | :--- |
 | 1 to 3: smaller targets | Dropped from the review |
 | 4: beats of scalar and control instructions | Not decided. Open as ISS-037, to be answered with RTL |
-| 5: `CONST` does not change during a launch | Approved. Closes ISS-023 when it is applied |
+| 5: `CONST` does not change during a launch | Applied as DEC-064 (ARCH-046) |
 | 6: registers for the position in the grid | Future proposal, `ISS-035-grid-position.md` |
 | 7: `SAVEXEC` and `SETEXEC` with a branch | Working proposal, `ISS-036-exec-branch.md` |
 | 8: final opcode numbers | Not yet. ISS-001 stays open |
@@ -24,7 +24,7 @@ Status: decided as DEC-063. The review covers `ecp5_85f`, the only board at hand
 | :--- | :--- |
 | Two vGPR read ports (TGT-004) | Only 4.2% of vector instructions read three different vGPRs. The highest is 18%, in `matmul` |
 | Inline constants (ISA-012) | 37% of integer ALU and compare operations use one. Immediates on ALU instructions would save only 0.6% more |
-| Explicit `EXEC` masks (ARCH-030) | No vector instruction ran with an empty mask. Lane use is 92% on average, and lowest in `tile_binner` (46%) |
+| Explicit `EXEC` masks (ARCH-030) | No vector instruction ran with an empty mask. Lane utilization is 92% on average, and lowest in `tile_binner` (46%) |
 | Row-major threads and coalescing (ARCH-012) | On `ecp5_85f`, 14 of 15 kernels need about one line per `GLOB` access. `tile_binner` needs 1.9 |
 | 64-bit instructions | The longest kernel has 215 words. The smallest `IMEM_DEPTH` is 512 |
 | Fixed-point `FMA` (ISA-061) | Used by 5 of 15 kernels, and with `S = 0` it is also the integer multiply-add |
@@ -43,7 +43,7 @@ Points 6 and 7 are in their own files.
 ### Point 4: beats of scalar and control instructions
 The first draft asked for one beat each. That mixed up two things:
 - **Occupancy** is how many beats an instruction keeps the lanes busy, so that no other warp can issue there.
-- **Latency** is how long its own warp must wait before the next instruction. A pipelined jump may occupy one beat and still have a latency of several cycles, which other warps can fill.
+- **Latency** is how long its own warp must wait before the next instruction. A pipelined branch may occupy one beat and still have a latency of several cycles, which other warps can fill.
 
 Neither is known before there is RTL, and they may differ between scalar, branch and `EXEC` instructions. The occupancy does matter: at 4 beats instead of 1, the 15 kernels would need 37% more beats on average. `matmul_tuned` needs 31% fewer beats than `matmul` at an occupancy of 1, and 14% fewer at 4. The design should therefore keep it low, but no number is fixed. ISS-037 tracks this.
 
@@ -51,9 +51,9 @@ Neither is known before there is RTL, and they may differ between scalar, branch
 **The problem:** `CONST` is ordinary global memory, read through its own cache (ARCH-041). Suppose a kernel does this:
 
 ```text
-LD.b32.const s0, [sr_zero + sr_zero + 0]     ; the line enters the CONST cache
-@p1 ST.b32.glob [s1 + sr_zero + 0], v0       ; one lane; s1 points at the same word
-LD.b32.const s2, [sr_zero + sr_zero + 0]     ; new value in the simulator, old one from a cache
+LD.b32.const s0, [sr_zero + sr_zero + 0]     // the line enters the CONST cache
+@p1 ST.b32.glob [s1 + sr_zero + 0], v0       // one lane; s1 points at the same word
+LD.b32.const s2, [sr_zero + sr_zero + 0]     // new value in the simulator, old one from a cache
 ```
 
 The simulator has no cache and returns the new value. Hardware returns the old one, or the new one if the line was evicted in between. The RTL comparison would then fail for a program that no check complains about.
