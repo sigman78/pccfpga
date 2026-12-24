@@ -29,8 +29,6 @@ from tools.trace.cost import CostAnalysis, CostModel, Costs, estimate_all, load_
 from tools.trace.reader import Program, Trace, WarpKey, warp_key
 
 EXAMPLE_SIZE = (32, 32)  # enough for the mix; larger images only repeat it
-SHIFTS = (0, 8, 16, 24, 32)
-FMA_FORMATS = ("i32", "q16_16", "q8_24")
 MEMORY = ("LD", "ST", "ATOM_ADD")
 CANDIDATE, NOISE = 0.05, 0.01  # shares of beats: worth a proposal, and not worth a line
 
@@ -63,17 +61,15 @@ def features(isa: Isa, i: Instr) -> list[tuple[str, str]]:
         found.append(("type", f"{i.name}.{i.type}"))
     if i.space and not op.spaces[i.space].implicit:
         found.append(("sub-op", f"{i.name}.{i.space}"))
-    if i.name == "FMA" and i.type in FMA_FORMATS:
+    if "shift" in op.used_operands(i.space, i.type).values():
         found.append(("shift", f"{i.type} S={i.imm}"))
-    if i.name == "CVT":
-        found.append(("conversion", f"{i.type} from {isa.source_type(i).name}"))
+    if "fraction" in op.operands.values():
+        found.append(("fraction", f"{i.name}.{i.type} F={i.imm}"))
     if i.pred:
         found.append(("modifier", "inverted guard" if i.pred & 8 else "guard"))
     kinds = op.used_operands(i.space, i.type)
     if any(kind == "psrc" and getattr(i, name) & 8 for name, kind in kinds.items()):
         found.append(("modifier", "inverted predicate source"))
-    if i.high:
-        found.append(("modifier", "high half"))
     if i.name in MEMORY:
         found.append(("modifier", "address offset" if i.imm else "no address offset"))
         registers = [isa.reg_name(r) for r in (i.rs1, i.rs2)]
@@ -91,18 +87,20 @@ def legal_features(isa: Isa) -> list[tuple[str, str]]:
         found.append(("op", op.name))
         found += [("type", f"{op.name}.{t}") for t in op.types]
         found += [("sub-op", f"{op.name}.{s.name}") for s in op.spaces.values() if not s.implicit]
-    found += [("shift", f"{t} S={s}") for t in FMA_FORMATS for s in SHIFTS]
-    types = list(isa.by_name["CVT"].types)
-    found += [("conversion", f"{a} from {b}") for a in types for b in types if a != b]
-    named = ("guard", "inverted guard", "inverted predicate source", "high half")
+        whole = [t for t in op.types if t != "f16"]
+        if op.name == "FMA":
+            found += [("shift", f"{t} S={n}") for t in whole for n in range(33)]
+        if "fraction" in op.operands.values():
+            found += [("fraction", f"{op.name}.{t} F={n}") for t in whole for n in range(32)]
+    named = ("guard", "inverted guard", "inverted predicate source")
     found += [("modifier", name) for name in named]
     found += [("register", r.name) for r in isa.named_by_id.values()]
     return found
 
 
 def label(i: Instr) -> str:
-    """Short name of an instruction in a chain: u32 and i32 do the same work, as do q types."""
-    family = {"u32": "int", "i32": "int", "q16_16": "fixed", "q8_24": "fixed"}
+    """Short name of an instruction in a chain: u32 and i32 do the same work."""
+    family = {"u32": "int", "i32": "int"}
     if i.name in (*MEMORY, "SFU", "SHFL"):
         return f"{i.name}.{i.space}"
     if i.name in ("ADD", "SUB", "FMA", "MIN", "MAX", "CMP"):
@@ -115,20 +113,18 @@ class _Value:
     """What one executed instruction wrote, and the pcs that read it."""
 
     pc: int
-    cells: (
-        int  # where it still stands: bit `lane` for the low half, `lane + LANES` for the high one
-    )
+    cells: int  # the lanes where it still stands
     readers: list[int] = field(default_factory=list)
 
 
 LANES = 8  # fixed for all targets (TGT-001)
-WHOLE = (1 << 2 * LANES) - 1
+WHOLE = (1 << LANES) - 1
 
 
 class Chains:
     """Values with a single reader, so that writer and reader could be one instruction.
 
-    Each lane and each half of a register is followed on its own. In a loop that some lanes have
+    Each lane is followed on its own. In a loop that some lanes have
     left, an instruction overwrites only the lanes that are still in it.
     """
 
@@ -136,39 +132,21 @@ class Chains:
         self.program, self.model = program, model
         self.links: Counter[tuple[int, int]] = Counter()
         self._values: dict[WarpKey, dict[str, list[_Value]]] = defaultdict(dict)
-        self._reads: dict[int, list[tuple[str, int]]] = {}
-
-    def _read_halves(self, pc: int) -> list[tuple[str, int]]:
-        """Registers that an instruction reads, with the cells of both halves in all its lanes."""
-        if pc not in self._reads:
-            isa, i = self.program.isa, self.program.instr(pc)
-            low, single = (1 << LANES) - 1, isa.half_operands(i)
-            cells: dict[str, int] = dict.fromkeys(self.model.use(pc).reads, 0)
-            kinds = isa.by_name[i.name].used_operands(i.space, i.type)
-            for name in (name for name, kind in kinds.items() if kind == "src"):
-                half = (low << LANES if name in i.high else low) if name in single else WHOLE
-                cells[isa.reg_name(getattr(i, name))] |= half
-            # The others are predicates and EXEC, which have one bit per lane.
-            self._reads[pc] = [(register, half or WHOLE) for register, half in cells.items()]
-        return self._reads[pc]
 
     def add(self, record: dict) -> None:
         pc, values = record["pc"], self._values[warp_key(record)]
         instr, mask = self.program.instr(pc), record["exec_mask"]
-        active = WHOLE if instr.name == "SHFL" else mask | mask << LANES
-        for register, halves in self._read_halves(pc):
+        active = WHOLE if instr.name == "SHFL" else mask
+        for register in dict.fromkeys(self.model.use(pc).reads):
             lanes = active if register[0] in "vp" else WHOLE
             for value in values.get(register, ()):
-                if value.cells & lanes & halves:
+                if value.cells & lanes:
                     value.readers.append(pc)
         written: dict[str, int] = {}
         for name, content in record["rd_writes"].items():
-            register, _, half = name.partition(".")
-            lanes = (1 << LANES) - 1
+            written[name] = WHOLE
             if isinstance(content, list):
-                lanes = sum(1 << lane for lane, x in enumerate(content) if x is not None)
-            cells = {"l": lanes, "h": lanes << LANES}.get(half, lanes | lanes << LANES)
-            written[register] = written.get(register, 0) | cells
+                written[name] = sum(1 << lane for lane, x in enumerate(content) if x is not None)
         for register, cells in written.items():
             kept = []
             for value in values.get(register, ()):
@@ -275,7 +253,7 @@ def measure(
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / name
         if name in stress.KERNELS:
-            host = StressHost(MODULES[name].STAGE, target, trace=path, about=MODULES[name].ABOUT)
+            host = StressHost(target, trace=path, about=MODULES[name].ABOUT)
             stress.KERNELS[name].run(host)
         else:
             host = ExampleHost(*EXAMPLE_SIZE, target, trace=path, about=MODULES[name].ABOUT)
@@ -319,13 +297,10 @@ def print_features(kernels: list[Usage]) -> None:
         rows.append([op.name, count, cell(("op", op.name)), *types])
     print_table(["op", "kernels", "beats", *columns], rows)
 
-    print("\nFMA SHIFT: mean share of beats, by format of the result\n")
-    rows = [[t, *(cell(("shift", f"{t} S={s}")) for s in SHIFTS)] for t in FMA_FORMATS]
-    print_table(["type", *(f"S={s}" for s in SHIFTS)], rows)
-
     for group, title in (
         ("sub-op", "SUB-OPS"),
-        ("conversion", "CONVERSIONS"),
+        ("shift", "SHIFTS OF FMA"),
+        ("fraction", "FRACTION BITS OF CONVERSIONS"),
         ("modifier", "MODIFIERS AND ADDRESSES"),
         ("register", "SPECIAL REGISTERS AND INLINE CONSTANTS"),
     ):
@@ -484,12 +459,6 @@ def print_profiles(kernels: list[Usage]) -> None:
     print("\nblank: the hardware cannot run the kernel, which also changes the mean of its column")
 
 
-def runnable(names: list[str], profile: str) -> list[str]:
-    """The kernels whose stage the hardware has."""
-    limit = load_costs()[profile].target.stage_max
-    return [name for name in dict.fromkeys(names) if MODULES[name].STAGE <= limit]
-
-
 def in_parallel(work: Callable, calls: list[tuple]) -> list:
     """The results of all calls, in order, from at most 4 processes."""
     if len(calls) == 1:
@@ -515,9 +484,7 @@ def main(argv: list[str] | None = None) -> int:
     if unknown := set(args.sections) - set(SECTIONS):
         parser.error(f"unknown section {', '.join(sorted(unknown))}; use {', '.join(SECTIONS)}")
 
-    names = runnable(args.kernels, args.profile)
-    if not names:
-        parser.error(f"{args.profile} runs none of these kernels")
+    names = list(dict.fromkeys(args.kernels))
     compare = "profiles" in (args.sections or SECTIONS)
     kernels = in_parallel(measure, [(name, args.profile, compare) for name in names])
     print(f"{len(kernels)} kernels with the costs of {args.profile}: {', '.join(names)}")

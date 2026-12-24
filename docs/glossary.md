@@ -49,19 +49,20 @@ Two columns list other words for a term:
 ## Instructions and data
 | Term | Meaning | Also | Avoid |
 | :--- | :--- | :--- | :--- |
-| **Stage** | The ISA level, 0 to 3, at which a feature is available (ISA-005). Write "pipeline stage" for hardware | | Level, tier |
+| **Stage** | A step of the pipeline. The ISA had stages 0 to 3 until version 2 (DEC-098) | Pipeline stage | |
 | **Opcode** | The 7-bit `op` number of an instruction | Primary opcode | |
 | **Sub-op** | The variant chosen by the `space` field, such as `.lt` or `.glob` | | Modifier, which also covers other suffixes |
-| **Type** | How an instruction reads its operands, such as `i32` or `f16` (ISA-020) | Data type | Format, except for `CVT` and memory elements |
-| **Fixed-point** | An integer with a set number of fraction bits. `q16.16` has 16, `q8.24` has 24 | | |
+| **Type** | How an instruction reads its operands, such as `i32` or `f16` (ISA-020) | Data type | Format, except for memory elements |
+| **Fixed-point** | An `i32` some of whose bits are a fraction. Only the kernel language has types for it: `q16_16` with 16 such bits, and `q8_24` with 24 (DEC-095) | | |
+| **Fraction bits** | How many bits of an integer are behind its point: `F` of `ITOF` and `FTOI` | | |
 | **vGPR** | Vector register: one 32-bit word per lane, `v0` to `v127` | Vector register | |
 | **sGPR** | Scalar register: one 32-bit word per warp, `s0` to `s63` | Scalar register | Uniform register |
 | **Special register** | Read-only hardware state, `sr_*` | System value, built-in | Named register, which also covers the inline constants |
 | **Inline constant** | A register ID that stands for a fixed value, `c_*` (ISA-012) | | Immediate |
 | **Immediate** | A value in the instruction word itself, such as `imm16` | Literal | Inline constant |
-| **Half** | The low or high 16 bits of a register, `v0` or `v0.h` (ISA-070) | Half register | |
-| **Pair** | Two `f16` values that the compiler puts into one register, so that one `f16x2` instruction computes both | | Short vector, which the program names |
-| **Short vector** | 2 to 4 `f16` values with one name in the kernel language, such as a `vec3` (ISS-050) | | Vector alone, which is about lanes. `f16x2`, which is one register |
+| **Half** | The low or high 16 bits of a word, as `PACK.h16` and `UNPACK.f16` use them. An `f16` in a register is always in the low half (ISA-070) | | |
+| **Channel** | One value of a color, which `PACK` turns into a byte (ISA-063) | | Component |
+| **Short vector** | 2 to 4 `f16` values with one name in the kernel language, such as a `vec3` (ISS-050) | | Vector alone, which is about lanes |
 | **Element** | One value in memory or in a packed register, such as the byte that `UNPACK` extracts | | Lane, component |
 | **Static type** | The type that the assembler tracks for a register to find mistakes (ISA-082) | | |
 
@@ -132,7 +133,7 @@ Two columns list other words for a term:
 | **Idle cycle** | A cycle of a launch in which no instruction has a beat | Stall cycle | |
 | **Lane utilization** | The share of lanes that `EXEC` leaves on, over all vector instructions (SIM-006) | Lane use, SIMD efficiency | Occupancy |
 | **Lost lanes** | The lanes that `EXEC` switched off in vector instructions | Idle lanes | Lost slots |
-| **Proof kernel** | A test kernel that proves a stage. An **example** is a kernel in `examples/` that draws an image | | Demo |
+| **Proof kernel** | A test kernel that proves a part of the ISA. An **example** is a kernel in `examples/` that draws an image | | Demo |
 | **Stress kernel** | A small version of a real workload in `stress/`, used to find weak points of the ISA | | Benchmark, because it does not measure speed |
 
 ## Project

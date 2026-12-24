@@ -16,7 +16,6 @@ ABOUT = (
     "Finds where each 8 x 8 block of an image came from in an earlier frame. It tries 32 "
     "positions per block and keeps the one with the smallest difference, as video encoders do."
 )
-STAGE = 1
 FRAME, BLOCK, PART = 32, 8, 4
 SEARCH_X, SEARCH_Y = 8, 4  # offsets from -4 to 3, and from -2 to 1
 CANDIDATES = SEARCH_X * SEARCH_Y

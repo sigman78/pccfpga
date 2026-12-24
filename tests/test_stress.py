@@ -32,9 +32,9 @@ def references():
 def test_matches_the_reference(name, target, seed, references, small):
     """TGT-001 and SIM-004."""
     module = KERNELS[name]
-    host = Host(module.STAGE, target, seed)
-    if module.STAGE > load_targets()[target].stage_max:
-        with pytest.raises(ValueError, match="STAGE_MAX"):
+    host = Host(target, seed)
+    if (name, target) == ("spectral", small):
+        with pytest.raises(ValueError, match="IMEM_DEPTH = 512"):
             module.run(host)
         return
     assert differences(module.run(host), references[name]) == []
@@ -66,7 +66,7 @@ def test_storing_a_level_without_a_claim_is_a_race():
     (s_levels,) = arguments(k, 1)
     k.ST.b32.glob(s_levels, C.sr_zero, 0, C.c_one)
     k.EXIT()
-    host = Host(1)
+    host = Host()
     with pytest.raises(RaceError):
         host.launch(k, [host.alloc(1)], (16, 1))
 
@@ -196,8 +196,8 @@ def test_runner(capsys, monkeypatch, tmp_path, small):
     assert main(["scan_shuffle", "--mix"]) == 0
     out = capsys.readouterr().out
     assert "ok" in out and "SHFL" in out
-    assert main(["scan_shuffle", "--target", small]) == 1
-    assert "needs Stage 3" in capsys.readouterr().out
+    assert main(["scan_shuffle", "--target", small]) == 0
+    assert "ok" in capsys.readouterr().out
     monkeypatch.setattr("stress.__main__.TRACES", tmp_path)
     assert main(["scan_shuffle", "--trace"]) == 0
     assert (tmp_path / "scan_shuffle-1.jsonl").exists()
@@ -223,6 +223,6 @@ def test_vgpr_reads():
     k.FMA.i32(a, a, a, c, 0)
     k.ADD.i32(a, a, C.c_one)
     k.EXIT()
-    host = Host(2)
+    host = Host()
     host.launch(k, [0], (8, 1))
     assert host.launches[0].profile.vgpr_reads() == {0: 3, 1: 1, 2: 1, 3: 1}

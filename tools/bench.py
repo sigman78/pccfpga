@@ -385,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--output", type=Path, default=OUTPUT, help=f"default: {OUTPUT}")
     parser.add_argument("--open", action="store_true", help="open it in the browser")
     args = parser.parse_args(argv)
-    names = usage.runnable(args.kernels, args.profile)
+    names = args.kernels
     studies = usage.in_parallel(study, [(name, args.profile) for name in names])
     measured = measured_data(names, args.board) if args.measure or args.board else None
     data = bench_data(studies, args.profile, measured)

@@ -22,7 +22,6 @@ ABOUT = (
     "Draws a ring above a floor, with textures in perspective and with light. The first launches "
     "move the corners, the next one lists the triangles of each tile, and the last draws the tiles."
 )
-STAGE = 3
 SIZE, TILE, CAPACITY = 64, 16, 96  # pixels, and how many triangles a tile can list
 TILES = SIZE // TILE
 TEXTURE = 32

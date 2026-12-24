@@ -32,7 +32,7 @@ from sim.core import TRACES, KernelDescriptor, run_traced
 from sim.memory import Memory
 from sim.sanitizers import Counters
 from tb import cosim, shader_sim, unit_run
-from tools.measure import ALL, COMPILED, ONLY, ROOT, STAGE, shader_launch
+from tools.measure import ALL, COMPILED, ONLY, ROOT, shader_launch
 from tools.study_instructions import CORES, TARGET
 from tools.trace.cost import CostAnalysis, load_costs
 from tools.trace.reader import Trace
@@ -118,7 +118,6 @@ def on_the_core(
             memory,
             Path(work),
             target=options["target"],
-            stage=options["stage"],
             latency=(setup.latency, setup.latency),
             depth=2 * setup.latency + 32,  # the core sends at most 32 requests without an answer
             timeout=1_000_000,
@@ -156,7 +155,7 @@ def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
     if name.startswith("shader-"):
         shader = CompiledShader.load(file) if file else SHADERS[name.removeprefix("shader-")]
         launch = path.with_name(f"{path.name}-1.jsonl")
-        on_rtl(launch, *shader_launch(shader), stage=STAGE, target=TARGET)
+        on_rtl(launch, *shader_launch(shader), target=TARGET)
         return found
     instead = CompiledKernel.load_all(file) if file else ()
     with (
@@ -166,7 +165,7 @@ def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
         if name in stress.KERNELS:
             module = MODULES[name]
             options = {"trace": path, "about": module.ABOUT, "instead": instead}
-            module.run(stress.host.Host(module.STAGE, TARGET, **options))
+            module.run(stress.host.Host(TARGET, **options))
         else:
             options = {"trace": path, "about": MODULES[name].ABOUT, "instead": instead}
             examples.EXAMPLES[name].draw(examples.host.Host(*EXAMPLE_SIZE, TARGET, **options))

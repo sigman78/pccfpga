@@ -21,20 +21,19 @@ profiles:
   scalar_pipe:  # a second pipeline for scalar instructions, at its best: they never delay the other
     {target: ecp5_85f, mhz: 75, scalar: 0}
   four_lanes:
-    {target: ecp5_85f, mhz: 75, third_vgpr: 1, parameters: {PHYS_LANES: 4, FMA_UNITS: 4}}
+    {target: ecp5_85f, mhz: 75, third_vgpr: 1, parameters: {PHYS_LANES: 4}}
   slow_memory:
     {target: ecp5_85f, mhz: 75, memory: 100}
 
 occupancy:  # beats that an instruction keeps the pipeline busy
   scalar: 1       # scalar and control instructions; vector ones take WARP_SIZE / PHYS_LANES
   third_vgpr: 2   # extra, if rs1, rs2 and rs3 need three read ports (TGT-004). 1 for scalar ones
-  iterations: 4   # beats per multiplication with FMA_MODE = ITER4
 
 latency:  # cycles after the last beat until the result can be used
   # All arithmetic passes the same pipeline (DEC-076), so its latencies are equal.
   alu: 10         # integer, compare, select, move, predicates, SHFL
-  multiply: 10    # MUL, MULHI and fixed-point FMA
-  f16: 10         # f16 and f16x2 arithmetic, and CVT to or from f16
+  multiply: 10    # MUL and integer FMA
+  f16: 10         # f16 arithmetic, ITOF and FTOI
   sfu: 10
   lds: 22         # for one lane, or lanes of a beat in different banks. Each further step takes a cycle
   const: 22       # hit in the CONST cache
@@ -60,11 +59,12 @@ core:  # limits and times of the core and of the memory behind it
   queue: 36       # requests that can wait for the bus
 
 # The latency that applies to each instruction. Three rules come first: accesses use `lds`, `const`,
-# `l1_hit` or `memory`; arithmetic with f16 or f16x2 uses `f16`; and SAVEXEC or SETEXEC with a target
+# `l1_hit` or `memory`; arithmetic with f16 uses `f16`; and SAVEXEC or SETEXEC with a target
 # uses `branch`.
 classes:
-  alu: [ADD, SUB, MIN, MAX, CVT, AND, OR, XOR, SHL, SHR, PACK, UNPACK, MOVI, SEL, SHFL, CMP, PLOG, VOTE, NOP]
-  multiply: [MUL, MULHI, FMA]
+  alu: [ADD, SUB, MIN, MAX, AND, OR, XOR, SHL, SHR, PACK, UNPACK, MOVI, SEL, SHFL, CMP, PLOG, VOTE, NOP]
+  multiply: [MUL, FMA]
+  f16: [ITOF, FTOI]
   sfu: [SFU]
   memory: [LD, ST, ATOM_ADD]
   branch: [BRA, CALL, RET, EXIT]

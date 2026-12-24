@@ -43,7 +43,7 @@ COMPARE = {"eq": np.equal, "ne": np.not_equal, "lt": np.less, "le": np.less_equa
 COMPARE |= {"gt": np.greater, "ge": np.greater_equal}
 
 
-@pytest.mark.parametrize("type_", ["u32", "i32", "q16_16", "q8_24"])  # DEC-008
+@pytest.mark.parametrize("type_", ["u32", "i32"])
 @pytest.mark.parametrize("name", COMPARE)
 def test_compare(name, type_):
     pairs = np.array([(a, b) for a in EDGE for b in EDGE], np.uint32)
@@ -59,7 +59,7 @@ def test_compare(name, type_):
     assert words_at(c, len(pairs)) == expected.astype(int).tolist()
 
 
-@pytest.mark.parametrize("type_", ["u32", "i32", "q16_16", "q8_24"])  # DEC-008
+@pytest.mark.parametrize("type_", ["u32", "i32"])
 @pytest.mark.parametrize(("name", "reference"), [("MIN", np.minimum), ("MAX", np.maximum)])
 def test_min_max(name, reference, type_):
     pairs = np.array([(a, b) for a in EDGE for b in EDGE], np.uint32)
@@ -500,7 +500,7 @@ def test_a_launch_cannot_write_its_constants(space, write, offset, hits):
     zero = "ST.b32.lds [sr_zero + sr_zero + {}], sr_zero\n"
     source = "".join(zero.format(n) for n in range(0, 16, 4))
     source += f"MOVI s0, {base}\n{write.format(space, offset)}\nEXIT"
-    words = read_hex(parse(source).hex(1))
+    words = read_hex(parse(source).hex())
     launch = KernelDescriptor((8, 1), 1, lds_bytes=16, const_base=buffer + 4, const_size=5)
     if hits and space == "glob":
         with pytest.raises(MemoryFault, match="which is CONST in this launch"):
@@ -515,11 +515,11 @@ def test_a_launch_sees_constants_written_by_an_earlier_one():
     memory = Memory()
     table, result = memory.alloc(4), memory.alloc(4)
     write = f"MOVI s0, {table}\nMOVI v0, 42\nST.b32.glob [s0 + sr_zero + 0], v0\nEXIT"
-    run(read_hex(parse(write).hex(1)), KernelDescriptor((8, 1), 1), memory)
+    run(read_hex(parse(write).hex()), KernelDescriptor((8, 1), 1), memory)
     copy = f"MOVI s0, {result}\nLD.b32.const s1, [sr_zero + sr_zero + 0]\n"
     copy += "ST.b32.glob [s0 + sr_zero + 0], s1\nEXIT"
     launch = KernelDescriptor((8, 1), 1, const_base=table, const_size=4)
-    run(read_hex(parse(copy).hex(1)), launch, memory)
+    run(read_hex(parse(copy).hex()), launch, memory)
     assert memory.read(result, 4) == bytes([42, 0, 0, 0])
 
 
@@ -581,7 +581,7 @@ def test_cli_lds_and_const(tmp_path):
         ST.b32.glob [s0 + sr_zero + 0], s2
         EXIT
     """
-    program.write_text(parse(source).hex(1), encoding="utf-8")
+    program.write_text(parse(source).hex(), encoding="utf-8")
     constants.write_bytes(bytes(range(8)))
     args = [str(program), "--lds", "16", "--const", str(constants), "--buffer-bytes", "4"]
     assert core.main([*args, "--dump", str(out)]) == 0

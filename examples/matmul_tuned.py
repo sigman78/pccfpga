@@ -6,10 +6,10 @@ walk down B is scalar too, which leaves only the two loads and the FMA as vector
 
 from examples import matmul
 from examples.host import Host, argument
-from examples.matmul import SIZE, STAGE, reference
+from examples.matmul import SIZE, reference
 from sim.asm import C, Kernel, bitcast
 
-__all__ = ["ABOUT", "SIZE", "STAGE", "draw", "reference"]
+__all__ = ["ABOUT", "SIZE", "draw", "reference"]
 
 ABOUT = "Draws the same blurred image as matmul, with a shorter inner loop."
 
@@ -39,12 +39,12 @@ def multiply_kernel(left_type: str, right_type: str) -> Kernel:
     along, down = k.sreg("i32"), k.sreg("i32")
     k.SUB.i32(along, C.sr_zero, row_bytes)  # counts up to 0
     k.MOVI(down, 0)
-    x, y, total = k.vreg(left_type), k.vreg(right_type), k.vreg("q16_16")
+    x, y, total = k.vreg(left_type), k.vreg(right_type), k.vreg("i32")
     k.MOVI(total, 0)
     k.label("term")
     k.LD.b32.glob(x, bitcast(at_a, "u32"), along, 0)
     k.LD.b32.glob(y, bitcast(at_b, "u32"), down, 0)
-    k.FMA.q16_16.rnd.sat(total, x, y, total, 24)
+    k.FMA.i32.rnd(total, x, y, total, 24)
     k.ADD.i32(along, along, C.c_four)
     k.ADD.i32(down, down, row_bytes)
     k.BRA.nz(along, "term")

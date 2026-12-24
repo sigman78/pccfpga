@@ -53,7 +53,6 @@ class Job:
     kernel: KernelDescriptor
     memory: Memory
     target: Target
-    stage: int | None
     latency: tuple[int, int]
     stall: float
     seed: int
@@ -162,7 +161,6 @@ def cosim(
     *,
     core: str = "gpu_core",
     target: str = DEFAULT_TARGET,
-    stage: int | None = None,
     latency: tuple[int, int] = (1, 1),
     stall: float = 0.0,
     seed: int = 0,
@@ -193,7 +191,7 @@ def cosim(
         plusargs = (*plusargs, f"+times={times_file}", f"+limits={limits_file}")
     (folder / "program.hex").write_text(program, encoding="utf-8", newline="\n")
     timing = (latency, stall, seed, timeout, launches, reset_after, depth)
-    job = Job(kernel, memory, load_target(target), stage, *timing)
+    job = Job(kernel, memory, load_target(target), *timing)
     (folder / "job.pickle").write_bytes(pickle.dumps(job))
     with suppress(SystemExit, RuntimeError):  # what counts is the outcome that the bench writes
         get_runner("verilator").test(

@@ -45,6 +45,11 @@ def rcp(x: Array) -> Array:
         return nearest(1 / np.asarray(x))
 
 
+def unorm8(x: Array) -> Array:
+    """0.0 to 1.0 as a byte, like PACK.f16.rgb8 (ISA-063)."""
+    return np.floor(np.clip(x, 0.0, 1.0) * 255 + 0.5).astype(np.int64)
+
+
 def bits(x: float) -> int:
     """Encoding of a value that is an f16 already."""
     return int(np.float16(x).view(np.uint16))

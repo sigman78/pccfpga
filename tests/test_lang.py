@@ -18,7 +18,6 @@ from lang.schedule import schedule
 from lang.shader import CompiledShader, Pixels, interpret
 from lang.source import CompileError, Source
 from shader.gallery import SHADERS
-from shader.toy import STAGE
 from shader.unit import SECOND, simulate
 from sim import f16
 from sim.asm import Program
@@ -100,7 +99,7 @@ def test_work_moves_out_of_the_loop():
     program = shader("return u32.bits(q16_16(x + sin(y * 3.0)));").program(64, 48)
     assert "SFU" in names(program) and "SFU" not in in_the_loop(program)
     assert "FMA" in in_the_loop(program)
-    program.check(STAGE)
+    program.check()
 
 
 def test_equal_values_are_computed_once():
@@ -108,34 +107,11 @@ def test_equal_values_are_computed_once():
     assert names(program).count("MUL") == 2  # one of them is for the address
 
 
-def test_a_shader_without_branches_draws_16_pixels_at_a_time():
-    """Each step in f16 is then one instruction for both blocks of 8 pixels."""
-    body = "f16 a = x * 3.0 + y; a = max(a, 0.25) - x; return u32.bits(a);"
-    one, two = (in_the_loop(shader(body).program(width, 8)) for width in (24, 32))
-    assert one.count("ST") == 1 and two.count("ST") == 2
-    for name in ("FMA", "MAX", "SUB"):
-        assert one.count(name) == two.count(name) > 0
-    branches = shader("f16 a = x; if (x > y) a = sin(cos(sin(a))); return u32.bits(a);")
-    assert in_the_loop(branches.program(32, 8)).count("ST") == 1
-
-
-def test_a_shader_with_too_few_registers_for_16_pixels_draws_8(monkeypatch):
-    names_ = [f"v{n}" for n in range(8)]
-    body = "".join(f"u32 {v} = u32(column) * {n + 3};" for n, v in enumerate(names_))
-    body += "".join(f"{v} = {v} * {v} + {n};" for n, v in enumerate(names_))
-    s = shader(f"{body} return {' ^ '.join(names_ + names_[::-1])} ^ v0 * v7;")
-    assert in_the_loop(s.program(32, 8)).count("ST") == 2
-    monkeypatch.setitem(registers.LIMITS, "v", 12)
-    few = CompiledShader(s.source)
-    assert in_the_loop(few.program(32, 8)).count("ST") == 1
-    assert simulate(few, 32, 8)[0] == interpret(s, 32, 8, fast=False)
-
-
 def test_columns_can_be_counted_in_f16():
     """Every integer up to 2048 is exact, also one block after the last pixel."""
-    for step in (8, 16):
-        for n in range(0, 2049 - step):
-            assert f16.add(f16.encode(n, 0), f16.encode(step, 0)) == f16.encode(n + step, 0)
+    for n in range(0, 2041):
+        eight = f16.from_int(8, True, 0)
+        assert f16.add(f16.from_int(n, True, 0), eight) == f16.from_int(n + 8, True, 0)
 
 
 @pytest.mark.parametrize("width", [2032, 2048])  # with and without counting in f16
@@ -168,7 +144,7 @@ def test_shader_parameters():
         ("u32.bits(-2147483648_i32)", 1 << 31),
         ("u32.bits(-1.5_f16)", 0xBE00),
         ("0xFF00_u32", 0xFF00),
-        ("u32.bits(0x3C00_f16)", f16.encode(0x3C00, 0)),
+        ("u32.bits(0x3C00_f16)", f16.from_int(0x3C00, True, 0)),
         ("u32.bits(f16.bits(0x3C00_u32))", 0x3C00),
         ("u32.bits(f16(1.0 / 3.0))", 0x3555),
         ("7 / 2 * 2", 7),  # constants without a type are exact
@@ -236,7 +212,6 @@ BOTH = "param i32 a = %d; param i32 b = %d; param f16 h = %s; param q8_24 q = %s
         ("clamp(a, -2, 5)", "i32", -2),
         ("i32(h)", "i32", -3),  # down, not toward 0 as in C
         ("i32.rnd(h)", "i32", -2),
-        ("u32.sat(a)", "u32", 0),
         ("u32(a)", "u32", -7),
         ("floor(h)", "f16", 0xC200),
         ("fract(h)", "f16", 0x3800),
@@ -300,8 +275,8 @@ def test_fixed_point_fma_equals_the_rounded_product_and_a_sum():
     rng = random.Random(3)
     for _ in range(2000):
         a, b, c = (rng.randrange(1 << 32) for _ in range(3))
-        product = compute("FMA", "q8_24", ("q8_24", "rnd"), 24, [a, b, 0])
-        both = compute("FMA", "q8_24", ("q8_24", "rnd"), 24, [a, b, c])
+        product = compute("FMA", "q8_24", ("i32", "rnd"), 24, [a, b, 0])
+        both = compute("FMA", "q8_24", ("i32", "rnd"), 24, [a, b, c])
         assert both == product + c & 0xFFFFFFFF
 
 
@@ -319,11 +294,11 @@ def test_a_difference_is_one_fma_if_no_lane_has_to_negate(body, subtractions):
     s = shader(f"f16 column_ = f16(column); {body} return u32.bits(a);")
     program = s.program(24, 8)
     assert in_the_loop(program).count("SUB") == subtractions
-    program.check(STAGE)
+    program.check()
     assert simulate(s, 24, 8, 0, 0)[0] == interpret(s, 24, 8, fast=False)
 
 
-@pytest.mark.parametrize("name", ["fma", "fma.rnd", "fma.sat", "fma.rnd.sat"])
+@pytest.mark.parametrize("name", ["fma", "fma.rnd"])
 def test_a_product_keeps_its_own_rounding_in_a_sum(name):
     """`a * 1.0` is `a`, so here an FMA stands where a product may become one with the sum."""
     s = shader(f"q16_16 a = q16_16.{name}(time, p, 0.0) * 1.0 + 3.5;"
@@ -649,7 +624,6 @@ def test_short_loops_are_written_out():
 
 @pytest.mark.parametrize("value, bits", [("0.5_q16", 0x8000), ("0.5_f16", 0x3800), ("1", 1)])
 def test_the_bits_of_a_variable_that_turns_out_to_be_constant(value, bits):
-    """The inline constants for f16 hold the value twice, so u32 cannot read them."""
     type_ = {"0.5_q16": "q16_16", "0.5_f16": "f16", "1": "i32"}[value]
     body = f"{type_} a = {value}; if (false) a = {type_}(x);"
     assert image(f"{body} return u32.bits(a) ^ u32(column);")[:3] == [bits, bits ^ 1, bits ^ 2]
@@ -690,7 +664,7 @@ def test_every_bit_of_an_f16_is_copied():
 def test_a_constant_condition_costs_nothing():
     body = "if (width > 8) return frame; for (u32 i = 0; i < 9; i++) if (x > y) return i; return 1;"
     assert set(image(body)) == {0}
-    assert shader(body).program(16, 8).text() == shader("return frame;").program(16, 8).text()
+    assert names(shader(body).program(16, 8)) == names(shader("return frame;").program(16, 8))
 
 
 def test_a_uniform_condition_for_single_lanes():
@@ -893,49 +867,6 @@ def test_a_new_value_waits_for_those_who_read_the_old_one():
     assert ordered(nodes) == [0, 1, 2, 3]
 
 
-TWO_AT_A_TIME = """
-    f16 k = f16(column);
-    f16 a = f16.bits(5_u32);
-    f16 b = f16.bits(0x8007_u32);
-    if (x > 0.0) {
-        f16 s = sin(cos(k));
-        a = k * 0.5 + s;
-        b = s * 0.25 + k;
-        a = a * 2.0 + 1.0;
-        b = b * 3.0 + 2.0;
-    }
-    f16 c = a * 4.0 + 3.0;
-    f16 d = b * 5.0 + 4.0;
-    c = c * 4.0 + 3.0;
-    d = d * 5.0 + 4.0;"""
-
-
-def pairs(body: str) -> int:
-    program = shader(body).program(16, 8)
-    return sum(i.type == "f16x2" for i in program.instrs)
-
-
-def test_equal_operations_share_an_instruction():
-    body = f"{TWO_AT_A_TIME} return u32.bits(c * d);"
-    assert pairs(body) == 3
-    image(body)
-    assert pairs("return u32.bits(x * 2.0) ^ u32.bits(f16(column) + 1.0);") == 0
-    needs_the_other = (
-        "f16 a = x * 2.0 + 1.0; f16 b = a * 2.0 + 1.0; return u32.bits(a) ^ u32.bits(b);"
-    )
-    assert pairs(needs_the_other) == 0
-
-
-def test_a_copy_of_a_high_half_keeps_every_bit():
-    """5 and 0x8007 are denormals, which every f16 instruction turns into 0."""
-    body = f"""{TWO_AT_A_TIME}
-        f16 e = (column & 1) == 0 ? a : k;
-        f16 f = (column & 1) == 0 ? b : k;
-        return u32.bits(e) | u32.bits(f) << 16 ^ u32.bits(c * d) >> 16;"""
-    assert pairs(body) >= 3
-    assert image(body)[0] == 0x80070005
-
-
 # Random programs --------------------------------------------------------------------------------
 
 
@@ -990,7 +921,7 @@ class Random:
             ]
         elif type_ in ("u32", "i32"):
             forms += [f"({a} {op} {b})" for op in ("&", "|", "^", "<<", ">>")]
-            forms += [f"{type_}.rnd.sat({self.value('f16', depth - 1)})", f"(~{a})"]
+            forms += [f"{type_}.rnd({self.value('f16', depth - 1)})", f"(~{a})"]
         if type_ == "u32":
             forms += [f"({a} / {rng.randrange(1, 1 << 32)})", f"({a} % 16)"]
         else:
@@ -1121,15 +1052,8 @@ def test_random_programs(seed):
     agree(Random(seed).shader(), seed)
 
 
-@pytest.mark.parametrize("kind", ["Random", "RandomPairs"])
-@pytest.mark.parametrize("seed", range(300, 340))
-def test_random_programs_with_16_pixels_at_a_time(kind, seed):
-    """Those with branches still draw 8."""
-    agree(globals()[kind](seed).shader(), seed, 32, 8)
-
-
-class RandomPairs(RandomFlow):
-    """Does the same to two or three f16 at a time, as with vectors, so that they share registers.
+class RandomVectors(RandomFlow):
+    """Does the same to two or three f16 at a time, as with vectors.
 
     Some of them hold bits that no f16 instruction would give, such as those of a denormal.
     """
@@ -1194,7 +1118,7 @@ class RandomPairs(RandomFlow):
 
 @pytest.mark.parametrize("seed", range(150))
 def test_random_programs_with_values_that_share_registers(seed):
-    agree(RandomPairs(seed).shader(), seed)
+    agree(RandomVectors(seed).shader(), seed)
 
 
 @pytest.mark.parametrize("seed", range(150))

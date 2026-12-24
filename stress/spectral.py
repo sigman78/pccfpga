@@ -25,7 +25,6 @@ ABOUT = (
     "Follows paths of light through a prism, a lens, a ball and mirrors in a flat world. Each has "
     "one wavelength, so the prism makes a rainbow. The prism moves between two images."
 )
-STAGE = 3
 WIDTH, HEIGHT = 48, 36  # pixels, for a world of 4 x 3
 # PATHS for each thread and image, BOUNCES for each launch. Two workgroups, one for each core.
 THREADS, PATHS, BOUNCES = 64, 1, 8
@@ -410,16 +409,16 @@ def outlines(scene: Scene, width: int, height: int) -> np.ndarray:
 
 def show(film: np.ndarray, scene: Scene, bright: int) -> np.ndarray:
     a, b, c = (fixed.to_half(times(film[..., n], bright), Q16) for n in range(3))
+    lines = half.nearest(0.19 * outlines(scene, film.shape[1], film.shape[0]))
     colors = []
     for row in ((3.2406, -1.5372, -0.4986), (-0.9689, 1.8758, 0.0415), (0.0557, -0.204, 1.057)):
         p, q, r = (half.nearest(np.float64(v)) for v in row)
         light = np.maximum(half.fma(a, p, half.fma(b, q, half.fma(c, r, 0.0))), 0.0)
         level = half.fma(light, half.rcp(half.add(light, 1.0)), 0.0)
         least = half.nearest(np.float64(0.0001))
-        level = half.fma(level, half.rsq(np.maximum(level, least)), 0.0)
-        colors.append(fixed.from_half_near(half.fma(level, 255.0, 0.0), 0))
-    lines = 48 * outlines(scene, film.shape[1], film.shape[0])
-    red, green, blue = (np.minimum(color + lines, 255) for color in colors)
+        level = half.fma(level, half.rsq(np.maximum(level, least)), lines)
+        colors.append(half.unorm8(level))
+    red, green, blue = colors
     return (0xFF000000 | blue << 16 | green << 8 | red).astype(np.uint32)
 
 

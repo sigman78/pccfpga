@@ -129,19 +129,19 @@ def test_a_full_core_delays_the_next_workgroup(tmp_path):
     [
         ("ADD.i32 v0, v1, v2", {"ecp5_85f": 4, "small": 8, "reference": 2}),
         ("ADD.i32 s0, s1, s2", {"ecp5_85f": 1, "small": 1, "reference": 1}),
-        ("FMA.i32 v0, v1, v2, s0, 0", {"ecp5_85f": 4, "one_fma_unit": 8, "small": 32}),
-        ("FMA.i32 v0, v1, v2, v3, 0", {"ecp5_85f": 5, "one_fma_unit": 9, "small": 33}),
+        ("FMA.i32 v0, v1, v2, s0, 0", {"ecp5_85f": 4, "small": 8}),
+        ("FMA.i32 v0, v1, v2, v3, 0", {"ecp5_85f": 5, "small": 9}),
         ("FMA.i32 v0, v1, v2, v2, 0", {"ecp5_85f": 4}),
         ("FMA.i32 v0, v1, v1, v2, 0", {"ecp5_85f": 5}),  # v1 is read through both ports
         ("FMA.i32 v0, v1, s1, v2, 0", {"ecp5_85f": 4}),  # sGPRs have ports of their own
-        ("FMA.i32 s0, s1, s2, s3, 0", {"ecp5_85f": 2, "small": 5}),
+        ("FMA.i32 s0, s1, s2, s3, 0", {"ecp5_85f": 2, "small": 2}),
         ("SFU.f16.rcp v0, v1", {"ecp5_85f": 4, "reference": 2}),
         ("SFU.f16.rcp s0, s1", {"ecp5_85f": 1, "reference": 1}),
         ("ST.b32.glob [v0 + v1 + 0], v2", {"ecp5_85f": 5}),
         ("BAR", {"ecp5_85f": 1}),
     ],
 )
-def test_occupancy(small, one_fma_unit, text, beats):
+def test_occupancy(small, text, beats):
     from sim.asm import parse
     from tools.trace.reader import Program
 
@@ -230,11 +230,10 @@ def test_refusals(small):
     """TGT-002, without running the launch."""
     small = fixed(small)
     kernel = {"block_dim": [64, 1], "vgpr_count": 32, "lds_bytes": 8192}
-    assert small.refusal(512, 2, kernel) is None
-    assert small.refusal(513, 2, kernel) == "needs IMEM_DEPTH = 513"
-    assert small.refusal(1, 3, kernel) == "needs STAGE_MAX = 3"
-    assert small.refusal(1, 2, {**kernel, "vgpr_count": 33}) == "needs VGPR_POOL_PER_LANE = 264"
-    assert small.refusal(1, 2, {**kernel, "lds_bytes": 8196}) == "needs LDS_BYTES = 8196"
+    assert small.refusal(512, kernel) is None
+    assert small.refusal(513, kernel) == "needs IMEM_DEPTH = 513"
+    assert small.refusal(1, {**kernel, "vgpr_count": 33}) == "needs VGPR_POOL_PER_LANE = 264"
+    assert small.refusal(1, {**kernel, "lds_bytes": 8196}) == "needs LDS_BYTES = 8196"
 
 
 @pytest.mark.parametrize(
@@ -344,14 +343,16 @@ def test_cost_command(accesses, capsys, small):
     assert set(load_costs()) <= set(rows)
 
 
-def test_hardware_that_cannot_run_the_launch(accesses, capsys, monkeypatch, small):
+def test_hardware_that_cannot_run_the_launch(tmp_path, capsys, monkeypatch, small):
+    path = tmp_path / "long.jsonl"
+    record_run(path, "NOP\n" * 512 + "EXIT")
     profiles = {**load_costs(), small: fixed(small)}
     monkeypatch.setattr("tools.trace.__main__.load_costs", lambda: profiles)
-    assert main(["cost", str(accesses), "--profile", small]) == 2
-    assert "small cannot run this launch: it needs STAGE_MAX = 3" in capsys.readouterr().err
-    assert main(["cost", str(accesses), "--compare"]) == 0
+    assert main(["cost", str(path), "--profile", small]) == 2
+    assert "small cannot run this launch: it needs IMEM_DEPTH = 513" in capsys.readouterr().err
+    assert main(["cost", str(path), "--compare"]) == 0
     rows = {line.split()[0]: line for line in capsys.readouterr().out.splitlines() if line}
-    assert "needs STAGE_MAX = 3" in rows[small] and "needs" not in rows["ecp5_85f"]
+    assert "needs IMEM_DEPTH = 513" in rows[small] and "needs" not in rows["ecp5_85f"]
 
 
 def chains(tmp_path, source, **options):
@@ -396,19 +397,6 @@ def test_values_that_are_no_chain(tmp_path):
     assert chains(tmp_path, partial).links == {(0, 3): 1, (3, 4): 1}
 
 
-def test_chains_of_half_registers(tmp_path):
-    """The halves of v1 hold two values. Each has one reader, and v0 has two."""
-    source = """
-        MOVI v0, 0x40004000
-        SFU.f16.rcp v1, v0
-        SFU.f16.rsq v1.h, v0.h
-        FMA.f16 v2, v1, v1, sr_zero
-        ADD.f16 v3, v1.h, c_f16x2_one
-        EXIT
-    """
-    assert chains(tmp_path, source).links == {(1, 3): 1, (2, 4): 1}
-
-
 def test_chains_in_a_loop_that_lanes_leave(tmp_path):
     """Lane n runs the body n + 1 times, so the warp runs it 8 times, on fewer lanes each time."""
     source = """
@@ -439,15 +427,15 @@ def test_features():
     from sim.asm import parse
 
     source = """
-        @~p1 FMA.q16_16.rnd.sat v0, v1, s0, sr_zero, 24
-        CVT.f16.i32 v0.h, v1
+        @~p1 FMA.i32.rnd v0, v1, s0, sr_zero, 24
+        ITOF.i32 v0, v1, 8
         LD.b32.glob v0, [s0 + sr_zero + 4]
         SEL.u32 v0, v1, v2, ~p2
     """
     found = [set(usage.features(isa, i)) for i in parse(source).instrs]
-    assert found[0] >= {("shift", "q16_16 S=24"), ("sub-op", "FMA.rnd.sat")}
+    assert found[0] >= {("shift", "i32 S=24"), ("sub-op", "FMA.rnd")}
     assert found[0] >= {("modifier", "inverted guard"), ("register", "sr_zero")}
-    assert found[1] >= {("conversion", "f16 from i32"), ("modifier", "high half")}
+    assert found[1] >= {("fraction", "ITOF.i32 F=8")}
     assert found[2] >= {("modifier", "address offset"), ("modifier", "one address register")}
     assert ("modifier", "inverted predicate source") in found[3]
     addresses = {"address offset", "no address offset", "one address register", "index"}
@@ -457,7 +445,7 @@ def test_features():
 def test_usage_command(capsys):
     assert usage.main(["--kernels", "scan_shuffle", "gradient"]) == 0
     out = capsys.readouterr().out
-    for title in ("OPCODES", "FMA SHIFT", "MOVI IMMEDIATES", "CHAINS", "SCALAR", "PROFILES"):
+    for title in ("OPCODES", "SHIFTS OF FMA", "MOVI IMMEDIATES", "CHAINS", "SCALAR", "PROFILES"):
         assert title in out
     assert usage.main(["scalar", "--kernels", "scan_shuffle", "--profile", "slow_scalar"]) == 0
     out = capsys.readouterr().out

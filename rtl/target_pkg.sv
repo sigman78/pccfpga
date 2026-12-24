@@ -5,11 +5,6 @@ package target_pkg;
   /* verilator lint_off UNUSEDPARAM */
   /* verilator lint_off UNUSEDSIGNAL */
 
-  typedef enum logic [0:0] {
-    FMA_MODE_PIPE = 1'd0,
-    FMA_MODE_ITER4 = 1'd1
-  } fma_mode_e;
-
   typedef enum logic [1:0] {
     L1_MODE_BYPASS = 2'd0,
     L1_MODE_DM_2KB = 2'd1,
@@ -18,63 +13,39 @@ package target_pkg;
 
   // One hardware build. docs/fpga_target_profiles.md explains the parameters.
   typedef struct packed {
-    int unsigned stage_max;
     int unsigned warp_size;
     int unsigned phys_lanes;
     int unsigned max_warps;
     int unsigned vgpr_pool_per_lane;
-    int unsigned vgpr_read_ports;
-    int unsigned reg_ram_outreg;
     int unsigned imem_depth;
     int unsigned lds_bytes;
     int unsigned lds_banks;
-    int unsigned fma_units;
-    fma_mode_e fma_mode;
-    int unsigned has_fp16;
-    int unsigned has_fp32;
-    int unsigned has_sfu;
     l1_mode_e l1_mode;
     int unsigned mem_bus_width;
     int unsigned coalesce_line_bytes;
   } target_t;
 
   localparam target_t ECP5_85F = '{
-    stage_max: 3,
     warp_size: 8,
     phys_lanes: 2,
     max_warps: 8,
     vgpr_pool_per_lane: 512,
-    vgpr_read_ports: 2,
-    reg_ram_outreg: 1,
     imem_depth: 1024,
     lds_bytes: 16384,
     lds_banks: 4,
-    fma_units: 2,
-    fma_mode: FMA_MODE_PIPE,
-    has_fp16: 1,
-    has_fp32: 0,
-    has_sfu: 1,
     l1_mode: L1_MODE_DM_2KB,
     mem_bus_width: 32,
     coalesce_line_bytes: 32
   };
 
   localparam target_t REFERENCE = '{
-    stage_max: 3,
     warp_size: 8,
     phys_lanes: 4,
     max_warps: 8,
     vgpr_pool_per_lane: 1024,
-    vgpr_read_ports: 2,
-    reg_ram_outreg: 1,
     imem_depth: 1024,
     lds_bytes: 16384,
     lds_banks: 8,
-    fma_units: 4,
-    fma_mode: FMA_MODE_PIPE,
-    has_fp16: 1,
-    has_fp32: 0,
-    has_sfu: 1,
     l1_mode: L1_MODE_DM_4KB,
     mem_bus_width: 64,
     coalesce_line_bytes: 64

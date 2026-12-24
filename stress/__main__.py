@@ -22,7 +22,7 @@ from tools.trace.reader import Trace
 from tools.trace.report import write_report
 
 IMAGES, SCALE = TRACES.parent / "stress", 6
-COLUMNS = ["kernel", "stage", "words", "vGPRs", "steps", "scalar", "lanes", "lines", "conflicts"]
+COLUMNS = ["kernel", "words", "vGPRs", "steps", "scalar", "lanes", "lines", "conflicts"]
 COLUMNS += ["3 vGPRs", "seconds", "result"]
 
 
@@ -58,7 +58,6 @@ def summary(name: str, host: Host, seconds: float, result: str) -> list[str]:
     warp_size = load_target(host.target).warp_size
     return [
         name,
-        str(host.stage),
         "+".join(str(launch.words) for launch in unique_launches(host)),
         str(max(launch.vgprs for launch in host.launches)),
         str(steps),
@@ -107,18 +106,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    limit = load_target(args.target).stage_max
     names = list(KERNELS) if args.name == "all" else [args.name]
     print("  ".join(f"{column:>{width(column)}}" for column in COLUMNS))
     failed = False
     for name in names:
         module = KERNELS[name]
-        if module.STAGE > limit:
-            print(f"{name:>{width('kernel')}}  skipped: needs Stage {module.STAGE}")
-            failed |= args.name != "all"
-            continue
         trace = TRACES / name if args.trace or args.report else None
-        host = Host(module.STAGE, args.target, args.seed, trace, module.ABOUT)
+        host = Host(args.target, args.seed, trace, module.ABOUT)
         start = time.perf_counter()
         found = module.run(host)
         seconds = time.perf_counter() - start

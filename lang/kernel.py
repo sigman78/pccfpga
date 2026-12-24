@@ -4,7 +4,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import ClassVar
 
 from lang.build import COSTS, finish, make
 from lang.check import Buffer, Checker, Result
@@ -14,12 +13,11 @@ from lang.ir import Block, Graph, Machine, interpret
 from lang.shader import prelude
 from lang.source import CompileError, Position, Source
 from lang.syntax import Function, Module, parse
-from shader.toy import STAGE
 from sim.asm import Program
 from sim.memory import Memory
 
 WARP = 8
-SIZES = {"b32": 4, "u16": 2, "i16": 2, "u8": 1, "i8": 1}
+SIZES = {"b32": 4, "f16": 2, "u16": 2, "i16": 2, "u8": 1, "i8": 1}
 
 
 @dataclass(frozen=True)
@@ -27,7 +25,6 @@ class CompiledKernel:
     source: Source
     name: str
     costs: str = COSTS  # the profile of spec/costs.yaml to make it fast for
-    stage: ClassVar[int] = STAGE  # it may use all instructions
 
     @classmethod
     def load(cls, path: Path, name: str | None = None, costs: str = COSTS) -> "CompiledKernel":

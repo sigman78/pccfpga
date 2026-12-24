@@ -8,13 +8,12 @@ from sim.asm import C, Kernel
 from stress.host import Arrays, Host, arguments, constant
 from stress.scan import GROUPS, THREADS, reference, values
 
-__all__ = ["STAGE", "reference", "run"]
+__all__ = ["reference", "run"]
 
 ABOUT = (
     "Computes the same running sums as scan, but passes values directly between lanes where it "
     "can, instead of through LDS."
 )
-STAGE = 3
 WARPS = THREADS // 8
 
 

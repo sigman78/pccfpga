@@ -22,15 +22,15 @@ bool is_bright(f16 x, f16 z) {  // the squares of the floor
 
 // The floor and the sky, seen in a mirror that takes some light and adds a tint.
 vec3 floor_color(f16 level, f16 mirror, vec3 tint) {
-    return vec3(230.0, 200.0, 150.0) * (level * mirror) + tint;
+    return vec3(0.9, 0.78, 0.59) * (level * mirror) + tint;
 }
 
 vec3 sky_color(f16 up, f16 mirror, vec3 tint) {  // brighter at the horizon
-    vec3 horizon = vec3(170.0, 200.0, 240.0) * mirror + tint;
-    return vec3(-220.0, -160.0, -40.0) * mirror * max(up, 0.0) + horizon;
+    vec3 horizon = vec3(0.67, 0.78, 0.94) * mirror + tint;
+    return vec3(-0.86, -0.63, -0.16) * mirror * max(up, 0.0) + horizon;
 }
 
-u32 packed(vec3 color) { return levels(color.r, color.g, color.b); }
+u32 packed(vec3 color) { return rgb8(color.r, color.g, color.b); }
 
 u32 floor_pixel(f16 level) { return packed(floor_color(level, 1.0, vec3(0.0))); }
 
@@ -52,7 +52,7 @@ pixel u32 ball(f16 x, f16 y) {
         f16 s = rest * rcp(along + depth);
         vec3 normal = vec3(x*s - center.x, y*s - center.y, s - center.z);
         vec3 to = normal * (2.0*depth) + vec3(x, y, 1.0);  // the reflection
-        vec3 tint = vec3(25.0, 10.0, 35.0);
+        vec3 tint = vec3(0.1, 0.04, 0.14);
         vec3 color;
         if (to.y < -0.03) {
             f16 t = (floor_y - normal.y) * rcp(to.y);
@@ -67,7 +67,7 @@ pixel u32 ball(f16 x, f16 y) {
         spot *= spot;
         spot *= spot;
         spot *= spot;
-        return packed(spot * 130.0 + color);
+        return packed(spot * 0.5 + color);
     }
 
     if (y < -0.03) {

@@ -19,7 +19,7 @@ from stress import (
     sphere_trace,
 )
 
-# Each module has STAGE, run(host) and reference().
+# Each module has run(host) and reference().
 KERNELS = {
     "sad": sad,
     "histogram": histogram,

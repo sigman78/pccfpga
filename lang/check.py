@@ -23,6 +23,7 @@ from lang.ir import (
     Scope,
     Set,
     Value,
+    machine,
     walk,
 )
 from lang.source import CompileError, Position
@@ -39,17 +40,17 @@ from lang.syntax import (
     Unary,
 )
 from sim import f16
+from sim.core import pack
 
 SHORT = {"q16_16": "q16", "q8_24": "q8"}
 COMPARE = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
 ALU = {"+": "ADD", "-": "SUB", "&": "AND", "|": "OR", "^": "XOR", "<<": "SHL", ">>": "SHR"}
-SHIFTS = (0, 8, 16, 24, 32)  # of a fixed-point FMA (ISA-060)
 MAX_DEPTH = 100
 MAX_ROUNDS, MAX_UNROLLED = 8, 40  # rounds and operations of a loop that is unrolled
 # Elements of arrays: the format of the memory instruction, their size as a power of 2, and the type
 # of the value.
 ELEMENTS = {type_: ("b32", 2, type_) for type_ in ("u32", "i32", "q16_16", "q8_24")} | {
-    "f16": ("u16", 1, "f16"),
+    "f16": ("f16", 1, "f16"),
     "u16": ("u16", 1, "u32"),
     "i16": ("i16", 1, "i32"),
     "u8": ("u8", 0, "u32"),
@@ -215,7 +216,7 @@ class Checker:
             raise self.error(f"{what} must be {type_} but is a number", at)
         if isinstance(value, Either) and type_ != "bool":
             a, b = (self.typed(v, type_, at, what) for v in (value.first, value.second))
-            return self.graph.value("SEL", type_, a, b, value.condition, mods=(type_,))
+            return self.graph.value("SEL", type_, a, b, value.condition, mods=(machine(type_),))
         if isinstance(value, Fraction) and type_ != "bool":
             return self.graph.constant(type_, self.literal_bits(value, type_, at))
         if isinstance(value, Exact):
@@ -379,10 +380,8 @@ class Checker:
 
     def load(self, place: tuple[Buffer, Value], at: Position) -> Value:
         self.graph.at = at
-        element = place[0].element
-        type_ = ELEMENTS[element][2]
-        value = self.memory("LD", "u32" if element == "f16" else type_, place)
-        return self.graph.bits(value, type_)
+        type_ = ELEMENTS[place[0].element][2]
+        return self.memory("LD", type_, place)
 
     def store(self, node: syntax.Store) -> None:
         place = self.address(node.target)
@@ -393,8 +392,6 @@ class Checker:
             value = self.combine(both, self.load(place, node.at), value)
         value = self.typed(value, type_, node.value.at, "this element")
         self.graph.at = node.at
-        if type_ == "f16":
-            value = self.graph.bits(value, "u32")
         self.memory("ST", "none", place, value)
 
     def atomic_add(self, node: Call) -> Value:
@@ -435,7 +432,7 @@ class Checker:
             g = self.graph
             first = g.logic("and", condition, a)
             return g.logic("or", first, g.logic("and", g.opposite(condition), b))
-        return self.graph.value("SEL", a.type, a, b, condition, mods=(a.type,))
+        return self.graph.value("SEL", a.type, a, b, condition, mods=(machine(a.type),))
 
     def read(self, node: Name) -> Result:
         for names in reversed(self.names):
@@ -605,9 +602,9 @@ class Checker:
     def product(self, a: Result, b: Result, at: Position) -> Value:
         if isinstance(a, Value) and isinstance(b, Value) and a.type != b.type:
             types = {a.type, b.type}
-            if "i32" in types and types <= FRACTIONS.keys():
+            if "i32" in types and "u32" not in types and types <= FRACTIONS.keys():
                 return self.multiply(a, b, (types - {"i32"}).pop())
-            if types <= FRACTIONS.keys():
+            if "u32" not in types and types <= FRACTIONS.keys():
                 raise self.error(
                     f"`*` cannot tell the type of the result of {a.type} and {b.type}; "
                     f"write {a.type}.mul.rnd(...) or {b.type}.mul.rnd(...)",
@@ -631,7 +628,7 @@ class Checker:
         if c.type == "f16":
             return self.graph.value("FMA", "f16", a, b, c, mods=("f16",))
         shift = FRACTIONS[a.type] + FRACTIONS[b.type] - FRACTIONS[c.type]
-        mods = (c.type, "rnd") if shift else (c.type,)
+        mods = (machine(c.type), *(["rnd"] if shift else []))
         return self.graph.value("FMA", c.type, a, b, c, mods=mods, imm=shift)
 
     def divide(self, op: str, a: Value, b: Value, at: Position) -> Value:
@@ -665,10 +662,10 @@ class Checker:
             factor = -(-(1 << 32 + shift) // n)
             # Exact for all 32-bit numbers if the error of the factor is small enough.
             if factor < 1 << 32 and factor * n - (1 << 32 + shift) <= 1 << shift:
-                high = g.binary("MULHI", a, g.constant("u32", factor))
+                high = g.high(a, g.constant("u32", factor))
                 return g.binary("SHR", high, g.constant("u32", shift)) if shift else high
         factor = -(-(1 << 32 + extra) // n) - (1 << 32)
-        high = g.binary("MULHI", a, g.constant("u32", factor))
+        high = g.high(a, g.constant("u32", factor))
         half = g.binary("SHR", g.binary("SUB", a, high), g.constant("u32", 1))
         return g.binary("SHR", g.binary("ADD", half, high), g.constant("u32", extra - 1))
 
@@ -1077,9 +1074,10 @@ class Checker:
         """`i32(a)`, `u32.bits(a)`, `q8_24.mul.rnd(a, b)` and so on."""
         type_, suffixes, at = node.name, list(node.suffixes), node.at
         kind = suffixes.pop(0) if suffixes and suffixes[0] in ("bits", "mul", "fma") else None
-        if suffixes not in ([], ["rnd"], ["sat"], ["rnd", "sat"]):
-            allowed = "bits, mul, fma, rnd, sat or rnd.sat"
-            raise self.error(f"{type_} has no .{'.'.join(node.suffixes)}, only {allowed}", at)
+        if suffixes not in ([], ["rnd"]):
+            hint = "bits, mul, fma or rnd"
+            hint += "; a number is limited with clamp(...)" if "sat" in suffixes else ""
+            raise self.error(f"{type_} has no .{'.'.join(node.suffixes)}, only {hint}", at)
         self.count(node, {"mul": 2, "fma": 3}.get(kind, 1))
         values = self.numbers(node)
         if any(isinstance(v, Vector) for v in values):
@@ -1091,7 +1089,7 @@ class Checker:
                 raise self.error("`bits` does not round", at)
             return self.graph.bits(self.need_type(values[0], places[0]), type_)
         if kind:
-            return self.mixed(type_, tuple(suffixes), values, places, at)
+            return self.mixed(type_, bool(suffixes), values, places, at)
         value = values[0]
         if isinstance(value, Exact) and not suffixes:
             return self.typed(value, type_, places[0])
@@ -1100,32 +1098,32 @@ class Checker:
             raise self.error("a conversion to f16 always rounds to the nearest value", at)
         if value.type == type_:
             return value
-        if {value.type, type_} == set(INTEGERS) and "sat" not in suffixes:
+        if {value.type, type_} == set(INTEGERS):
             return self.graph.bits(value, type_)
-        return self.graph.convert(value, type_, tuple(suffixes))
+        return self.graph.convert(value, type_, bool(suffixes))
 
     def mixed(
         self,
         type_: str,
-        mods: tuple[str, ...],
+        rnd: bool,
         values: list[Result],
         places: list[Position],
         at: Position,
     ) -> Value:
-        if type_ not in FRACTIONS:
+        known = [t for t in FRACTIONS if t != "u32"]
+        if type_ not in known:
             raise self.error(f"{type_} has no mul or fma of this kind; use * and +", at)
         a, b = (self.need_type(v, p) for v, p in zip(values[:2], places, strict=False))
         for factor, place in ((a, places[0]), (b, places[1])):
-            if factor.type not in FRACTIONS:
-                raise self.error(
-                    f"a factor must be {', '.join(FRACTIONS)}, not {factor.type}", place
-                )
+            if factor.type not in known:
+                raise self.error(f"a factor must be {', '.join(known)}, not {factor.type}", place)
         shift = FRACTIONS[a.type] + FRACTIONS[b.type] - FRACTIONS[type_]
-        if shift not in SHIFTS:
+        if not 0 <= shift <= 32:
             raise self.error(f"{a.type} times {b.type} cannot give {type_}", at)
         c = self.typed(values[2], type_, places[2]) if len(values) > 2 else None
         c = c or self.graph.constant(type_, 0)
-        return self.graph.value("FMA", type_, a, b, c, mods=(type_, *mods), imm=shift)
+        mods = ("i32", "rnd") if rnd else ("i32",)
+        return self.graph.value("FMA", type_, a, b, c, mods=mods, imm=shift)
 
     def unused(self, functions: tuple[Function, ...]) -> None:
         """Check those of these functions that nothing calls, with made-up arguments."""
@@ -1231,7 +1229,7 @@ def _floor(c: Checker, node: Call, values: list[Result]) -> Result:
         return Fraction(floor(value))
     value = c.need_type(value, node.at)
     if value.type == "f16":
-        return g.convert(g.convert(value, "i32", ("sat",)), "f16")
+        return g.convert(g.convert(value, "i32"), "f16")
     if value.type in INTEGERS:
         raise c.error(f"a {value.type} has no fraction", node.at)
     mask = g.constant(value.type, -(1 << FRACTIONS[value.type]))
@@ -1282,8 +1280,31 @@ def _normalize(c: Checker, node: Call, values: list[Result]) -> Vector:
 
 
 def _rgb8(c: Checker, node: Call, values: list[Result]) -> Result:
-    channels = [c.typed(v, "i32", n.at) for v, n in zip(values, node.arguments, strict=True)]
-    return c.graph.value("PACK", "u32", *channels, mods=("i32", "rgb8", "sat"), imm=255)
+    """A color from integers between 0 and 255, or from f16 between 0 and 1 (ISA-063)."""
+    first = next((v for v in values if not isinstance(v, Exact)), None)
+    type_ = "f16" if first is not None and first.type == "f16" else "i32"
+    channels = [c.typed(v, type_, n.at) for v, n in zip(values, node.arguments, strict=True)]
+    *colors, alpha = [*channels, None][:4]
+    opaque = alpha is None or alpha.op == "CONST"
+    known = 255 if alpha is None or not opaque else pack("put8", type_, 0, alpha.imm, 0, 0)
+    color = c.graph.pack("rgb8", *colors, imm=known)
+    return color if opaque else c.graph.pack("put8", color, alpha, imm=3)
+
+
+def _unpack(element: str, count: int) -> BuiltIn:
+    """The first elements of a word, as a vector."""
+
+    def call(c: Checker, node: Call, values: list[Result]) -> Vector:
+        word = c.typed(values[0], "u32", node.arguments[0].at)
+        return Vector(tuple(c.graph.unpack(word, element, n) for n in range(count)))
+
+    return call
+
+
+def _pack_f16(c: Checker, node: Call, values: list[Result]) -> Value:
+    return c.graph.pack(
+        "h16", *(c.typed(v, "f16", n.at) for v, n in zip(values, node.arguments, strict=True))
+    )
 
 
 BUILT_IN: dict[str, tuple[int, BuiltIn]] = {
@@ -1304,5 +1325,12 @@ BUILT_IN: dict[str, tuple[int, BuiltIn]] = {
     "length": (1, _length),
     "normalize": (1, _normalize),
     "rgb8": (3, _rgb8),
+    "rgba8": (4, _rgb8),
+    "pack_f16": (2, _pack_f16),
+    "unpack_rgb8": (1, _unpack("unorm8", 3)),
+    "unpack_rgba8": (1, _unpack("unorm8", 4)),
+    "unpack_f16": (1, _unpack("f16", 2)),
 }
-WHOLE = {"dot", "length", "normalize", "rgb8"}  # the others work on each element of a vector
+# The others work on each element of a vector.
+WHOLE = {"dot", "length", "normalize", "rgb8", "rgba8", "pack_f16"}
+WHOLE |= {"unpack_rgb8", "unpack_rgba8", "unpack_f16"}

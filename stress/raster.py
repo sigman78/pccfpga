@@ -17,7 +17,6 @@ ABOUT = (
     "Draws overlapping triangles into a 64 x 64 image. The first launch lists the triangles of "
     "each 16 x 16 tile, and the second draws the tiles with a depth test."
 )
-STAGE = 2
 SIZE, TILE, COUNT = 64, 16, 8
 TILES = SIZE // TILE
 BACKGROUND = 0xFF281C14
@@ -109,14 +108,15 @@ def tile_kernel() -> Kernel:
     # Pixel centers in q16.16, and offsets of the first pixel in LDS and in the image.
     origin, whole = k.sreg("i32"), k.vreg("i32")
     column, row = k.vreg("i32"), k.vreg("i32")
-    x, first_y, y = (k.vreg("q16_16") for _ in range(3))
+    x, first_y, y = (k.vreg("i32") for _ in range(3))
+    one, middle = constant(k, 1 << 16, "i32"), constant(k, 1 << 15, "i32")
     for pixel, center, block, thread in (
         (column, x, C.sr_bid_x, C.sr_tid_x),
         (row, first_y, C.sr_bid_y, C.sr_tid_y),
     ):
         k.MUL.i32(origin, block, C.c_sixteen)
         k.ADD.i32(pixel, origin, thread)
-        k.FMA.q16_16(center, pixel, C.c_q16_one, C.c_q16_half, 0)
+        k.FMA.i32(center, pixel, one, middle, 0)
     local, out = k.vreg("u32"), k.vreg("u32")
     k.SHL.u32(local, C.sr_tid_y, C.c_four)
     k.ADD.u32(local, local, C.sr_tid_x)
@@ -135,10 +135,10 @@ def tile_kernel() -> Kernel:
     k.SHL.u32(record, index, constant(k, 6))
     planes = []
     for first in (*range(EDGES, DEPTH, 3), DEPTH, LIGHT):
-        plane = k.sreg("q8_24"), k.sreg("q8_24"), k.sreg("q16_16"), k.vreg("q16_16")
+        plane = k.sreg("i32"), k.sreg("i32"), k.sreg("i32"), k.vreg("i32")
         for n, reg in enumerate(plane[:3]):
             k.LD.b32.glob(reg, s_records, record, 4 * (first + n))
-        k.FMA.q16_16(plane[3], plane[0], x, plane[2], 24)  # A * x + C holds for all rows
+        k.FMA.i32(plane[3], plane[0], x, plane[2], 24)  # A * x + C holds for all rows
         planes.append(plane)
     *edges, depth, light = planes
     color, channels = k.sreg("u32"), [k.sreg("u32") for _ in range(3)]
@@ -146,34 +146,35 @@ def tile_kernel() -> Kernel:
     for n, channel in enumerate(channels):
         k.UNPACK.u8(channel, color, n)
 
-    value, far, key, old = k.vreg("q16_16"), k.vreg("u32"), k.vreg("u32"), k.vreg("u32")
+    value, far, key, old = k.vreg("i32"), k.vreg("u32"), k.vreg("u32"), k.vreg("u32")
     lit, shaded = [k.vreg("i32") for _ in range(3)], k.vreg("u32")
     visible, slot, rows_left = k.preg(), k.sreg("u32"), k.sreg("i32")
     everyone, scratch = k.sreg("u32"), k.sreg("u32")
-    four_rows, row_step = constant(k, 4 << 16, "q16_16"), constant(k, 256)
-    k.ADD.q16_16(y, first_y, C.sr_zero)
+    four_rows, row_step = constant(k, 4 << 16, "i32"), constant(k, 256)
+    k.ADD.i32(y, first_y, C.sr_zero)
     k.MOVI(slot, 0)
     k.MOVI(rows_left, 4)
     k.label("next_row")
     for n, (_, b, _, along) in enumerate(edges):
-        k.FMA.q16_16(value, b, y, along, 24)
-        k.CMP.q16_16.ge(visible, value, C.sr_zero, guard=visible if n else P0)
+        k.FMA.i32(value, b, y, along, 24)
+        k.CMP.i32.ge(visible, value, C.sr_zero, guard=visible if n else P0)
     k.SAVEXEC(everyone, visible, "hidden")
-    k.FMA.q16_16(value, depth[1], y, depth[3], 24)
-    k.CVT.u32.q16_16.sat(far, value)
+    k.FMA.i32(value, depth[1], y, depth[3], 24)
+    k.MAX.i32(value, value, C.sr_zero)
+    k.SHR.u32(far, bitcast(value, "u32"), C.c_sixteen)
     k.PACK.u32.h16(key, index, far)
     k.LD.b32.lds(old, local, slot, keys)
     k.CMP.u32.lt(visible, key, old)
     k.SAVEXEC(scratch, visible, "hidden")
     k.ST.b32.lds(local, slot, keys, key)
-    k.FMA.q16_16(value, light[1], y, light[3], 24)
+    k.FMA.i32(value, light[1], y, light[3], 24)
     for result, channel in zip(lit, channels, strict=True):
         k.FMA.i32.rnd(result, bitcast(channel, "i32"), value, C.sr_zero, 16)
-    k.PACK.i32.rgb8.sat(shaded, *lit, 255)
+    k.PACK.i32.rgb8(shaded, *lit, 255)
     k.ST.b32.lds(local, slot, 0, shaded)
     k.label("hidden")
     k.SETEXEC(everyone)
-    k.ADD.q16_16(y, y, four_rows)
+    k.ADD.i32(y, y, four_rows)
     k.ADD.u32(slot, slot, row_step)
     k.SUB.i32(rows_left, rows_left, C.c_one)
     k.BRA.nz(rows_left, "next_row")

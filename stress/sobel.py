@@ -4,7 +4,7 @@ The workgroup first copies the brightness of its tile and a border of one pixel 
 the edges of the image. Each thread then filters 4 pixels from LDS alone.
 
 Looks at: loading a border (18 is not a power of 2, so this needs a division), mixed fixed-point
-FMA, saturation as a clamp, |x| without an ABS, and PACK.rgb8.sat.
+FMA, |x| without an ABS, and the clamp of PACK.rgb8.
 """
 
 import numpy as np
@@ -15,12 +15,11 @@ from stress.host import Arrays, Host, arguments, constant, thread_index
 ABOUT = (
     "Finds the edges in a 64 x 64 color image by comparing the brightness of neighboring pixels."
 )
-STAGE = 2
 SIZE, TILE = 64, 16
 SPAN = TILE + 2  # tile and border
 THREADS = 64
 WEIGHTS = [round(w * 2**24) for w in (0.299, 0.587, 0.114)]  # q8.24
-GAIN = round(0.4 * 2**16)  # q16.16
+GAIN = round(0.8 * 2**16)  # q16.16
 
 
 def image() -> np.ndarray:
@@ -50,15 +49,15 @@ def filter_kernel() -> Kernel:
     reciprocal, minus_span = constant(k, (1 << 32) // SPAN + 1), constant(k, -SPAN, "i32")
     edge, size = constant(k, SIZE - 1, "i32"), constant(k, SIZE, "i32")
     texels, step = constant(k, SPAN * SPAN), constant(k, THREADS)
-    weights = [constant(k, w, "q8_24") for w in WEIGHTS]
-    color, part, light = k.vreg("u32"), k.vreg("u32"), k.vreg("q16_16")
+    weights = [constant(k, w, "i32") for w in WEIGHTS]
+    color, part, light = k.vreg("u32"), k.vreg("u32"), k.vreg("i32")
     todo, scratch, everyone = k.preg(), k.sreg("u32"), k.sreg("u32")
     k.ADD.u32(n, thread, C.sr_zero)
     k.ADD.u32(everyone, C.sr_exec, C.sr_zero)
     k.label("next_texel")
     k.CMP.u32.lt(todo, n, texels)
     k.SAVEXEC(scratch, todo, "loaded")
-    k.MULHI.u32(row, n, reciprocal)
+    k.FMA.u32(row, n, reciprocal, C.sr_zero, 32)
     k.FMA.i32(x, bitcast(row, "i32"), minus_span, bitcast(n, "i32"), 0)
     for position, first, source in ((x, border_x, x), (y, border_y, bitcast(row, "i32"))):
         k.ADD.i32(position, source, first)
@@ -69,7 +68,7 @@ def filter_kernel() -> Kernel:
     k.LD.b32.glob(color, s_in, part, 0)
     for channel, weight in enumerate(weights):
         k.UNPACK.u8(part, color, channel)
-        k.FMA.q16_16(light, bitcast(part, "i32"), weight, light if channel else C.sr_zero, 8)
+        k.FMA.i32(light, bitcast(part, "i32"), weight, light if channel else C.sr_zero, 8)
     k.SHL.u32(slot, n, C.c_two)
     k.ST.b32.lds(slot, C.sr_zero, 0, light)
     k.ADD.u32(n, n, step)
@@ -89,11 +88,10 @@ def filter_kernel() -> Kernel:
     k.SHL.u32(out, bitcast(at, "u32"), C.c_two)
     here, there, rows_left = constant(k, 0), s_out, constant(k, 4)
     lds_step, out_step = constant(k, 4 * 4 * SPAN), constant(k, 4 * 4 * SIZE)
-    a, b = k.vreg("q16_16"), k.vreg("q16_16")
-    gx, gy, minus = k.vreg("q16_16"), k.vreg("q16_16"), k.vreg("q16_16")
-    diagonal, other = k.vreg("q16_16"), k.vreg("q16_16")
-    gain, both = constant(k, GAIN, "q16_16"), k.vreg("q16_16")
-    level = k.vreg("q8_24")
+    a, b = k.vreg("i32"), k.vreg("i32")
+    gx, gy, minus = k.vreg("i32"), k.vreg("i32"), k.vreg("i32")
+    diagonal, other = k.vreg("i32"), k.vreg("i32")
+    gain, both = constant(k, GAIN, "i32"), k.vreg("i32")
     channels = [k.vreg("i32") for _ in range(3)]
 
     def load(reg: Reg, column: int, line: int) -> None:
@@ -102,24 +100,23 @@ def filter_kernel() -> Kernel:
     k.label("next_row")
     load(a, 2, 2)
     load(b, 0, 0)
-    k.SUB.q16_16(diagonal, a, b)
+    k.SUB.i32(diagonal, a, b)
     load(a, 2, 0)
     load(b, 0, 2)
-    k.SUB.q16_16(other, a, b)
+    k.SUB.i32(other, a, b)
     for gradient, ends in ((gx, ((2, 1), (0, 1))), (gy, ((1, 2), (1, 0)))):
         load(a, *ends[0])
         load(b, *ends[1])
-        k.SUB.q16_16(a, a, b)
-        k.FMA.q16_16(gradient, a, C.c_two, diagonal, 0)
+        k.SUB.i32(a, a, b)
+        k.FMA.i32(gradient, a, C.c_two, diagonal, 0)
         combine = k.ADD if gradient is gx else k.SUB
-        combine.q16_16(gradient, gradient, other)
-        k.SUB.q16_16(minus, C.sr_zero, gradient)
-        k.MAX.q16_16(gradient, gradient, minus)
-    k.ADD.q16_16(both, gx, gy)
+        combine.i32(gradient, gradient, other)
+        k.SUB.i32(minus, C.sr_zero, gradient)
+        k.MAX.i32(gradient, gradient, minus)
+    k.ADD.i32(both, gx, gy)
     for channel, strength in zip(channels, (both, gx, gy), strict=True):
-        k.FMA.q8_24.sat(level, strength, gain, C.sr_zero, 8)  # clamps just below 128
-        k.FMA.i32.rnd(channel, level, C.c_two, C.sr_zero, 24)
-    k.PACK.i32.rgb8.sat(color, *channels, 255)
+        k.FMA.i32.rnd(channel, strength, gain, C.sr_zero, 32)
+    k.PACK.i32.rgb8(color, *channels, 255)
     k.ST.b32.glob(there, out, 0, color)
     k.ADD.u32(here, here, lds_step)
     k.ADD.u32(there, there, out_step)
@@ -146,6 +143,5 @@ def reference() -> Arrays:
     gy = p[2:, :-2] - p[:-2, :-2] + 2 * (p[2:, 1:-1] - p[:-2, 1:-1]) + p[2:, 2:] - p[:-2, 2:]
     result = np.full((SIZE, SIZE), 0xFF000000, np.int64)
     for channel, strength in enumerate((abs(gx) + abs(gy), abs(gx), abs(gy))):
-        level = np.minimum(strength * GAIN >> 8, (1 << 31) - 1)
-        result |= np.minimum((level * 2 + (1 << 23)) >> 24, 255) << 8 * channel
+        result |= np.minimum(strength * GAIN + (1 << 31) >> 32, 255) << 8 * channel
     return {"image": result}

@@ -21,7 +21,7 @@ from tools.trace.reader import Program, Trace, WarpKey, warp_key
 from tools.trace.replay import Estimate, Replay, Step
 
 COSTS_PATH = Path(__file__).resolve().parents[2] / "spec" / "costs.yaml"
-OCCUPANCY = {"scalar", "third_vgpr", "iterations"}
+OCCUPANCY = {"scalar", "third_vgpr"}
 LATENCY = {"alu", "multiply", "f16", "sfu", "lds", "const", "l1_hit", "memory"}
 LATENCY |= {"branch", "exec", "barrier"}
 CORE = {"fetch", "entries", "slots", "atomic", "lds_sum", "whole_lines", "hold", "store_waits"}
@@ -30,7 +30,7 @@ CORE |= {"transfer", "row", "queue"}
 CAUSES = LATENCY | {"fetch", "slots", "write", "launch"}
 MEMORY = ("LD", "ST", "ATOM_ADD")
 PREDICATES = ("pdst", "psrc")
-F16_ARITHMETIC = ("ADD", "SUB", "MIN", "MAX", "CMP", "FMA", "CVT")
+F16_ARITHMETIC = ("ADD", "SUB", "MIN", "MAX", "CMP", "FMA")
 
 
 @dataclass(frozen=True)
@@ -57,12 +57,11 @@ class Costs:
         known = ", ".join([*self.occupancy, *self.latency, *self.core])
         raise ValueError(f"unknown cost {name}; choose from {known}")
 
-    def refusal(self, words: int, stage: int, kernel: dict) -> str | None:
+    def refusal(self, words: int, kernel: dict) -> str | None:
         """Why this hardware cannot run a launch (TGT-002), or None if it can."""
         block = kernel.get("block_dim", [self.target.warp_size, 1])
         warps = block[0] * block[1] // self.target.warp_size
         needs = (
-            ("STAGE_MAX", stage),
             ("IMEM_DEPTH", words),
             ("LDS_BYTES", kernel.get("lds_bytes", 0)),
             ("MAX_WARPS", warps),
@@ -176,14 +175,10 @@ class CostModel:
         unit = self._unit(i)
         lanes = 1 if scalar else self.target.warp_size
         beats = occupancy["scalar"] if scalar else lanes // self.target.phys_lanes
-        if unit == "multiply":
-            each = occupancy["iterations"] if self.target.fma_mode == "ITER4" else 1
-            beats = max(beats, -(-lanes // self.target.fma_units) * each)
         # rs1 and rs2 have a port each, for vGPRs and for sGPRs. rs3 needs a free one of its kind.
         extra, third = 0, sources.pop("rs3", "")
         if len([r for r in sources.values() if r[0] == third[:1] and r != third]) == 2:
-            if third[0] == "s" or self.target.vgpr_read_ports == 2:
-                extra = min(1, occupancy["third_vgpr"]) if scalar else occupancy["third_vgpr"]
+            extra = min(1, occupancy["third_vgpr"]) if scalar else occupancy["third_vgpr"]
         is_memory = i.name in MEMORY
         wide = is_memory and not scalar and any(r[0] == "v" for r in writes)
         return Use(
@@ -206,9 +201,7 @@ class CostModel:
             return "branch"
         if i.name in ("CALL", "EXIT") or i.name == "BRA" and not isa.is_conditional(i):
             return "alu"  # the next pc is known at once
-        source = isa.source_type(i) if i.name == "CVT" else None
-        half = i.type in ("f16", "f16x2") or (source and source.name == "f16")
-        return "f16" if half and i.name in F16_ARITHMETIC else unit
+        return "f16" if i.type == "f16" and i.name in F16_ARITHMETIC else unit
 
 
 class CostAnalysis:
@@ -280,8 +273,8 @@ def estimate_all(
 ) -> list[tuple[Costs, str | None, Estimate | None]]:
     """The launch of a trace under each profile: why it cannot run there, or its estimate."""
     header, program = trace.header, trace.program
-    kernel, stage = header.get("kernel", {}), header.get("stage", 0)
-    found = [(costs, costs.refusal(len(program.words), stage, kernel)) for costs in profiles]
+    kernel = header.get("kernel", {})
+    found = [(costs, costs.refusal(len(program.words), kernel)) for costs in profiles]
     analyses = {c.name: CostAnalysis(program, c, kernel) for c, refusal in found if not refusal}
     for record in trace:
         for analysis in analyses.values():

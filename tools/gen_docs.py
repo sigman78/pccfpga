@@ -24,15 +24,11 @@ def table(header: list[str], rows: list[list[str]]) -> str:
     return line(header) + line([":---"] * len(header)) + "".join(line(r) for r in rows)
 
 
-def tagged(entries, base: int, code_width: int = 0) -> str:
-    """Names of types or sub-ops, marking those that raise the instruction's stage.
-
-    A nonzero `code_width` puts each binary code before its name.
-    """
+def named(entries, code_width: int = 0) -> str:
+    """Names of types or sub-ops. A nonzero `code_width` puts each binary code before its name."""
     return ", ".join(
         (f"`{e.code:0{code_width}b}` " if code_width else "")
         + f"`{e.name}`"
-        + (f" (S{e.stage})" if e.stage > base else "")
         + (f" ({', '.join(f'`{t}`' for t in e.types)} only)" if getattr(e, "types", ()) else "")
         for e in entries.values()
     )
@@ -50,11 +46,8 @@ def operand_text(op: Op) -> str:
 
 
 def types_table(isa: Isa, name: str) -> str:
-    rows = [
-        [f"`{t.code:03b}`", f"`{t.name}`", str(t.stage), t.desc]
-        for t in isa.type_tables[name].values()
-    ]
-    return table(["`type`", "Mnemonic", "Stage", "Description"], rows)
+    rows = [[f"`{t.code:03b}`", f"`{t.name}`", t.desc] for t in isa.type_tables[name].values()]
+    return table(["`type`", "Mnemonic", "Description"], rows)
 
 
 def parameters_table(spec: dict, group: str) -> str:
@@ -101,25 +94,24 @@ def render(isa: Isa, block: str) -> str:
         return table(["ID", "Name", "Per lane", "Description"], rows)
     if block == "constants":
         rows = [
-            [f"`{r.id}`", f"`{r.name}`", f"`0x{r.bits:08X}`", str(r.stage)]
+            [f"`{r.id}`", f"`{r.name}`", f"`0x{r.bits:08X}`"]
             for r in isa.named
             if r.bits is not None
         ]
-        return table(["ID", "Name", "Bits", "Stage"], rows)
+        return table(["ID", "Name", "Bits"], rows)
     if block == "instructions":
         rows = [
             [
                 f"`0x{op.op:02X}`",
                 f"`{op.name}`",
-                str(op.stage),
                 operand_text(op),
-                tagged(op.types, op.stage) or "—",
-                tagged(op.spaces, op.stage, isa.width("space")) or "—",
+                named(op.types) or "—",
+                named(op.spaces, isa.width("space")) or "—",
                 op.semantics,
             ]
             for op in isa.ops
         ]
-        header = ["Code", "Opcode", "Stage", "Operands", "`type`", "`space`", "Semantics"]
+        header = ["Code", "Opcode", "Operands", "`type`", "`space`", "Semantics"]
         return table(header, rows)
     raise ValueError(f"unknown generated block {block!r}")
 

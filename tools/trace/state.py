@@ -7,10 +7,9 @@ from tools.trace.reader import Program
 
 @dataclass
 class Register:
-    """Known halves per lane. A scalar register has one lane, and a predicate only low halves."""
+    """Known values per lane. A scalar register has one lane."""
 
-    low: list
-    high: list
+    lanes: list
     type: str | None = None
     pc: int = 0
 
@@ -31,36 +30,18 @@ class WarpState:
             if name == "exec":
                 self.exec = value
                 continue
-            name, _, half = name.partition(".")
             lanes = value if isinstance(value, list) else [value]
-            empty = [None] * len(lanes)
-            register = self.registers.setdefault(name, Register(empty[:], empty[:]))
+            register = self.registers.setdefault(name, Register([None] * len(lanes)))
             for lane, written in enumerate(lanes):
-                if written is None:
-                    continue
-                if name[0] == "p" or half == "l":
-                    register.low[lane] = written
-                elif half == "h":
-                    register.high[lane] = written
-                else:
-                    register.low[lane], register.high[lane] = written & 0xFFFF, written >> 16
+                if written is not None:
+                    register.lanes[lane] = written
             register.pc = record["pc"]
             register.type = self.program.result_type(instr)
 
     def values(self, name: str, type_: str | None = None) -> list[str]:
         """The value in each lane as text. `type_` overrides the type of the last write."""
         register = self.registers[name]
-        type_ = type_ or register.type
-        texts = []
-        for low, high in zip(register.low, register.high, strict=True):
-            if isinstance(low, bool) or low is high is None:
-                texts.append(self.program.format(low, None))
-            elif low is None or high is None or type_ == "f16":
-                halves = (self.program.format(half, "f16") for half in (low, high))
-                texts.append("({} {})".format(*halves))
-            else:
-                texts.append(self.program.format(high << 16 | low, type_))
-        return texts
+        return [self.program.format(value, type_ or register.type) for value in register.lanes]
 
     def names(self) -> list[str]:
         """Registers written so far: vector, scalar, then predicates."""

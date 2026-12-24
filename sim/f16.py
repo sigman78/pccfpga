@@ -1,4 +1,4 @@
-"""Bit-exact `f16` arithmetic (ISA-071 to ISA-074).
+"""Bit-exact `f16` arithmetic (ISA-063, ISA-064, ISA-071 to ISA-074).
 
 Every finite f16 is a whole number of units of 2**-24, so Python integers hold all intermediate
 results exactly. `encode` is the only place that rounds.
@@ -6,8 +6,6 @@ results exactly. `encode` is the only place that rounds.
 
 from functools import cache
 from math import isqrt
-
-from sim.isa import Type
 
 NAN = 0x7E00
 INFINITY = 0x7C00
@@ -113,21 +111,34 @@ def compare(form: str, a: int, b: int) -> bool:
     return {"eq": x == y, "ne": x != y, "lt": x < y, "le": x <= y}[form]
 
 
-def from_fixed(word: int, source: Type) -> int:
-    """Convert an integer or fixed-point word to f16."""
-    signed = source.name != "u32" and word >> 31
-    return encode(word - (1 << 32) if signed else word, source.frac or 0)
+def from_int(word: int, signed: bool, fraction: int = 0) -> int:
+    """The f16 nearest to a 32-bit integer with `fraction` bits behind the point."""
+    return encode(word - (1 << 32) if signed and word >> 31 else word, fraction)
 
 
-def to_fixed(a: int, target: Type, rnd: bool, sat: bool) -> int:
-    """Convert f16 to an integer or fixed-point word, rounding down or half up."""
-    low, high = (0, WORD) if target.name == "u32" else (-(1 << 31), (1 << 31) - 1)
+def to_int(a: int, signed: bool, fraction: int = 0, rnd: bool = False) -> int:
+    """`a * 2**fraction` as a 32-bit integer, rounded down or half up, and clamped."""
+    low, high = (-(1 << 31), (1 << 31) - 1) if signed else (0, WORD)
     if is_nan(a):
         return 0
     if _is_infinite(a):
-        return (low if a & SIGN else high) & WORD if sat else 0
-    value = (_units(a) << (target.frac or 0)) + ((1 << UNIT - 1) if rnd else 0) >> UNIT
-    return (max(low, min(high, value)) if sat else value) & WORD
+        return (low if a & SIGN else high) & WORD
+    value = (_units(a) << fraction) + ((1 << UNIT - 1) if rnd else 0) >> UNIT
+    return max(low, min(high, value)) & WORD
+
+
+def to_unorm8(a: int) -> int:
+    """0.0 to 1.0 as 0 to 255, rounded to the nearest and clamped. The only tie is 0.5: 128."""
+    if is_nan(a) or a & SIGN:
+        return 0
+    if a >= ONE:
+        return 255
+    return (_units(a) * 255 >> UNIT - 1) + 1 >> 1
+
+
+def from_unorm8(byte: int) -> int:
+    """The f16 nearest to `byte / 255`. No byte is halfway between two of them."""
+    return encode(byte * 0x01010101, 32)
 
 
 # SFU. The tables are normative: the RTL will be loaded with the same contents.

@@ -59,7 +59,7 @@ class Program:
         self.entry: dict[str, int] = {}
         for name, kernel in kernels.items():
             self.entry[name] = len(self.words)
-            self.words += kernel.program().words(kernel.stage)
+            self.words += kernel.program().words()
         self.consts: dict[tuple[int, ...], int] = {}
         machine.load(self.words, [self.describe(name, (8, 1), (1, 1), 0, 0) for name in kernels])
 

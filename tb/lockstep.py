@@ -30,7 +30,6 @@ class Commit:
     rd_en: int = 0
     rd_id: int = 0
     rd_lanes: int = 0
-    rd_halves: int = 0
     rd_data: int = 0
     pd_en: int = 0
     pd_id: int = 0
@@ -66,13 +65,10 @@ def to_record(c: Commit, instr: Instr, isa: Isa, warp_size: int, core_id: int = 
 
     writes = {}
     if c.rd_en:
-        suffix, shift, mask = {1: (".l", 0, 0xFFFF), 2: (".h", 16, 0xFFFF)}.get(
-            c.rd_halves, ("", 0, WORD if c.rd_halves else 0)
-        )
-        values = lanes(c.rd_lanes, lambda n: lane_word(c.rd_data, n) >> shift & mask)
+        values = lanes(c.rd_lanes, lambda n: lane_word(c.rd_data, n))
         known = c.rd_id in isa.vgpr or c.rd_id in isa.sgpr
         name = isa.reg_name(c.rd_id) if known else f"register {c.rd_id}"
-        writes[name + suffix] = values[0] if c.rd_id in isa.sgpr else values
+        writes[name] = values[0] if c.rd_id in isa.sgpr else values
     if c.pd_en:
         writes[pred_name(c.pd_id)] = lanes(c.pd_lanes, lambda n: bool(c.pd_data >> n & 1))
     if c.exec_en:
@@ -97,24 +93,6 @@ def to_record(c: Commit, instr: Instr, isa: Isa, warp_size: int, core_id: int = 
         "rd_writes": writes,
         "mem_ops": ops,
     }
-
-
-def hide_unknown(record: dict, expected: dict) -> None:
-    """Remove from an RTL record the halves that the simulator calls uninitialized.
-
-    A copy of a half-written register writes both halves. The RTL does not know that one of them
-    has no value, so the simulator lists them separately (SIM-007).
-    """
-    for name in [name for name in record["rd_writes"] if f"{name}.l" in expected["rd_writes"]]:
-        halves = [expected["rd_writes"].get(f"{name}.{half}") for half in "lh"]
-        if halves[1] is None:
-            continue  # the instruction writes only one half
-        written = record["rd_writes"].pop(name)
-        for half, shift, known, other in (("l", 0, *halves), ("h", 16, *reversed(halves))):
-            record["rd_writes"][f"{name}.{half}"] = [
-                None if v is None or (k is None and o is not None) else v >> shift & 0xFFFF
-                for v, k, o in zip(written, known, other, strict=True)
-            ]
 
 
 class Lockstep:
@@ -175,7 +153,6 @@ class Lockstep:
         instr = core.isa.decode(core.words[pc])
         expected = self._expected
         record = to_record(c, instr, core.isa, core.target.warp_size, core.core_id)
-        hide_unknown(record, expected)
         if self.trace:
             self.trace(record)
         fields = differing_fields(expected, record)

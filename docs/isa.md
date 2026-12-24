@@ -1,7 +1,7 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 0.11
-Last changed: 2026.12.23
+Rev: 2.0
+Last changed: 2026.12.24
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
 
@@ -19,9 +19,9 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 - **`op` `[63:57]` (7 bits):** Primary opcode (128 slots).
 - **`pred` `[56:53]` (4 bits):** `[56]` = invert predicate; `[55:53]` = predicate register `p0`–`p7` (`p0` is hardwired true / all-1s).
 - **`type` `[52:50]` (3 bits):** Operand data format or memory element format.
-- **`space` `[49:48]` (2 bits):** Sub-op: address space on memory instructions, comparison on `CMP`, condition on `BRA`, function on `PLOG`, `VOTE` and `SFU`, lane pattern on `SHFL`, round/saturate on `FMA` and `CVT`.
+- **`space` `[49:48]` (2 bits):** Sub-op: address space on memory instructions, comparison on `CMP`, condition on `BRA`, function on `PLOG`, `VOTE` and `SFU`, lane pattern on `SHFL`, rounding on `FMA` and `FTOI`, form on `PACK`.
 - **`rd`, `rs1`, `rs2`, `rs3` `[47:16]` (4 $\times$ 8 bits):** Unified register IDs (`0`–`255`), or predicate operands.
-- **`imm16` `[15:0]` (16 bits):** Signed address or branch offset, fixed-point shift `S`, `CVT` source format, or `f16` half selectors.
+- **`imm16` `[15:0]` (16 bits):** Signed address or branch offset, the shift `S` of `FMA`, the fraction bits `F` of `ITOF` and `FTOI`, or the constant of `PACK` and `UNPACK`.
 
 **ISA-002** **32-bit immediate (`MOVI`):** Concatenates `rs2:rs3:imm16` (`[31:0]`) into a single 32-bit literal.
 
@@ -29,7 +29,7 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 
 **ISA-004** **Fixed opcodes:** Opcode `0x00` is illegal, so running into zeroed memory faults at once. Opcode `0x01` is `NOP`. (DEC-006)
 
-**ISA-005** **Stages:** The effective stage of an instruction is the highest stage among its opcode, type, sub-op and named registers. Tools given `--stage N` reject anything above `N`. (DEC-007)
+**ISA-005** **Withdrawn** by DEC-098. It divided the instructions into stages 0 to 3.
 
 ---
 
@@ -63,27 +63,27 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 | `202` | `sr_clock` | uniform | Cycle counter (volatile, DEC-026) |
 <!-- /gen -->
 
-**ISA-012** **Inline constants.** Each ID is one fixed bit pattern, whatever the instruction's `type`. IDs not listed are reserved and fault. (DEC-005, DEC-047)
+**ISA-012** **Inline constants.** Each ID is one fixed bit pattern, whatever the instruction's `type`. IDs not listed are reserved and fault. The integers are those that programs need most often, and `f16` numbers have 0 in the upper half. (DEC-005, DEC-099)
 
 <!-- gen:constants -->
-| ID | Name | Bits | Stage |
-| :--- | :--- | :--- | :--- |
-| `208` | `c_one` | `0x00000001` | 0 |
-| `209` | `c_neg_one` | `0xFFFFFFFF` | 0 |
-| `210` | `c_two` | `0x00000002` | 0 |
-| `211` | `c_three` | `0x00000003` | 0 |
-| `212` | `c_four` | `0x00000004` | 0 |
-| `213` | `c_eight` | `0x00000008` | 0 |
-| `214` | `c_sixteen` | `0x00000010` | 0 |
-| `215` | `c_q16_half` | `0x00008000` | 2 |
-| `216` | `c_q16_one` | `0x00010000` | 2 |
-| `217` | `c_q16_neg_one` | `0xFFFF0000` | 2 |
-| `218` | `c_q8_half` | `0x00800000` | 2 |
-| `219` | `c_q8_one` | `0x01000000` | 2 |
-| `220` | `c_q8_neg_one` | `0xFF000000` | 2 |
-| `221` | `c_f16x2_half` | `0x38003800` | 3 |
-| `222` | `c_f16x2_one` | `0x3C003C00` | 3 |
-| `223` | `c_f16x2_neg_one` | `0xBC00BC00` | 3 |
+| ID | Name | Bits |
+| :--- | :--- | :--- |
+| `208` | `c_one` | `0x00000001` |
+| `209` | `c_neg_one` | `0xFFFFFFFF` |
+| `210` | `c_two` | `0x00000002` |
+| `211` | `c_three` | `0x00000003` |
+| `212` | `c_four` | `0x00000004` |
+| `213` | `c_eight` | `0x00000008` |
+| `214` | `c_sixteen` | `0x00000010` |
+| `215` | `c_32` | `0x00000020` |
+| `216` | `c_64` | `0x00000040` |
+| `217` | `c_128` | `0x00000080` |
+| `218` | `c_255` | `0x000000FF` |
+| `219` | `c_256` | `0x00000100` |
+| `220` | `c_f16_half` | `0x00003800` |
+| `221` | `c_f16_one` | `0x00003C00` |
+| `222` | `c_f16_two` | `0x00004000` |
+| `223` | `c_f16_neg_one` | `0x0000BC00` |
 <!-- /gen -->
 
 ### 2.2 Predicates
@@ -97,95 +97,90 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 ## 3. Data Types & Typing Rules
 
 ### 3.1 Formats
-**ISA-020** Registers are **untyped** 32-bit words in hardware. The `type` field defines how the instruction interprets them. Assembly text writes `q16.16` as `q16_16` and `q8.24` as `q8_24`. Codes not listed are reserved: `110` for `f32` or `q24.8`, and `111` for `u8x4` or `unorm16x2`.
+**ISA-020** Registers are **untyped** 32-bit words in hardware. The `type` field defines how the instruction interprets them. All other codes are reserved. A fixed-point number is an `i32`, and only the program knows where its point is. (DEC-095)
 
 <!-- gen:types -->
-| `type` | Mnemonic | Stage | Description |
-| :--- | :--- | :--- | :--- |
-| `000` | `u32` | 0 | Unsigned integer, pointer or raw bits (assembler alias `b32`) |
-| `001` | `i32` | 0 | Signed two's-complement integer |
-| `010` | `q16_16` | 2 | Signed fixed-point, 16 fractional bits |
-| `011` | `q8_24` | 2 | Signed fixed-point, 24 fractional bits |
-| `100` | `f16` | 3 | IEEE-754 half precision in one half of the register |
-| `101` | `f16x2` | 3 | Two f16 values, in `[15:0]` and `[31:16]` |
+| `type` | Mnemonic | Description |
+| :--- | :--- | :--- |
+| `000` | `u32` | Unsigned integer, pointer or raw bits (assembler alias `b32`) |
+| `001` | `i32` | Signed two's-complement integer, also for fixed-point numbers |
+| `010` | `f16` | IEEE-754 half precision in `[15:0]`. Results have 0 in `[31:16]`, and operands ignore it |
 <!-- /gen -->
 
-**ISA-021** `ADD`, `SUB`, `CMP`, `MIN` and `MAX` treat `q16.16` and `q8.24` exactly as `i32`. There is no saturating `ADD`: `FMA.type.sat rd, a, c_one, b, 0` does the same job. `MUL` and `SHR` accept only `u32` and `i32`. `AND`, `OR`, `XOR`, `SHL` and `ATOM_ADD` accept only `u32`. `SEL` is a bitwise mux for every type. (DEC-008, DEC-031)
+**ISA-021** Integer results wrap, and there is no saturating `ADD`. `MUL` and `SHR` accept only `u32` and `i32`. `AND`, `OR`, `XOR`, `SHL` and `ATOM_ADD` accept only `u32`. `SEL` is a mux for every type. (DEC-031, DEC-095)
 
-**ISA-022** On `LD` and `ST`, `type` selects a memory element format instead. `ST` accepts only `b32`, `u8` and `u16`. (DEC-002)
+**ISA-022** On `LD` and `ST`, `type` selects a memory element format instead. `ST` accepts only `b32`, `u8`, `u16` and `f16`. `f16` moves the same bits as `u16`, and tells the static checker what they are. (DEC-002, DEC-097)
 
 <!-- gen:mem_types -->
-| `type` | Mnemonic | Stage | Description |
-| :--- | :--- | :--- | :--- |
-| `000` | `b32` | 0 | 32-bit word |
-| `001` | `u8` | 0 | 8 bits, zero-extended on load |
-| `010` | `i8` | 0 | 8 bits, sign-extended on load |
-| `011` | `u16` | 0 | 16 bits, zero-extended on load |
-| `100` | `i16` | 0 | 16 bits, sign-extended on load |
+| `type` | Mnemonic | Description |
+| :--- | :--- | :--- |
+| `000` | `b32` | 32-bit word |
+| `001` | `u8` | 8 bits, zero-extended on load |
+| `010` | `i8` | 8 bits, sign-extended on load |
+| `011` | `u16` | 16 bits, zero-extended on load |
+| `100` | `i16` | 16 bits, sign-extended on load |
+| `101` | `f16` | The same bits as `u16`, for an `f16` |
+| `110` | `unorm8` | 8 bits that stand for 0.0 to 1.0, only for `UNPACK` |
 <!-- /gen -->
 
 **ISA-023** Shifts use only the low 5 bits of `rs2`. (DEC-017)
 
-### 3.2 Fixed-Point `FMA`
-**ISA-060** For signed fixed-point `FMA rd, rs1, rs2, rs3, #S`:
-- Given fractional widths $f_1, f_2$ for `rs1, rs2` and $f_d$ for `rs3` / `rd`, the shift must be:
-  $$S = f_1 + f_2 - f_d, \quad S \in \{0, 8, 16, 24, 32\}$$
-- The program writes $S$ out, and the assembler checks it against the formats of `rs1` and `rs2`.
-- `imm16[5:0]` holds the plain value of $S$. Any other value faults, and the upper bits must be 0.
-- `type` is the format of `rd` and `rs3`: `i32`, `q16.16` or `q8.24`.
-- `space[0]` enables rounding and `space[1]` enables saturation. (DEC-024)
+### 3.2 Integer `FMA`
+**ISA-060** `FMA.type[.rnd] rd, rs1, rs2, rs3, S` multiplies, shifts and adds. `type` is `u32` or `i32`. `S` is any shift from 0 to 32 in `imm16`, and other values fault. (DEC-095)
 
-**ISA-061** Hardware computes a **65-bit signed** accumulator, which is exact in every case:
-$$\text{acc} = (\text{rs1} \times \text{rs2}) + (\text{sext}(\text{rs3}) \ll S) + \text{round\_bit}$$
-- $\text{round\_bit} = 1 \ll (S - 1)$ if rounding is enabled and $S > 0$, otherwise 0. This rounds half up.
-- The result is `acc[31 + S : S]`.
-- If saturation is enabled and the bits `acc[64 : 31 + S]` are not all identical, the result is `0x7FFFFFFF` when `acc[64] == 0` and `0x80000000` when `acc[64] == 1`. (DEC-011, DEC-024)
+**ISA-061** The product is exact, with 64 bits, and the sum wraps:
+$$\text{rd} = \left(\left\lfloor \frac{\text{rs1} \times \text{rs2} + \text{round}}{2^S} \right\rfloor + \text{rs3}\right) \bmod 2^{32}$$
+- `type` says whether `rs1` and `rs2` are signed. `rs3` is a word that is added after the shift.
+- $\text{round} = 2^{S-1}$ with `.rnd` and $S > 0$, otherwise 0. This rounds half up.
+- It does not saturate. Use `MIN` and `MAX` where a result may be too large. (DEC-095)
 
-### 3.3 Conversion: `CVT`
-**ISA-062** `CVT.dst.src[.rnd][.sat] rd, rs1` converts between `u32`, `i32`, `q16.16` and `q8.24`, such as `CVT.i32.q16_16.rnd.sat v1, v0`. (DEC-046)
-- `type` is the destination format and `imm16[2:0]` holds the `type` code of the source. The two must differ. Without `f16`, the other bits of `imm16` must be 0.
-- `space[0]` enables rounding and `space[1]` enables saturation, as on `FMA`.
-- A `u32` source is zero-extended and every other source is sign-extended. The value is then shifted left by $f_{dst} - f_{src}$, or right when that is negative. Rounding adds half of the last kept bit before a right shift.
-- With saturation, a `u32` result clamps to $[0, 2^{32} - 1]$ and any other result to $[-2^{31}, 2^{31} - 1]$. Without it, the result is the low 32 bits.
-- Conversions to and from `f16` need Stage 3. See ISA-073.
+Some things that `FMA` does:
+
+| Purpose | Instruction |
+| :--- | :--- |
+| Product of two numbers with 16 fraction bits | `FMA.i32.rnd rd, a, b, sr_zero, 16` |
+| 24 fraction bits times 16, as a number with 16 | `FMA.i32.rnd rd, a, b, sr_zero, 24` |
+| High word of a product | `FMA.u32 rd, a, b, sr_zero, 32` |
+| Address of an element in a row | `FMA.u32 rd, row, width, column, 0` |
+| Round a number with 16 fraction bits to an integer | `FMA.i32.rnd rd, a, c_one, sr_zero, 16` |
+
+### 3.3 Conversion
+**ISA-062** **Withdrawn** by DEC-095. It defined `CVT`. A shift or an `FMA` changes the number of fraction bits, and ISA-073 converts to and from `f16`.
 
 ### 3.4 Packing: `PACK` and `UNPACK`
-Both are Stage 2 instructions and need no multiplier. Both follow the scalar rule: an `sGPR` as `rd` is legal when the sources are uniform and `pred = 0` (ARCH-021). (DEC-050)
+Both follow the scalar rule: an `sGPR` as `rd` is legal when the sources are uniform and `pred = 0` (ARCH-021). (DEC-050, DEC-097)
 
-**ISA-063** `PACK` (`0x1D`) builds one word from the low bits of its sources.
+**ISA-063** `PACK` (`0x1D`) builds one word from its sources. `c(x)` makes a byte from a channel: `u32` and `i32` are clamped to $[0, 255]$. An `f16` is clamped to $[0, 1]$, multiplied by 255 and rounded to the nearest byte, half up. All of that is exact, so it rounds once. NaN gives 0.
 
 | `space` | Assembly | Legal `type` | Result |
 | :---: | :--- | :--- | :--- |
-| `00` | `PACK.u32.rgb8 rd, rs1, rs2, rs3, A` | `u32` | `rs1[7:0]`, `rs2[7:0]`, `rs3[7:0]` and `A` in bytes 0 to 3 |
-| `01` | `PACK.type.rgb8.sat rd, rs1, rs2, rs3, A` | `u32`, `i32` | The same, with each source first clamped to $[0, 255]$ |
-| `10` | `PACK.u32.h16 rd, rs1, rs2` | `u32` | `rs1[15:0]` in bits 15:0 and `rs2[15:0]` in bits 31:16 |
+| `00` | `PACK.type.rgb8 rd, rs1, rs2, rs3, A` | `u32`, `i32`, `f16` | `c(rs1)`, `c(rs2)`, `c(rs3)` and `A` in bytes 0 to 3 |
+| `01` | `PACK.type.put8 rd, rs1, rs2, L` | `u32`, `i32`, `f16` | `rs1`, with `c(rs2)` in byte `L` |
+| `10` | `PACK.type.h16 rd, rs1, rs2` | `u32`, `f16` | `rs1[15:0]` in bits 15:0 and `rs2[15:0]` in bits 31:16 |
 | `11` | reserved, faults | | |
 
-- `type` says how `.sat` reads the sources: a negative `i32` clamps to 0. Every other `type` code faults.
-- `A` is a constant in `imm16[7:0]`, and `imm16[15:8]` must be 0. On `h16`, `rs3` and `imm16` must be 0.
+- `A` is a constant from 0 to 255 in `imm16`, and `L` is a byte from 0 to 3. On `h16`, `imm16` must be 0. `rs3` must be 0 on `put8` and `h16`.
 - `ST.b32` writes an `rgb8` result as R, G, B, A in memory order.
-- Static types: `rgb8` sources have the instruction's type and `h16` sources are not checked. The result is `u32`; read two packed `f16` values with a bitcast to `f16x2`.
+- Static types: the channels, and the sources of `h16`, have the instruction's type. `rs1` of `put8` and every result are `u32`.
 
-A pixel with `q16.16` channels in 0.0 to 1.0 takes 4 instructions. With `s1 = 255`, one `FMA` scales a channel and converts it to an integer:
+A pixel with `f16` channels takes one instruction, or two if its alpha is computed too:
 
 ```text
-FMA.i32.rnd v4, v0, s1, sr_zero, 16
-FMA.i32.rnd v5, v1, s1, sr_zero, 16
-FMA.i32.rnd v6, v2, s1, sr_zero, 16
-PACK.i32.rgb8.sat v7, v4, v5, v6, 255
+PACK.f16.rgb8 v4, v0, v1, v2, 255
+PACK.f16.put8 v4, v4, v3, 3
 ```
 
 **ISA-064** `UNPACK.elem rd, rs1, L` (`0x1E`) extracts one element of `rs1`.
-- `type` holds the memory element code (section 2): `u8`, `i8`, `u16` or `i16`. Codes `000` (`b32`) and `101` to `111` fault.
+- `type` holds the memory element code (ISA-022): `u8`, `i8`, `u16`, `i16`, `f16` or `unorm8`. Codes `000` (`b32`) and `111` fault.
 - `L` is `imm16[1:0]`, and element 0 is the least significant one. For 8-bit elements `L` is 0 to 3 and selects `rs1[8*L + 7 : 8*L]`. For 16-bit elements it is 0 or 1 and selects `rs1[16*L + 15 : 16*L]`. Other values fault.
-- `u8` and `u16` are zero-extended, and `i8` and `i16` are sign-extended.
+- `u8` and `u16` are zero-extended, and `i8` and `i16` are sign-extended. `f16` is copied. `unorm8` gives the `f16` nearest to the byte divided by 255, and `PACK.f16` turns it back into the same byte.
 - `space`, `rs2`, `rs3` and `imm16[15:2]` must be 0.
-- Static types: the source is not checked. The result is `u32` for `u8` and `u16`, and `i32` for `i8` and `i16`, as for `LD`.
+- Static types: the source is not checked. The result is `u32` for `u8` and `u16`, `i32` for `i8` and `i16`, and `f16` for `f16` and `unorm8`.
 
-### 3.5 `f16` Arithmetic (Stage 3)
-**ISA-070** On `type = f16`, `imm16[3:0]` selects the high half of each operand: bit 0 = `rd`, bit 1 = `rs1`, bit 2 = `rs2`, bit 3 = `rs3`. Bits for unused operands and `imm16[15:4]` must be 0. This applies to `ADD`, `SUB`, `FMA`, `MIN`, `MAX`, `CMP` and `SFU`. A scalar `f16` write leaves the other half of `rd` unchanged. (DEC-025, DEC-055)
+### 3.5 `f16` Arithmetic
+**ISA-070** A register holds one `f16`, in bits 15:0. Every instruction with an `f16` result writes 0 to bits 31:16, also `SEL` and `SHFL`. No `f16` operand reads those bits. (DEC-096)
 
-**ISA-071** These number rules apply to every instruction that computes on `f16` or `f16x2`. (DEC-058)
+**ISA-071** These number rules apply to every instruction that computes on `f16`. (DEC-058)
 - **Rounding:** to nearest, ties to even. There is no other mode.
 - **Denormals:** a denormal input counts as a zero of the same sign. A result is rounded to 11 significant bits first. If it is then smaller than $2^{-14}$, it becomes a zero of the same sign.
 - **Overflow:** a result that rounds beyond 65504 becomes infinity.
@@ -196,22 +191,20 @@ PACK.i32.rgb8.sat v7, v4, v5, v6, 255
 
 | Instruction | `type` | Result |
 | :--- | :--- | :--- |
-| `ADD`, `SUB` | `f16`, `f16x2` | `rs1 + rs2`, `rs1 - rs2` |
-| `FMA` | `f16`, `f16x2` | `rs1 * rs2 + rs3`, rounded once |
-| `MIN`, `MAX` | `f16`, `f16x2` | If one input is NaN, the other one. `-0` is below `+0` |
+| `ADD`, `SUB` | `f16` | `rs1 + rs2`, `rs1 - rs2` |
+| `FMA` | `f16` | `rs1 * rs2 + rs3`, rounded once |
+| `MIN`, `MAX` | `f16` | If one input is NaN, the other one. `-0` is below `+0` |
 | `CMP` | `f16` | `-0` equals `+0`. If an input is NaN, `ne` is true and `eq`, `lt` and `le` are false |
 
-- On `f16x2`, each half is computed on its own and `imm16` must be 0. `CMP` rejects `f16x2`, because it would give two results per lane.
-- `FMA` has no shift operand, and `space` must be 0, so `.rnd` and `.sat` fault.
+- `FMA.f16` has no shift operand, so `imm16` and `space` must be 0, and `.rnd` faults.
 - To multiply, write `FMA.f16 rd, a, b, sr_zero`. A product of `-0` then gives `+0`.
 - `~p` after `CMP.f16.lt` is not the same as `ge`, because both are false for NaN.
 
-**ISA-073** `CVT` converts between `f16` and `u32`, `i32`, `q16.16` or `q8.24`. `f16x2` is illegal. (DEC-055, DEC-058)
-- **To `f16`:** rounds as in ISA-071, and `space` must be 0. A value that rounds beyond 65504 becomes infinity.
-- **From `f16`:** rounds down, or half up with `.rnd`. `.sat` clamps, and without it the result is the low 32 bits (ISA-062). NaN gives 0. Infinity gives the limit of the type with `.sat`, and 0 without it.
-- **Halves:** `imm16[3]` selects the high half of `rs1` and must be 0 unless the source is `f16`. `imm16[4]` selects the high half of `rd` and must be 0 unless the destination is `f16`. `imm16[15:5]` must be 0.
+**ISA-073** `ITOF` and `FTOI` convert between `f16` and an integer with `F` fraction bits, where `imm16` holds `F` from 0 to 31 and other values fault. `type` is the type of the integer, `u32` or `i32`. (DEC-095)
+- **`ITOF.type rd, rs1, F`** gives the `f16` nearest to $\text{rs1} / 2^F$, rounded as in ISA-071.
+- **`FTOI.type[.rnd] rd, rs1, F`** gives $\text{rs1} \times 2^F$, rounded down, or half up with `.rnd`. A result outside the type becomes its nearest limit, also for infinity. NaN gives 0.
 
-### 3.6 Lookup Functions: `SFU` (Stage 3)
+### 3.6 Lookup Functions: `SFU`
 **ISA-074** `SFU.f16.fn rd, rs1` (`0x38`) evaluates one function by table lookup. (DEC-059)
 
 | `space` | `fn` | Result | Accuracy |
@@ -221,7 +214,7 @@ PACK.i32.rgb8.sat v7, v4, v5, v6, 255
 | `10` | `sin` | $\sin(2 \pi x)$ | Absolute error below 0.0009 |
 | `11` | `cos` | $\cos(2 \pi x)$ | As `sin` |
 
-- `type` must be `f16`. `imm16[1:0]` selects halves (ISA-070). `imm16[15:2]`, `rs2` and `rs3` must be 0.
+- `type` must be `f16`. `imm16`, `rs2` and `rs3` must be 0.
 - It follows the scalar rule and the number rules of ISA-071.
 - Angles are in turns: 1.0 is a full circle. For radians, multiply by $1 / 2\pi$ first.
 - `rcp` of a magnitude above 16384 is 0, because the true result is below $2^{-14}$.
@@ -241,7 +234,7 @@ PACK.i32.rgb8.sat v7, v4, v5, v6, 255
 
 `sim/f16.py` generates all tables with exact arithmetic. The RTL must be loaded with the same contents.
 
-### 3.7 Lane Shuffle: `SHFL` (Stage 3)
+### 3.7 Lane Shuffle: `SHFL`
 **ISA-075** `SHFL.type.mode rd, rs1, rs2` (`0x22`) gives each lane the `rs1` value of another lane of its warp. (DEC-060)
 
 | `space` | `mode` | Source lane |
@@ -251,7 +244,7 @@ PACK.i32.rgb8.sat v7, v4, v5, v6, 255
 | `10`, `11` | reserved, fault | |
 
 - `rs2` is read in the destination lane, and its bits 31:3 are ignored. A uniform `rs2` with `idx` broadcasts one lane.
-- `type` is any register format. All 32 bits are copied, and the type matters only to the static checker, as on `SEL`. `rs2` is `u32` or `i32`. `rs3` and `imm16` must be 0.
+- `type` is any register type. All 32 bits are copied, or 16 for `f16` (ISA-070), as on `SEL`. `rs2` is `u32` or `i32`. `rs3` and `imm16` must be 0.
 - It is always vector: an `sGPR` as `rd` is illegal.
 - `EXEC` and the guard decide which lanes are **written**. The source lane is read even if it is inactive, so it may hold an old value. The static checker therefore checks `rs1` against the writes that reach any lane, active or not.
 - All sources are read before `rd` is written, so `rd` may equal `rs1`.
@@ -291,48 +284,48 @@ ADD.i32 v0, v0, v1
 ## 5. Instruction Set
 
 ### 5.1 Encoded Instructions
-**ISA-051** The opcode numbers are final (DEC-071). A sub-op or type marked `(Sn)` needs that stage.
+**ISA-051** Version 2 keeps the opcode numbers of version 1. `0x13` was `MULHI`, `0x17` and `0x1F` changed their meaning, and programs of version 1 must be assembled again. (DEC-094)
 
 <!-- gen:instructions -->
-| Code | Opcode | Stage | Operands | `type` | `space` | Semantics |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `0x01` | `NOP` | 0 | — | — | — | No operation |
-| `0x02` | `EXIT` | 0 | — | — | — | End the whole warp |
-| `0x03` | `BRA` | 0 | `rs1, imm16` | — | `00` `always`, `01` `z`, `10` `nz` | If the condition on `rs1` holds, `pc = pc + 1 + imm16` |
-| `0x04` | `CALL` | 1 | `sd, imm16` | — | — | `rd = pc + 1; pc = pc + 1 + imm16` |
-| `0x05` | `RET` | 1 | `rs1` | — | — | `pc = rs1` |
-| `0x06` | `BAR` | 1 | — | — | — | Workgroup barrier; orders `LDS` and `GLOB` accesses |
-| `0x07` | `SAVEXEC` | 1 | `sd, ps1[, imm16]` | — | — | `rd = EXEC; EXEC = EXEC & ps1`; then branch if `EXEC == 0` (ISA-044) |
-| `0x08` | `SETEXEC` | 1 | `rs1[, imm16]` | — | `00` `set`, `01` `xor` | `EXEC = rs1[7:0]` or `EXEC = rs1[7:0] ^ EXEC`, even when `EXEC == 0`; then branch if the new `EXEC == 0` (ISA-044) |
-| `0x10` | `ADD` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `rs1 + rs2`, wrapping; floating-point for `f16`, see ISA-072 |
-| `0x11` | `SUB` | 0 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `rs1 - rs2`, wrapping; floating-point for `f16`, see ISA-072 |
-| `0x12` | `MUL` | 0 | `rd, rs1, rs2` | `u32`, `i32` | — | Low 32 bits of `rs1 * rs2` |
-| `0x13` | `MULHI` | 2 | `rd, rs1, rs2` | `u32`, `i32` | — | High 32 bits of the 64-bit `rs1 * rs2`; unsigned for `u32`, signed for `i32` |
-| `0x14` | `MIN` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
-| `0x15` | `MAX` | 1 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
-| `0x16` | `FMA` | 2 | `rd, rs1, rs2, rs3, imm16` | `i32`, `q16_16`, `q8_24`, `f16` (S3), `f16x2` (S3) | `00` `plain`, `01` `rnd` (`i32`, `q16_16`, `q8_24` only), `10` `sat` (`i32`, `q16_16`, `q8_24` only), `11` `rnd.sat` (`i32`, `q16_16`, `q8_24` only) | `(rs1 * rs2 + (rs3 << S) + round) >> S` with `S = imm16`, see ISA-061; `rs1 * rs2 + rs3` for `f16`, see ISA-072 |
-| `0x17` | `CVT` | 2 | `rd, rs1` | `u32`, `i32`, `q16_16`, `q8_24`, `f16` (S3) | `00` `plain`, `01` `rnd` (`u32`, `i32`, `q16_16`, `q8_24` only), `10` `sat` (`u32`, `i32`, `q16_16`, `q8_24` only), `11` `rnd.sat` (`u32`, `i32`, `q16_16`, `q8_24` only) | Convert `rs1` from the format in `imm16[2:0]` to `type`; see ISA-062, and ISA-073 for `f16` |
-| `0x18` | `AND` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 & rs2` |
-| `0x19` | `OR` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 \| rs2` |
-| `0x1A` | `XOR` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 ^ rs2` |
-| `0x1B` | `SHL` | 0 | `rd, rs1, rs2` | `u32` | — | `rs1 << rs2[4:0]` |
-| `0x1C` | `SHR` | 0 | `rd, rs1, rs2` | `u32`, `i32` | — | `rs1 >> rs2[4:0]`; logical for `u32`, arithmetic for `i32` |
-| `0x1D` | `PACK` | 2 | `rd, rs1, rs2, rs3, imm16` | `u32`, `i32` | `00` `rgb8` (`u32` only), `01` `rgb8.sat`, `10` `h16` (`u32` only) | `rgb8`: bytes `{imm16[7:0], rs3, rs2, rs1}`, high to low. `h16`: `{rs2[15:0], rs1[15:0]}`; see ISA-063 |
-| `0x1E` | `UNPACK` | 2 | `rd, rs1, imm16` | `u8`, `i8`, `u16`, `i16` | — | Element `L = imm16` of `rs1`, extended to 32 bits; see ISA-064 |
-| `0x20` | `MOVI` | 0 | `rd, imm32` | — | — | `rd = imm32` |
-| `0x21` | `SEL` | 1 | `rd, rs1, rs2, ps3` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3), `f16x2` (S3) | — | `ps3 ? rs1 : rs2`, bitwise for every type |
-| `0x22` | `SHFL` | 3 | `rd, rs1, rs2` | `u32`, `i32`, `q16_16`, `q8_24`, `f16`, `f16x2` | `00` `idx`, `01` `xor` | `rs1` of lane `rs2[2:0]` (`idx`) or `lane ^ rs2[2:0]` (`xor`), all 32 bits; see ISA-075 |
-| `0x28` | `CMP` | 1 | `pd, rs1, rs2` | `u32`, `i32`, `q16_16` (S2), `q8_24` (S2), `f16` (S3) | `00` `eq`, `01` `ne`, `10` `lt`, `11` `le` | Per-lane compare; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
-| `0x29` | `PLOG` | 1 | `pd, ps1, ps2` | — | `00` `and`, `01` `or`, `10` `xor` | Per-lane predicate logic |
-| `0x2A` | `VOTE` | 1 | `sd, ps1` | — | `00` `ballot`, `01` `any`, `10` `all` | `ballot`: `EXEC & ps1`. `any`: `(EXEC & ps1) != 0`. `all`: `(EXEC & ~ps1) == 0` |
-| `0x30` | `LD` | 0 | `rd, [rs1 + rs2 + imm16]` | `b32`, `u8`, `i8`, `u16`, `i16` | `00` `glob`, `01` `lds` (S1), `10` `const` (S1) | Load, extended to 32 bits |
-| `0x31` | `ST` | 0 | `[rs1 + rs2 + imm16], rs3` | `b32`, `u8`, `u16` | `00` `glob`, `01` `lds` (S1) | Store the low bits of `rs3` |
-| `0x32` | `ATOM_ADD` | 1 | `rd, [rs1 + rs2 + imm16], rs3` | `u32` | `00` `glob`, `01` `lds` | Atomic wrapping add of `rs3`; `rd` gets the old value |
-| `0x38` | `SFU` | 3 | `rd, rs1` | `f16` | `00` `rcp`, `01` `rsq`, `10` `sin`, `11` `cos` | `1 / rs1`, `1 / sqrt(rs1)`, `sin(2π * rs1)` or `cos(2π * rs1)`; see ISA-074 |
+| Code | Opcode | Operands | `type` | `space` | Semantics |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `0x01` | `NOP` | — | — | — | No operation |
+| `0x02` | `EXIT` | — | — | — | End the whole warp |
+| `0x03` | `BRA` | `rs1, imm16` | — | `00` `always`, `01` `z`, `10` `nz` | If the condition on `rs1` holds, `pc = pc + 1 + imm16` |
+| `0x04` | `CALL` | `sd, imm16` | — | — | `rd = pc + 1; pc = pc + 1 + imm16` |
+| `0x05` | `RET` | `rs1` | — | — | `pc = rs1` |
+| `0x06` | `BAR` | — | — | — | Workgroup barrier; orders `LDS` and `GLOB` accesses |
+| `0x07` | `SAVEXEC` | `sd, ps1[, imm16]` | — | — | `rd = EXEC; EXEC = EXEC & ps1`; then branch if `EXEC == 0` (ISA-044) |
+| `0x08` | `SETEXEC` | `rs1[, imm16]` | — | `00` `set`, `01` `xor` | `EXEC = rs1[7:0]` or `EXEC = rs1[7:0] ^ EXEC`, even when `EXEC == 0`; then branch if the new `EXEC == 0` (ISA-044) |
+| `0x10` | `ADD` | `rd, rs1, rs2` | `u32`, `i32`, `f16` | — | `rs1 + rs2`, wrapping; floating-point for `f16`, see ISA-072 |
+| `0x11` | `SUB` | `rd, rs1, rs2` | `u32`, `i32`, `f16` | — | `rs1 - rs2`, wrapping; floating-point for `f16`, see ISA-072 |
+| `0x12` | `MUL` | `rd, rs1, rs2` | `u32`, `i32` | — | Low 32 bits of `rs1 * rs2` |
+| `0x14` | `MIN` | `rd, rs1, rs2` | `u32`, `i32`, `f16` | — | Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
+| `0x15` | `MAX` | `rd, rs1, rs2` | `u32`, `i32`, `f16` | — | Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
+| `0x16` | `FMA` | `rd, rs1, rs2, rs3, imm16` | `u32`, `i32`, `f16` | `00` `plain`, `01` `rnd` (`u32`, `i32` only) | `((rs1 * rs2 + round) >> S) + rs3` with `S = imm16`, see ISA-061; `rs1 * rs2 + rs3` for `f16`, see ISA-072 |
+| `0x17` | `ITOF` | `rd, rs1, imm16` | `u32`, `i32` | — | The `f16` nearest to `rs1 / 2^F` with `F = imm16`; see ISA-073 |
+| `0x1F` | `FTOI` | `rd, rs1, imm16` | `u32`, `i32` | `00` `plain`, `01` `rnd` | The `f16` `rs1 * 2^F` with `F = imm16` as an integer, rounded down or half up, and clamped; see ISA-073 |
+| `0x18` | `AND` | `rd, rs1, rs2` | `u32` | — | `rs1 & rs2` |
+| `0x19` | `OR` | `rd, rs1, rs2` | `u32` | — | `rs1 \| rs2` |
+| `0x1A` | `XOR` | `rd, rs1, rs2` | `u32` | — | `rs1 ^ rs2` |
+| `0x1B` | `SHL` | `rd, rs1, rs2` | `u32` | — | `rs1 << rs2[4:0]` |
+| `0x1C` | `SHR` | `rd, rs1, rs2` | `u32`, `i32` | — | `rs1 >> rs2[4:0]`; logical for `u32`, arithmetic for `i32` |
+| `0x1D` | `PACK` | `rd, rs1, rs2, rs3, imm16` | `u32`, `i32`, `f16` | `00` `rgb8`, `01` `put8`, `10` `h16` (`u32`, `f16` only) | `rgb8`: bytes `{imm16[7:0], c(rs3), c(rs2), c(rs1)}`, high to low. `put8`: `rs1` with `c(rs2)` in byte `imm16`. `h16`: `{rs2[15:0], rs1[15:0]}`; see ISA-063 |
+| `0x1E` | `UNPACK` | `rd, rs1, imm16` | `u8`, `i8`, `u16`, `i16`, `f16`, `unorm8` | — | Element `L = imm16` of `rs1` as a value of its type; see ISA-064 |
+| `0x20` | `MOVI` | `rd, imm32` | — | — | `rd = imm32` |
+| `0x21` | `SEL` | `rd, rs1, rs2, ps3` | `u32`, `i32`, `f16` | — | `ps3 ? rs1 : rs2`, bitwise for every type |
+| `0x22` | `SHFL` | `rd, rs1, rs2` | `u32`, `i32`, `f16` | `00` `idx`, `01` `xor` | `rs1` of lane `rs2[2:0]` (`idx`) or `lane ^ rs2[2:0]` (`xor`), all 32 bits; see ISA-075 |
+| `0x28` | `CMP` | `pd, rs1, rs2` | `u32`, `i32`, `f16` | `00` `eq`, `01` `ne`, `10` `lt`, `11` `le` | Per-lane compare; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
+| `0x29` | `PLOG` | `pd, ps1, ps2` | — | `00` `and`, `01` `or`, `10` `xor` | Per-lane predicate logic |
+| `0x2A` | `VOTE` | `sd, ps1` | — | `00` `ballot`, `01` `any`, `10` `all` | `ballot`: `EXEC & ps1`. `any`: `(EXEC & ps1) != 0`. `all`: `(EXEC & ~ps1) == 0` |
+| `0x30` | `LD` | `rd, [rs1 + rs2 + imm16]` | `b32`, `u8`, `i8`, `u16`, `i16`, `f16` | `00` `glob`, `01` `lds`, `10` `const` | Load, extended to 32 bits |
+| `0x31` | `ST` | `[rs1 + rs2 + imm16], rs3` | `b32`, `u8`, `u16`, `f16` | `00` `glob`, `01` `lds` | Store the low bits of `rs3` |
+| `0x32` | `ATOM_ADD` | `rd, [rs1 + rs2 + imm16], rs3` | `u32` | `00` `glob`, `01` `lds` | Atomic wrapping add of `rs3`; `rd` gets the old value |
+| `0x38` | `SFU` | `rd, rs1` | `f16` | `00` `rcp`, `01` `rsq`, `10` `sin`, `11` `cos` | `1 / rs1`, `1 / sqrt(rs1)`, `sin(2π * rs1)` or `cos(2π * rs1)`; see ISA-074 |
 <!-- /gen -->
 
 ### 5.2 Texture Unit
-**ISA-076** `TEX` (`0x33`) is reserved and belongs to no stage. A texture unit needs a descriptor format, a filter and a way for a binary to require it (ISS-031). Until then, kernels filter textures in software. (DEC-061)
+**ISA-076** `TEX` (`0x33`) is reserved. A texture unit needs a descriptor format, a filter and a way for a binary to require it (ISS-031). Until then, kernels filter textures in software. (DEC-061)
 
 ---
 
@@ -342,7 +335,7 @@ ADD.i32 v0, v0, v1
 **ISA-080** Canonical form, which the disassembler prints and the assembler reads back to the same word (DEC-030):
 
 ```text
-[@[~]pN] OP[.type][.source][.space][.mod...] operands
+[@[~]pN] OP[.type][.space] operands
 
 @~p1 ADD.i32 v2, v0, v1
 LD.b32.glob v2, [s0 + v0 + 16]
@@ -354,12 +347,13 @@ BRA.nz s4, -7
 SAVEXEC s0, p1, 4
 SETEXEC.xor s0, 2
 SETEXEC s0
-FMA.q16_16.rnd.sat v3, v0, v1, v2, 24
-CVT.i32.q16_16.rnd.sat v1, v0
-ADD.f16 v0.h, v1, v2.h
+FMA.i32.rnd v3, v0, v1, v2, 24
+FTOI.i32.rnd v1, v0, 16
+PACK.f16.rgb8 v4, v0, v1, v2, 255
+UNPACK.unorm8 v0, v4, 1
 ```
 
-- Opcodes are upper case. Types, sub-ops and modifiers are lower case.
+- Opcodes are upper case. Types and sub-ops are lower case.
 - Addresses always show all three terms. `MOVI` immediates are 8-digit hex and all others are decimal.
 - An instruction without a guard has no `@p0`. `BRA.always` is written `BRA`, and `SETEXEC.set` is written `SETEXEC`.
 - The branch offset of `SAVEXEC` and `SETEXEC` is left out if it is 0. The assembler also accepts a written 0. (DEC-068)
@@ -369,18 +363,19 @@ ADD.f16 v0.h, v1, v2.h
 ### 6.2 Static Types
 The assembler tracks the type of every register value. Types are not encoded, so a program that fails these checks still has a well-defined encoding. (DEC-029)
 
-- **ISA-082** **Known results:** A typed instruction yields its own type. `LD.u8` and `LD.u16` yield `u32`. `LD.i8` and `LD.i16` yield `i32`. `CALL`, `SAVEXEC` and `VOTE` yield `u32`. (DEC-039)
-- **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:q16_16 v0, 0x00018000` or `LD.b32.glob:f16x2 v1, [s0 + v0 + 0]`. A typed register declared in the Python DSL does the same. Annotations and bitcasts also accept the spellings `q16.16` and `q8.24`.
+- **ISA-082** **Known results:** A typed instruction yields its own type. `LD.u8` and `LD.u16` yield `u32`. `LD.i8` and `LD.i16` yield `i32`, and `LD.f16` yields `f16`. `CALL`, `SAVEXEC` and `VOTE` yield `u32`. (DEC-039)
+- **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:f16 v0, 0x00003E00` or `LD.b32.glob:i32 v1, [s0 + v0 + 0]`. A typed register declared in the Python DSL does the same.
 - **ISA-084** **Bitcast:** `v0:u32` on a source operand reads the bits as that type, for that use only. It emits no instruction. (DEC-039)
 - **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. `EXEC` counts as fully restored only by `SETEXEC`, not `SETEXEC.xor`, from a register that `SAVEXEC` filled at full `EXEC`. `RET` may return to any `CALL`. (DEC-040)
-- **ISA-086** **`FMA` factors:** `rs1` and `rs2` of a fixed-point `FMA` must have a known format, because `S` depends on it. An unannotated `MOVI` or `LD.b32` result there is an error, even if another use has pinned its type. Integer registers and constants count as `i32`, with no fractional bits. `sr_zero` fits any shift. A `u32` value is rejected, because `FMA` is signed. (DEC-029, DEC-057)
-- **ISA-088** **Register halves:** `.h` after a register is its high half, and no suffix is the low half: `ADD.f16 v0.h, v1, v2.h`. A bitcast follows it: `v1.h:f16`. The Python DSL writes `v.h`. It is legal only on `f16` operands. (DEC-058)
-- **ISA-089** **Static types of halves:** `f16` and `f16x2` are interchangeable on source operands, so `c_f16x2_one` also serves as an `f16` 1.0. A write to one half makes the whole register `f16`. The simulator catches a half that was never written (SIM-002), but not an old value of another type in the kept half. `LD.u16` yields `u32`, to be read as `v0:f16`. (DEC-058)
-- **ISA-087** **Integer operands:** Addresses, shift amounts and sub-word store data accept `u32` or `i32`. Special registers and the small integer constants count as either, and `sr_zero` fits any type. `ST.b32` data and `BRA` conditions are not checked. (DEC-039)
+- **ISA-086** **`FMA` operands:** All three have the type of the instruction. The assembler does not know the fraction bits of a value, so it cannot check `S`. The kernel language does. (DEC-095)
+- **ISA-088** **Withdrawn** by DEC-096. It defined `.h` for the high half of a register.
+- **ISA-089** **Withdrawn** by DEC-096. It gave the static types of halves.
+- **ISA-087** **Integer operands:** Addresses, shift amounts and sub-word store data accept `u32` or `i32`. Special registers and the integer constants count as either, and `sr_zero` fits any type. `ST.b32` data and `BRA` conditions are not checked. (DEC-039)
 
 ---
 
 ## Changelog
+- **2.0** (2026.12.24): Version 2 (ISS-054). Applied DEC-094 to DEC-099. Withdrew ISA-005, ISA-062, ISA-088 and ISA-089. Changed ISA-012, ISA-020 to ISA-022, ISA-051, ISA-060, ISA-061, ISA-063, ISA-064, ISA-070, ISA-072, ISA-073, ISA-075 and ISA-086.
 - **0.11** (2026.12.23): Applied DEC-071: the opcode numbers are final. No encoding changed.
 - **0.10** (2026.12.23): Applied DEC-068: added ISA-044. Encoded branch targets on `SAVEXEC` and `SETEXEC`, and `SETEXEC.xor`. Older encodings keep their meaning.
 - **0.9** (2026.12.22): Wording follows `docs/glossary.md` (DEC-065).

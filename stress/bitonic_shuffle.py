@@ -15,7 +15,6 @@ ABOUT = (
     "Sorts blocks of 64 numbers in the same way as bitonic, but compares them directly between "
     "lanes where it can, instead of through LDS."
 )
-STAGE = 3
 THREADS, GROUPS = 64, 4
 
 

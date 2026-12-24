@@ -268,10 +268,10 @@ u32 faded(u32 light, uniform u32 fade, u32 chance) {
 }
 
 // Bright light comes close to 1, but never gets there. Then gamma, as a square root.
-i32 exposed(f16 light) {
+f16 exposed(f16 light, f16 line) {
     f16 a = max(light, 0.0);
     f16 b = a * rcp(a + 1.0);
-    return i32.rnd(b * rsq(max(b, 0.0001)) * 255.0);
+    return b * rsq(max(b, 0.0001)) + line;
 }
 
 // Turns the film into an image, with the outlines of all shapes, and lets the film fade. `unit` is
@@ -282,13 +282,13 @@ kernel void show(global u32 *film, global u32 *image, global q8_24 *shapes, glob
     u32 first = film[3*i];
     u32 second = film[3*i + 1];
     u32 third = film[3*i + 2];
-    f16 a = f16(q16_16.mul.rnd.sat(q8_24.bits(first), exposure));
-    f16 b = f16(q16_16.mul.rnd.sat(q8_24.bits(second), exposure));
-    f16 c = f16(q16_16.mul.rnd.sat(q8_24.bits(third), exposure));
+    f16 a = f16(q16_16.mul.rnd(q8_24.bits(first), exposure));
+    f16 b = f16(q16_16.mul.rnd(q8_24.bits(second), exposure));
+    f16 c = f16(q16_16.mul.rnd(q8_24.bits(third), exposure));
 
     q8_24 x = unit * column + unit * 0.5;
     q8_24 y = unit * row + unit * 0.5;
-    i32 line = 0;
+    f16 line = 0.0;
     for (i32 n = 0; n < count; n++) {
         uniform q8_24 axis_x = shapes[8*n + 4];
         uniform q8_24 axis_y = shapes[8*n + 5];
@@ -298,10 +298,10 @@ kernel void show(global u32 *film, global u32 *image, global q8_24 *shapes, glob
         q8_24 along = from_x * axis_x + from_y * axis_y;
         if ((kinds[n] & 4) == 0) {
             q8_24 beside = from_x * axis_y - from_y * axis_x;
-            if (abs(beside) < unit * 0.5 && along >= 0.0 && along <= size) line = 48;
+            if (abs(beside) < unit * 0.5 && along >= 0.0 && along <= size) line = 0.19;
         } else {
             q8_24 square = from_x * from_x + from_y * from_y - size * size;
-            if (abs(square) < unit * size && along >= shapes[8*n + 7]) line = 48;
+            if (abs(square) < unit * size && along >= shapes[8*n + 7]) line = 0.19;
         }
     }
 
@@ -309,7 +309,7 @@ kernel void show(global u32 *film, global u32 *image, global q8_24 *shapes, glob
     f16 red = fma(a, 3.2406, fma(b, -1.5372, c * -0.4986));
     f16 green = fma(a, -0.9689, fma(b, 1.8758, c * 0.0415));
     f16 blue = fma(a, 0.0557, fma(b, -0.204, c * 1.057));
-    image[i] = rgb8(exposed(red) + line, exposed(green) + line, exposed(blue) + line);
+    image[i] = rgb8(exposed(red, line), exposed(green, line), exposed(blue, line));
 
     u32 chance = mixed(u32(i) ^ mixed(seed));
     film[3*i] = faded(first, fade, chance);

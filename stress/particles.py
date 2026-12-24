@@ -22,7 +22,6 @@ ABOUT = (
     "Moves 256 particles through the forces of a few centers, and draws them with trails. Heavy "
     "particles are slow to turn, and all of them bounce off the walls."
 )
-STAGE = 3
 WIDTH, HEIGHT = 64, 48
 COUNT, IMAGES, STEPS = 256, 3, 4
 # Position in pixels, and strength: a negative one pushes away
@@ -112,8 +111,8 @@ def splat(light: np.ndarray, position: np.ndarray, speed: np.ndarray) -> None:
 
 def show(light: np.ndarray) -> np.ndarray:
     a = fixed.to_half(light, 0)
-    level = half.fma(half.fma(a, half.rcp(half.add(a, 400.0)), 0.0), 255.0, 0.0)
-    level = np.minimum(fixed.from_half_near(level, 0) + [8, 8, 20], 255)
+    darkest = half.nearest(np.array([0.03, 0.03, 0.08]))
+    level = half.unorm8(half.fma(a, half.rcp(half.add(a, 400.0)), darkest))
     image = 0xFF000000 | level[..., 2] << 16 | level[..., 1] << 8 | level[..., 0]
     y, x = np.mgrid[:HEIGHT, :WIDTH]
     for center_x, center_y, strength in CENTERS:

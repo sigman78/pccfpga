@@ -10,7 +10,7 @@ from pathlib import Path
 from examples import EXAMPLES
 from examples.host import Host, write_png
 from sim.core import TRACES
-from sim.target import DEFAULT_TARGET, load_target, load_targets
+from sim.target import DEFAULT_TARGET, load_targets
 from tools.page import open_page
 from tools.trace.reader import Trace
 from tools.trace.report import write_report
@@ -76,12 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.name == "all" and args.output:
         parser.error("--output needs a single example")
 
-    names = [args.name]
-    if args.name == "all":
-        limit = load_target(args.target).stage_max
-        names = [name for name in EXAMPLES if EXAMPLES[name].STAGE <= limit]
-        for name in EXAMPLES.keys() - names:
-            print(f"{name}: skipped, because {args.target} has no Stage {EXAMPLES[name].STAGE}")
+    names = list(EXAMPLES) if args.name == "all" else [args.name]
     try:
         return 0 if all([run_example(name, args) for name in names]) else 1
     except ValueError as e:

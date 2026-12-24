@@ -72,7 +72,7 @@ Without an `else` block, step 1 branches to `.end` and step 2 is left out. ISA-0
 | `10` | **Constant (`CONST`)** | Read-only Grid | Uniform broadcast cache for kernel parameters, matrices, and LUTs. `LD` only |
 | `11` | **Local (`LOCAL`)** | Per-thread (rsvd) | Reserved for thread-private stack spills (backed by Global memory) |
 
-- **ARCH-041** **Constant addressing:** Hardware computes `phys_addr = const_base + byte_offset` into global memory and checks the offset against `const_size`. Stage 0 has no `CONST`, so its kernels embed pointers with `MOVI`. (DEC-014)
+- **ARCH-041** **Constant addressing:** Hardware computes `phys_addr = const_base + byte_offset` into global memory and checks the offset against `const_size`. (DEC-014)
 - **ARCH-042** **Layout:** Memory is little-endian. An address that is not a multiple of the access size faults. (DEC-018)
 - **ARCH-043** **Barrier:** `BAR` orders both `LDS` and `GLOB` accesses within the workgroup. Every warp of the workgroup must reach it, with `EXEC` equal to the launch mask. Ordering `GLOB` accesses between workgroups requires a kernel boundary, whatever barriers either one passes. (DEC-023, DEC-042)
 - **ARCH-044** **Atomics:** `ATOM_ADD` works on 32-bit words in `GLOB` and `LDS`. Lanes that target the same address apply in ascending lane order. Concurrent `ATOM_ADD`s do not race with each other. With an `sGPR` destination it adds once per warp, even when `EXEC == 0`. (DEC-021, DEC-035, DEC-042)

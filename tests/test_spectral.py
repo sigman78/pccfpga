@@ -219,7 +219,7 @@ def test_fading_keeps_the_average():
 
 def test_short_launches_give_the_same_film():
     """Paths wait in memory between two launches, and none ends because it is long."""
-    whole, short = (spectral.run(Host(3, seed=seed), n) for seed, n in ((None, 64), (1, 3)))
+    whole, short = (spectral.run(Host(seed=seed), n) for seed, n in ((None, 64), (1, 3)))
     assert all((whole[name] == short[name]).all() for name in whole)
 
 

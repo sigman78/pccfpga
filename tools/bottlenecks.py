@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shader.gallery import SHADERS
-from shader.toy import STAGE
 from sim.core import KernelDescriptor
 from sim.memory import Memory
 from tb import cosim, unit_run
@@ -241,9 +240,8 @@ def run_program(
     kernel: KernelDescriptor,
     memory: Memory,
     setup: Setup = DARK,
-    stage: int = STAGE,
 ) -> Launch:
-    options = {"stage": stage, "target": TARGET, "setup": setup}
+    options = {"target": TARGET, "setup": setup}
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / f"{name}.jsonl"
         _, launch = on_the_unit(path, words, kernel, memory, "", **options)

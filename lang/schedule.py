@@ -11,7 +11,7 @@ from lang.machine import Code, Node, Register
 from tools.trace.cost import F16_ARITHMETIC, Costs
 
 MOVABLE = frozenset(
-    "ADD SUB MUL MULHI MIN MAX FMA CVT AND OR XOR SHL SHR PACK UNPACK MOVI SEL CMP PLOG SFU COPY "
+    "ADD SUB MUL MIN MAX FMA ITOF FTOI AND OR XOR SHL SHR PACK UNPACK MOVI SEL CMP PLOG SFU COPY "
     "LD ST ATOM_ADD".split()
 )
 
@@ -44,7 +44,7 @@ class _Times:
             return self.costs.latency["memory" if space == "glob" else space]
         if node.name == "COPY":  # mostly both become one register, and this no instruction
             return 0
-        half = node.mods and node.mods[0] in ("f16", "f16x2") and node.name in F16_ARITHMETIC
+        half = node.mods and node.mods[0] == "f16" and node.name in F16_ARITHMETIC
         return self.costs.latency["f16" if half else self.costs.classes[node.name]]
 
     def turn(self, node: Node) -> int:

@@ -1,6 +1,6 @@
 """The host side of a stress kernel: buffers as NumPy arrays, launches, and their profiles.
 
-A stress kernel module has STAGE, run(host) and reference(). Both functions return named arrays that
+A stress kernel module has run(host) and reference(). Both functions return named arrays that
 must be equal.
 """
 
@@ -35,7 +35,6 @@ class Host:
 
     def __init__(
         self,
-        stage: int,
         target: str = DEFAULT_TARGET,
         seed: int | None = None,
         trace: Path | None = None,
@@ -48,8 +47,7 @@ class Host:
         `instead` are compiled kernels for the launches, in their order, in place of the ones given.
         """
         self.about, self.instead = about, instead
-        stage = max([stage, *(kernel.stage for kernel in instead)])
-        self.stage, self.target, self.seed, self.trace = stage, target, seed, trace
+        self.target, self.seed, self.trace = target, seed, trace
         self.memory = Memory()
         self.launches: list[Launch] = []
         self.traces: list[Path] = []
@@ -94,8 +92,8 @@ class Host:
             const_base=self.upload(np.array(args, np.int64).astype(np.uint32)),
             const_size=4 * len(args),
         )
-        words = read_hex(program.hex(self.stage))
-        options = {"stage": self.stage, "target": self.target, "seed": self.seed}
+        words = read_hex(program.hex())
+        options = {"target": self.target, "seed": self.seed}
         profile = Profile(Program(words, load_target(self.target)))
         if self.trace:
             path = self.trace.with_name(f"{self.trace.name}-{len(self.launches) + 1}.jsonl")

@@ -16,7 +16,6 @@ from examples import EXAMPLES, gradient, mandelbrot, matmul, matmul_tuned, plasm
 from examples import host as host_module
 from examples.__main__ import main
 from examples.host import FRAMEBUFFER, Host, write_png
-from sim.asm import AsmError
 from sim.sanitizers import PoisonError
 from sim.target import load_targets
 from tools import study_f16 as exact
@@ -42,21 +41,8 @@ def references():
 def test_matches_the_reference(name, target, seed, references, small):
     """TGT-001 and SIM-004."""
     host = Host(*SIZES[name], target, seed)
-    if EXAMPLES[name].STAGE > load_targets()[target].stage_max:
-        with pytest.raises(ValueError, match="STAGE_MAX"):
-            EXAMPLES[name].draw(host)
-        return
     EXAMPLES[name].draw(host)
     assert host.pixels() == references[name]
-
-
-@pytest.mark.parametrize("name", EXAMPLES)
-def test_needs_its_stage(name, monkeypatch):
-    """ISA-005: the stated stage is the lowest one that works."""
-    example = matmul if name == "matmul_tuned" else EXAMPLES[name]  # it launches for both
-    monkeypatch.setattr(example, "STAGE", example.STAGE - 1)
-    with pytest.raises(AsmError, match="stage"):
-        EXAMPLES[name].draw(Host(*SIZES[name]))
 
 
 def channels(pixels, width):
@@ -181,7 +167,7 @@ def test_host_passes_the_target_and_seed(monkeypatch, small):
     run = host_module.run
     monkeypatch.setattr(host_module, "run", lambda *a, **o: seen.append(o) or run(*a, **o))
     gradient.draw(Host(8, 8, small, seed=7))
-    assert seen == [{"stage": 1, "target": small, "seed": 7}]
+    assert seen == [{"target": small, "seed": 7}]
 
 
 def test_host_checks_the_framebuffer():
@@ -243,12 +229,10 @@ def test_app_and_targets(tmp_path, capsys, monkeypatch, small):
     monkeypatch.chdir(tmp_path)
     options = ["--target", small, "--size", "16", "16"]
     assert main(["all", *options]) == 0
-    assert "plasma: skipped, because small has no Stage 3" in capsys.readouterr().out
     assert sorted(p.stem for p in (tmp_path / "build").iterdir()) == [
         "gradient",
         "mandelbrot",
         "matmul",
         "matmul_tuned",
+        "plasma",
     ]
-    assert main(["plasma", *options]) == 1
-    assert "STAGE_MAX = 2" in capsys.readouterr().err

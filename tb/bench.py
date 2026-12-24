@@ -155,7 +155,7 @@ async def cosim(dut) -> None:
     bench = Bench(dut, job)
 
     def simulator(memory: Memory) -> Core:
-        return Core(words, job.kernel, memory, target=job.target, stage=job.stage)
+        return Core(words, job.kernel, memory, target=job.target)
 
     error = None
     core = simulator(copy.deepcopy(job.memory))

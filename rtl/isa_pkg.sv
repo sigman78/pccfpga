@@ -5,7 +5,7 @@ package isa_pkg;
   /* verilator lint_off UNUSEDPARAM */
   /* verilator lint_off UNUSEDSIGNAL */
 
-  localparam string ISA_REV = "0.11";
+  localparam string ISA_REV = "2.0";
 
   // Opcodes (ISA-051)
   typedef enum logic [6:0] {
@@ -20,11 +20,11 @@ package isa_pkg;
     OP_ADD = 7'd16,
     OP_SUB = 7'd17,
     OP_MUL = 7'd18,
-    OP_MULHI = 7'd19,
     OP_MIN = 7'd20,
     OP_MAX = 7'd21,
     OP_FMA = 7'd22,
-    OP_CVT = 7'd23,
+    OP_ITOF = 7'd23,
+    OP_FTOI = 7'd31,
     OP_AND = 7'd24,
     OP_OR = 7'd25,
     OP_XOR = 7'd26,
@@ -48,10 +48,7 @@ package isa_pkg;
   typedef enum logic [2:0] {
     TYPE_U32 = 3'd0,
     TYPE_I32 = 3'd1,
-    TYPE_Q16_16 = 3'd2,
-    TYPE_Q8_24 = 3'd3,
-    TYPE_F16 = 3'd4,
-    TYPE_F16X2 = 3'd5
+    TYPE_F16 = 3'd2
   } type_e;
 
   typedef enum logic [2:0] {
@@ -59,7 +56,9 @@ package isa_pkg;
     MEM_U8 = 3'd1,
     MEM_I8 = 3'd2,
     MEM_U16 = 3'd3,
-    MEM_I16 = 3'd4
+    MEM_I16 = 3'd4,
+    MEM_F16 = 3'd5,
+    MEM_UNORM8 = 3'd6
   } mem_type_e;
 
   // Codes of the space field, for each instruction with sub-ops
@@ -76,21 +75,17 @@ package isa_pkg;
 
   typedef enum logic [1:0] {
     FMA_PLAIN = 2'd0,
-    FMA_RND = 2'd1,
-    FMA_SAT = 2'd2,
-    FMA_RND_SAT = 2'd3
+    FMA_RND = 2'd1
   } fma_space_e;
 
   typedef enum logic [1:0] {
-    CVT_PLAIN = 2'd0,
-    CVT_RND = 2'd1,
-    CVT_SAT = 2'd2,
-    CVT_RND_SAT = 2'd3
-  } cvt_space_e;
+    FTOI_PLAIN = 2'd0,
+    FTOI_RND = 2'd1
+  } ftoi_space_e;
 
   typedef enum logic [1:0] {
     PACK_RGB8 = 2'd0,
-    PACK_RGB8_SAT = 2'd1,
+    PACK_PUT8 = 2'd1,
     PACK_H16 = 2'd2
   } pack_space_e;
 
@@ -181,15 +176,15 @@ package isa_pkg;
   localparam logic [7:0] C_FOUR = 8'd212;
   localparam logic [7:0] C_EIGHT = 8'd213;
   localparam logic [7:0] C_SIXTEEN = 8'd214;
-  localparam logic [7:0] C_Q16_HALF = 8'd215;
-  localparam logic [7:0] C_Q16_ONE = 8'd216;
-  localparam logic [7:0] C_Q16_NEG_ONE = 8'd217;
-  localparam logic [7:0] C_Q8_HALF = 8'd218;
-  localparam logic [7:0] C_Q8_ONE = 8'd219;
-  localparam logic [7:0] C_Q8_NEG_ONE = 8'd220;
-  localparam logic [7:0] C_F16X2_HALF = 8'd221;
-  localparam logic [7:0] C_F16X2_ONE = 8'd222;
-  localparam logic [7:0] C_F16X2_NEG_ONE = 8'd223;
+  localparam logic [7:0] C_32 = 8'd215;
+  localparam logic [7:0] C_64 = 8'd216;
+  localparam logic [7:0] C_128 = 8'd217;
+  localparam logic [7:0] C_255 = 8'd218;
+  localparam logic [7:0] C_256 = 8'd219;
+  localparam logic [7:0] C_F16_HALF = 8'd220;
+  localparam logic [7:0] C_F16_ONE = 8'd221;
+  localparam logic [7:0] C_F16_TWO = 8'd222;
+  localparam logic [7:0] C_F16_NEG_ONE = 8'd223;
 
   function automatic logic is_vgpr(logic [7:0] id);
     return id <= VGPR_LAST;
@@ -209,15 +204,15 @@ package isa_pkg;
       C_FOUR: return 32'h00000004;
       C_EIGHT: return 32'h00000008;
       C_SIXTEEN: return 32'h00000010;
-      C_Q16_HALF: return 32'h00008000;
-      C_Q16_ONE: return 32'h00010000;
-      C_Q16_NEG_ONE: return 32'hFFFF0000;
-      C_Q8_HALF: return 32'h00800000;
-      C_Q8_ONE: return 32'h01000000;
-      C_Q8_NEG_ONE: return 32'hFF000000;
-      C_F16X2_HALF: return 32'h38003800;
-      C_F16X2_ONE: return 32'h3C003C00;
-      C_F16X2_NEG_ONE: return 32'hBC00BC00;
+      C_32: return 32'h00000020;
+      C_64: return 32'h00000040;
+      C_128: return 32'h00000080;
+      C_255: return 32'h000000FF;
+      C_256: return 32'h00000100;
+      C_F16_HALF: return 32'h00003800;
+      C_F16_ONE: return 32'h00003C00;
+      C_F16_TWO: return 32'h00004000;
+      C_F16_NEG_ONE: return 32'h0000BC00;
       default: return 32'd0;
     endcase
   endfunction
@@ -226,7 +221,7 @@ package isa_pkg;
   function automatic logic is_scalar(instr_t i);
     case (i.op)
       OP_NOP, OP_EXIT, OP_BRA, OP_CALL, OP_RET, OP_BAR, OP_SAVEXEC, OP_SETEXEC, OP_VOTE: return 1'b1;
-      OP_ADD, OP_SUB, OP_MUL, OP_MULHI, OP_MIN, OP_MAX, OP_FMA, OP_CVT, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_PACK, OP_UNPACK, OP_MOVI, OP_LD, OP_ATOM_ADD, OP_SFU: return is_sgpr(i.rd);
+      OP_ADD, OP_SUB, OP_MUL, OP_MIN, OP_MAX, OP_FMA, OP_ITOF, OP_FTOI, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_PACK, OP_UNPACK, OP_MOVI, OP_LD, OP_ATOM_ADD, OP_SFU: return is_sgpr(i.rd);
       default: return 1'b0;
     endcase
   endfunction

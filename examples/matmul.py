@@ -21,7 +21,6 @@ from sim.asm import C, Kernel, bitcast
 ABOUT = (
     "Blurs an image with two matrix multiplications. A third launch turns the result into colors."
 )
-STAGE = 2
 SIZE = (48, 48)
 RADIUS = 3
 HOT = (0, -255, -510)  # red, green and blue start to rise at 0, 1/3 and 2/3
@@ -43,12 +42,12 @@ def multiply_kernel(left_type: str, right_type: str) -> Kernel:
     k.MUL.u32(row_bytes, bitcast(n, "u32"), C.c_four)
     k.ADD.i32(left, n, C.sr_zero)
 
-    x, y, total = k.vreg(left_type), k.vreg(right_type), k.vreg("q16_16")
+    x, y, total = k.vreg(left_type), k.vreg(right_type), k.vreg("i32")
     k.MOVI(total, 0)
     k.label("term")
     k.LD.b32.glob(x, a, at_a, 0)
     k.LD.b32.glob(y, b, at_b, 0)
-    k.FMA.q16_16.rnd.sat(total, x, y, total, 24)  # 24 + 16 - 16 fraction bits
+    k.FMA.i32.rnd(total, x, y, total, 24)  # 24 + 16 - 16 fraction bits
     k.ADD.u32(at_a, at_a, C.c_four)
     k.ADD.u32(at_b, at_b, row_bytes)
     k.SUB.i32(left, left, C.c_one)
@@ -63,7 +62,7 @@ def show_kernel() -> Kernel:
     k = Kernel()
     matrix, n = argument(k, 0), argument(k, 1, "i32")
     x, y = pixel_position(k)
-    value, color = k.vreg("q16_16"), k.vreg("u32")
+    value, color = k.vreg("i32"), k.vreg("u32")
     k.LD.b32.glob(value, matrix, word_offset(k, x, y, n), 0)
     slope = constant(k, 3 * 255, "i32")
     channels = []
@@ -71,7 +70,7 @@ def show_kernel() -> Kernel:
         level = k.vreg("i32")
         k.FMA.i32.rnd(level, value, slope, constant(k, start, "i32"), 16)
         channels.append(level)
-    k.PACK.i32.rgb8.sat(color, *channels, 255)
+    k.PACK.i32.rgb8(color, *channels, 255)
     store_pixel(k, x, y, n, color)
     k.EXIT()
     return k
@@ -113,14 +112,14 @@ def blur(host: Host, kernel=multiply_kernel) -> int:
     weights = blur_weights(n)
     image, left, right = (host.upload(m) for m in (picture(n), weights, transpose(weights, n)))
     columns, result = host.memory.alloc(4 * n * n), host.memory.alloc(4 * n * n)
-    host.launch(kernel("q8_24", "q16_16"), [left, image, columns, n], STAGE)
-    host.launch(kernel("q16_16", "q8_24"), [columns, right, result, n], STAGE)
+    host.launch(kernel("i32", "i32"), [left, image, columns, n])
+    host.launch(kernel("i32", "i32"), [columns, right, result, n])
     return result
 
 
 def draw(host: Host, kernel=multiply_kernel) -> None:
     # The kernel here knows where the framebuffer is, and the one of matmul.pcc does not.
-    host.launch(show_kernel(), [blur(host, kernel), host.width, FRAMEBUFFER], STAGE)
+    host.launch(show_kernel(), [blur(host, kernel), host.width, FRAMEBUFFER])
 
 
 def multiply(a: list[int], b: list[int], n: int) -> list[int]:

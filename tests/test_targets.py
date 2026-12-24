@@ -5,10 +5,10 @@ from collections import defaultdict
 from dataclasses import replace
 
 import pytest
-import test_stage0
-import test_stage1
-import test_stage2
-import test_stage3
+import test_kernels_basic
+import test_kernels_f16
+import test_kernels_fixed
+import test_kernels_groups
 from test_core import BASE, start
 
 from sim.core import main, run
@@ -31,28 +31,19 @@ BAD_PROFILES = {
     "not a listed value": ({"PHYS_LANES": 3}, "PHYS_LANES = 3 is not in"),
     "warp size is fixed": ({"WARP_SIZE": 16}, "WARP_SIZE = 16 is not in"),
     "unknown parameter": ({"HAS_TMU": 0}, "HAS_TMU"),
-    "idle FMA units": ({"PHYS_LANES": 1}, "FMA_UNITS must be 1 to"),
-    "idle iterative FMA units": (
-        {"PHYS_LANES": 1, "FMA_MODE": "ITER4"},
-        "FMA_UNITS must be 1 to",
-    ),
-    "no FMA units": ({"FMA_UNITS": 0}, "FMA_UNITS must be 1 to"),
-    "uneven FMA sharing": ({"PHYS_LANES": 4, "FMA_UNITS": 3}, "FMA_UNITS must divide"),
     "banks not a power of 2": ({"LDS_BANKS": 6}, "LDS_BANKS must be a power of 2"),
     "too few banks": ({"PHYS_LANES": 8}, "LDS_BANKS is below"),
-    "Stage 3 without SFU": ({"HAS_SFU": 0}, "STAGE_MAX = 3 requires"),
-    "FP16 below Stage 3": ({"STAGE_MAX": 2, "HAS_SFU": 0}, "STAGE_MAX = 3 requires"),
 }
 
 
 @pytest.mark.parametrize("name", BAD_PROFILES)
 def test_bad_profiles_are_rejected(name):
-    """TGT-003 and DEC-054."""
+    """TGT-003."""
     changes, message = BAD_PROFILES[name]
     spec = copy.deepcopy(read_spec())
     for parameter in spec["parameters"]:
         # The listed values already satisfy some rules, so allow a few that break them.
-        parameter["values"] += {"FMA_UNITS": [0, 3], "LDS_BANKS": [6]}.get(parameter["name"], [])
+        parameter["values"] += {"LDS_BANKS": [6]}.get(parameter["name"], [])
     spec["profiles"][0]["values"] |= changes
     with pytest.raises(SpecError, match=message):
         parse_targets(spec)
@@ -112,14 +103,6 @@ def test_warp_limit():
         start("EXIT", block=(8, 5), target=small)
 
 
-def test_stage_limit():
-    """STAGE_MAX bounds an explicit stage and sets the default one."""
-    small = replace(load_target(), name="small", stage_max=1)
-    assert start("EXIT", target=small, stage=None).stage == 1
-    with pytest.raises(ValueError, match="stage is 2, but small has STAGE_MAX = 1"):
-        start("EXIT", target=small, stage=2)
-
-
 @pytest.mark.parametrize(("name", "lines"), [("reference", 1), ("ecp5_85f", 2), ("small", 4)])
 def test_coalescing_lines(name, lines, small):
     """SIM-006: 8 lanes storing 8-byte strides span 64 bytes."""
@@ -128,22 +111,21 @@ def test_coalescing_lines(name, lines, small):
     assert start(source, size=64, target=name).run().global_lines == lines
 
 
-SPHERE = test_stage3.exact_sphere()
+SPHERE = test_kernels_f16.exact_sphere()
 KERNELS = {
-    "vector_add": test_stage0.test_vector_add,
-    "strided_fill": test_stage0.test_strided_fill,
-    "2d_gradient": test_stage0.test_2d_gradient,
-    "divergent_if_else": test_stage1.test_divergent_if_else,
-    "parallel_reduction": test_stage1.test_parallel_reduction,
-    "tile_binner": test_stage1.test_tile_binner,
-    "gemm": test_stage2.test_gemm,
-    "tile_rasterizer": test_stage2.rasterize,
-    "tile_rasterizer_tuned": lambda seed: test_stage2.rasterize(seed, tuned=True),
-    "lit_sphere": lambda seed: test_stage3.test_lit_sphere(seed, SPHERE),
-    "packed_matrix_multiply": test_stage3.test_packed_matrix_multiply,
-    "quads": test_stage3.test_quad_derivatives_and_warp_sums,
+    "vector_add": test_kernels_basic.test_vector_add,
+    "strided_fill": test_kernels_basic.test_strided_fill,
+    "2d_gradient": test_kernels_basic.test_2d_gradient,
+    "divergent_if_else": test_kernels_groups.test_divergent_if_else,
+    "parallel_reduction": test_kernels_groups.test_parallel_reduction,
+    "tile_binner": test_kernels_groups.test_tile_binner,
+    "gemm": test_kernels_fixed.test_gemm,
+    "tile_rasterizer": test_kernels_fixed.rasterize,
+    "tile_rasterizer_tuned": lambda seed: test_kernels_fixed.rasterize(seed, tuned=True),
+    "lit_sphere": lambda seed: test_kernels_f16.test_lit_sphere(seed, SPHERE),
+    "matrix_multiply": test_kernels_f16.test_matrix_multiply,
+    "quads": test_kernels_f16.test_quad_derivatives_and_warp_sums,
 }
-STAGE_3 = {"lit_sphere", "packed_matrix_multiply", "quads"}
 
 
 def paths_on(target, kernel, monkeypatch):
@@ -166,7 +148,7 @@ def paths_on(target, kernel, monkeypatch):
         assert profile.total == counters
         return counters
 
-    for module in (test_stage0, test_stage1):
+    for module in (test_kernels_basic, test_kernels_groups):
         monkeypatch.setattr(module, "run", run_on_target)
     kernel(None)
     assert launches
@@ -176,12 +158,8 @@ def paths_on(target, kernel, monkeypatch):
 @pytest.mark.parametrize("name", KERNELS)
 def test_kernels_behave_the_same_on_every_target(name, monkeypatch, small):
     """TGT-001 and SIM-012: the same output and the same path through the program."""
-    fits = TARGETS if name in STAGE_3 else [*TARGETS, small]
-    paths = [paths_on(target, KERNELS[name], monkeypatch) for target in fits]
+    paths = [paths_on(target, KERNELS[name], monkeypatch) for target in [*TARGETS, small]]
     assert all(p == paths[0] for p in paths)
-    if name in STAGE_3:
-        with pytest.raises(ValueError, match="stage is 3, but small has STAGE_MAX = 2"):
-            paths_on(small, KERNELS[name], monkeypatch)
 
 
 def test_cli_target(tmp_path, capsys, small):

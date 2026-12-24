@@ -132,7 +132,6 @@ def _reads(code: Code, reg: Register) -> bool:
 class _Writer:
     def __init__(self, numbers: dict[int, int]):
         self.numbers, self.kernel = numbers, Kernel()
-        self.words: set[int] = set()  # sGPRs with an f16 that was written as a u32
 
     def register(self, reg: Register) -> Reg | Pred:
         number = self.numbers[id(reg)]
@@ -147,11 +146,7 @@ class _Writer:
             return ~pred if o.inverted else pred
         if isinstance(o.reg, Register):
             reg = self.register(o.reg)
-            halves = {o.reg.type, o.type} <= {"f16", "f16x2"}
-            same = o.reg.type == o.type or halves
-            same = same and (o.type != "f16" or reg.id not in self.words)
-            reg = reg if same else bitcast(reg, o.type)
-            return reg.h if o.high else reg
+            return reg if o.reg.type == o.type else bitcast(reg, o.type)
         return o.reg
 
     def write(self, code: Code) -> tuple[Program, Places]:
@@ -159,10 +154,6 @@ class _Writer:
         for item in code:
             if isinstance(item, Label):
                 names[id(item)] = k.new_label(item.name)
-        for node in code:
-            if isinstance(node, Node) and node.name == "COPY":
-                if (node.result.kind, node.result.type) == ("s", "f16"):
-                    self.words.add(self.register(node.result).id)
         for item in code:
             if isinstance(item, Label):
                 k.label(names[id(item)])
@@ -174,10 +165,7 @@ class _Writer:
             elif node.imm is not None:
                 operands.append(node.imm)
             if node.result:
-                reg = self.register(node.result)
-                if node.name == "UNPACK":
-                    reg = Reg(reg.id, "u32")
-                operands.insert(0, reg.h if node.high else reg)
+                operands.insert(0, self.register(node.result))
             elif node.name == "ATOM_ADD":
                 operands.insert(0, C.sr_zero)  # nobody reads the old value
             if node.target:
@@ -190,8 +178,7 @@ class _Writer:
     def copy(self, node: Node) -> Node:
         """An instruction that copies every bit.
 
-        The high half of an f16 may be poisoned. SEL.f16 allows that (DEC-058) but cannot write an
-        sGPR, UNPACK can, and MAX.f16 would turn subnormal numbers into 0.
+        SEL cannot write an sGPR. UNPACK can, and ADD.f16 would turn subnormal numbers into 0.
         """
         to, source = node.result, node.reads[0]
         zero = Operand(C.sr_zero, to.type)
@@ -201,5 +188,5 @@ class _Writer:
             reads = [source, source, Operand(None)]
             return Node("SEL", (to.type,), to, reads, guard=node.guard)
         if to.type == "f16":
-            return Node("UNPACK", ("u16",), to, [source], 0)
+            return Node("UNPACK", ("f16",), to, [source], 0)
         return Node("ADD", (to.type,), to, [source, zero])

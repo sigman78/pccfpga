@@ -410,7 +410,7 @@ meanRow(splitRows);
 const LEVELS = [0, .002, .005, .01, .02, .05, .1, .2];
 const level = share => LEVELS.filter(l => share > l).length;
 legend("heat-legend", LEVELS.map((l, n) => ["--r" + (n + 1), l ? `over ${percent(l, l < .01 ? 1 : 0)}` : "less"]));
-const VIEWS = { op: "Instructions", type: "Types", "sub-op": "Sub-ops", conversion: "Conversions",
+const VIEWS = { op: "Instructions", type: "Types", "sub-op": "Sub-ops", fraction: "Fraction bits",
   shift: "FMA shift", modifier: "Modifiers and addresses", register: "Special registers and constants" };
 const BY_OP = ["op", "type", "sub-op"];  // their names start with an instruction
 const average = f => sum(f[2]) / f[2].length;

@@ -16,7 +16,6 @@ from stress.host import Arrays, Host, arguments, constant, thread_index
 ABOUT = (
     "Counts how often each of 256 brightness values occurs in a 64 x 64 image. Counts stop at 255."
 )
-STAGE = 1
 SIZE, BINS, LIMIT = 64, 256, 255
 THREADS, GROUPS = 64, 4
 PIXELS = SIZE * SIZE // (THREADS * GROUPS)  # per thread

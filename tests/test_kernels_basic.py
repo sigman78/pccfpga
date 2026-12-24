@@ -16,7 +16,7 @@ SEEDS = [None, 1, 2, 3]
 def launch(k, memory, block, grid, seed):
     """Type-check, assemble through .hex text, and run."""
     program = k.program()
-    words = read_hex(program.hex(stage=0))
+    words = read_hex(program.hex())
     return run(words, KernelDescriptor(block, program.vgpr_count, grid), memory, seed=seed)
 
 

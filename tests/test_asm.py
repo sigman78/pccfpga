@@ -7,7 +7,7 @@ import pytest
 from test_encoding import ISA, VARIANTS, random_instr
 
 from sim import asm
-from sim.asm import AsmError, C, Kernel, bitcast, parse
+from sim.asm import AsmError, C, Kernel, parse
 from sim.disasm import disasm
 
 
@@ -37,16 +37,15 @@ EQUIVALENT = [
     ("LD.b32.glob v2,[s0+v0+16]", "LD.b32.glob v2, [s0 + v0 + 16]"),
     ("FMA.i32 v0,v1,v2,v3,0x10", "FMA.i32 v0, v1, v2, v3, 16"),
     ("MOVI v0, -1", "MOVI v0, 0xffffffff"),
-    ("MOVI:q16_16 v0, 65536", "MOVI v0, 0x00010000"),
-    ("MOVI:q16.16 v0, 65536", "MOVI v0, 0x00010000"),
-    ("LD.b32.glob:f16x2 v2, [s0 + v0 + 0]", "LD.b32.glob v2, [s0 + v0 + 0]"),
+    ("MOVI:i32 v0, 65536", "MOVI v0, 0x00010000"),
+    ("LD.b32.glob:f16 v2, [s0 + v0 + 0]", "LD.b32.glob v2, [s0 + v0 + 0]"),
     ("ADD.i32 v0, v1:i32, v2", "ADD.i32 v0, v1, v2"),
     ("CMP.i32.gt p1, v0, v1", "CMP.i32.lt p1, v1, v0"),
     ("CMP.u32.ge p1, v0, v1", "CMP.u32.le p1, v1, v0"),
     (".a: BRA.none .a", "BRA.z sr_exec, -1"),
     ("BRA .b\n.b:\nEXIT", "BRA 0\nEXIT"),
-    ("ADD.f16 v0.h,v1.h:f16,v2", "ADD.f16 v0.h, v1.h, v2"),
-    ("CMP.f16.gt p1, v0.h, v1", "CMP.f16.lt p1, v1, v0.h"),
+    ("ADD.f16 v0,v1:f16,v2", "ADD.f16 v0, v1, v2"),
+    ("CMP.f16.gt p1, v0, v1", "CMP.f16.lt p1, v1, v0"),
 ]
 
 
@@ -63,11 +62,10 @@ REJECTED = {
     "LD.glob.b32 v0, [s0 + s0 + 0]": "needs a type",
     "LD.b32 v0, [s0 + s0 + 0]": "needs one of",
     "ADD.u32.rnd v0, v1, v2": "does not take",
-    "FMA.i32.sat.rnd v0, v1, v2, v3, 0": "needs one of",
-    "CVT.i32 v0, v1": "needs a source type",
-    "CVT.i32.rnd v0, v1": "needs a source type",
-    "CVT.i32.i32 v0, v1": "illegal source format",
-    "FMA.i32 v0, v1, v2, v3, 12": "shift must be one of",
+    "FMA.i32.sat v0, v1, v2, v3, 0": "does not take|needs one of",
+    "FMA.i32 v0, v1, v2, v3, 33": "outside 0..32",
+    "ITOF.i32 v0, v1": "must look like",
+    "ITOF.i32 v0, v1, 32": "outside 0..31",
     "ADD.u32 v0, v1": "must look like",
     "ADD.u32 v0, v1, v2, v3": "must look like",
     "ADD.u32 v0, v1, v128": "no register",
@@ -78,12 +76,9 @@ REJECTED = {
     ".a:\n.a: EXIT": "already defined",
     "NOP\n@~p0 ADD.u32 v0, v1, v2": "line 2.*~p0 is illegal",
     "ADD.u32 s0, v1, s2": "must be uniform",
-    "ADD.i32 v0, v1.h, v2": "rs1 is not f16",
-    "ADD.f16x2 v0.h, v1, v2": "rd is not f16",
-    "LD.b32.glob v0.h, [s0 + s0 + 0]": "rd is not f16",
+    "ADD.f16 v0, v1.h, v2": "not a register",
     "FMA.f16 v0, v1, v2, v3, 0": "must look like",
     "FMA.f16.rnd v0, v1, v2, v3": "illegal type f16 for rnd",
-    "ADD.f16 v0.l, v1, v2": "not a register",
 }
 
 
@@ -91,13 +86,6 @@ REJECTED = {
 def test_rejected_source(source, message):
     with pytest.raises(AsmError, match=message):
         words(source)
-
-
-def test_stage_limit():
-    program = parse("BAR")
-    assert program.words(1)
-    with pytest.raises(AsmError, match="stage"):
-        program.words(0)
 
 
 def test_dsl_matches_text():
@@ -131,29 +119,14 @@ def test_dsl_matches_text():
     """)
 
 
-def test_dsl_halves():
-    k = Kernel()
-    x, y = k.vreg("f16x2"), k.vreg()
-    k.MOVI(x, 0x3C003800)
-    k.ADD.f16(x.h, x, x.h)
-    k.MOVI(y, 1)
-    k.CVT.f16.i32(y.h, y)
-    k.FMA.f16(x, bitcast(y, "f16").h, x, x.h)
-    program = k.program()
-    program.check()
-    lines = program.text().splitlines()
-    assert lines[1] == "ADD.f16 v0.h, v0, v0.h"
-    assert lines[3:] == ["CVT.f16.i32 v1.h, v1", "FMA.f16 v0, v1.h, v0, v0.h"]
-
-
 def test_dsl_conversion():
     k = Kernel()
-    x, y = k.vreg("q16_16"), k.vreg("i32")
-    k.MOVI(x, 0x18000)
-    k.CVT.i32.q16_16.rnd.sat(y, x)
+    x, y = k.vreg("f16"), k.vreg("i32")
+    k.MOVI(x, 0x3E00)
+    k.FTOI.i32.rnd(y, x, 4)
     program = k.program()
     program.check()
-    assert program.words() == words("MOVI v0, 0x18000\nCVT.i32.q16_16.rnd.sat v1, v0")
+    assert program.words() == words("MOVI v0, 0x3E00\nFTOI.i32.rnd v1, v0, 4")
 
 
 def test_warp_if_else():
@@ -235,7 +208,7 @@ def readmemh(text):
 def test_cli_writes_readmemh_file(tmp_path):
     source, output = tmp_path / "k.s", tmp_path / "k.hex"
     source.write_text("MOVI v0, 3\nEXIT\n", encoding="utf-8")
-    assert asm.main([str(source), "-o", str(output), "--stage", "0"]) == 0
+    assert asm.main([str(source), "-o", str(output)]) == 0
     raw = output.read_bytes()
     assert b"\r" not in raw
     assert raw.splitlines()[0] == b"4000000000000003 // MOVI v0, 0x00000003"
@@ -244,11 +217,11 @@ def test_cli_writes_readmemh_file(tmp_path):
 
 @pytest.mark.parametrize(
     ("source", "message"),
-    [("BAR", "stage"), ("MOVI:i32 v0, 1\nADD.u32 v1, v0, v0", "bitcast")],
+    [("ADD.u32 v0, v1", "must look like"), ("MOVI:i32 v0, 1\nADD.u32 v1, v0, v0", "bitcast")],
 )
 def test_cli_reports_errors(tmp_path, capsys, source, message):
     path = tmp_path / "k.s"
     path.write_text(source, encoding="utf-8")
-    assert asm.main([str(path), "--stage", "0"]) == 1
+    assert asm.main([str(path)]) == 1
     out, err = capsys.readouterr()
     assert out == "" and message in err

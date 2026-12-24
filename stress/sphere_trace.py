@@ -9,23 +9,26 @@ times, quads through SHFL.xor, and negated operands.
 
 import numpy as np
 
-from sim.asm import C, Kernel, bitcast
+from sim.asm import C, Kernel, Reg, bitcast
 from stress import half
 from stress.host import Arrays, Host, arguments, constant
 
 ABOUT = "Draws a lit ball on a floor. For each pixel, it moves along a ray until it hits a surface."
-STAGE = 3
 SIZE, STEPS = 24, 40
 CAMERA = (0.0, 0.5, -3.0)  # the ball has radius 1 around the origin, and the floor is at y = -1
 FOCAL, CLOSE, FAR = 1.5, 1 / 64, 16.0
 LIGHT = [float(np.float16(x)) for x in (-0.48, 0.74, -0.47)]
-AMBIENT, DIFFUSE = 40.0, 200.0
+AMBIENT, DIFFUSE = (float(np.float16(x / 255)) for x in (40, 200))
 BACKGROUND = 0xFF503020
 
 
 def f16(k: Kernel, value: float):
-    """A constant in both halves of a scalar register."""
-    return constant(k, half.bits(value) * 0x10001, "f16x2")
+    return constant(k, half.bits(value), "f16")
+
+
+def dot(k: Kernel, total: Reg, a: list[Reg], b: list[Reg]) -> None:
+    for x, y in zip(a, b, strict=True):
+        k.FMA.f16(total, x, y, C.sr_zero if x is a[0] else total)
 
 
 def trace_kernel() -> Kernel:
@@ -62,41 +65,34 @@ def trace_kernel() -> Kernel:
     k.ADD.u32(out, out, bitcast(x, "u32"))
 
     # Direction (u, -v, FOCAL) of unit length, with u and v from -1 to 1 at the pixel centers.
-    odd, scale = constant(k, 1 - SIZE, "i32"), k.sreg("f16x2")
-    k.MOVI(scale, half.bits(1 / SIZE) | half.bits(-1 / SIZE) << 16)
-    way, way_z, squares = k.vreg("f16x2"), k.vreg("f16"), k.vreg("f16x2")
-    length, inverse, twice = k.vreg("f16"), k.vreg("f16"), k.vreg("u32")
-    for pixel, end in ((x, way), (y, way.h)):
+    odd, focal = constant(k, 1 - SIZE, "i32"), f16(k, FOCAL)
+    way = [k.vreg("f16") for _ in range(3)]
+    length, inverse = k.vreg("f16"), k.vreg("f16")
+    k.FMA.f16(length, focal, focal, C.sr_zero)
+    for pixel, part_, scale in zip((x, y), way, (1 / SIZE, -1 / SIZE), strict=False):
         k.FMA.i32(pixel, pixel, C.c_two, odd, 0)
-        k.CVT.f16.i32(end, pixel)
-    k.FMA.f16x2(way, way, scale, C.sr_zero)
-    k.FMA.f16x2(squares, way, way, C.sr_zero)
-    k.ADD.f16(length, squares, squares.h)
-    k.ADD.f16(length, length, f16(k, FOCAL**2))
+        k.ITOF.i32(part_, pixel, 0)
+        k.FMA.f16(part_, part_, f16(k, scale), C.sr_zero)
+        k.FMA.f16(length, part_, part_, length)
     k.SFU.f16.rsq(inverse, length)
-    k.PACK.u32.h16(twice, inverse, inverse)
-    k.FMA.f16x2(way, way, bitcast(twice, "f16x2"), C.sr_zero)
-    k.FMA.f16(way_z, inverse, f16(k, FOCAL), C.sr_zero)
+    for part_, source in zip(way, (*way[:2], focal), strict=True):
+        k.FMA.f16(part_, source, inverse, C.sr_zero)
 
-    start, start_z = k.sreg("f16x2"), f16(k, CAMERA[2])
-    k.MOVI(start, half.bits(CAMERA[0]) | half.bits(CAMERA[1]) << 16)
+    start = [f16(k, value) if value else C.sr_zero for value in CAMERA]
     close, distant = f16(k, CLOSE), f16(k, FAR)
-    at, at_z = k.vreg("f16x2"), k.vreg("f16")
+    at = [k.vreg("f16") for _ in range(3)]
     travelled, gap, floor = k.vreg("f16"), k.vreg("f16"), k.vreg("f16")
     going, everyone, scratch = k.preg(), k.sreg("u32"), k.sreg("u32")
     left = constant(k, STEPS)
     k.MOVI(travelled, 0)
     k.ADD.u32(everyone, C.sr_exec, C.sr_zero)
     k.label("march")
-    k.PACK.u32.h16(twice, travelled, travelled)
-    k.FMA.f16x2(at, way, bitcast(twice, "f16x2"), start)
-    k.FMA.f16(at_z, way_z, travelled, start_z)
-    k.FMA.f16x2(squares, at, at, C.sr_zero)
-    k.ADD.f16(length, squares, squares.h)
-    k.FMA.f16(length, at_z, at_z, length)
+    for point, direction, origin_ in zip(at, way, start, strict=True):
+        k.FMA.f16(point, direction, travelled, origin_)
+    dot(k, length, at, at)
     k.SFU.f16.rsq(inverse, length)
-    k.FMA.f16(gap, length, inverse, C.c_f16x2_neg_one)
-    k.ADD.f16(floor, at.h, C.c_f16x2_one)
+    k.FMA.f16(gap, length, inverse, C.c_f16_neg_one)
+    k.ADD.f16(floor, at[1], C.c_f16_one)
     k.MIN.f16(gap, gap, floor)
     k.CMP.f16.gt(going, gap, close)
     k.CMP.f16.lt(going, travelled, distant, guard=going)
@@ -109,56 +105,40 @@ def trace_kernel() -> Kernel:
 
     # The normal is the cross product of the steps to the right and down. Both need unit length
     # first: a step is about 0.05, so the square of a plain product would flush to 0 (ISA-071).
-    other, other_z = k.vreg("f16x2"), k.vreg("f16")
-    sides = []
+    other, sides = k.vreg("f16"), []
     for bit, second in ((C.c_one, right), (C.c_two, lower)):
-        side, side_z = k.vreg("f16x2"), k.vreg("f16")
-        k.SHFL.f16x2.xor(other, at, bit)
-        k.SHFL.f16.xor(other_z, at_z, bit)
-        k.SUB.f16x2(side, other, at)
-        k.SUB.f16x2(side, at, other, guard=second)
-        k.SUB.f16(side_z, other_z, at_z)
-        k.SUB.f16(side_z, at_z, other_z, guard=second)
-        k.FMA.f16x2(squares, side, side, C.sr_zero)
-        k.ADD.f16(length, squares, squares.h)
-        k.FMA.f16(length, side_z, side_z, length)
+        side = [k.vreg("f16") for _ in range(3)]
+        for step, point in zip(side, at, strict=True):
+            k.SHFL.f16.xor(other, point, bit)
+            k.SUB.f16(step, other, point)
+            k.SUB.f16(step, point, other, guard=second)
+        dot(k, length, side, side)
         k.SFU.f16.rsq(inverse, length)
-        k.PACK.u32.h16(twice, inverse, inverse)
-        k.FMA.f16x2(side, side, bitcast(twice, "f16x2"), C.sr_zero)
-        k.FMA.f16(side_z, side_z, inverse, C.sr_zero)
-        sides.append((side, side_z))
-    (a, a_z), (b, b_z) = sides
-    minus, minus_z = k.vreg("f16x2"), k.vreg("f16")
-    k.SUB.f16x2(minus, C.sr_zero, a)
-    k.SUB.f16(minus_z, C.sr_zero, a_z)
-    normal = [k.vreg("f16") for _ in range(3)]
-    products = (
-        ((a.h, b_z), (minus_z, b.h)),
-        ((a_z, b), (minus, b_z)),
-        ((a, b.h), (minus.h, b)),
-    )
-    for part_, (first, second) in zip(normal, products, strict=True):
-        k.FMA.f16(part_, *first, C.sr_zero)
-        k.FMA.f16(part_, *second, part_)
+        for step in side:
+            k.FMA.f16(step, step, inverse, C.sr_zero)
+        sides.append(side)
+    a, b = sides
+    minus, normal = k.vreg("f16"), [k.vreg("f16") for _ in range(3)]
+    for axis, part_ in enumerate(normal):
+        first, second_ = (axis + 1) % 3, (axis + 2) % 3
+        k.SUB.f16(minus, C.sr_zero, a[second_])
+        k.FMA.f16(part_, a[first], b[second_], C.sr_zero)
+        k.FMA.f16(part_, minus, b[first], part_)
     shade = k.vreg("f16")
-    k.FMA.f16(length, normal[0], normal[0], C.sr_zero)
-    k.FMA.f16(shade, normal[0], f16(k, LIGHT[0]), C.sr_zero)
-    for part_, light in zip(normal[1:], LIGHT[1:], strict=True):
-        k.FMA.f16(length, part_, part_, length)
-        k.FMA.f16(shade, part_, f16(k, light), shade)
+    dot(k, length, normal, normal)
+    dot(k, shade, normal, [f16(k, light) for light in LIGHT])
     k.SFU.f16.rsq(inverse, length)
     k.FMA.f16(shade, shade, inverse, C.sr_zero)
     k.MAX.f16(shade, shade, C.sr_zero)  # also turns the NaN of an empty normal into 0
     k.FMA.f16(shade, shade, f16(k, DIFFUSE), f16(k, AMBIENT))
-    level, color, hit = k.vreg("i32"), k.vreg("u32"), k.preg()
-    k.CVT.i32.f16.rnd.sat(level, shade)
-    k.PACK.i32.rgb8.sat(color, level, level, level, 255)
+    color, hit = k.vreg("u32"), k.preg()
+    k.PACK.f16.rgb8(color, shade, shade, shade, 255)
     k.CMP.f16.le(hit, gap, close)
     k.SEL.u32(color, color, constant(k, BACKGROUND), hit)
     k.SHL.u32(part, out, C.c_two)
     k.ST.b32.glob(s_image, part, 0, color)
     k.SHL.u32(part, out, C.c_one)
-    k.ST.u16.glob(s_depth, part, 0, bitcast(travelled, "u32"))
+    k.ST.f16.glob(s_depth, part, 0, travelled)
     k.EXIT()
     return k
 
@@ -175,14 +155,14 @@ def run(host: Host) -> Arrays:
 def reference() -> Arrays:
     axis = half.fma(2.0 * np.arange(SIZE) + 1 - SIZE, half.nearest(1 / SIZE), 0.0)
     v, u = np.meshgrid(-axis, axis, indexing="ij")
-    inverse = half.rsq(half.add(half.add(half.fma(u, u, 0.0), half.fma(v, v, 0.0)), FOCAL**2))
+    inverse = half.rsq(half.fma(v, v, half.fma(u, u, FOCAL**2)))
     way = [half.fma(part, inverse, 0.0) for part in (u, v, np.full_like(u, FOCAL))]
     travelled, going = np.zeros((SIZE, SIZE)), np.ones((SIZE, SIZE), bool)
     at, gap = [np.zeros((SIZE, SIZE)) for _ in "xyz"], np.zeros((SIZE, SIZE))
     for _ in range(STEPS):
         now = [half.fma(w, travelled, c) for w, c in zip(way, CAMERA, strict=True)]
         x, y, z = now
-        square = half.fma(z, z, half.add(half.fma(x, x, 0.0), half.fma(y, y, 0.0)))
+        square = half.fma(z, z, half.fma(y, y, half.fma(x, x, 0.0)))
         ball = half.fma(square, half.rsq(square), -1.0)
         gap = np.where(going, np.minimum(ball, half.add(y, 1.0)), gap)
         at = [np.where(going, new, old) for new, old in zip(now, at, strict=True)]
@@ -193,7 +173,7 @@ def reference() -> Arrays:
         """Unit vector from the first to the second pixel of each quad along an axis."""
         first, second = np.arange(SIZE) & ~1, np.arange(SIZE) | 1
         x, y, z = (half.add(p.take(second, axis), -p.take(first, axis)) for p in at)
-        square = half.fma(z, z, half.add(half.fma(x, x, 0.0), half.fma(y, y, 0.0)))
+        square = half.fma(z, z, half.fma(y, y, half.fma(x, x, 0.0)))
         return [half.fma(part, half.rsq(square), 0.0) for part in (x, y, z)]
 
     ax, ay, az = slope(1)
@@ -205,6 +185,6 @@ def reference() -> Arrays:
         square, shade = half.fma(part, part, square), half.fma(part, light, shade)
     with np.errstate(invalid="ignore"):
         shade = np.fmax(half.fma(shade, half.rsq(square), 0.0), 0.0)
-    level = np.minimum(np.floor(half.fma(shade, DIFFUSE, AMBIENT) + 0.5), 255).astype(np.int64)
+    level = half.unorm8(half.fma(shade, DIFFUSE, AMBIENT))
     color = 0xFF000000 | level * 0x010101
     return {"image": np.where(gap <= CLOSE, color, BACKGROUND), "depth": travelled}

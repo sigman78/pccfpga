@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 
-from shader.toy import BLOCK, FIXED, STAGE, Shader
+from shader.toy import BLOCK, FIXED, Shader
 from sim.core import Core, KernelDescriptor, run
 from sim.memory import Memory
 from sim.sanitizers import Counters
@@ -154,7 +154,7 @@ def load_shader(shader: Shader, layout: Layout, frame: int = 0, time: int = 0) -
     const = [0] * FIXED + list(shader.parameters)
     const += [0] * (CONST_BYTES // 4 - len(const))
     return [
-        *load_kernel(program.words(STAGE), layout.descriptor(program.vgpr_count)),
+        *load_kernel(program.words(), layout.descriptor(program.vgpr_count)),
         (layout.const, const),
         (Register.BUFFER_0.address, [*layout.buffers, frame, time]),
     ]
@@ -179,6 +179,6 @@ def simulate(
     memory.write(layout.const, struct.pack(f"<{len(const)}I", *const))
     program = shader.program(width, height)
     kernel = layout.descriptor(program.vgpr_count)
-    counters = run(program.words(STAGE), kernel, memory, stage=STAGE, target=target, seed=seed)
+    counters = run(program.words(), kernel, memory, target=target, seed=seed)
     data = memory.read(layout.buffers[0], 4 * width * height)
     return list(struct.unpack(f"<{width * height}I", data)), counters

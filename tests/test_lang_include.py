@@ -30,7 +30,7 @@ def files(tmp_path):
 
 
 def words(path: Path) -> list[int]:
-    return CompiledKernel.load(path).program().words(3)
+    return CompiledKernel.load(path).program().words()
 
 
 def error(path: Path) -> str:
@@ -58,7 +58,7 @@ def test_a_shader_can_include(files):
         main='#include "a.pcc"\npixel u32 test(f16 x, f16 y) { return blue(); }',
         a="u32 blue() { return 0xFFFF0000; }",
     )
-    assert CompiledShader.load(path).program(16, 8).words(3)
+    assert CompiledShader.load(path).program(16, 8).words()
 
 
 def test_mistakes_name_the_file_that_has_them(files):

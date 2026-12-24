@@ -19,11 +19,8 @@ An operation has the name of its instruction. These are the others:
 - LD, ST and ATOM_ADD have the address `args[0] + args[1] + imm`, and then what they store
 - TEST     a varying bool: is this uniform u32 different from 0?
 
-`lang/pairs.py` adds these for two f16 in one register, which have the type f16x2:
-
-- JOIN     its two arguments as the low and the high half
-- HALF     the low (0) or high (1) half of its argument. It belongs to no block
-- PLACED   its two arguments, which wrote their halves themselves (`slot`). It belongs to no block
+The types `q16_16` and `q8_24` exist only here and in the source. They say where the point of an i32
+is, and `mods` has the type of the instruction, which is i32 for both.
 """
 
 from collections.abc import Iterator
@@ -31,14 +28,13 @@ from dataclasses import dataclass, field
 
 from lang.source import Position
 from sim import f16
-from sim.core import ALU, COMPARE, F16_ALU, LOGIC, WORD, convert, fma, pack, unpack
+from sim.core import ALU, COMPARE, F16_ALU, LOGIC, WORD, fma, pack, unpack
 from sim.isa import load
 
 INTEGERS = ("u32", "i32")
-FRACTIONS = {"i32": 0, "q16_16": 16, "q8_24": 24}  # types of a fixed-point FMA
+FRACTIONS = {"u32": 0, "i32": 0, "q16_16": 16, "q8_24": 24}  # bits behind the point
 FLOATING = ("CONST", "SPECIAL", "ARGUMENT")  # they belong to no block
 EFFECTS = ("ST", "ATOM_ADD", "BAR")  # these must run
-VIEWS = ("HALF", "PLACED")  # another way to read registers. They belong to no block
 MEMORY = ("LD", *EFFECTS)  # these stay where they are, in order
 
 
@@ -58,16 +54,11 @@ class Value:
     # and changes with each round.
     join: "Item | None" = None
     rounds: bool = False  # for a PHI after a scope: lanes come from different rounds of a loop
-    slot: "Value | None" = None  # the PLACED value whose register holds this one in one half
 
     @property
     def root(self) -> "Value":
         """The value whose register holds this one."""
         return self.args[0].root if self.op == "BITS" else self
-
-    def parts(self) -> "tuple[Value, ...]":
-        """What has to be computed before this can be read: itself, unless it is a view."""
-        return tuple(p for a in self.args for p in a.parts()) if self.op in VIEWS else (self,)
 
 
 @dataclass(eq=False)
@@ -137,15 +128,13 @@ def walk(block: Block) -> Iterator[Item]:
             yield from walk(inner)
 
 
+def machine(type_: str) -> str:
+    """The type that instructions have for it."""
+    return "i32" if type_ in ("q16_16", "q8_24") else type_
+
+
 def compute(op: str, type_: str, mods: tuple[str, ...], imm: int | None, args: list[int]) -> int:
     """The result of one operation on words. An f16 is a word below 0x10000 and a bool 0 or 1."""
-    if op in ("JOIN", "PLACED"):
-        return args[0] | args[1] << 16
-    if op == "HALF":
-        return args[0] >> 16 * imm & 0xFFFF
-    if type_ == "f16x2" and op != "SEL":
-        low, high = ([a >> n & 0xFFFF for a in args] for n in (0, 16))
-        return F16_ALU[op](*low) | F16_ALU[op](*high) << 16
     if op == "BITS":
         return args[0] & 0xFFFF if type_ == "f16" else args[0]
     if op == "CMP":
@@ -162,24 +151,20 @@ def compute(op: str, type_: str, mods: tuple[str, ...], imm: int | None, args: l
         return int(args[0] != 0)
     if op == "SEL":
         return args[0] if args[2] else args[1]
-    if op == "CVT":
-        types = load().type_tables["types"]
-        source, target, rnd, sat = types[mods[1]], types[mods[0]], "rnd" in mods, "sat" in mods
-        if source.name == "f16":
-            return f16.to_fixed(args[0], target, rnd, sat)
-        if target.name == "f16":
-            return f16.from_fixed(args[0], source)
-        return convert(args[0], source, target, rnd, sat)
+    if op == "ITOF":
+        return f16.from_int(args[0], mods[0] == "i32", imm)
+    if op == "FTOI":
+        return f16.to_int(args[0], mods[0] == "i32", imm, "rnd" in mods)
     if op == "SFU":
         return f16.SFU[mods[1]](args[0])
     if op == "PACK":
-        return pack("rgb8.sat", mods[0] == "i32", *args, imm)
+        return pack(mods[1], mods[0], *args, *[0] * (3 - len(args)), imm)
     if op == "UNPACK":
-        return unpack(args[0], {"u8": 1, "u16": 2}[mods[0]], False, imm)
+        return unpack(args[0], mods[0], imm)
     if type_ == "f16":
         return F16_ALU[op](*args)
     if op == "FMA":
-        return fma(*args, imm, "rnd" in mods, "sat" in mods)
+        return fma(*args, mods[0] == "i32", imm, "rnd" in mods)
     return ALU[op](*args, type_ != "u32") & WORD
 
 
@@ -235,10 +220,10 @@ class Graph:
         return Value("PHI", type_, at=self.at, join=join)
 
     def bits(self, a: Value, type_: str) -> Value:
-        """The same bits as another type. The high half of an f16 may hold anything, so cut it."""
+        """The same bits as another type. An f16 that no instruction made may have more than 16."""
         if a.type == type_:
             return a
-        if a.type == "f16":
+        if a.type == "f16" and a.op in ("BITS", "WORD", "PHI", "ARGUMENT"):
             return self.bits(self.value("UNPACK", "u32", a, mods=("u16",), imm=0), type_)
         return self.value("BITS", type_, a)
 
@@ -262,12 +247,12 @@ class Graph:
         if op in ("AND", "OR", "XOR", "SHL") and a.type != "u32":
             result = self.value(op, "u32", *(self.bits(v, "u32") for v in (a, b)), mods=("u32",))
             return self.bits(result, a.type)
-        return self.value(op, a.type, a, b, mods=(a.type,), products=products)
+        return self.value(op, a.type, a, b, mods=(machine(a.type),), products=products)
 
     def compare(self, form: str, a: Value, b: Value) -> Value:
         if form in ("gt", "ge"):
             form, a, b = {"gt": "lt", "ge": "le"}[form], b, a
-        return self.value("CMP", "bool", a, b, mods=(a.type, form))
+        return self.value("CMP", "bool", a, b, mods=(machine(a.type), form))
 
     def opposite(self, a: Value) -> Value:
         return a.args[0] if a.op == "NOT" else self.value("NOT", "bool", a)
@@ -281,8 +266,35 @@ class Graph:
                 return other if one.imm == (op == "and") else one
         return self.value("PLOG", "bool", a, b, mods=(op,))
 
-    def convert(self, a: Value, type_: str, mods: tuple[str, ...] = ()) -> Value:
-        return self.value("CVT", type_, a, mods=(type_, a.type, *mods))
+    def convert(self, a: Value, type_: str, rnd: bool = False) -> Value:
+        """The same number as another type, rounded down or half up. Only from f16 it is clamped."""
+        mods = ("rnd",) if rnd else ()
+        if type_ == "f16":
+            return self.value("ITOF", "f16", a, mods=(machine(a.type),), imm=FRACTIONS[a.type])
+        if a.type == "f16":
+            return self.value("FTOI", type_, a, mods=(machine(type_), *mods), imm=FRACTIONS[type_])
+        shift = FRACTIONS[type_] - FRACTIONS[a.type]
+        if shift >= 0:
+            left = self.binary("SHL", self.bits(a, "u32"), self.constant("u32", shift))
+            return self.bits(left, type_)
+        whole = self.bits(a, "i32")
+        if rnd:
+            one, zero = self.constant("i32", 1), self.constant("i32", 0)
+            result = self.value("FMA", "i32", whole, one, zero, mods=("i32", "rnd"), imm=-shift)
+        else:
+            result = self.binary("SHR", whole, self.constant("i32", -shift))
+        return self.bits(result, type_)
+
+    def high(self, a: Value, b: Value) -> Value:
+        """The high word of the product of two u32."""
+        return self.value("FMA", "u32", a, b, self.constant("u32", 0), mods=("u32",), imm=32)
+
+    def pack(self, form: str, *values: Value, imm: int | None = None) -> Value:
+        return self.value("PACK", "u32", *values, mods=(values[-1].type, form), imm=imm)
+
+    def unpack(self, word: Value, element: str, lane: int) -> Value:
+        type_ = {"f16": "f16", "unorm8": "f16"}.get(element, "u32")
+        return self.value("UNPACK", type_, word, mods=(element,), imm=lane)
 
     def sfu(self, function: str, a: Value) -> Value:
         return self.value("SFU", "f16", a, mods=("f16", function))
@@ -319,8 +331,6 @@ def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Itera
             return v.imm
         if v.op == "SPECIAL":
             return machine.special(v.mods[0])
-        if v.op in VIEWS:
-            return compute(v.op, v.type, v.mods, v.imm, [read(a) for a in v.args])
         return found[id(v)]
 
     def compute_value(v: Value) -> None:

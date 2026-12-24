@@ -26,7 +26,7 @@ from sim.target import load_target
 from stress.__main__ import differences
 from tb import cosim
 from tb.dram_model import BusError
-from tests import test_stage0, test_stage1, test_stage2, test_stage3
+from tests import test_kernels_basic, test_kernels_f16, test_kernels_fixed, test_kernels_groups
 from tests.test_encoding import VARIANTS, random_instr
 from tools import rtl_trace, study_instructions, study_memory, toolchain
 from tools.trace.reader import Trace, warp_key
@@ -102,8 +102,8 @@ def test_proof_kernels(name, timing, target, tmp_path, monkeypatch):
     def run(words, kernel, memory, seed):
         return run_rtl(words, kernel, memory, tmp_path, target=target, seed=seed, **timing)
 
-    test = getattr(test_stage0, f"test_{name}")
-    monkeypatch.setattr(test_stage0, "run", run)
+    test = getattr(test_kernels_basic, f"test_{name}")
+    monkeypatch.setattr(test_kernels_basic, "run", run)
     test(seed=1)
 
 
@@ -293,7 +293,7 @@ def test_warps_overlap(target, tmp_path):
     """ARCH-002: 8 warps hide the latency of one. Without that they would take 8 times as long."""
 
     def cycles(warps, source, **options):
-        program = parse(source).hex(0)
+        program = parse(source).hex()
         kernel = KernelDescriptor((8, 1), 2, (warps, 1))
         memory = Memory(size=4096)
         memory.write(memory.alloc(64), bytes(64))
@@ -359,7 +359,7 @@ def test_a_core_runs_launch_after_launch(tmp_path):
     memory = Memory(size=4096)
     memory.write(memory.alloc(64), bytes(64))
     kernel = KernelDescriptor((16, 1), 2)
-    program = parse(INCREMENT).hex(0)
+    program = parse(INCREMENT).hex()
     outcome = cosim.cosim(program, kernel, memory, tmp_path, launches=3, **SLOW)
     assert outcome.memory.read(BASE, 64) == bytes([3, 0, 0, 0]) * 16
 
@@ -371,7 +371,7 @@ def test_reset_ends_a_launch(cycles, tmp_path):
     memory.write(memory.alloc(64), bytes(64))
     kernel = KernelDescriptor((16, 1), 2)
     options = {"latency": (15, 15), "reset_after": cycles}
-    outcome = cosim.cosim(parse(INCREMENT).hex(0), kernel, memory, tmp_path, **options)
+    outcome = cosim.cosim(parse(INCREMENT).hex(), kernel, memory, tmp_path, **options)
     assert outcome.memory.read(BASE, 64) == bytes([1, 0, 0, 0]) * 16
 
 
@@ -475,7 +475,7 @@ def test_regions_smaller_than_an_access(space, tmp_path):
 
 def test_unmapped_memory_is_reported(tmp_path):
     """No hardware knows which addresses the host has allocated, so the bus model checks them."""
-    program = parse("LD.b32.glob s0, [c_eight + sr_zero + 0]\nEXIT").hex(0)
+    program = parse("LD.b32.glob s0, [c_eight + sr_zero + 0]\nEXIT").hex()
     memory = Memory(size=4096)
     memory.alloc(4)
     with pytest.raises(BusError, match="no buffer.*warp 0/0/0 at instruction 0, pc 0"):
@@ -892,17 +892,17 @@ def test_constants_are_fresh_in_every_launch(tmp_path):
     memory = Memory(size=4096)
     memory.write(memory.alloc(256), (5).to_bytes(4, "little") * 64)
     kernel = KernelDescriptor((8, 1), 2, const_base=BASE, const_size=4)
-    outcome = cosim.cosim(parse(source).hex(1), kernel, memory, tmp_path, launches=3)
+    outcome = cosim.cosim(parse(source).hex(), kernel, memory, tmp_path, launches=3)
     assert outcome.memory.read(BASE + 64, 4) == (20).to_bytes(4, "little")
 
 
 KERNEL_TESTS = [
-    (test_stage1, "divergent_if_else"),
-    (test_stage1, "parallel_reduction"),
-    (test_stage1, "tile_binner"),
-    (test_stage2, "gemm"),
-    (test_stage3, "packed_matrix_multiply"),
-    (test_stage3, "quad_derivatives_and_warp_sums"),
+    (test_kernels_groups, "divergent_if_else"),
+    (test_kernels_groups, "parallel_reduction"),
+    (test_kernels_groups, "tile_binner"),
+    (test_kernels_fixed, "gemm"),
+    (test_kernels_f16, "packed_matrix_multiply"),
+    (test_kernels_f16, "quad_derivatives_and_warp_sums"),
 ]
 
 
@@ -915,7 +915,7 @@ def test_proof_kernels_of_higher_stages(module, name, timing, target, tmp_path, 
     def run(words, kernel, memory, seed, stage):
         return run_rtl(words, kernel, memory, tmp_path, target=target, stage=stage, **timing)
 
-    monkeypatch.setattr(test_stage1, "run", run)
+    monkeypatch.setattr(test_kernels_groups, "run", run)
     getattr(module, f"test_{name}")(seed=None)
 
 
@@ -954,7 +954,7 @@ def test_stress_kernels(name, tmp_path, monkeypatch):
 
     monkeypatch.setattr(stress.host, "run", run)
     module = stress.KERNELS[name]
-    assert differences(module.run(stress.host.Host(module.STAGE)), module.reference()) == []
+    assert differences(module.run(stress.host.Host()), module.reference()) == []
 
 
 TIMED = """MOVI s0, 0x1000

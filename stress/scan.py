@@ -13,7 +13,6 @@ ABOUT = (
     "Replaces each value in a block of 64 with the sum of all values before it, a building "
     "block of many parallel algorithms."
 )
-STAGE = 1
 THREADS, GROUPS = 64, 8
 
 

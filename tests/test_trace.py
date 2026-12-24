@@ -89,7 +89,7 @@ def test_file_describes_the_run(tmp_path, small, name):
     trace = Trace(path)
     assert trace.header["target"] == trace.program.target.name == small
     assert trace.header["about"] == "A test."
-    assert (trace.header["seed"], trace.header["stage"]) == (4, 2)
+    assert trace.header["seed"] == 4
     assert trace.header["kernel"]["grid_dim"] == [3, 1]
     assert trace.program.text(0) == "MOVI v0, 0x00000001"
     assert len(list(trace)) == counters.instructions == 6
@@ -120,7 +120,7 @@ def test_unusual_files(tmp_path, divergent):
     with pytest.raises(TraceError, match="--program"):
         Trace(bare)
     program = tmp_path / "k.hex"
-    program.write_text(parse(DIVERGENT).hex(1), encoding="utf-8")
+    program.write_text(parse(DIVERGENT).hex(), encoding="utf-8")
     assert len(list(Trace(bare, program))) == len(lines) - 2
 
     broken = tmp_path / "broken.jsonl"
@@ -138,8 +138,6 @@ def test_unusual_files(tmp_path, divergent):
 @pytest.mark.parametrize("target", ["ecp5_85f", "small", "reference"])
 @pytest.mark.parametrize("name", EXAMPLES)
 def test_profile_equals_the_counters(tmp_path, small, name, target):
-    if EXAMPLES[name].STAGE > load_target(target).stage_max:
-        pytest.skip("the target lacks the stage")
     host = Host(16, 16, target, trace=tmp_path / name)
     EXAMPLES[name].draw(host)
     files = [tmp_path / f"{name}-{n}.jsonl" for n in range(1, len(host.launches) + 1)]
@@ -509,10 +507,6 @@ def test_state_equals_the_simulator(tmp_path, monkeypatch):
         states.setdefault((*r["workgroup"], r["warp_id"]), WarpState(trace.program)).add(r)
     assert states.keys() == final.keys() and len(states) == 16
 
-    def word(register, lane):
-        low, high = register.low[lane], register.high[lane]
-        return None if low is None or high is None else high << 16 | low
-
     compared = 0
     for key, state in states.items():
         lanes, sgprs, exec_mask = final[key]
@@ -524,10 +518,10 @@ def test_state_equals_the_simulator(tmp_path, monkeypatch):
             cells = [lane[number] for lane in lanes] if name[0] == "v" else [sgprs[number]]
             for lane, cell in enumerate(cells):
                 if isinstance(cell, int):
-                    assert word(register, lane) == cell, name
+                    assert register.lanes[lane] == cell, name
                     compared += 1
-                else:  # only one half was ever written
-                    assert word(register, lane) is None
+                else:
+                    assert register.lanes[lane] is None
     assert compared > 1000
 
 
@@ -535,8 +529,8 @@ def test_values_as_text():
     program = Program([], load_target())
     for value, type_, text in [
         (0xFFFFFFFF, "i32", "-1"), (0xFFFFFFFF, "u32", "0xffffffff"), (12, "u32", "12"),
-        (0xFFFF8000, "q16_16", "-0.5"), (0x01800000, "q8_24", "1.5"), (0x3E00, "f16", "1.5"),
-        (0xC0003E00, "f16x2", "(1.5 -2)"), (0x7E00, "f16", "nan"), (255, None, "0xff"),
+        (0xFFFF8000, "q16", "-0.5"), (0x01800000, "q24", "1.5"), (0x3E00, "f16", "1.5"),
+        (0xC0003E00, "f16", "1.5"), (0x7E00, "f16", "nan"), (255, None, "0xff"),
         (None, "i32", "-"), (True, None, "1"), (False, None, "0"),
     ]:  # fmt: skip
         assert program.format(value, type_) == text
@@ -653,8 +647,8 @@ def test_show_filters(tmp_path, capsys):
         MOVI s0, {BASE}
         SHL.u32 v0, sr_tid_x, c_two
         ST.b32.glob [s0 + v0 + 0], v0
-        CVT.f16.i32 v1.h, c_three
-        CVT.q16_16.i32 v2, c_three
+        ITOF.i32 v1, c_three, 0
+        MOVI v2, 0x30000
         EXIT
     """
     record_run(path, source, block=(16, 1))
@@ -671,8 +665,8 @@ def test_show_filters(tmp_path, capsys):
     assert len(shown("--pc", "1-3", "-w", "0/0/0")[0]) == 3
     assert len(shown("--seq", 4)[0]) == 2
     lines, text = shown("--writes", "v1")
-    assert len(lines) == 2 and "v1.h = 3 3 3 3 3 3 3 3" in text
-    assert "v2 = 3 3 3" in shown("--writes", "v2")[1]
+    assert len(lines) == 2 and "v1 = 3 3 3 3 3 3 3 3" in text
+    assert "v2 = 3 3 3" in shown("--writes", "v2", "--type", "q16")[1]
     assert "v2 = 196608 196608" in shown("--writes", "v2", "--type", "u32")[1]
     lines, text = shown("--tail", 2)
     assert all("EXIT" in line for line in lines) and "ran to completion" in text
@@ -754,7 +748,7 @@ def test_report_explains_the_kernel(tmp_path):
 def test_report_of_a_program_with_illegal_words(tmp_path, divergent):
     """An RTL trace may come with a program that holds data after its end."""
     program = tmp_path / "k.hex"
-    program.write_text(parse(DIVERGENT).hex(1) + "\n" + "0" * 16 + "\n", encoding="utf-8")
+    program.write_text(parse(DIVERGENT).hex() + "\n" + "0" * 16 + "\n", encoding="utf-8")
     data = report_data(Trace(divergent, program))
     row = data["code"][-1]
     assert f"| {row['pc']} | 0 |" in summary(data)
@@ -814,9 +808,6 @@ def test_simulator_runs_sources_and_names_traces(tmp_path, small, monkeypatch, c
     assert len(list(trace)) == 2
     assert "trace: " in capsys.readouterr().out
     assert core_module.main(["k.s", "--vgprs", "20"]) == 1  # an explicit count is respected
-    (tmp_path / "k.s").write_text("SFU.f16.rcp v0, c_one\nEXIT", encoding="utf-8")
-    assert core_module.main(["k.s", "--target", small]) == 1
-    assert "stage" in capsys.readouterr().err
 
     (tmp_path / "k.s").write_text("NOP\nADD.u32 v0, v0, v0\nEXIT", encoding="utf-8")
     assert core_module.main(["k.s", "--trace"]) == 1

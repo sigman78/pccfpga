@@ -3,8 +3,7 @@
 from lang.check import Checker
 from lang.emit import Places, emit
 from lang.ir import Block, Graph, Set, walk
-from lang.passes import expand_choices, find_varying, optimize, prepare, use_halves
-from shader.toy import STAGE
+from lang.passes import expand_choices, find_varying, optimize, prepare
 from sim.asm import Program
 from tools.trace.cost import load_costs
 
@@ -22,8 +21,6 @@ def finish(program: Block, graph: Graph, checker: Checker, fast: bool) -> None:
         v = promise.value
         if v.varying and (v.op != "PHI" or id(v) in read):
             raise promise.error
-    if fast:
-        use_halves(program, graph)
 
 
 COSTS = "four_lanes"  # the profile of spec/costs.yaml for the board, which has 4 lanes
@@ -33,5 +30,5 @@ def make(tree: Block, costs: str) -> tuple[Program, Places]:
     """`costs` names a profile of spec/costs.yaml. Only the order of instructions depends on it."""
     expand_choices(tree)
     program, places = emit(tree, load_costs()[costs])
-    program.check(STAGE)  # an independent check of the compiler
+    program.check()  # an independent check of the compiler
     return program, places

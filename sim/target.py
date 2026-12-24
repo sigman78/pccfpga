@@ -17,21 +17,13 @@ class Target:
     """One hardware build. Each field after `name` is the parameter of the same name in capitals."""
 
     name: str
-    stage_max: int
     warp_size: int
     phys_lanes: int
     max_warps: int
     vgpr_pool_per_lane: int
-    vgpr_read_ports: int
-    reg_ram_outreg: int
     imem_depth: int
     lds_bytes: int
     lds_banks: int
-    fma_units: int
-    fma_mode: str
-    has_fp16: int
-    has_fp32: int
-    has_sfu: int
     l1_mode: str
     mem_bus_width: int
     coalesce_line_bytes: int
@@ -70,17 +62,10 @@ def parse_targets(spec: dict) -> dict[str, Target]:
 
 def _check_consistent(t: Target) -> None:
     """Rules between parameters (TGT-003, DEC-054)."""
-    if not 1 <= t.fma_units <= t.phys_lanes:
-        raise SpecError(f"{t.name}: FMA_UNITS must be 1 to PHYS_LANES")
-    if t.phys_lanes % t.fma_units:
-        raise SpecError(f"{t.name}: FMA_UNITS must divide PHYS_LANES")
     if t.lds_banks < t.phys_lanes:
         raise SpecError(f"{t.name}: LDS_BANKS is below PHYS_LANES")
     if t.lds_banks.bit_count() != 1:
         raise SpecError(f"{t.name}: LDS_BANKS must be a power of 2")
-    stage_3 = int(t.stage_max == 3)
-    if (t.has_fp16, t.has_sfu) != (stage_3, stage_3):
-        raise SpecError(f"{t.name}: STAGE_MAX = 3 requires HAS_FP16 and HAS_SFU, and only it may")
 
 
 @cache

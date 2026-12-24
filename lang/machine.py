@@ -6,11 +6,10 @@ then be 0, so each construct ends with a branch to the place where the next lane
 """
 
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from lang.ir import (
     FLOATING,
-    INTEGERS,
     Block,
     If,
     Item,
@@ -20,6 +19,7 @@ from lang.ir import (
     Set,
     Value,
     blocks_of,
+    machine,
     reads,
     walk,
 )
@@ -49,7 +49,6 @@ class Operand:
     reg: Register | Reg | None  # None: the predicate that is always true
     type: str = "bool"
     inverted: bool = False
-    high: bool = False  # the high half, for f16
 
 
 @dataclass(eq=False)
@@ -83,8 +82,7 @@ class Node:
     other: list["Node"] = field(default_factory=list)
     at: Position | None = None
     lanes: list[Label] | None = None
-    high: bool = False  # it writes the high half of `result`
-    keeps: bool = False  # the other half has a value already
+    keeps: bool = False  # lanes that its guard leaves out have a value already
 
 
 Code = list[Node | Label]
@@ -105,16 +103,8 @@ def named_constant(type_: str, bits: int) -> Reg | None:
     if bits == 0:
         return C.sr_zero
     for register in load().named_by_id.values():
-        if register.bits is None:
-            continue
-        if type_ == "f16x2":
-            if register.static == "f16x2" and register.bits == bits:
-                return Reg(register.id)
-        elif type_ == "f16":
-            if register.static == "f16x2" and register.bits & 0xFFFF == bits:
-                return Reg(register.id)
-        elif register.bits == bits and register.static != "f16x2":
-            fits = register.static == type_ or (register.static == "int" and type_ in INTEGERS)
+        if register.bits == bits:
+            fits = type_ in (("u32", "i32") if register.static == "int" else (register.static,))
             return Reg(register.id) if fits else bitcast(Reg(register.id), type_)
     return None
 
@@ -153,7 +143,6 @@ class Lowering:
         self.ends: dict[int, Label] = {}  # by the id of a scope
         self.masks = _need_masks(program)
         self.at: Position | None = None  # the source of what is added
-        self.placed: set[int] = set()  # ids of registers with a value in one half
         self.uses = Counter(id(v.root) for item in walk(program) for v in reads(item))
         self.guarded: set[int] = set()  # ids of comparisons that run as a part of `and` or `or`
         self.block(program)
@@ -168,14 +157,11 @@ class Lowering:
         return node
 
     def register(self, value: Value) -> Register:
-        if value.slot:
-            return self.register(value.slot)
         if id(value) not in self.registers:
             kind = "s"
             if value.varying:
                 kind = "p" if value.type == "bool" else "v"
-            type_ = "u32" if value.op == "JOIN" else value.type  # the type that PACK writes
-            self.registers[id(value)] = Register(kind, type_, value.at)
+            self.registers[id(value)] = Register(kind, machine(value.type), value.at)
         return self.registers[id(value)]
 
     def constant(self, type_: str, bits: int) -> Register:
@@ -191,19 +177,15 @@ class Lowering:
             return Operand(inner.reg, "bool", not inner.inverted)
         if value.op == "CONST" and value.type == "bool":
             return Operand(None, "bool", not value.imm)
-        if value.op == "HALF":
-            return Operand(self.register(value.args[0]), "f16", high=value.imm == 1)
-        if value.slot:
-            return Operand(self.register(value), "f16", high=value is value.slot.args[1])
-        root = value.root
+        root, type_ = value.root, machine(value.type)
         if root.op == "CONST":
             # `value` may read the bits of a constant of another type.
-            reg = named_constant(value.type, root.imm) or self.constant(root.type, root.imm)
+            reg = named_constant(type_, root.imm) or self.constant(machine(root.type), root.imm)
         elif root.op == "SPECIAL":
             reg = getattr(C, root.mods[0])
         else:
             reg = self.register(root)
-        return Operand(reg, value.type)
+        return Operand(reg, type_)
 
     def exec(self) -> Operand:
         return Operand(C.sr_exec, "u32")
@@ -284,25 +266,17 @@ class Lowering:
         zero = Operand(C.sr_zero, "u32")
         if op == "TEST":
             self.add("CMP", ("u32", "ne"), result, [*operands, zero])
-        elif op == "JOIN":
-            self.add("PACK", ("u32", "h16"), result, operands)
-        elif op == "UNPACK" and operands[0].high:
-            self.add(op, mods, result, [replace(operands[0], high=False)], 1)
         elif op == "WORD":
             self.add("LD", ("b32", "const"), result, [zero, zero], 4 * imm)
         else:
-            node = self.add(op, mods, result, operands, imm)
-            if value.slot:
-                node.high = value is value.slot.args[1]
-                node.keeps = id(result) in self.placed
-                self.placed.add(id(result))
+            self.add(op, mods, result, operands, imm)
 
     def moves(self, item: Set) -> list[Node]:
         """Copies one after the other that do the same as all at once."""
         pending = []
         for phi, value in item.moves:
             if value.op == "CONST" and value.type != "bool":
-                source = Operand(None, value.type)  # MOVI needs no register
+                source = Operand(None, machine(value.type))  # MOVI needs no register
             else:
                 source = self.operand(value)
             if source.reg is not self.register(phi) or source.inverted:

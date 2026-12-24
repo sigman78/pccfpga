@@ -108,7 +108,10 @@ class Program:
         return rule if rule in self.isa.type_tables["types"] else None
 
     def format(self, value: int | bool | None, type_: str | None) -> str:
-        """A register, predicate or memory value as text. `type_` None means raw bits."""
+        """A register, predicate or memory value as text. `type_` None means raw bits.
+
+        Besides the types of the ISA, `q16` is an i32 with 16 fraction bits, and so on.
+        """
         if value is None:
             return "-"
         if isinstance(value, bool):
@@ -118,12 +121,9 @@ class Program:
         if type_ == "u32":
             return str(value) if value < 1 << 20 else f"{value:#x}"
         if type_ == "f16":
-            return f"{struct.unpack('<e', struct.pack('<H', value))[0]:.5g}"
-        if type_ == "f16x2":
-            return f"({self.format(value & 0xFFFF, 'f16')} {self.format(value >> 16, 'f16')})"
+            return f"{struct.unpack('<e', struct.pack('<H', value & 0xFFFF))[0]:.5g}"
         signed = value - (1 << 32) if value >> 31 else value
-        frac = self.isa.type_tables["types"][type_].frac
-        return f"{signed / 2**frac:.8g}" if frac else str(signed)
+        return f"{signed / 2 ** int(type_[1:]):.8g}" if type_[0] == "q" else str(signed)
 
 
 class Trace:

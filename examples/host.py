@@ -63,11 +63,10 @@ class Host:
     def pixels(self) -> list[int]:
         return self.download(FRAMEBUFFER, self.width * self.height)
 
-    def launch(self, kernel: Kernel, args: list[int], stage: int) -> None:
+    def launch(self, kernel: Kernel, args: list[int]) -> None:
         """Assemble a kernel and run one thread per pixel, with `args` in CONST (ARCH-041)."""
         if self.instead:
             kernel = self.instead[len(self.launches)]
-            stage = kernel.stage
         program = kernel.program()
         descriptor = KernelDescriptor(
             block_dim=(BLOCK, BLOCK),
@@ -76,8 +75,8 @@ class Host:
             const_base=self.upload(args),
             const_size=4 * len(args),
         )
-        words = read_hex(program.hex(stage))
-        options = {"stage": stage, "target": self.target, "seed": self.seed}
+        words = read_hex(program.hex())
+        options = {"target": self.target, "seed": self.seed}
         if self.trace:
             path = self.trace.with_name(f"{self.trace.name}-{len(self.launches) + 1}.jsonl")
             self.traces.append(path)

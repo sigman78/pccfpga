@@ -11,7 +11,7 @@ Both front ends build the same `Line` objects, and spec/isa.yaml supplies every 
     k.EXIT()
     k.program().hex()
 
-Command line: python -m sim.asm kernel.s -o kernel.hex --stage 1
+Command line: python -m sim.asm kernel.s -o kernel.hex
 """
 
 import argparse
@@ -26,13 +26,11 @@ from sim.disasm import format_instr
 from sim.isa import (
     BRANCH_KINDS,
     IMMEDIATE_KINDS,
-    MAX_STAGE,
     AsmError,
     IllegalInstruction,
     Instr,
     Isa,
     Op,
-    Type,
     load,
 )
 from sim.typecheck import check_types
@@ -45,18 +43,12 @@ class Reg:
     """A register operand.
 
     `type` declares the type of the value held. With `cast`, it instead reinterprets the bits for
-    one use (ISA-084). `high` selects the high half for an f16 operand (ISA-088).
+    one use (ISA-084).
     """
 
     id: int
     type: str | None = None
     cast: bool = False
-    high: bool = False
-
-    @property
-    def h(self) -> "Reg":
-        """The high half: `k.ADD.f16(v.h, a, b.h)`."""
-        return replace(self, high=True)
 
 
 @dataclass(frozen=True)
@@ -106,30 +98,24 @@ def _type_name(isa: Isa, text: str) -> str:
     raise AsmError(f"unknown type {text}")
 
 
-def _split_modifiers(op: Op, mods: list[str]) -> tuple[str | None, str | None, int]:
-    """Split `.type[.source].space` into type name, sub-op or alias name, and source type code."""
+def _split_modifiers(op: Op, mods: list[str]) -> tuple[str | None, str | None]:
+    """Split `.type.space` into type name, and sub-op or alias name."""
     rest = list(mods)
-    type_, space, source = None, None, 0
-
-    def take_type(what: str) -> Type:
-        found = [t for t in op.types.values() if rest and rest[0] in (t.name, t.alias)]
-        if not found:
-            raise AsmError(f"{op.name} needs a {what}: {', '.join(op.types)}")
-        del rest[0]
-        return found[0]
-
+    type_, space = None, None
     if op.types:
-        type_ = take_type("type first").name
-    if "format" in op.operands.values():
-        source = take_type("source type second").code
+        found = [t.name for t in op.types.values() if rest and rest[0] in (t.name, t.alias)]
+        if not found:
+            raise AsmError(f"{op.name} needs a type first: {', '.join(op.types)}")
+        type_ = found[0]
+        del rest[0]
     if op.spaces:
         implicit = next((s.name for s in op.spaces.values() if s.implicit), None)
-        space = ".".join(rest) or implicit  # `rnd.sat` is one sub-op
+        space = ".".join(rest) or implicit
         if space not in op.spaces and space not in op.aliases:
             raise AsmError(f"{op.name} needs one of: {', '.join([*op.spaces, *op.aliases])}")
     elif rest:
         raise AsmError(f"{op.name} does not take .{'.'.join(rest)}")
-    return type_, space, source
+    return type_, space
 
 
 def _operand_order(op: Op, space: str | None, type_: str | None) -> list[str]:
@@ -152,7 +138,7 @@ def build_line(
     op = isa.by_name.get(name)
     if op is None:
         raise AsmError(f"unknown instruction {name}")
-    type_, space, source = _split_modifiers(op, mods)
+    type_, space = _split_modifiers(op, mods)
     order = _operand_order(op, space, type_)
     if len(operands) == len(order) - 1 and op.operands[order[-1]] == "opt_rel16":
         order.pop()
@@ -167,7 +153,7 @@ def build_line(
             a, b = alias.swap
             given[a], given[b] = given[b], given[a]
 
-    values, regs, target = {"imm": source}, {}, None
+    values, regs, target = {}, {}, None
     for operand, value in given.items():
         kind = op.operands[operand]
         if kind in IMMEDIATE_KINDS:
@@ -191,8 +177,7 @@ def build_line(
             regs[operand] = value
     if annotation:
         annotation = _type_name(isa, annotation)
-    high = frozenset(operand for operand, reg in regs.items() if reg.high)
-    instr = Instr(name, type_, space, guard.code, **values, high=high)
+    instr = Instr(name, type_, space, guard.code, **values)
     return Line(instr, where, target, regs, annotation)
 
 
@@ -225,29 +210,29 @@ class Program:
         used = [reg.id for line in self.lines for reg in line.regs.values()]
         return max((r - self.isa.vgpr.start + 1 for r in used if r in self.isa.vgpr), default=0)
 
-    def words(self, stage: int = MAX_STAGE) -> list[int]:
+    def words(self) -> list[int]:
         """Encode without type checking."""
         words = []
         for line, instr in zip(self.lines, self.instrs, strict=True):
             try:
-                words.append(self.isa.encode(instr, stage))
+                words.append(self.isa.encode(instr))
             except IllegalInstruction as e:
                 raise AsmError(f"{line.where}: {e}") from e
         return words
 
-    def check(self, stage: int = MAX_STAGE) -> None:
-        """Raise AsmError unless the program is legal at `stage` and well typed."""
-        self.words(stage)
+    def check(self) -> None:
+        """Raise AsmError unless the program is legal and well typed."""
+        self.words()
         check_types(self)
 
     def text(self) -> str:
         """Canonical text, one instruction per line, with branch offsets as numbers."""
         return "".join(format_instr(self.isa, i) + "\n" for i in self.instrs)
 
-    def hex(self, stage: int = MAX_STAGE) -> str:
+    def hex(self) -> str:
         """Checked program as `$readmemh` text: 16 hex digits and a comment per line."""
-        self.check(stage)
-        rows = zip(self.words(stage), self.instrs, strict=True)
+        self.check()
+        rows = zip(self.words(), self.instrs, strict=True)
         return "".join(f"{word:016x} // {format_instr(self.isa, i)}\n" for word, i in rows)
 
 
@@ -389,7 +374,6 @@ def _parse_pred(text: str) -> Pred:
 
 def _parse_reg(isa: Isa, text: str) -> Reg:
     name, _, cast = text.partition(":")
-    name, high = name.removesuffix(".h"), name.endswith(".h")
     if m := NUMBERED.fullmatch(name):
         bank = isa.vgpr if m[1] == "v" else isa.sgpr
         if int(m[2]) >= len(bank):
@@ -399,7 +383,6 @@ def _parse_reg(isa: Isa, text: str) -> Reg:
         reg = Reg(isa.named_by_name[name].id)
     else:
         raise AsmError(f"{name} is not a register")
-    reg = replace(reg, high=high)
     return replace(reg, type=_type_name(isa, cast), cast=True) if cast else reg
 
 
@@ -425,7 +408,7 @@ def _parse_statement(isa: Isa, text: str, where: str) -> Line:
     if op is None:
         raise AsmError(f"unknown instruction {name}")
     mods = mods.split(".")[1:]
-    type_, space, _ = _split_modifiers(op, mods)
+    type_, space = _split_modifiers(op, mods)
     order = _operand_order(op, space, type_)
 
     alias = op.aliases.get(space)
@@ -479,10 +462,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sim.asm", description="Assemble a kernel to .hex")
     parser.add_argument("source", type=Path)
     parser.add_argument("-o", "--output", type=Path, help="default: standard output")
-    parser.add_argument("--stage", type=int, default=MAX_STAGE, choices=range(MAX_STAGE + 1))
     args = parser.parse_args(argv)
     try:
-        text = parse(args.source.read_text(encoding="utf-8")).hex(args.stage)
+        text = parse(args.source.read_text(encoding="utf-8")).hex()
     except AsmError as e:
         print(f"{args.source}: {e}", file=sys.stderr)
         return 1

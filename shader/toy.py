@@ -22,10 +22,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import IntEnum
 
-from sim.asm import P0, C, Kernel, Line, Pred, Program, Reg, bitcast
+from sim.asm import P0, C, Kernel, Line, Pred, Program, Reg
 
 BLOCK = 8  # a workgroup draws 8 rows, one with each warp
-STAGE = 3
 FIXED = 8  # words of CONST before the parameters of the shader
 
 
@@ -42,9 +41,8 @@ def f16(value: float) -> int:
     return int.from_bytes(struct.pack("<e", value), "little")
 
 
-def pair(low: float, high: float | None = None) -> int:
-    """Two f16 numbers in one word. One number fills both halves."""
-    return f16(low) | f16(low if high is None else high) << 16
+INLINE = {0.0: C.sr_zero, 0.5: C.c_f16_half, 1.0: C.c_f16_one}
+INLINE |= {2.0: C.c_f16_two, -1.0: C.c_f16_neg_one}
 
 
 class Toy(Kernel):
@@ -128,9 +126,9 @@ class Toy(Kernel):
         value &= 0xFFFFFFFF
         return self._once(("bits", value, type_), type_, lambda reg: self.MOVI(reg, value))
 
-    def number(self, low: float, high: float | None = None) -> Reg:
-        """One f16 constant in both halves of a register, or two."""
-        return self.bits(pair(low, high), "f16x2")
+    def number(self, value: float) -> Reg:
+        """An f16 constant. A few of them are in the instruction set and need no register."""
+        return INLINE.get(value) or self.bits(f16(value), "f16")
 
     def _const(self, index: int, type_: str) -> Reg:
         load = self.LD.b32.const
@@ -153,7 +151,7 @@ class Toy(Kernel):
             self.MUL.u32(scaled, self.uniform(Uniform.TIME), self.bits(round(speed * 256)))
             self.SHR.u32(scaled, scaled, C.c_eight)
             self.AND.u32(scaled, scaled, self.bits(0xFFFF))
-            self.CVT.f16.q16_16(reg, bitcast(scaled, "q16_16"))
+            self.ITOF.u32(reg, scaled, 16)
             self.free(scaled)
 
         return self._once(("phase", speed), "f16", compute)
@@ -186,7 +184,7 @@ class Toy(Kernel):
         """
 
         def compute(reg: Reg) -> None:
-            self.CVT.f16.i32(reg, bitcast(self.row, "i32"))
+            self.ITOF.u32(reg, self.row, 0)
             middle = self.number((self.height - 1) / 2 / self.height)
             self.FMA.f16(reg, reg, self.number(-1 / self.height), middle)
 
@@ -216,7 +214,7 @@ class Toy(Kernel):
         `scale` multiplies it, at no cost.
         """
         column, x = self.column(), self.vreg("f16")
-        self.CVT.f16.i32(x, column)
+        self.ITOF.i32(x, column, 0)
         middle = self.number(-scale * (self.width - 1) / 2 / self.height)
         self.FMA.f16(x, x, self.number(scale / self.height), middle)
         self.free(column)
@@ -236,28 +234,19 @@ class Toy(Kernel):
 
     def rainbow(self, turns: Reg, phases: tuple[float, float, float] = (0, 1 / 3, 2 / 3)) -> Reg:
         """A color whose channels are cosines of `turns`, each with its own phase."""
-        half, channels = self.number(127.5), []
+        channels = []
         for phase in phases:
-            level, channel = self.vreg("f16"), self.vreg("i32")
+            level = self.vreg("f16")
             self.ADD.f16(level, turns, self.number(phase))
             self.SFU.f16.cos(level, level)
-            self.FMA.f16(level, level, half, half)
-            self.CVT.i32.f16.rnd(channel, level)
-            self.free(level)
-            channels.append(channel)
-        return self.rgb(*channels)
-
-    def levels(self, *values: Reg) -> Reg:
-        """A color from three f16 between 0 and 255. Values outside are cut off."""
-        channels = [self.vreg("i32") for _ in values]
-        for channel, value in zip(channels, values, strict=True):
-            self.CVT.i32.f16.rnd(channel, value)
+            self.FMA.f16(level, level, C.c_f16_half, C.c_f16_half)
+            channels.append(level)
         return self.rgb(*channels)
 
     def rgb(self, red: Reg, green: Reg, blue: Reg) -> Reg:
-        """Pack three i32 from 0 to 255 into a color. Values outside are cut off."""
+        """A color from three f16 between 0 and 1. Values outside are cut off."""
         color = self.vreg("u32")
-        self.PACK.i32.rgb8.sat(color, red, green, blue, 255)
+        self.PACK.f16.rgb8(color, red, green, blue, 255)
         self.free(red, green, blue)
         return color
 

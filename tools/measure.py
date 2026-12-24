@@ -38,7 +38,7 @@ from lang.shader import CompiledShader
 from shader import counters
 from shader.counters import Counts
 from shader.gallery import SHADERS
-from shader.toy import STAGE, Shader
+from shader.toy import Shader
 from shader.unit import SECOND, Layout
 from sim.core import Core, KernelDescriptor
 from sim.memory import Memory
@@ -233,7 +233,7 @@ def shader_launch(shader: Shader | CompiledShader) -> tuple[list[int], KernelDes
     layout.allocate(memory)
     const = [layout.buffers[0], 0, 3 * SECOND, 0, 0, 0, 0, 0, *shader.parameters]
     memory.write(layout.const, struct.pack("<64I", *const, *[0] * (64 - len(const))))
-    return program.words(STAGE), layout.descriptor(program.vgpr_count), memory
+    return program.words(), layout.descriptor(program.vgpr_count), memory
 
 
 def launch_all(name: str, run: Callable[..., Counters]) -> bool:
@@ -244,7 +244,7 @@ def launch_all(name: str, run: Callable[..., Counters]) -> bool:
     file, name = name if name.endswith(".pcc") else None, COMPILED.get(name, name)
     if file and name not in KERNELS or name.startswith("shader-"):
         shader = CompiledShader.load(ROOT / file) if file else SHADERS[name.removeprefix("shader-")]
-        run(*shader_launch(shader), stage=STAGE, target=TARGET)
+        run(*shader_launch(shader), target=TARGET)
         return False
     instead = CompiledKernel.load_all(ROOT / file) if file else ()
     with mock.patch.object(stress.host, "run", run), mock.patch.object(examples.host, "run", run):
@@ -252,7 +252,7 @@ def launch_all(name: str, run: Callable[..., Counters]) -> bool:
         if name not in stress.KERNELS:
             module.draw(examples.host.Host(*EXAMPLE_SIZE, TARGET, instead=instead))
             return False
-        found = module.run(stress.host.Host(module.STAGE, TARGET, instead=instead))
+        found = module.run(stress.host.Host(TARGET, instead=instead))
         for key, array in module.reference().items():
             if not np.array_equal(found[key], array):
                 raise RuntimeError(f"{name}: `{key}` is wrong")

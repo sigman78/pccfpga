@@ -6,7 +6,7 @@ tests/test_core_fma.py.
 
 import numpy as np
 import pytest
-from test_stage1 import argument, download, launch, upload
+from test_kernels_groups import argument, download, launch, upload
 
 from sim.asm import P0, C, Kernel, bitcast
 from sim.memory import Memory
@@ -30,7 +30,7 @@ def test_gemm(seed):
     s_a, s_b, s_c, s_cols, s_depth = (argument(k, i) for i in range(5))
     row, col, at_a, at_b, at_c = (k.vreg("u32") for _ in range(5))
     left = k.sreg("u32")
-    weight, value, total = k.vreg("q8_24"), k.vreg("q16_16"), k.vreg("q16_16")
+    weight, value, total = k.vreg("i32"), k.vreg("i32"), k.vreg("i32")
     k.MUL.u32(col, C.sr_bid_x, C.sr_bdim_x)
     k.ADD.u32(col, col, C.sr_tid_x)
     k.MUL.u32(row, C.sr_bid_y, C.sr_bdim_y)
@@ -48,7 +48,7 @@ def test_gemm(seed):
     k.label("term")
     k.LD.b32.glob(weight, s_a, at_a, 0)
     k.LD.b32.glob(value, s_b, at_b, 0)
-    k.FMA.q16_16.rnd.sat(total, weight, value, total, 24)
+    k.FMA.i32.rnd(total, weight, value, total, 24)
     k.ADD.u32(at_a, at_a, C.c_four)
     k.ADD.u32(at_b, at_b, row_bytes)
     k.SUB.u32(left, left, C.c_one)
@@ -56,7 +56,7 @@ def test_gemm(seed):
     k.ST.b32.glob(s_c, at_c, 0, total)
     k.EXIT()
 
-    launch(k, memory, [pa, pb, pc, cols, depth], block, grid, seed, stage=2)
+    launch(k, memory, [pa, pb, pc, cols, depth], block, grid, seed)
     expected = np.zeros((rows, cols), np.int64)
     for i in range(depth):  # the kernel rounds after every term, so the model must too
         product = a[:, i, None].astype(np.int64) * b[None, i, :]
@@ -222,7 +222,7 @@ def tile_kernel(tuned=False):
     for n in range(3):
         k.LD.b32.glob(xs[n], record, C.sr_zero, 8 * n)
         k.LD.b32.glob(ys[n], record, C.sr_zero, 8 * n + 4)
-    z0, dzdx, dzdy = k.sreg("q16_16"), k.sreg("q8_24"), k.sreg("q8_24")
+    z0, dzdx, dzdy = k.sreg("i32"), k.sreg("i32"), k.sreg("i32")
     k.LD.b32.glob(z0, record, C.sr_zero, 4 * Z0)
     k.LD.b32.glob(dzdx, record, C.sr_zero, 4 * DZDX)
     k.LD.b32.glob(dzdy, record, C.sr_zero, 4 * DZDY)
@@ -239,10 +239,10 @@ def tile_kernel(tuned=False):
         edges.append((a, b, c))
 
     py, e, dx, dy = (k.vreg("i32") for _ in range(4))
-    z_row, z, old_z, old_owner = k.vreg("q16_16"), k.vreg("q16_16"), k.vreg("q16_16"), k.vreg("u32")
+    z_row, z, old_z, old_owner = k.vreg("i32"), k.vreg("i32"), k.vreg("i32"), k.vreg("u32")
     inside, test, tie = k.preg(), k.preg(), k.preg()
     k.SUB.i32(dx, px, xs[0])
-    k.FMA.q16_16.rnd(z_row, dx, dzdx, z0, 8)
+    k.FMA.i32.rnd(z_row, dx, dzdx, z0, 8)
     k.ADD.i32(py, origin_y, C.sr_zero)
     columns = [k.vreg("i32") for _ in edges] if tuned else []
     for column, (a, _, c) in zip(columns, edges, strict=False):
@@ -261,17 +261,17 @@ def tile_kernel(tuned=False):
                 k.PLOG.and_(inside, inside, test)
         with k.warp_if(inside):
             k.SUB.i32(dy, py, ys[0])
-            k.FMA.q16_16.rnd(z, dy, dzdy, z_row, 8)
+            k.FMA.i32.rnd(z, dy, dzdy, z_row, 8)
             k.LD.b32.lds(old_z, local, C.sr_zero, 256 * row)
             k.LD.b32.lds(old_owner, local, C.sr_zero, 1024 + 256 * row)
             # Bin order depends on scheduling, so equal depths go to the lower triangle index.
-            k.CMP.q16_16.eq(tie, z, old_z)
+            k.CMP.i32.eq(tie, z, old_z)
             if tuned:
                 k.CMP.u32.lt(tie, index, old_owner, guard=tie)
             else:
                 k.CMP.u32.lt(test, index, old_owner)
                 k.PLOG.and_(tie, tie, test)
-            k.CMP.q16_16.lt(test, z, old_z)
+            k.CMP.i32.lt(test, z, old_z)
             k.PLOG.or_(test, test, tie)
             k.ST.b32.lds(local, C.sr_zero, 256 * row, z, guard=test)
             k.ST.b32.lds(local, C.sr_zero, 1024 + 256 * row, index, guard=test)
@@ -315,10 +315,10 @@ def rasterize(seed, tuned=False):
     color, depth = memory.alloc(4 * SIZE * SIZE), memory.alloc(4 * SIZE * SIZE)
 
     args = [source, counts, bins, count]
-    launch(binning_kernel(), memory, args, (12, 2), (1, 1), seed, stage=2)
+    launch(binning_kernel(), memory, args, (12, 2), (1, 1), seed)
     args += [color, depth]
     grid = (TILES, TILES)
-    counters = launch(tile_kernel(tuned), memory, args, (16, 4), grid, seed, lds=2048, stage=2)
+    counters = launch(tile_kernel(tuned), memory, args, (16, 4), grid, seed, lds=2048)
 
     expected_color, expected_depth, owner = model_image(triangles)
     result = download(memory, color, SIZE * SIZE).reshape(SIZE, SIZE)

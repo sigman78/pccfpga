@@ -1,4 +1,4 @@
-"""Static register types (ISA-082 to ISA-087, ISA-089).
+"""Static register types (ISA-082 to ISA-085, ISA-087).
 
 Each register write is a definition with a set of candidate types: one if the type is known, all of
 them if it is untyped. A forward pass over the control-flow graph finds which definitions reach each
@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     from sim.asm import Line, Program
 
 INTEGERS = frozenset({"u32", "i32"})
-HALVES = frozenset({"f16", "f16x2"})
 
 Defs = dict[int, frozenset[int]]  # register -> instruction indexes that may have written it
 
@@ -33,11 +32,6 @@ class State:
     inactive: Defs
     full: bool
     full_masks: frozenset[int]
-
-
-def _readable_as(types: frozenset[str]) -> frozenset[str]:
-    """Types a source may have if `types` are asked for: f16 and f16x2 are the same (ISA-089)."""
-    return types | HALVES if types & HALVES else types
 
 
 def _union(a: Defs, b: Defs) -> Defs:
@@ -60,25 +54,16 @@ class _Checker:
         self.program = program
         self.isa = program.isa
         self.all_types = frozenset(self.isa.type_tables["types"])
-        types = self.isa.type_tables["types"].values()
-        self.frac = {t.name: t.frac for t in types if t.frac is not None}
         self.candidates: dict[int, frozenset[str]] = {}
-        self.written: dict[int, frozenset[str]] = {}  # candidates before any use narrows them
         self.return_points = [pc + 1 for pc, i in enumerate(program.instrs) if i.name == "CALL"]
 
     def allowed(self, i: Instr, operand: str) -> frozenset[str]:
         """Types the instruction accepts or yields for one register operand."""
         op = self.isa.by_name[i.name]
         rule = op.static_rule(operand, i.space, i.type)
-        if rule == "source":
-            rule = self.isa.source_type(i).name
-        elif rule in ("load", "store"):
+        if rule in ("load", "store"):
             rule = getattr(op.types[i.type], rule)
-        if rule == "fixed" and i.type not in self.frac:
-            rule = i.type
-        classes = {"any": self.all_types, "int": INTEGERS, "fixed": frozenset(self.frac)}
-        types = classes.get(rule) or frozenset({rule})
-        return types if operand == "rd" else _readable_as(types)
+        return {"any": self.all_types, "int": INTEGERS}.get(rule) or frozenset({rule})
 
     def define(self, pc: int, line: Line) -> None:
         """Record the candidate types of the register that `line` writes."""
@@ -91,13 +76,13 @@ class _Checker:
         if line.annotation and len(result) == 1:
             raise AsmError(f"{line.where}: only untyped results can be annotated")
         for declared in filter(None, (line.annotation, reg.type)):
-            if declared not in result and not (declared in HALVES and result <= HALVES):
+            if declared not in result:
                 raise AsmError(
                     f"{line.where}: result is {self.show(result)}, "
                     f"but {self.isa.reg_name(reg.id)} is declared {declared}"
                 )
             result = frozenset({declared})
-        self.candidates[pc] = self.written[pc] = result
+        self.candidates[pc] = result
 
     def show(self, types: frozenset[str]) -> str:
         return " or ".join(sorted(types))
@@ -169,7 +154,7 @@ class _Checker:
                 )
             if reg.cast:
                 return
-            allowed = _readable_as(frozenset({reg.type}))
+            allowed = frozenset({reg.type})
         if named := self.isa.named_by_id.get(reg.id):
             held = {"any": self.all_types, "int": INTEGERS}.get(named.static, {named.static})
             if not allowed & held:
@@ -191,41 +176,6 @@ class _Checker:
                 )
             self.candidates[pc] = narrowed
 
-    def fraction(self, line: Line, operand: str, state: State) -> int | None:
-        """Fractional bits of an FMA factor, or None if any format would do.
-
-        Only the way a value was written counts, not a type pinned by some other use (ISA-086).
-        """
-        reg = line.regs[operand]
-        if reg.type:
-            return self.frac[reg.type]
-        if named := self.isa.named_by_id.get(reg.id):
-            return {"any": None, "int": 0}.get(named.static, self.frac.get(named.static))
-        types = frozenset().union(*(self.written[pc] for pc in state.active.get(reg.id, ())))
-        if not types:
-            return None  # never written, which the simulator reports
-        if len(types) > 1:
-            raise AsmError(
-                f"{line.where}: {operand} of {line.instr.name} needs one known format, but "
-                f"{self.isa.reg_name(reg.id)} may be {self.show(types)}; annotate where it is "
-                f"written, or bitcast it"
-            )
-        return self.frac[next(iter(types))]
-
-    def check_shift(self, line: Line, state: State) -> None:
-        """Check `S = f1 + f2 - fd` (ISA-060)."""
-        i = line.instr
-        factors = [self.fraction(line, operand, state) for operand in ("rs1", "rs2")]
-        if None in factors:
-            return
-        expected = sum(factors) - self.frac[i.type]
-        if i.imm != expected:
-            hint = "" if expected in self.isa.shifts else ", which cannot be encoded"
-            raise AsmError(
-                f"{line.where}: shift is {i.imm}, but {factors[0]} + {factors[1]} fractional bits "
-                f"into {i.type} need {expected}{hint}"
-            )
-
     def run(self) -> None:
         for pc, line in enumerate(self.program.lines):
             self.define(pc, line)
@@ -234,9 +184,6 @@ class _Checker:
             for operand in line.regs:
                 if operand != "rd":
                     self.use(line, operand, state)
-            i = line.instr
-            if "shift" in self.isa.by_name[i.name].used_operands(i.space, i.type).values():
-                self.check_shift(line, state)
 
 
 def check_types(program: Program) -> None:

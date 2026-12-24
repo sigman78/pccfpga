@@ -17,7 +17,6 @@ ABOUT = (
     "Finds how many steps each of 128 graph nodes is away from a start node. Each launch goes "
     "one step further."
 )
-STAGE = 1
 NODES, SOURCE, UNREACHED = 128, 0, 0xFFFFFFFF
 THREADS = 32
 

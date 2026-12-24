@@ -8,7 +8,7 @@ q16_16 brightness(u32 color) {
 }
 
 i32 level(q16_16 strength) {
-    return i32.mul.rnd(q8_24.mul.sat(strength, 0.4_q16), 2_i32);  // stops just below 256
+    return i32.mul.rnd(strength, 0.8_q16);
 }
 
 kernel void sobel(global u32 *source, global u32 *result) {

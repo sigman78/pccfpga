@@ -18,7 +18,7 @@ from lang.shader import CompiledShader
 from lang.source import CompileError
 from shader.counters import describe
 from shader.gallery import SHADERS
-from shader.toy import STAGE, Shader
+from shader.toy import Shader
 from shader.unit import SECOND, Control, simulate
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -82,7 +82,7 @@ def main() -> None:
     names = args.names or list(SHADERS)
     if args.list:
         for name, shader in SHADERS.items():
-            count = len(shader.program(320, 240).words(STAGE))
+            count = len(shader.program(320, 240).words())
             print(f"{name:12} {count:4} instructions. {shader.about}")
         return
 

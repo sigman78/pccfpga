@@ -84,9 +84,9 @@ kernel void splat(global q16_16 *position, global q8_24 *speed, global u32 *ligh
 }
 
 // More light makes a pixel brighter, but never white at once.
-i32 exposed(u32 light) {
+f16 exposed(u32 light, uniform f16 darkest) {
     f16 a = f16(light);
-    return i32.rnd(a * rcp(a + 400.0) * 255.0);
+    return a * rcp(a + 400.0) + darkest;
 }
 
 u32 faded(u32 light) { return min(light * 7 >> 3, 40000); }
@@ -99,7 +99,7 @@ kernel void show(global u32 *light, global u32 *image, global q16_16 *center,
     u32 red = first & 0xFFFF;
     u32 green = first >> 16;
     u32 blue = light[2*i + 1];
-    u32 color = rgb8(exposed(red) + 8, exposed(green) + 8, exposed(blue) + 20);
+    u32 color = rgb8(exposed(red, 0.03), exposed(green, 0.03), exposed(blue, 0.08));
     for (i32 n = 0; n < centers; n++) {
         uniform q16_16 center_x = center[2*n];
         uniform q16_16 center_y = center[2*n + 1];

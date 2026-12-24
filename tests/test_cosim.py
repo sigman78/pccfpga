@@ -106,7 +106,7 @@ def kernel_launches(name: str, monkeypatch) -> list[Launch]:
     if name in EXAMPLES:
         EXAMPLES[name].draw(host.Host(16, 16))
     else:
-        KERNELS[name].run(host.Host(KERNELS[name].STAGE))
+        KERNELS[name].run(host.Host())
     return found
 
 

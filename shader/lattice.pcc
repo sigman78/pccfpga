@@ -31,5 +31,5 @@ pixel u32 lattice(f16 x, f16 y) {
     // distance in units, so this is 1 / (distance^2 + 6), times 4.
     f16 half_way = f16(q8_24.bits(travelled));
     f16 light = rcp(half_way*half_way + 1.5) * (f16(count) * (-1.0 / 24) + 1.05);
-    return levels(light * 375.0, light * 262.5 + 8.0, light * 175.0 + 24.0);
+    return rgb8(light * 1.47, light * 1.03 + 0.03, light * 0.69 + 0.09);
 }

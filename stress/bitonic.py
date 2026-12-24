@@ -16,7 +16,6 @@ ABOUT = (
     "Sorts blocks of 128 numbers, each with an attached value, in a fixed pattern of compare "
     "and swap steps."
 )
-STAGE = 1
 THREADS, COUNT, GROUPS = 64, 128, 2
 
 

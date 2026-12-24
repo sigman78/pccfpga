@@ -11,7 +11,6 @@ ABOUT = (
     "Draws the Mandelbrot set. Each pixel repeats a formula until its value grows too large or "
     "a limit is reached."
 )
-STAGE = 2
 SIZE = (128, 96)
 LIMIT_BITS = 6
 LIMIT = 1 << LIMIT_BITS
@@ -37,59 +36,58 @@ def view(width: int, height: int) -> tuple[int, int, int]:
 def kernel() -> Kernel:
     k = Kernel()
     width = argument(k, 0, "i32")
-    left, top, step = (argument(k, index, "q8_24") for index in (1, 2, 3))
+    left, top, step = (argument(k, index, "i32") for index in (1, 2, 3))
     x, y = pixel_position(k)
-    cx, cy, zx, zy, xx, yy, size = (k.vreg("q8_24") for _ in range(7))
-    down = k.sreg("q8_24")
-    k.SUB.q8_24(down, C.sr_zero, step)
-    k.FMA.q8_24(cx, x, step, left, 0)
-    k.FMA.q8_24(cy, y, down, top, 0)
+    cx, cy, zx, zy, xx, yy, size = (k.vreg("i32") for _ in range(7))
+    down = k.sreg("i32")
+    k.SUB.i32(down, C.sr_zero, step)
+    k.FMA.i32(cx, x, step, left, 0)
+    k.FMA.i32(cy, y, down, top, 0)
 
     count = k.vreg("u32")
     for reg in (zx, zy, count):
         k.MOVI(reg, 0)
-    four, turns = constant(k, 4 * ONE, "q8_24"), constant(k, LIMIT, "u32")
+    four, turns = constant(k, 4 * ONE, "i32"), constant(k, LIMIT, "u32")
     everyone, scratch, inside = k.sreg("u32"), k.sreg("u32"), k.preg()
     k.SAVEXEC(everyone, P0)
     k.label("iterate")
-    k.FMA.q8_24.rnd(xx, zx, zx, C.sr_zero, 24)
-    k.FMA.q8_24.rnd(yy, zy, zy, C.sr_zero, 24)
-    k.ADD.q8_24(size, xx, yy)
-    k.CMP.q8_24.le(inside, size, four)
+    k.FMA.i32.rnd(xx, zx, zx, C.sr_zero, 24)
+    k.FMA.i32.rnd(yy, zy, zy, C.sr_zero, 24)
+    k.ADD.i32(size, xx, yy)
+    k.CMP.i32.le(inside, size, four)
     k.SAVEXEC(scratch, inside, "color")  # lanes that escaped keep their count
-    k.ADD.q8_24(zx, zx, zx)
-    k.FMA.q8_24.rnd(zy, zx, zy, cy, 24)
-    k.SUB.q8_24(zx, xx, yy)
-    k.ADD.q8_24(zx, zx, cx)
+    k.ADD.i32(zx, zx, zx)
+    k.FMA.i32.rnd(zy, zx, zy, cy, 24)
+    k.SUB.i32(zx, xx, yy)
+    k.ADD.i32(zx, zx, cx)
     k.ADD.u32(count, count, C.c_one)
     k.SUB.u32(turns, turns, C.c_one)
     k.BRA.nz(turns, "iterate")
 
     k.label("color")
     k.SETEXEC(everyone)
-    fraction, t, rest = k.vreg("u32"), k.vreg("q8_24"), k.vreg("q8_24")
-    k.SHL.u32(fraction, count, constant(k, 24 - LIMIT_BITS, "u32"))
-    k.ADD.q8_24(t, bitcast(fraction, "q8_24"), C.sr_zero)
-    k.SUB.q8_24(rest, constant(k, ONE, "q8_24"), t)
-    both, tt, rr = (k.vreg("q8_24") for _ in range(3))
-    k.FMA.q8_24.rnd(both, rest, t, C.sr_zero, 24)
-    k.FMA.q8_24.rnd(tt, t, t, C.sr_zero, 24)
-    k.FMA.q8_24.rnd(rr, rest, rest, C.sr_zero, 24)
+    t, rest = k.vreg("i32"), k.vreg("i32")
+    k.MUL.i32(t, bitcast(count, "i32"), constant(k, ONE >> LIMIT_BITS, "i32"))
+    k.SUB.i32(rest, constant(k, ONE, "i32"), t)
+    both, tt, rr = (k.vreg("i32") for _ in range(3))
+    k.FMA.i32.rnd(both, rest, t, C.sr_zero, 24)
+    k.FMA.i32.rnd(tt, t, t, C.sr_zero, 24)
+    k.FMA.i32.rnd(rr, rest, rest, C.sr_zero, 24)
     channels = []
     for factor, scale in ((tt, RED), (both, GREEN), (rr, BLUE)):
-        product, level = k.vreg("q8_24"), k.vreg("i32")
-        k.FMA.q8_24.rnd(product, both, factor, C.sr_zero, 24)
+        product, level = k.vreg("i32"), k.vreg("i32")
+        k.FMA.i32.rnd(product, both, factor, C.sr_zero, 24)
         k.FMA.i32.rnd(level, product, constant(k, scale, "i32"), C.sr_zero, 24)
         channels.append(level)
     color = k.vreg("u32")
-    k.PACK.i32.rgb8.sat(color, *channels, 255)
+    k.PACK.i32.rgb8(color, *channels, 255)
     store_pixel(k, x, y, width, color)
     k.EXIT()
     return k
 
 
 def draw(host: Host) -> None:
-    host.launch(kernel(), [host.width, *view(host.width, host.height)], STAGE)
+    host.launch(kernel(), [host.width, *view(host.width, host.height)])
 
 
 def multiply(a: int, b: int) -> int:

@@ -15,7 +15,7 @@ from sim.memory import Memory
 from sim.sanitizers import MemoryFault
 from stress import histogram, raster, sobel
 from stress.host import Host
-from tests.test_lang import RandomFlow, RandomPairs
+from tests.test_lang import RandomFlow, RandomVectors
 
 ROOT = Path(__file__).resolve().parent.parent
 BLOCK, GRID = (8, 2), (2, 2)  # of the small kernels here
@@ -47,7 +47,7 @@ def output(body: str, *data: np.ndarray, parameters: str = "", before: str = "")
             memory.write(found[-1], array.tobytes())
         return found
 
-    host = Host(3)
+    host = Host()
     addresses = buffers(host.memory)
     host.launch(k, addresses, BLOCK, GRID, lds=k.lds_bytes)
     for fast in (False, True):
@@ -80,7 +80,7 @@ def test_matmul():
 def test_stress_kernels(module):
     """The host launches the compiled kernels in place of the ones by hand."""
     kernels = CompiledKernel.load_all(Path(module.__file__).with_suffix(".pcc"))
-    host = Host(module.STAGE, instead=kernels)
+    host = Host(instead=kernels)
     found = module.run(host)
     for name, wanted in module.reference().items():
         assert (found[name] == wanted).all()
@@ -91,7 +91,7 @@ def test_the_host_must_give_enough_lds():
     count = load("stress/histogram.pcc", "count")
     assert count.lds_bytes == 1024
     with pytest.raises(ValueError, match="`count` needs 1024 bytes of LDS, not 512"):
-        Host(1, instead=[count]).launch(count, [0, 0], (8, 8), lds=512)
+        Host(instead=[count]).launch(count, [0, 0], (8, 8), lds=512)
 
 
 # Memory ------------------------------------------------------------------------------------------
@@ -219,7 +219,7 @@ def test_a_new_value_does_not_overtake_who_reads_the_old_one():
     assert output(body, data, parameters=", global u32 *data") == wanted
 
 
-def test_a_pair_does_not_move_a_load_in_front_of_a_store():
+def test_a_load_does_not_move_in_front_of_a_store():
     small = np.zeros(THREADS, np.float16)
     body = """
         f16 h = f16(i);
@@ -229,8 +229,6 @@ def test_a_pair_does_not_move_a_load_in_front_of_a_store():
         f16 b = small[i] * 4.0 + 5.0;
         b = max(b, 7.0);
         out[i] = u32(a + b);"""
-    k = kernel(f"{INDEX} {body}", "global u32 *out, global f16 *small")
-    assert sum(i.type == "f16x2" for i in k.program().instrs) == 2
     found = output(body, small.view(np.uint16), parameters=", global f16 *small")
     assert found == [max(2 * i + 1, 3) + max(4 * i + 5, 7) for i in range(THREADS)]
 
@@ -352,7 +350,7 @@ def test_a_value_that_follows_the_counter_is_one_addition(value):
     body = body.replace("s ^= y", "s = max(s * 0.5, y)") + " out[i] = u32.bits(s);"
     output(body, data, parameters=ONE_ARRAY)
     names = names_in_the_loop(body)
-    assert not {"CVT", "MUL", "SHL"} & set(names)
+    assert not {"ITOF", "MUL", "SHL"} & set(names)
     assert names.count("ADD") == 2 and names.count("FMA") == 1  # this value, the counter; `s * 0.5`
 
 
@@ -385,7 +383,7 @@ def test_a_chain_of_conditions_needs_one_instruction_for_each(op):
 # Random kernels ----------------------------------------------------------------------------------
 
 
-class RandomKernel(RandomPairs):
+class RandomKernel(RandomVectors):
     """Adds loads, stores and atomics to random control flow. Each thread has its own 4 words."""
 
     known = "g"  # an f16 that is there from the start

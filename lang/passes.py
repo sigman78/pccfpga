@@ -13,7 +13,6 @@ from lang.ir import (
     FRACTIONS,
     INTEGERS,
     MEMORY,
-    VIEWS,
     Block,
     Graph,
     If,
@@ -24,12 +23,12 @@ from lang.ir import (
     Set,
     Value,
     blocks_of,
+    machine,
     reads,
     walk,
 )
 
 # Uniform and varying ------------------------------------------------------------------------------
-from lang.pairs import pair
 
 
 def _meets_apart(block: Block) -> set[int]:
@@ -95,12 +94,12 @@ def find_varying(program: Block) -> None:
 def _is_product(v: Value) -> bool:
     """`a * 1` is `a`, so what was written as a product may be an FMA with a sum in it.
 
-    It may also be one that rounds down or clamps. Only `*` rounds half up, like the FMA of `fuse`.
+    It may also be one that rounds down. Only `*` rounds half up, like the FMA of `fuse`.
     """
     if v.op != "FMA":
         return v.op == "MUL"
     exact = not v.imm or "rnd" in v.mods
-    return exact and "sat" not in v.mods and v.args[2].op == "CONST" and not v.args[2].imm
+    return exact and v.args[2].op == "CONST" and not v.args[2].imm
 
 
 def fuse(program: Block, graph: Graph) -> None:
@@ -135,7 +134,7 @@ def fuse(program: Block, graph: Graph) -> None:
             graph.at = item.at
             if first:
                 c = _opposite(graph, c, item.varying)
-            elif product.type in ("f16", "i32"):  # rounding half up is not symmetric
+            elif not product.imm:  # rounding half up is not symmetric
                 if other := _opposite(graph, y, item.varying):
                     y = other
                 else:
@@ -145,7 +144,7 @@ def fuse(program: Block, graph: Graph) -> None:
             if x is None or c is None:
                 return
         item.op, item.args = "FMA", (x, y, c)
-        item.mods, item.imm = (item.type,), None
+        item.mods, item.imm = (machine(item.type),), None
         if item.type != "f16":
             item.imm = FRACTIONS[x.type] + FRACTIONS[y.type] - FRACTIONS[item.type]
             item.mods += ("rnd",) if item.imm else ()
@@ -698,7 +697,7 @@ def _follow(program: Block, loop: Loop, graph: Graph) -> list[Item]:
         return steps[id(v)]
 
     def find_step(v: Value) -> int | None:
-        if v.type == "f16" or v.op not in ("BITS", "ADD", "SUB", "MUL", "SHL", "CVT", "FMA"):
+        if v.type == "f16" or v.op not in ("BITS", "ADD", "SUB", "MUL", "SHL", "FMA"):
             return None
         a, *others = v.args
         by = step(a) if a.type != "f16" else None
@@ -707,9 +706,6 @@ def _follow(program: Block, loop: Loop, graph: Graph) -> list[Item]:
         if v.op in ("ADD", "SUB"):
             other = step(others[0])
             return None if other is None else by + other if v.op == "ADD" else by - other
-        if v.op == "CVT":
-            shift = FRACTIONS.get(v.type, 0) - FRACTIONS.get(a.type, 0)
-            return by << shift if shift >= 0 and "sat" not in v.mods else None
         if others[0].op != "CONST":
             return None
         factor = others[0].imm
@@ -720,7 +716,7 @@ def _follow(program: Block, loop: Loop, graph: Graph) -> list[Item]:
             return by * factor
         # A fixed-point product with a whole number is exact.
         zero = others[1].op == "CONST" and not others[1].imm
-        exact = zero and not factor % (1 << v.imm) and "sat" not in v.mods
+        exact = zero and not factor % (1 << v.imm)
         return by * (factor >> v.imm) if exact else None
 
     def start(v: Value) -> Value:
@@ -773,7 +769,7 @@ def _follow(program: Block, loop: Loop, graph: Graph) -> list[Item]:
         first, phi = start(v), graph.phi(v.type)
         phi.varying, by = v.varying, graph.constant(v.type, step(v))
         front.items.append(Set([(phi, first)]))
-        moved = Value("ADD", v.type, (phi, by), (v.type,), varying=v.varying, at=v.at)
+        moved = Value("ADD", v.type, (phi, by), (machine(v.type),), varying=v.varying, at=v.at)
         ends.append((phi, moved))
         new[id(v)] = phi
     if ends:
@@ -959,8 +955,6 @@ def replace(program: Block, new: dict[int, Value]) -> None:
     def of(v: Value) -> Value:
         while id(v) in new:
             v = new[id(v)]
-        if v.op in VIEWS:
-            v.args = tuple(map(of, v.args))
         return v
 
     if not new:
@@ -1058,7 +1052,7 @@ def share(program: Block) -> None:
     def visit(block: Block) -> None:
         added, kept = [], []
         for item in block.items:
-            if isinstance(item, Value) and item.op not in MEMORY and not item.slot:
+            if isinstance(item, Value) and item.op not in MEMORY:
                 item.args = tuple(new.get(id(a), a) for a in item.args)
                 args = tuple(map(id, item.args))
                 key = (item.op, item.type, args, item.mods, item.imm, item.varying)
@@ -1087,9 +1081,9 @@ def lift(program: Block) -> None:
         here = {id(i) for i in block.items if isinstance(i, Value)} - moved.keys()
         found: dict[tuple, Value] = {}
         for v in block.items:
-            if not isinstance(v, Value) or v.op in MEMORY or v.slot or id(v) in moved:
+            if not isinstance(v, Value) or v.op in MEMORY or id(v) in moved:
                 continue
-            if not any(id(p) in here for a in v.args for p in a.parts()):
+            if not any(id(a) in here for a in v.args):
                 args = tuple(id(moved.get(id(a), a)) for a in v.args)
                 found.setdefault((v.op, v.type, args, v.mods, v.imm, v.varying), v)
         return found
@@ -1134,7 +1128,7 @@ def hoist(program: Block) -> None:
             if isinstance(item, Value) and item.op in MEMORY:
                 depth[id(item)] = len(fronts)  # it may give another value in each round
             elif isinstance(item, Value):
-                needed = [p for a in item.args for p in a.parts()]
+                needed = item.args
                 level = max((depth.get(id(p), 0) for p in needed), default=0)
                 depth[id(item)] = level
                 (fronts[level] if level < len(fronts) else block.items).append(item)
@@ -1225,14 +1219,6 @@ def optimize(program: Block) -> None:
     drop_dead(program)
 
 
-def use_halves(program: Block, graph: Graph) -> None:
-    pair(program, graph)
-    lift(program)
-    hoist(program)
-    share(program)
-    drop_dead(program)
-
-
 def expand_choices(program: Block) -> None:
     """A uniform `c ? a : b` needs a branch, because SEL cannot write an sGPR (DEC-034)."""
 
@@ -1258,9 +1244,8 @@ def check_places(program: Block) -> None:
 
     def visit(block: Block, known: set[int]) -> None:
         def read(v: Value) -> None:
-            for p in v.parts():
-                there = p.op in FLOATING or id(p) in known or id(p) in phis
-                assert there, f"{p.op} is read too early"
+            there = v.op in FLOATING or id(v) in known or id(v) in phis
+            assert there, f"{v.op} is read too early"
 
         for item in block.items:
             match item:

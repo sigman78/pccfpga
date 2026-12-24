@@ -178,8 +178,7 @@ def cost_command(args: argparse.Namespace) -> int:
         return 0
     costs = changed_costs(args.profile or recorded_profile(trace), args.set)
     kernel = trace.header.get("kernel", {})
-    stage = trace.header.get("stage", 0)
-    if refusal := costs.refusal(len(trace.program.words), stage, kernel):
+    if refusal := costs.refusal(len(trace.program.words), kernel):
         raise TraceError(f"{costs.name} cannot run this launch: it {refusal}")
     analysis = CostAnalysis(trace.program, costs, kernel)
     follow(trace, analysis)
@@ -455,9 +454,8 @@ def record_lines(trace: Trace, record: dict, type_: str | None = None) -> list[s
         if name == "exec":
             text = lanes_text(value, program.target.warp_size)
         else:
-            shown = "f16" if name.endswith((".l", ".h")) else result
             values = value if isinstance(value, list) else [value]
-            text = " ".join(program.format(v, shown) for v in values)
+            text = " ".join(program.format(v, result) for v in values)
         lines.append(f"    {name} = {text}")
     by_kind: dict[tuple[str, str], list[str]] = {}
     for op in record["mem_ops"]:
@@ -620,7 +618,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
             help="warp N of workgroup (X, Y)" + ("" if required else "; X/Y selects all its warps"),
         )
 
-    types = list(load().type_tables["types"])
+    types = [*load().type_tables["types"], *(f"q{n}" for n in range(1, 32))]
     sub = command("profile", profile_command, "Totals and an annotated listing of the program")
     sub.add_argument("--top", type=int, help="only the N most executed instructions")
     sub = command("cost", cost_command, "Estimated cycles, and what the core waits for")
@@ -654,13 +652,18 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     sub.add_argument("--space", choices=("glob", "lds", "const"))
     sub.add_argument("--addr", type=lambda text: int(text, 0), help="only accesses to this byte")
     sub.add_argument("--bytes", type=int, default=1, help="size of the range at --addr")
-    sub.add_argument("--type", choices=types, help="show all values as this type")
+    sub.add_argument(
+        "--type",
+        choices=types,
+        metavar="TYPE",
+        help="show all values as u32, i32, f16, or q16: with 16 fraction bits",
+    )
     sub.add_argument("--fault", action="store_true", help="only the warp that faulted")
     sub.add_argument("--tail", type=int, metavar="N", help="only the last N matches")
     sub = command("state", state_command, "Registers of a warp after one of its instructions")
     select_warp(sub, required=True)
     sub.add_argument("--seq", type=int, help="issue_seq_id; default: the last instruction")
-    sub.add_argument("--type", choices=types, help="show all registers as this type")
+    sub.add_argument("--type", choices=types, metavar="TYPE", help="the same for all registers")
     command("diff", diff_command, "Compare two traces, ignoring how warps interleave", 3)
     sub = command("report", report_command, "Write an HTML page with charts")
     sub.add_argument("-o", "--output", type=Path, help="default: next to the trace")

@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.18
+Rev: 0.19
 Last changed: 2026.12.24
 
 IDs follow `docs/conventions.md`.
@@ -14,7 +14,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 
 ## 2. Requirements
 - **SIM-001** **Encoding Verification:** Bijective round-trip (`asm -> u64 -> disasm -> u64`), disjoint opcode/bitfield check, and fault-on-reserved-bits.
-- **SIM-002** **Poison / Uninitialized Tracking:** A `valid` shadow state per register lane, predicate lane and memory byte. Reading an uninitialized one in an active lane is a program error. Registers are poisoned again for every new warp. Each half of a register has its own state, and an instruction faults only for a half that it reads: `f16` operands, `ST.u8`, `ST.u16`, `PACK` (except `.sat`) and `UNPACK` read only the halves they use. `SEL.f16` and `SHFL.f16` copy the state along and need only one valid half. (DEC-058)
+- **SIM-002** **Poison / Uninitialized Tracking:** A `valid` shadow state per register lane, predicate lane and memory byte. Reading an uninitialized one in an active lane is a program error. Registers are poisoned again for every new warp. A register is valid as a whole, whatever part of it an instruction reads. `SEL` reads only the source that it selects. (DEC-096)
 - **SIM-003** **SIMT Control-Flow Checks:** Detect `EXEC == 0` infinite loops (step budget watchdog), divergent `BAR` (`EXEC` $\ne$ `launch_mask`), partial-workgroup `BAR` deadlocks (one warp exits while another waits), `EXIT` with `EXEC` $\ne$ `launch_mask` (ARCH-032), and `SETEXEC` of lanes outside `launch_mask` (ARCH-031).
 - **SIM-004** **Warp-Interleaving Fuzzer:** Support both deterministic round-robin and seeded **random ready-warp selection** per step to expose missing `BAR` or `ATOM_ADD` synchronization.
 - **SIM-005** **Memory Race Detector:** Flag intra-warp write-write conflicts (two active lanes writing different values to the same address in one `ST`) and cross-warp `LDS` or `GLOB` races within a workgroup without an intervening `BAR`, even if the values match. Also flag `GLOB` conflicts between workgroups of one launch. (ARCH-043, ARCH-044, DEC-042)
@@ -22,13 +22,13 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - `BAR` does not clear cross-workgroup `GLOB` conflicts. They last until the launch ends.
   - `ATOM_ADD` against `ATOM_ADD` is always race-free. Against an unordered `LD` or `ST` of the same bytes it is a race (DEC-045).
 - **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique lines of `COALESCE_LINE_BYTES` per `GLOB` instruction), and LDS bank conflicts. Lanes share a beat if `lane // PHYS_LANES` is equal; inactive lanes leave gaps, which assumes that the RTL does not compact them. In each beat, every access to a bank (`(addr >> 2) % LDS_BANKS`) beyond its first is a conflict. Lanes that share a word count once, except for `ATOM_ADD`. The RTL has the banks (DEC-093), but there lanes that store to different bytes of one word conflict as well. It does not merge lanes in `GLOB` (ISS-044), so the coalescing ratio says what such hardware would meet, not what the core does. It also counts instructions, loads, stores, `ATOM_ADD`s and the lanes that accessed memory, in any address space. The performance counters of the hardware must have the same numbers (DEC-086), unless the result of the kernel depends on the order of its warps. (DEC-051)
-- **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. (DEC-043) An `f16` write is listed as `v0.l` or `v0.h` with 16-bit values, because the RTL does not know the other half. A copy of a half-written register lists both halves, with `null` where a lane has no value. (DEC-058)
+- **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. (DEC-043)
 - **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation test bench injects the RTL trace value into the functional model. Without one it counts instructions issued by the core. (DEC-026, DEC-044)
 - **SIM-010** **Launch Order:** Workgroups launch in row-major order, each as soon as all its warps, registers and `LDS` fit, so several can be resident. Programs must not rely on it. (DEC-044)
 - **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated is a program error. Address 0 is never mapped. (DEC-041)
 - **SIM-012** **Target Profiles:** The simulator runs as one target from `spec/targets.yaml`. The target sets the launch limits (TGT-002), the number of resident warps and the counters of SIM-006. Other parameters have no effect, because they change only timing or area (SIM-009). (DEC-048)
 - **SIM-013** **Trace File:** A trace file is JSONL and can be read without any other file. (DEC-062)
-  - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `stage`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits). It may also have `about`, a plain explanation of what the kernel does, and `rtl`, which says how the RTL was set up: `cost_profile` (SIM-014), `phys_lanes` and `memory`, which is the kind of memory or the cycles until it answers.
+  - The first line describes the launch: `trace` (format version, 1), `isa_rev`, `target`, `seed`, `kernel` (the descriptor of ARCH-050) and `program` (words as 16 hex digits). It may also have `about`, a plain explanation of what the kernel does, and `rtl`, which says how the RTL was set up: `cost_profile` (SIM-014), `phys_lanes` and `memory`, which is the kind of memory or the cycles until it answers.
   - The records of SIM-007 follow in issue order.
   - The last line has `end`: `exit`, `fault` or `interrupted`. A fault adds `message`, `workgroup`, `warp_id` and `pc`. A trace of the shader unit adds `counters`, with the fields of `Counts` in `shader/counters.py` (DEC-086).
   - A trace of the RTL may give its records `cycles`: when the instruction passed each stage, counted from the launch. Its names are `enter` (it is in the scoreboard), `ready` (it is the next of its warp, and the results it needs are there), `issue` (it is chosen), `first` and `last` (beat), `done` (its results can be used) and `write` (its last write). Accesses may add `lane` (the memory unit begins), `request` (first one to memory), `line` (the last line is in the cache) and `result` (last lane finished). A name is absent if that never happened. The simulator never writes `cycles`, and comparisons ignore them. (DEC-085)
@@ -46,7 +46,6 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - It names the warp by workgroup and `sr_warp_id`, not by warp slot. The dispatcher may choose slots as it likes.
   - Every instruction commits exactly once, even if no lane is active. Warps may commit in any order. Instructions of one warp may too, because `seq` gives their program order.
   - `BAR` and `EXIT` commit after everything before them in their warp. Nothing after a `BAR` commits before all warps of the workgroup have committed theirs.
-  - The half of a register that the simulator calls uninitialized is not compared. Hardware copies it without knowing.
   - After the launch, every warp must have exited, and global memory must be the same byte for byte. This finds stores that the commit port shows but the bus does not, or the reverse.
   - The simulator runs with all its checks, so a program error is reported as such and not as a difference.
   - If the core reports a fault (ARCH-052), the simulator must refuse the same instruction, and its error says that the RTL found it too. (DEC-079)
@@ -65,6 +64,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 ---
 
 ## Changelog
+- **0.19** (2026.12.24): Applied DEC-096 and DEC-098: no register halves in SIM-002, SIM-007 and SIM-015, and no `stage` in SIM-013.
 - **0.19** (2026.12.24): Applied DEC-093 to SIM-006: the RTL has banks. The counters did not change.
 - **0.18** (2026.12.24): SIM-006 says that the RTL has no banks and no coalescing. The counters did not change.
 - **0.17** (2026.12.23): Applied DEC-088: two commits in one cycle in SIM-015.

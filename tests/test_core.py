@@ -49,13 +49,6 @@ def test_every_instruction_has_a_handler():
     assert set(HANDLERS) == {op.name for op in load().ops}
 
 
-def high_half(dtype, wide):
-    def reference(a, b):
-        return (a.view(dtype).astype(wide) * b.view(dtype).astype(wide) >> 32).astype(np.uint32)
-
-    return reference
-
-
 # Independent references: NumPy fixed-width arithmetic.
 REFERENCE = {
     "ADD.u32": lambda a, b: a + b,
@@ -64,10 +57,6 @@ REFERENCE = {
     "SUB.i32": lambda a, b: a - b,
     "MUL.u32": lambda a, b: a * b,
     "MUL.i32": lambda a, b: a * b,
-    "MULHI.u32": high_half(np.uint32, np.uint64),
-    "MULHI.i32": high_half(np.int32, np.int64),
-    "ADD.q16_16": lambda a, b: a + b,  # DEC-008: fixed-point behaves as i32
-    "SUB.q8_24": lambda a, b: a - b,
     "AND.u32": np.bitwise_and,
     "OR.u32": np.bitwise_or,
     "XOR.u32": np.bitwise_xor,
@@ -269,17 +258,8 @@ def test_illegal_words_fault_when_fetched():
         core.run([0, exit_word], kernel, memory)
 
 
-def test_stage_limit():
-    """ISA-005."""
-    with pytest.raises(IllegalInstruction, match="stage"):
-        start("BAR\nEXIT", stage=0).run()
-    start("BAR\nEXIT", stage=1).run()
-    with pytest.raises(ValueError, match="STAGE_MAX = 3"):
-        start("EXIT", stage=4)
-
-
 def test_exit_requires_the_launch_mask():
-    """DEC-019. Stage 0 cannot change EXEC, so the test does."""
+    """DEC-019."""
     c = start("EXIT")
     c.dispatch()
     c.ready[0].exec = 0x0F
@@ -447,11 +427,11 @@ def test_cli(tmp_path, capsys):
             ADD.u32 v0, v0, c_one
             ST.u8.glob [s0 + sr_lane_id + 0], v0
             EXIT
-        """).hex(0),
+        """).hex(),
         encoding="utf-8",
     )
     data.write_bytes(bytes(range(8)))
-    args = [str(program), "--stage", "0", "--buffer", str(data)]
+    args = [str(program), "--buffer", str(data)]
     assert core.main([*args, "--dump", str(out), "--trace", str(trace)]) == 0
     assert out.read_bytes() == bytes(range(1, 9))
     header, *records, end = map(json.loads, trace.read_text(encoding="utf-8").splitlines())
@@ -463,6 +443,6 @@ def test_cli(tmp_path, capsys):
 def test_cli_dumps_unwritten_bytes_as_zero(tmp_path):
     program, out = tmp_path / "k.hex", tmp_path / "out.bin"
     source = f"MOVI s0, {BASE}\nST.u8.glob [s0 + sr_zero + 1], c_three\nEXIT"
-    program.write_text(parse(source).hex(0), encoding="utf-8")
+    program.write_text(parse(source).hex(), encoding="utf-8")
     assert core.main([str(program), "--buffer-bytes", "4", "--dump", str(out)]) == 0
     assert out.read_bytes() == b"\x00\x03\x00\x00"

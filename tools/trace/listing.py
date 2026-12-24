@@ -13,7 +13,7 @@ GROUPS = [
     (
         "math",
         "arithmetic, bits and conversions",
-        "ADD SUB MUL MULHI MIN MAX FMA CVT AND OR XOR SHL SHR PACK UNPACK SFU",
+        "ADD SUB MUL MIN MAX FMA ITOF FTOI AND OR XOR SHL SHR PACK UNPACK SFU",
     ),
     ("store", "memory stores and atomics", "ST ATOM_ADD"),
     ("lanes", "compares, predicates and EXEC", "CMP PLOG VOTE SAVEXEC SETEXEC"),

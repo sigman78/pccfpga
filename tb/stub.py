@@ -60,12 +60,9 @@ def to_commit(record: dict, instr: Instr, isa: Isa) -> Commit:
         elif name.startswith("p"):
             c.pd_en, c.pd_id = 1, int(name[1:])
             c.pd_lanes, c.pd_data = mask(values), pack(values, 1)
-        else:  # a copy of a half-written register names the same register twice
-            half = {"l": 1, "h": 2}.get(name.partition(".")[2], 3)
+        else:
             c.rd_en, c.rd_id = 1, instr.rd
-            c.rd_lanes |= mask(values)
-            c.rd_halves |= half
-            c.rd_data |= pack(values, 32) << (16 if half == 2 else 0)
+            c.rd_lanes, c.rd_data = mask(values), pack(values, 32)
     if ops := {op["lane"] or 0: op for op in record["mem_ops"]}:
         lanes = range(max(ops) + 1)
         c.mem_lanes = mask(ops.get(n) for n in lanes)
