@@ -209,19 +209,19 @@ compares all of memory.
 
 | Program | By hand | Compiled | Change | Estimated change (SIM-014) |
 | :--- | ---: | ---: | ---: | ---: |
-| `gradient` | 16,258 | 15,173 | -6.7% | -14.4% |
-| `plasma` | 58,963 | 41,033 | -30.4% | -32.2% |
-| `blobs` | 70,411 | 47,882 | -32.0% | -33.4% |
-| `julia` | 110,475 | 101,778 | -7.9% | -8.8% |
-| `ball` | 112,092 | 94,921 | -15.3% | -14.8% |
-| `lattice` | 778,871 | 563,300 | -27.7% | -27.4% |
-| `matmul` | 210,469 | 200,293 | -4.8% (-1.4% against `matmul_tuned`) | -18.6% |
-| `histogram` | 50,729 | 50,767 | +0.1% | -5.3% |
-| `sobel` | 96,143 | 93,613 | -2.6% | -3.5% |
+| `gradient` | 16,258 | 15,173 | -6.7% | -8.8% |
+| `plasma` | 58,963 | 41,033 | -30.4% | -30.6% |
+| `blobs` | 70,411 | 47,882 | -32.0% | -32.0% |
+| `julia` | 110,475 | 101,778 | -7.9% | -7.9% |
+| `ball` | 112,092 | 94,921 | -15.3% | -15.3% |
+| `lattice` | 778,871 | 563,300 | -27.7% | -27.7% |
+| `matmul` | 210,469 | 200,293 | -4.8% (-1.4% against `matmul_tuned`) | -5.0% |
+| `histogram` | 50,729 | 50,767 | +0.1% | +0.1% |
+| `sobel` | 96,143 | 92,908 | -3.4% | -4.0% |
 
-- **For shaders, the estimates are good.** They wait little, so fewer instructions make them faster.
-- **For kernels that use memory, they promise too much.** `histogram` waits for `ATOM_ADD` in half of all cycles, and
-  `matmul` for memory in 29%. The estimate leaves out most of that, and no order of instructions changes it.
+- **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
+- **Kernels that use memory gain little.** `histogram` waits for `ATOM_ADD` in half of all cycles, and `matmul` for memory
+  in 29%. No order of instructions changes that.
 - **`julia` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 
