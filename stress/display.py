@@ -1,7 +1,7 @@
-"""Show `mesh` and `particles` on the display of the board, in motion and at its full size.
+"""Show `mesh`, `particles` and `spectral` on the display of the board, in motion and at full size.
 
-Usage: python -m stress.display [mesh|particles ...] --board PORT [--seconds S] [--check]
-       python -m stress.display [mesh|particles ...] [--images N]
+Usage: python -m stress.display [NAME ...] --board PORT [--seconds S] [--check]
+       python -m stress.display [NAME ...] [--images N]
 
 The kernels are those of the stress kernels. Without `--board`, the simulator draws N images into
 build/stress/. All kernels of a program are loaded at once. An image takes several plain launches,
@@ -32,8 +32,9 @@ from shader.unit import (
 )
 from sim.core import Core, KernelDescriptor
 from sim.memory import Memory
-from stress import fixed, mesh, particles
+from stress import fixed, mesh, particles, spectral
 from stress.fixed import Q16, Q24
+from stress.spectral import Scene
 
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT = 320, 240
@@ -45,6 +46,7 @@ class Machine(Protocol):
 
     def load(self, words: Sequence[int], kernels: Sequence[KernelDescriptor]) -> None: ...
     def write(self, address: int, words: list[int]) -> None: ...
+    def read(self, address: int, count: int) -> Sequence[int]: ...
     def launch(self, kernel: KernelDescriptor) -> int: ...
 
 
@@ -166,7 +168,75 @@ def draw_particles(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[i
         image += 1
 
 
-PROGRAMS = {"mesh": draw_mesh, "particles": draw_particles}
+def wander(image: int) -> tuple[np.ndarray, float]:
+    """Where the prism is: it rests for a while, and then moves on to another place."""
+    stay, move = 28, 12  # images
+
+    def place(n: int) -> np.ndarray:
+        """The way from the middle, and the turn in radians"""
+        most = (0.08, 0.08, 0.2)
+        return np.random.default_rng(n).uniform(-1, 1, 3) * most if n else np.zeros(3)
+
+    n, part = divmod(image, stay + move)
+    part = max(part - stay, 0) / move
+    now = place(n) + (place(n + 1) - place(n)) * part * part * (3 - 2 * part)
+    return now[:2], float(now[2])
+
+
+def room(shift: Sequence[float] = (0, 0), turn: float = 0) -> Scene:
+    """The scene of the demo, which is not the one that is measured. The lens collects the rainbow,
+    and a mirror above the prism catches its reflection in some places."""
+    angle, glass = np.radians(-24), (1.5, 0.01)
+    shapes = [*spectral.walls(spectral.ROUGH, 0.25), *spectral.prism(shift, turn)]
+    shapes += [spectral.ball((0.62, 2.5), 0.3, glass)]
+    shapes += spectral.lens((2.75, 2.05), 0.8, 0.3, glass, 0.42)
+    shapes += [spectral.line((1.0, 0.35), (1.9, 0.2), spectral.MIRROR)]
+    return Scene(shapes, [0.12, 1.8, np.cos(angle), np.sin(angle), 0.07, 0.01])
+
+
+def draw_spectral(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[int, int]]:
+    """The same for light behind a prism that moves now and then. Each image adds paths to the film.
+
+    All of them end before the prism moves, so each image is right on average for its own scene.
+    What the display shows is their mean, in which older ones count less.
+    """
+    p = Program(machine, spectral.kernels())
+    threads, paths, bounces, fade = 512, 1, 8, 10
+    colors, waiting = p.upload(spectral.spectrum()), p.alloc(1)
+    rays = p.upload(np.zeros((threads, 4), np.int32))
+    state = p.upload(np.tile(np.array([0, spectral.NONE, 0, 0], np.uint32), (threads, 1)))
+    film = p.upload(np.zeros(3 * WIDTH * HEIGHT, np.uint32))
+    first = room()
+    count, lamp = len(first.shapes), p.upload(spectral.words(first.lamp))
+    shapes, kinds = p.alloc(8 * count), p.upload(first.kinds())
+    # These change with each image. Program.launch would keep a copy of all of them.
+    trace_args, show_args = p.alloc(15), p.alloc(10)
+    unit = fixed.constant(4 / WIDTH, Q24)
+    image, total = 0, 0.0
+    while True:
+        buffer, cycles = buffers[image % 3], 0
+        p.write(shapes, room(*wander(image)).numbers())
+        args = [shapes, kinds, lamp, colors, rays, state, film, waiting, count, WIDTH]
+        args += [WIDTH // 4 << Q16, threads, spectral.SEED, paths * (image + 1), bounces]
+        p.write(trace_args, np.array(args, np.uint32))
+        while True:
+            p.write(waiting, np.zeros(1, np.uint32))
+            trace = p.describe("trace", (32, 1), (threads // 32, 1), trace_args, 4 * len(args))
+            cycles += machine.launch(trace)
+            if not machine.read(waiting, 1)[0]:
+                break
+        total += threads * paths
+        args = [film, buffer, shapes, kinds, count, WIDTH, unit]
+        args += [spectral.exposure(total, 14), fade, image]
+        p.write(show_args, np.array(args, np.uint32))
+        show = p.describe("show", (8, 8), (WIDTH // 8, HEIGHT // 8), show_args, 4 * len(args))
+        cycles += machine.launch(show)
+        total *= 1 - fade / 256
+        yield buffer, cycles
+        image += 1
+
+
+PROGRAMS = {"mesh": draw_mesh, "particles": draw_particles, "spectral": draw_spectral}
 
 
 class Simulated:
@@ -181,13 +251,15 @@ class Simulated:
     def write(self, address: int, words: list[int]) -> None:
         self.memory.write(address, struct.pack(f"<{len(words)}I", *words))
 
+    def read(self, address: int, count: int) -> Sequence[int]:
+        return struct.unpack(f"<{count}I", self.memory.read(address, 4 * count))
+
     def launch(self, kernel: KernelDescriptor) -> int:
         Core(self.words, kernel, self.memory, target=TARGET).run()
         return 0
 
     def image(self, buffer: int) -> list[int]:
-        count = WIDTH * HEIGHT
-        return list(struct.unpack(f"<{count}I", self.memory.read(buffer, 4 * count)))
+        return list(self.read(buffer, WIDTH * HEIGHT))
 
 
 class OnBoard:
@@ -212,6 +284,9 @@ class OnBoard:
 
     def write(self, address: int, words: list[int]) -> None:
         self.board.write(address, words)
+
+    def read(self, address: int, count: int) -> Sequence[int]:
+        return self.board.read(address, count)
 
     def state(self) -> list[int]:
         """All registers up to REFRESHES at once, because each command takes a while."""
@@ -280,7 +355,9 @@ def play(name: str, machine: OnBoard, buffers: Sequence[int], seconds: float) ->
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument("names", nargs="*", metavar="NAME", help="mesh or particles; default: both")
+    parser.add_argument(
+        "names", nargs="*", metavar="NAME", help=f"{', '.join(PROGRAMS)}; default: all"
+    )
     parser.add_argument("--board", metavar="PORT", help="serial port, such as /dev/ttyUSB0")
     parser.add_argument("--seconds", type=float, default=20, help="for each (default 20)")
     parser.add_argument("--images", type=int, default=2, help="to simulate (default 2)")
