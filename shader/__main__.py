@@ -4,7 +4,8 @@ Usage: python -m shader NAME|FILE.pcc [--png FILE] [--size W H] [--time S]
        python -m shader NAME... --board PORT [--check | --seconds S] [--png FILE]
 
 Without `--board`, the simulator draws one image into `build/shader/NAME.png`. With it, each shader
-runs on the board and appears on its display. `--check` draws single images instead, reads them back
+runs on the board and appears on its display. The hardware counts what each cycle of an image was
+spent on. `--check` draws single images instead, reads them back
 and compares them with the simulator, bit for bit.
 """
 
@@ -15,6 +16,7 @@ from pathlib import Path
 from examples.host import write_png
 from lang.shader import CompiledShader
 from lang.source import CompileError
+from shader.counters import describe
 from shader.gallery import SHADERS
 from shader.toy import STAGE, Shader
 from shader.unit import SECOND, Control, simulate
@@ -36,17 +38,27 @@ def draw(name: str, size: tuple[int, int], at: float, png: Path) -> None:
     print(f"{name}: {each:.0f} instructions for 8 pixels, {png}")
 
 
+def counted(board) -> str:
+    """What the last image spent its cycles on."""
+    try:
+        return describe(board.counts())
+    except ValueError as e:  # a bitstream without counters still draws
+        return str(e)
+
+
 def check(board, name: str, png: Path) -> bool:
     good, shader = True, find(name)
     for frame, at in CHECKED:
         now = round(at * SECOND)
         board.load(shader, frame, now)
         cycles = board.launch(Control.IMAGE)
+        counts = counted(board)
         pixels = board.image()
         wanted, _ = simulate(shader, board.width, board.height, frame, now)
         wrong = sum(a != b for a, b in zip(pixels, wanted, strict=True))
         verdict = "equal to the simulator" if not wrong else f"{wrong} PIXELS ARE WRONG"
-        print(f"{name}, image {frame}: {verdict}, {cycles:,} cycles", flush=True)
+        print(f"{name}, image {frame}: {verdict}, {cycles:,} cycles")
+        print(f"  {counts}", flush=True)
         good &= not wrong
     write_png(png, board.width, board.height, pixels, scale=max(1, 640 // board.width))
     return good
@@ -98,9 +110,11 @@ def main() -> None:
                 print(
                     f"{name}: {seen.images_per_second:.1f} images/s, {least:,} to {most:,} cycles, "
                     f"enough for {board.clock / most:.1f} images/s at the slowest, "
-                    f"{'LINES WERE LATE' if seen.late else 'no line was late'}",
-                    flush=True,
+                    f"{'LINES WERE LATE' if seen.late else 'no line was late'}"
                 )
+                board.launch(Control.IMAGE)  # one image alone, for its counters
+                print(f"  {counted(board)}", flush=True)
+                board.run()  # it stays on the display
                 good &= not seen.late
     except BoardError as e:
         sys.exit(str(e))

@@ -74,6 +74,52 @@ faster clock would help, and faster memory would not.
 - **`rtl/pvrfpga/`** has the parts from the project pvrfpga: SDRAM controller, display output, serial port and clock
   crossings.
 
+## Performance counters
+The hardware counts what each launch or image spends its cycles on (DEC-086). `just shader NAME --board PORT` prints a
+summary, `just measure` does it for all kernels, and `Board.counts()` returns everything. The counters are 32-bit
+registers from number 25 on, in the order of `shader/counters.py`. They start at 0 with each launch, read as 0 while it
+runs, and stay until the next one.
+
+**Kinds of cycles.** Each cycle has one, so they add up to `CYCLES`:
+
+| Kind | An instruction has a beat |
+| :--- | :--- |
+| `integer`, `multiply`, `f16`, `sfu` | It is computed by this unit. `sfu` includes `SHFL` |
+| `memory` | `LD`, `ST` or `ATOM_ADD` |
+| `control` | Branches, `SAVEXEC`, `SETEXEC`, `BAR` and `EXIT` |
+| `operand` | The third operand is read in advance |
+
+| Kind | No instruction has one |
+| :--- | :--- |
+| `wait_math`, `wait_integer` | A warp waits for a result: of a product, an `f16` or the `SFU`, or any other that is not from memory |
+| `slots` | A warp could access memory, but 4 accesses are not finished |
+| `wait_memory` | The warps wait for what memory instructions load |
+| `write` | The lanes are held, because results of the memory unit wait for the write port of the registers |
+| `wait_branch`, `wait_fetch` | A warp waits for its next instruction, after a branch or otherwise |
+| `wait_barrier` | The warps wait for each other |
+| `issue`, `empty` | No warp had to wait, or none is there |
+
+**Access states.** For each cycle of `slots`, `wait_memory` and `write`, what the oldest access does:
+
+| State | The oldest access |
+| :--- | :--- |
+| `load`, `store` | Moves the data of one lane after the other |
+| `atomic` | Is an `ATOM_ADD` |
+| `line`, `copy` | Waits for its line from the SDRAM, or copies it into the cache |
+| `queue` | Waits because the SDRAM takes requests too slowly. These are mostly stores |
+| `gap` | Is done, but the pipeline uses the write port |
+| `stages` | Passes the stages around the memory unit, which take a fixed time |
+
+**Events:** `instructions`, and of these `scalar` (once per warp), `loads`, `stores` and `atomics`; `lanes` that the
+memory unit served, `lines` and `writes` that it requested, and `bus_busy` cycles in which a request waited for the bus.
+
+- **A wait says where time was lost, not what a change would win.** Another limit may take its place. Compare two runs
+  with `just measure --against FILE` for that.
+- **If warps wait for different things**, the first in this order counts: `write`, `wait_math`, `wait_integer`, `slots`,
+  `wait_branch`, `wait_fetch`, `wait_memory`, `wait_barrier`. So a wait for memory only shows if no warp waits for less.
+- **Not counted:** what the SDRAM itself does, and the display. They have another clock. `just bottlenecks` shows them in
+  simulation.
+
 ## Other kernels
 `Board.compute(words, kernel)` in `shader/board.py` runs any kernel once and returns its cycles. `Board.write` and
 `Board.read` move its data. Memory from 1 MB to 32 MB is free at 320 × 240

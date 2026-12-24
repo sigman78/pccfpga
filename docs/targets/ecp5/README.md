@@ -12,7 +12,8 @@ facts with their source.
 
 The cycles of every instruction are in `docs/targets/ecp5/instructions.md`, and those of every kind of
 memory access in `docs/targets/ecp5/memory.md`. What real kernels wait for is in
-`docs/targets/ecp5/bottlenecks.md`.
+`docs/targets/ecp5/bottlenecks.md`, and what they would gain from other limits in
+`docs/targets/ecp5/limits.md`.
 
 ## Resources
 | Resource | LFE5U-85F | Estimate for the core (`docs/fpga_target_profiles.md`) |
@@ -112,7 +113,8 @@ multiplier would limit the clock.
 ## Size and speed of the core
 The whole core, with all stages, 8 warps, caches and `LDS` **[M]**. The first two columns are `rtl/gpu_core.sv` placed
 and routed alone between registers, which are not counted (`just synth`, and `--set PHYS_LANES=4 --name lanes4`). The
-third is everything on the board (`just bitstream --seeds 16`), with the floorplan below.
+third is everything on the board (`just bitstream --seeds 16`), with the floorplan below, before it had performance
+counters.
 
 | | 2 lanes (`ecp5_85f`) | 4 lanes | Shader unit, 4 lanes |
 | :--- | ---: | ---: | ---: |
@@ -123,8 +125,15 @@ third is everything on the board (`just bitstream --seeds 16`), with the floorpl
 | EBRs | 36 (17%) | 40 (19%) | 43 (21%) |
 | `18x18` multipliers | 12 (8%) | 24 (15%) | 24 (15%) |
 
-- **The board runs at 75 MHz.** All 16 placements of the shader unit reach every clock. After a change to the RTL,
-  `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
+- **The board runs at 75 MHz.** Before the counters, all 16 placements of the shader unit reached every
+  clock. After a change to the RTL, `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
+- **With the performance counters** (DEC-086), 7 of 8 placements reach every clock, and the core reaches 73.9 / 79.0 /
+  85.0 MHz. They take 1,400 LUTs, 640 flip-flops and 1 EBR. `just bitstream --no-counters` leaves them out.
+- **One synthesis says little about a small change.** The same unit without counters (`--no-counters`) reached 72.1 /
+  76.5 / 80.4 MHz, and only 5 of 8 placements were fast enough. Before the counters were in the source, it was 76.5 /
+  82.2 / 86.4. Both have the same flip-flops, and 150 of 28,500 LUTs differ. Five versions of the counters and of the
+  branch logic had middles from 73.7 to 79.0 MHz. So a difference of 5 MHz between two versions can be chance, however
+  many seeds it has. At 75 MHz, any change to the RTL may need a second look at this check (ISS-045).
 - **80 MHz is possible, but not reliable.** With `--mhz 80`, 4 of 8 placements reach every clock (core 73.6 / 80.1 / 82.4
   MHz), and with `--mhz 83.3` none does (73.4 / 77.1 / 80.4). A higher goal did not make the placements faster. ISS-045
   is the next step.

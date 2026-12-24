@@ -7,6 +7,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from shader.counters import Counts
 from shader.unit import Control, Register, describe
 from sim.core import KernelDescriptor
 from tb import cosim, shader_sim
@@ -24,6 +25,7 @@ class Launch:
     limits: dict[str, int]  # tb/memory_probe.sv
     sdram: dict[str, int]  # tb/sdram_probe.sv
     states: cosim.States
+    counts: Counts  # of the hardware
 
     @property
     def order(self) -> list[tuple[int, int, int]]:
@@ -34,9 +36,18 @@ class Launch:
 
 
 def run(
-    words: list[int], kernel: KernelDescriptor, base: int, image: bytes, display: bool = False
+    words: list[int],
+    kernel: KernelDescriptor,
+    base: int,
+    image: bytes,
+    display: bool = False,
+    relaxed: dict[str, int] | None = None,
+    probes: bool = True,
 ) -> Launch:
     """Run a launch on memory that has `image` from address `base` on.
+
+    `relaxed` is that of shader_sim.run. Without `probes`, this is faster, but only the counters of
+    the hardware are there, and the fields of the probes are empty.
 
     Nothing here checks the program or its result: the simulator has to run the launch, too.
     """
@@ -53,11 +64,16 @@ def run(
         ("visible",),
         ("launch",),
         ("save", base, len(image)),
+        ("counts",),
     ]
     with tempfile.TemporaryDirectory() as folder:
-        result = shader_sim.run(steps, Path(folder), *UNIT, times=True, show=display)
+        result = shader_sim.run(
+            steps, Path(folder), *UNIT, times=probes, show=display, relaxed=relaxed
+        )
     if result.error or result.faults:
         raise RuntimeError(result.error or f"the core reports a fault: {result.faults}")
+    if not probes:
+        return Launch(result.cycles[-1], result.saved[-1], {}, {}, {}, [], result.counts[-1])
     # The display reads one line of the image every 6,350 cycles of the memory clock.
     sdram = result.sdram[-1]
     if (
@@ -67,5 +83,5 @@ def run(
         and not sdram["display"] > sdram["all"] // 20 - 640
     ):
         raise RuntimeError(f"the display was not in the expected state: {sdram}")
-    last = result.times[-1], result.limits[-1], sdram, result.states[-1]
+    last = result.times[-1], result.limits[-1], sdram, result.states[-1], result.counts[-1]
     return Launch(result.cycles[-1], result.saved[-1], *last)

@@ -16,7 +16,7 @@ Two columns list other words for a term:
 | **Kernel** | A program that runs on the core, started at `entry_pc` | Shader, compute shader | |
 | **Program** | The instruction words of a kernel, or a host program if stated | | Binary, except for the encoded file |
 | **Kernel descriptor** | The parameters of a launch: sizes, registers, memory (ARCH-050) | Dispatch packet | |
-| **Kernel language** | The language with a syntax like C that the compiler reads (ISS-047) | | DSL, which is the Python way to emit instructions |
+| **Kernel language** | The language with a syntax like C that the compiler reads (ISS-050) | | DSL, which is the Python way to emit instructions |
 | **Compiler** | The program that turns the kernel language into a program | | Assembler, which turns one line into one instruction |
 | **Launch** | One run of a kernel over a whole grid. As a verb also for a workgroup or warp that becomes resident | Dispatch of a kernel | Draw call |
 | **Dispatcher** | The hardware that launches workgroups as space becomes free (SIM-010) | | Scheduler, which picks the next warp to issue |
@@ -61,7 +61,7 @@ Two columns list other words for a term:
 | **Immediate** | A value in the instruction word itself, such as `imm16` | Literal | Inline constant |
 | **Half** | The low or high 16 bits of a register, `v0` or `v0.h` (ISA-070) | Half register | |
 | **Pair** | Two `f16` values that the compiler puts into one register, so that one `f16x2` instruction computes both | | Short vector, which the program names |
-| **Short vector** | 2 to 4 `f16` values with one name in the kernel language, such as a `vec3` (ISS-047) | | Vector alone, which is about lanes. `f16x2`, which is one register |
+| **Short vector** | 2 to 4 `f16` values with one name in the kernel language, such as a `vec3` (ISS-050) | | Vector alone, which is about lanes. `f16x2`, which is one register |
 | **Element** | One value in memory or in a packed register, such as the byte that `UNPACK` extracts | | Lane, component |
 | **Static type** | The type that the assembler tracks for a register to find mistakes (ISA-082) | | |
 
@@ -127,6 +127,8 @@ Two columns list other words for a term:
 | **Blocked** | A resident warp waits for a result, a branch or a barrier | Stalled | Queued, idle |
 | **Access pattern** | How the addresses of one memory instruction relate to its lanes, such as `consecutive` or `scattered` | | |
 | **Chain** | Instructions in which each result is read only by the next one, so that they could be one instruction | Idiom | N-gram |
+| **Performance counter** | A register of the hardware that counts cycles of one kind, or events, during a launch (DEC-086) | Hardware counter | Profile, which comes from a trace |
+| **Idle cycle** | A cycle of a launch in which no instruction has a beat | Stall cycle | |
 | **Lane utilization** | The share of lanes that `EXEC` leaves on, over all vector instructions (SIM-006) | Lane use, SIMD efficiency | Occupancy |
 | **Lost lanes** | The lanes that `EXEC` switched off in vector instructions | Idle lanes | Lost slots |
 | **Proof kernel** | A test kernel that proves a stage. An **example** is a kernel in `examples/` that draws an image | | Demo |

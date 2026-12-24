@@ -1,4 +1,4 @@
-"""Kernels with buffers, LDS and barriers in the kernel language (DEC-086)."""
+"""Kernels with buffers, LDS and barriers in the kernel language (DEC-087)."""
 
 from pathlib import Path
 

@@ -28,7 +28,8 @@ from sim.asm import C, parse
 from sim.core import KernelDescriptor, run
 from sim.memory import Memory
 from tb import cosim, shader_sim, unit_run
-from tools import bitstream, bottlenecks, study_memory, toolchain
+from tools import bitstream, bottlenecks, study_limits, study_memory, toolchain
+from tools.rtl_trace import Setup
 
 needs_tools = pytest.mark.skipif(not cosim.available(), reason="needs the tools and a compiler")
 FREE = 0x300000  # memory that no shader uses
@@ -390,12 +391,32 @@ def test_bottlenecks_of_known_cases(name, blocks):
 def test_bottlenecks_page():
     """The page is current for these launches. The result of `bfs` depends on the order of warps."""
     names = ["bfs", "scan_shuffle", "shader-gradient"]
-    dark, shown = bottlenecks.run_all(names, (False, True))
+    dark, shown = bottlenecks.run_all(names, (bottlenecks.DARK, bottlenecks.LIT))
     page = bottlenecks.PAGE.read_text(encoding="utf-8").splitlines()
     assert len(dark) == 7
     for launch, other in zip(dark, shown, strict=True):
         for row in bottlenecks.rows(launch, other):
             assert row in page, "run `just bottlenecks`"
+
+
+@needs_tools
+def test_copy_with_other_limits():
+    """tb/limits.patch fits the RTL and changes nothing by itself, and the page about it is current.
+
+    Each run also compares the memory with that of the simulator.
+    """
+    names = ["bfs", "scan_shuffle", "shader-gradient"]
+    [unit, copy] = bottlenecks.run_all([*names, "sobel"], (bottlenecks.DARK, Setup(relaxed=())))
+    assert [launch.cycles for launch in copy] == [launch.cycles for launch in unit]
+    setups = bottlenecks.LIT, Setup(display=True, relaxed=())
+    [[unit], [copy]] = bottlenecks.run_all(["shader-gradient"], setups)
+    assert copy.cycles == unit.cycles
+    page = study_limits.PAGE.read_text(encoding="utf-8").splitlines()
+    for found in study_limits.study(names):
+        base, *changed = map(study_limits.cycles_of, found)
+        for name in names:
+            row = study_limits.row(name, base, changed)
+            assert row in page, "run `uv run python -m tools.study_limits`"
 
 
 @needs_tools

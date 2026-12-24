@@ -73,6 +73,9 @@ module tb_top;
   assign fault_bid_y = fault.bid_y;
 
   commit_t commit;
+  /* verilator lint_off UNUSEDSIGNAL */
+  events_t events;  // only the shader unit counts them
+  /* verilator lint_on UNUSEDSIGNAL */
   assign commit_bid_x = commit.bid_x;
   assign commit_bid_y = commit.bid_y;
   assign commit_warp_id = commit.warp_id;

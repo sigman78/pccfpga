@@ -29,6 +29,7 @@ module stub_core
     input logic [T.mem_bus_width-1:0] mem_resp_data,
     output logic fault_valid,
     output fault_t fault,
+    output events_t events,
     output logic commit_valid,
     output commit_t commit
 );
@@ -77,6 +78,7 @@ module stub_core
   assign mem_req_data = T.mem_bus_width'(commit.mem_data[lane] ^ 32'(writes == flip_write)) << shift;
   assign mem_req_strobe = BUS_BYTES'(bytes) << addr[OFFSET_BITS-1:0];
   assign mem_resp_ready = state == RESPONSE;
+  assign events = '0;
   assign commit_valid = state == COMMIT;
 
   // Reads one line into `commit`. Returns 0 at the end of the file.

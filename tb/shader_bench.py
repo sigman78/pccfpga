@@ -10,6 +10,7 @@ import cocotb
 from cocotb.triggers import FallingEdge, First, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 
+from shader import counters
 from shader.toy import Shader
 from shader.unit import (
     BAUD,
@@ -26,7 +27,6 @@ from tb.shader_sim import Result
 
 BIT = round(1e12 / BAUD)  # ps
 MICROSECOND = 1_000_000
-SPENT = ("scalar", "vector", "extra", "hold", "memory", "warps", "waiting")
 
 
 class Host:
@@ -145,9 +145,11 @@ class Session:
                 break
             await Timer(50, "us")
         self.result.cycles.append(await self.get(Register.CYCLES))
-        for name in SPENT:
-            self.result.spent[name] = int(getattr(self.dut, f"spent_{name}").value)
         return True
+
+    async def counts(self) -> None:
+        words = await self.host.read(counters.ADDRESS, counters.COUNT)
+        self.result.counts.append(counters.parse(words, self.result.cycles[-1]))
 
     async def image(self) -> None:
         if await self.launch(Control.IMAGE):

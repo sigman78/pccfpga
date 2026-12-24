@@ -121,6 +121,18 @@ class Counters:
     lds_instructions: int = 0
     lds_accesses: int = 0
     lds_bank_conflicts: int = 0
+    # The same events as in the performance counters of the hardware (shader/counters.py)
+    loads: int = 0
+    stores: int = 0
+    atomics: int = 0
+    lanes: int = 0  # that accessed any memory
+
+    def access(self, name: str, lanes: int) -> None:
+        """Count one instruction that accesses memory, of any address space."""
+        self.loads += name == "LD"
+        self.stores += name == "ST"
+        self.atomics += name == "ATOM_ADD"
+        self.lanes += lanes
 
     def vector(self, exec_mask: int) -> None:
         self.vector_instructions += 1

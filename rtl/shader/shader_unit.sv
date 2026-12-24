@@ -11,7 +11,8 @@ module shader_unit
     parameter int unsigned MEMORY_HZ = 100_000_000,
     parameter int unsigned BAUD = 3_000_000,
     parameter int unsigned READ_DELAY = 6,
-    parameter int unsigned SCALE = 2  // display pixels per pixel, in both directions
+    parameter int unsigned SCALE = 2,  // display pixels per pixel, in both directions
+    parameter int unsigned COUNTERS = 1  // 0: without performance counters, for a faster clock
 ) (
     input logic clk_core,
     input logic rst_core,
@@ -59,6 +60,7 @@ module shader_unit
   logic [63:0] imem_data;
   kernel_t kernel;
   fault_t fault;
+  events_t events;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [11:0] imem_addr;
   logic [31:0] core_addr;  // memory repeats after 32 MB
@@ -90,7 +92,8 @@ module shader_unit
 
   logic reg_we;
   logic [5:0] reg_index;
-  logic [31:0] reg_data;
+  logic [31:0] reg_data, setting, count;
+  assign reg_data = setting | (COUNTERS != 0 ? count : '0);  // the one that does not have this register gives 0
   assign req_strobe[HOST] = '1;
   host_port #(
       .CLK_HZ(CORE_HZ),
@@ -121,6 +124,7 @@ module shader_unit
       .clk(clk_core),
       .rst(rst_core),
       .reg_in(req_data[HOST]),
+      .reg_data(setting),
       .buttons(buttons_core),
       .mem_valid(req_valid[SEQUENCER]),
       .mem_ready(req_ready[SEQUENCER]),
@@ -129,6 +133,14 @@ module shader_unit
       .launch_ready(launch_ready && !core_rst),
       .frame_end(frame_end_core),
       .late(late_core),
+      .*
+  );
+
+  perf_counters counters (
+      .clk(clk_core),
+      .rst(rst_core),
+      .events(COUNTERS != 0 ? events : '0),  // synthesis then removes all that belongs to them
+      .reg_data(count),
       .*
   );
 

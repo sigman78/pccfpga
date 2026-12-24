@@ -51,6 +51,7 @@ module lsu
     output fault_e fault,  // the oldest access that is not finished cannot be done
     output logic [SLOT_BITS-1:0] fault_slot,
     output logic idle,  // memory has answered every request
+    output lsu_events_t lsu_events,  // for the performance counters
     output logic mem_req_valid,
     input logic mem_req_ready,
     output logic mem_req_write,
@@ -614,6 +615,21 @@ module lsu
       beat <= '0;
     end
   end
+
+  // Performance counters. The queue has at most one place left when it holds back a request.
+  assign lsu_events = '{
+      atomic: waiting,
+      copying: copying,
+      line_ready: line_ready,
+      reading: reading,
+      storing: is_store,
+      queue_full: act_valid && needs_request
+          && request_tail - request_head >= ($clog2(REQUESTS) + 1)'(REQUESTS - 2),
+      lane: enqueue && !act.none,
+      line: allocate,
+      write: request_push && request.write,
+      bus_busy: mem_req_valid && !mem_req_ready
+  };
 
   // What each lane did. Synthesis removes this, because only the commit port reads it.
   logic [WARP_SIZE-1:0][31:0] addr_log[SLOTS], data_log[SLOTS];

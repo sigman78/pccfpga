@@ -88,6 +88,7 @@ module ulx3s_top
       .mem_resp_data(in.mem_resp_data),
       .fault_valid(out.fault_valid),
       .fault(out.fault),
+      .events(),
       .commit_valid(),
       .commit()
   );

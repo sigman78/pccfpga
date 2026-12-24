@@ -9,6 +9,7 @@ from typing import Self
 
 import serial
 
+from shader import counters
 from shader.toy import FIXED, Shader
 from shader.unit import (
     BAUD,
@@ -114,6 +115,11 @@ class Board:
                 raise BoardError(f"the kernel is not done after {timeout:g} s")
         self.check()
         return self.get(Register.CYCLES)
+
+    def counts(self) -> counters.Counts:
+        """What the last launch or image did. A shader that runs all the time disturbs this."""
+        words = self.read(counters.ADDRESS, counters.COUNT)
+        return counters.parse(words, self.get(Register.CYCLES))
 
     def image(self) -> list[int]:
         """The pixels of the last image."""

@@ -1,4 +1,4 @@
-"""The kernel language and its compiler (DEC-086)."""
+"""The kernel language and its compiler (DEC-087)."""
 
 import random
 import struct

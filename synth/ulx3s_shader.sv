@@ -8,6 +8,7 @@ module ulx3s_shader
     parameter target_t TARGET = DEFAULT_TARGET,
     parameter int unsigned PHYS_LANES = 4,
     parameter int unsigned SCALE = 2,
+    parameter int unsigned COUNTERS = 1,
     parameter int unsigned CORE_HZ = 75_000_000,
     parameter int unsigned PLL_REFERENCE = 1,
     parameter int unsigned PLL_FEEDBACK = 3,
@@ -92,7 +93,8 @@ module ulx3s_shader
       .CORE_HZ(CORE_HZ),
       .MEMORY_HZ(100_000_000),
       .READ_DELAY(6),
-      .SCALE(SCALE)
+      .SCALE(SCALE),
+      .COUNTERS(COUNTERS)
   ) unit (
       .rxd(ftdi_txd),
       .txd(ftdi_rxd),

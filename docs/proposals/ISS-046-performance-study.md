@@ -1,7 +1,7 @@
 # Proposal: Measure where the cycles go
 
 Issue: ISS-046
-Status: approved as DEC-085. The steps of section 4 are done one after the other. Steps 1 to 4 are done.
+Status: approved as DEC-085. The steps of section 4 are done one after the other. Steps 1 to 5 are done.
 
 **Goal:** for any kernel, say which instruction, which block and which limit costs how many cycles, with numbers from the
 RTL. Then make the estimates of the trace tools agree with them.
@@ -75,6 +75,32 @@ They are shares of all cycles. They say where time was lost, and step 5 has to s
   instructions, or a faster clock, make them much faster.
 - **The estimates** of `just trace cost` are within 10% for 9 of 31 launches. The others are 11% to 80% too low.
 
+### What step 5 says
+The numbers are in `docs/targets/ecp5/limits.md`: cycles of a copy of the core in which one limit is relaxed, with the
+result of every kernel checked. This is the ranked list, by what we get for the work:
+
+| Rank | Change | Stress kernels | Examples | Shaders | Work, as a guess | Issue |
+| :---: | :--- | ---: | ---: | ---: | :--- | :--- |
+| 1 | A store needs no gap (11) | -1% | - | **-4%** | Small | ISS-048 |
+| 2 | 8 `SLOTS` (1) | -5% | -6% | -1% | Small | ISS-047 |
+| 3 | All lanes of a line at once (2, 3) | -6% | -7% | - | Large: 8 banks for the cache and `LDS`, and a crossbar | ISS-044 |
+| 4 | Faster `ATOM_ADD` (7) | -8%, all from `histogram` and `bfs` | - | - | Medium | ISS-049 |
+| - | A faster SDRAM (3, 4, 8) | -2% | -3% | - | Not studied. Twice as fast was only a test | |
+| - | 8 `ENTRIES` (9) | -1% | - | - | | |
+| - | A line copied at once (10) | - | - | - | | |
+
+- **The first two are first because they are cheap**, and because only the first one helps the shaders. Together: -6%, -6%
+  and -3%.
+- **2 and 3 need each other** in `bitonic`: -3% and -14% alone, but -37% together. In `matmul` they do not add up:
+  -13% each, and -9% to -14% together, depending on how its warps line up. Then a load that misses is the limit,
+  because all accesses behind it wait.
+- **Step 4 could not predict this.** Only 9% of the cycles of `sad` were charged to `SLOTS`, but 8 of them save 24%.
+  Its warps then wait for arithmetic in 2,300 cycles instead of 18,200, because others have something to run.
+- **Merging stores is refuted:** even an SDRAM that is twice as fast saves 2% for the shaders with an image on the display,
+  and 6% for the one that stores most. Merging alone can only win less.
+- **Longer latency costs little** (12): results that come one cycle later cost about 1% in the mean, and 4% at most. So one
+  more pipeline stage pays off if it makes the clock faster than that. This is a hint for step 7.
+
 ## 4. Plan
 Each step gives a result of its own, so we can stop after any of them.
 
@@ -88,8 +114,15 @@ Each step gives a result of its own, so we can stop after any of them.
 | **6. Better estimates** | Compare `just trace cost` with the RTL for all kernels. Then add what is missing to the model, the largest error first | A stated error for each kernel, checked by a test |
 | **7. Clock** | For the best candidates of step 5 only: `just bitstream --check`, because more cycles saved can cost MHz. The scripts that found the paths of DEC-083 and DEC-084 go into `tools/` | Gain in images per second, not only in cycles |
 
-**On the board:** at the end, run the memory cases and the shaders there, to see that the SDRAM model is right. The probe
-does not exist there, so only whole launches can be compared.
+**On the board:** at the end, run the kernels and the shaders there, to see that the SDRAM model is right. The probes of
+the simulation do not exist there. Performance counters in the hardware take their place (DEC-086), and `just measure`
+compares both.
+
+**Done on 2026-12-23** (`docs/targets/ecp5/counters.md`): all 15 kernels and 6 shaders gave the right results on the
+board, and 18 images of the shaders at full size were those of the simulator. The board and the simulation differ by less
+than 1% of the cycles, as two runs on the board do, so the model of the SDRAM is right for these kernels, with a dark
+display. The memory cases of step 3 did not run there. The floorplan (DEC-083) and the 7th stage (DEC-084) work on the
+board.
 
 ## 5. Limits of the study
 - **Hardware:** the shader unit with 4 lanes at 75 MHz comes first, because that is what runs. `ecp5_85f` with 2 lanes gets

@@ -50,4 +50,19 @@ Each of these can hold back the parts before it. The names are those in the RTL.
 | Requests between the clocks | FIFO in `sdram_port` | 16 |
 
 Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What they cost real kernels is in
-`docs/targets/ecp5/bottlenecks.md`.
+`docs/targets/ecp5/bottlenecks.md`, and what a larger limit would gain in `docs/targets/ecp5/limits.md`.
+
+## Performance counters
+`event_unit` watches the core and gives every cycle one kind, and `perf_counters` counts them for the host (DEC-086).
+`shader/README.md` lists the counters.
+
+- **They follow the core and never hold it back.** Everything goes through two registers first, so all counters are late
+  by the same few cycles.
+- **Each warp remembers what it waited for.** From the end of a wait to the first beat it takes about 4 cycles more, and
+  they belong to that wait.
+- **Only 6 bits of each counter are in flip-flops.** They are added to 32-bit totals in one block RAM, one counter in each
+  cycle. 34 whole counters in flip-flops took 2,700 LUTs instead of 1,400.
+- **Their cost in clock is in `docs/targets/ecp5/README.md`**, and what they say about real kernels on the board in
+  `docs/targets/ecp5/counters.md`.
+- **They agree with `just bottlenecks`,** which knows the future and so charges each idle cycle to the instruction that
+  really came next. In the mean over 31 launches, 4% of the cycles get another kind.

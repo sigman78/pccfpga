@@ -10,7 +10,6 @@ without that limit is another question (step 5 of ISS-046).
 """
 
 import argparse
-import struct
 import sys
 import tempfile
 from bisect import bisect_right
@@ -19,23 +18,21 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from shader.gallery import SHADERS
 from shader.toy import STAGE
-from shader.unit import SECOND, Layout
 from sim.core import KernelDescriptor
 from sim.memory import Memory
 from tb import cosim, unit_run
+from tools.measure import ALL, SHADER_SIZE, shader_launch
 from tools.rtl_trace import Setup, estimate, on_the_unit, record
 from tools.study_instructions import CORES, ROOT, TARGET
 from tools.trace.cost import CostModel, load_costs
 from tools.trace.reader import Program, Trace, WarpKey, warp_key
-from tools.usage import EXAMPLE_SIZE, KERNELS
+from tools.usage import EXAMPLE_SIZE
 
 PAGE = ROOT / "docs" / "targets" / "ecp5" / "bottlenecks.md"
 PROFILE = CORES[unit_run.LANES][1]  # of spec/costs.yaml
-SHADER_SIZE = (96, 72)
-ENTRIES = 4  # instructions of a warp in the scoreboard
-ALL = [*KERNELS, *(f"shader-{name}" for name in SHADERS)]
+DARK, LIT = Setup(), Setup(display=True)
+ENTRIES = DARK.entries
 MEMORY = ("LD", "ST", "ATOM_ADD")
 JUMPS = ("BRA", "CALL", "RET", "SAVEXEC", "SETEXEC")
 # Why no instruction started. The first group has nothing to do with memory.
@@ -87,7 +84,9 @@ class Step:
     source: "Step | None"  # the last one that gave it something
 
 
-def link(records: list[dict], program: Program, model: CostModel) -> list[Step]:
+def link(
+    records: list[dict], program: Program, model: CostModel, entries: int = ENTRIES
+) -> list[Step]:
     """Connects the instructions of each warp."""
     warps: dict[WarpKey, list[dict]] = defaultdict(list)
     for step in records:
@@ -99,11 +98,11 @@ def link(records: list[dict], program: Program, model: CostModel) -> list[Step]:
         for step in sorted(found, key=lambda r: r["issue_seq_id"]):
             use, name = model.use(step["pc"]), program.instr(step["pc"]).name
             if name in ("BAR", "EXIT"):  # they wait for everything before them
-                sources = own[-ENTRIES:]
+                sources = own[-entries:]
             else:
                 sources = [writers[r] for r in (*use.reads, *use.writes) if r in writers]
             source = max(sources, key=lambda s: s.at["done"], default=None)
-            replaced = own[-ENTRIES] if len(own) >= ENTRIES else None
+            replaced = own[-entries] if len(own) >= entries else None
             own.append(Step(step["pc"], step["cycles"], own[-1] if own else None, replaced, source))
             writers |= dict.fromkeys(use.writes, own[-1])
         steps += own
@@ -123,12 +122,14 @@ def blame_memory(states: cosim.States) -> cosim.States:
     return found[::-1]
 
 
-def explain(launch: Launch, records: list[dict], states: cosim.States) -> None:
+def explain(
+    launch: Launch, records: list[dict], states: cosim.States, entries: int = ENTRIES
+) -> None:
     """Give each cycle of the launch to an instruction."""
     program = launch.program
     names = {pc: program.instr(pc).name for pc in {r["pc"] for r in records}}
     model = CostModel(program, load_costs()[PROFILE])
-    steps = link(records, program, model)
+    steps = link(records, program, model, entries)
     accesses = [s for s in steps if names[s.pc] in MEMORY]
     results = [s.at["result"] for s in accesses]
     writes = [s.at["write"] for s in accesses]
@@ -224,30 +225,45 @@ def count_stores(records: list[dict]) -> Counter[str]:
 
 
 def analyze(
-    name: str, path: Path, cycles: int, states: cosim.States, sdram: dict, limits: dict
+    name: str,
+    path: Path,
+    cycles: int,
+    states: cosim.States,
+    sdram: dict[str, int],
+    limits: dict[str, int],
+    setup: Setup,
 ) -> Launch:
     trace = Trace(path)
     records = list(trace)
     launch = Launch(name, trace.program, cycles, sdram=sdram, halves=count_stores(records))
-    explain(launch, records, states)
+    explain(launch, records, states, setup.entries)
     if launch.beats.total() + launch.idle.total() != cycles:
         raise RuntimeError(f"{name}: some cycles have no reason, or two")
     # The memory unit sends a request for each lane, also for the sum of an atomic addition.
     writes = sum(
         op["op"] != "LD" and op["space"] == "glob" for step in records for op in step["mem_ops"]
     )
-    if writes != limits["write_requests"]:
+    merged = "lines" in dict(setup.relaxed or ())  # one request for all lanes that use a word
+    if writes != limits["write_requests"] and not merged:
         raise RuntimeError(f"{name}: {limits['write_requests']} writes, but {writes} expected")
     launch.estimate = estimate(trace, PROFILE)
     return launch
 
 
-def run_kernel(name: str, display: bool) -> list[Launch]:
+def run_kernel(name: str, setup: Setup) -> list[Launch]:
     with tempfile.TemporaryDirectory() as folder:
-        found = record(name, Setup(display), Path(folder))
+        found = record(name, setup, Path(folder))
         many = len(found) > 1
         return [
-            analyze(f"{name}-{n}" if many else name, r.path, r.cycles, r.states, r.sdram, r.limits)
+            analyze(
+                f"{name}-{n}" if many else name,
+                r.path,
+                r.cycles,
+                r.states,
+                r.sdram,
+                r.limits,
+                setup,
+            )
             for n, r in enumerate(found, 1)
         ]
 
@@ -257,39 +273,33 @@ def run_program(
     words: list[int],
     kernel: KernelDescriptor,
     memory: Memory,
-    display: bool = False,
+    setup: Setup = DARK,
     stage: int = STAGE,
 ) -> Launch:
-    options = {"stage": stage, "target": TARGET, "display": display}
+    options = {"stage": stage, "target": TARGET, "setup": setup}
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / f"{name}.jsonl"
         _, launch = on_the_unit(path, words, kernel, memory, "", **options)
-        return analyze(name, path, launch.cycles, launch.states, launch.sdram, launch.limits)
+        return analyze(name, path, launch.cycles, launch.states, launch.sdram, launch.limits, setup)
 
 
-def run_shader(name: str, display: bool) -> Launch:
-    """One image, but smaller than on the board."""
-    shader, layout = SHADERS[name], Layout(*SHADER_SIZE)
-    program = shader.program(*SHADER_SIZE)
-    memory = Memory(size=layout.bytes)
-    layout.allocate(memory)
-    const = [layout.buffers[0], 0, 3 * SECOND, 0, 0, 0, 0, 0, *shader.parameters]
-    memory.write(layout.const, struct.pack("<64I", *const, *[0] * (64 - len(const))))
-    words, kernel = program.words(STAGE), layout.descriptor(program.vgpr_count)
-    return run_program(f"shader-{name}", words, kernel, memory, display)
+def run_shader(name: str, setup: Setup) -> Launch:
+    words, kernel, memory = shader_launch(name)
+    return run_program(f"shader-{name}", words, kernel, memory, setup)
 
 
-def run(name: str, display: bool) -> list[Launch]:
+def run(name: str, setup: Setup) -> list[Launch]:
     if name.startswith("shader-"):
-        return [run_shader(name.removeprefix("shader-"), display)]
-    return run_kernel(name, display)
+        return [run_shader(name.removeprefix("shader-"), setup)]
+    return run_kernel(name, setup)
 
 
-def run_all(names: list[str], displays: tuple[bool, ...] = (False,)) -> list[list[Launch]]:
-    """All launches, for each state of the display."""
-    Setup().build()
-    with ProcessPoolExecutor(12) as pool:
-        tasks = [[pool.submit(run, name, display) for name in names] for display in displays]
+def run_all(names: list[str], setups: tuple[Setup, ...] = (DARK,)) -> list[list[Launch]]:
+    """All launches, for each setup."""
+    for setup in setups:
+        setup.build()
+    with ProcessPoolExecutor(16) as pool:
+        tasks = [[pool.submit(run, name, setup) for name in names] for setup in setups]
         return [[launch for task in found for launch in task.result()] for found in tasks]
 
 
@@ -465,10 +475,10 @@ def main(argv: list[str] | None = None) -> int:
     if unknown := set(args.names) - set(ALL):
         parser.error(f"unknown: {', '.join(sorted(unknown))}")
     if args.names:
-        for launch in run_all(args.names, (args.display,))[0]:
+        for launch in run_all(args.names, (Setup(args.display),))[0]:
             show(launch, args.top)
         return 0
-    dark, shown = run_all(ALL, (False, True))
+    dark, shown = run_all(ALL, (DARK, LIT))
     PAGE.write_text(page(dark, shown), encoding="utf-8", newline="\n")
     print(f"{len(dark)} launches, saved as {PAGE.relative_to(ROOT)}")
     return 0

@@ -1,10 +1,10 @@
 # Kernel Language
 
-A small language with a syntax like C, for pixel shaders on the shader unit and for general kernels (DEC-086). The
+A small language with a syntax like C, for pixel shaders on the shader unit and for general kernels (DEC-087). The
 compiler picks instructions and registers, and finds out what has to run only once for 8 threads.
 
 **Status:** both work in the simulator. Nothing compiled has run on the board yet. The plan is
-`docs/proposals/ISS-047-kernel-language.md`.
+`docs/proposals/ISS-050-kernel-language.md`.
 
 ```c
 // A colorful pattern of three moving waves: along x, along y and around the middle.
