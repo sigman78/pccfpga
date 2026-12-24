@@ -101,6 +101,9 @@ For a trace of `just rtl-trace`, the report begins with a time line. It has one 
   before, the instruction that kept a place in the scoreboard, or one of the 8 places in the memory unit.
 - **Ready, but another warp runs** also has the cycles in which the core stops to write a memory result, because the
   trace does not tell them apart. In the estimate, those are waits for memory.
+- **The estimate** gives a whole wait to what came last, and the RTL side can split it. In `matmul`, for example, a
+  warp waits for the branch of its loop and then for a place in the memory unit, and the estimate counts all of that
+  as memory. So a difference of some points is not an error of the model.
 - **Rows** need not match the warp slots of the hardware, and one warp can have another row in the estimate.
 - A warp begins when its first instruction is in the scoreboard, so the start of a workgroup is an empty piece before.
 - The time line ends after 60,000 instructions, because the page would be too large. The table covers the whole launch.

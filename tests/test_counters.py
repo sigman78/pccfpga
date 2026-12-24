@@ -16,7 +16,7 @@ from sim.asm import parse as assemble
 from sim.core import KernelDescriptor
 from tb import cosim, shader_sim, unit_run
 from tools import bench, measure, rtl_trace
-from tools.trace import clock
+from tools.trace import clock, report
 from tools.trace.reader import Trace
 from tools.trace.report import report_data, summary
 from tools.trace.times import Times
@@ -267,7 +267,7 @@ def test_bench_shows_measurements(tmp_path):
 
 @needs_tools
 @pytest.mark.parametrize("name", ["scan_shuffle", "histogram", "shader/plasma.pcc"])
-def test_the_time_line_of_a_trace(name, tmp_path):
+def test_the_time_line_of_a_trace(name, tmp_path, monkeypatch):
     """It must agree with the counters, with `just trace times` and with the estimate."""
     shader_sim.build(*unit_run.UNIT)
     recorded = rtl_trace.record(name, rtl_trace.Setup(), tmp_path)[0]
@@ -312,3 +312,23 @@ def test_the_time_line_of_a_trace(name, tmp_path):
         recorded.counts.events[kind] for kind in ("loads", "stores", "atomics")
     )
     assert "measured on the RTL | estimate" in summary(report_data(trace))
+    # A page that would be too large ends early
+    monkeypatch.setattr(report, "DETAILED_SPANS", 100)
+    short = report_data(trace)["clock"]
+    assert (
+        0 < short["end"] < page["end"] and short["runs"][0]["states"] == page["runs"][0]["states"]
+    )
+    assert len(short["runs"][0]["warps"]) < len(page["runs"][0]["warps"])
+    assert len(short["accesses"]) < len(page["accesses"])
+
+
+@needs_tools
+def test_a_shader_on_the_core_alone(tmp_path):
+    setup = rtl_trace.Setup(latency=26)
+    setup.build()
+    [recorded] = rtl_trace.record("shader-gradient", setup, tmp_path)
+    trace = Trace(recorded.path)
+    assert recorded.path.name == "shader-gradient-rtl-1.jsonl" and trace.counters is None
+    found = report_data(trace)["clock"]
+    assert found["setup"]["memory"] == "26 cycles"
+    assert found["runs"][0]["cycles"] == pytest.approx(recorded.cycles, abs=20)

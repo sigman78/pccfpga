@@ -178,7 +178,8 @@ def clock_summary(clock: dict) -> list[str]:
     rows.insert(0, ["cycles of the launch", *(run["cycles"] for run in runs)])
     return [
         "## Time of the warps\n",
-        f"Shares of the time of all warps. The estimate is for {clock['profile']}.\n",
+        f"Shares of the time of all warps. The estimate is for {clock['profile']}. It gives a "
+        "whole wait to what came last, and the RTL can split it.\n",
         markdown_table(["state", "measured on the RTL", "estimate"], rows),
     ]
 

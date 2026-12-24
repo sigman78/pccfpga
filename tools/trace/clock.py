@@ -174,6 +174,9 @@ def measured(trace: Trace) -> Clock:
     def result(step: Step) -> tuple[str, str]:
         return ("memory", "memory") if names[step.pc] in MEMORY else ("math", "alu")
 
+    def jumps(step: Step) -> bool:
+        return names[step.pc] in JUMPS and not is_plain_jump(program, step.pc)
+
     def span(step: Step, time: int | None) -> Span:
         at, before, waits = step.at, step.before, []
         time = at["enter"] if time is None else time
@@ -190,12 +193,12 @@ def measured(trace: Trace) -> Clock:
 
         if before and names[before.pc] == "BAR":
             until(at["enter"], "barrier", "barrier", before.pc)
-        elif step.replaced and is_kept_out(step):
+        elif before and jumps(before) and not is_kept_out(step):
+            until(at["enter"], "control", "branch", before.pc)
+        elif step.replaced:
             state, _ = result(step.replaced)
             limit = step.replaced.at["done"] + ENTER + 2  # another warp may be fetched first
             until(min(at["enter"], limit), state, "entry", step.replaced.pc)
-        elif before and names[before.pc] in JUMPS and not is_plain_jump(program, before.pc):
-            until(at["enter"], "control", "branch", before.pc)
         until(at["enter"], "control", "fetch")
         if step.source:
             limit = min(at["ready"], step.source.at["done"] + FORWARD + 1)
