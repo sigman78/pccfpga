@@ -2,7 +2,7 @@
 
 How the RTL is built, for work on its speed. The code is the source, and this page follows it: what the parts must do is
 in `docs/architecture.md`, and what they cost on the chip in `docs/targets/ecp5/README.md`. Numbers are those of the
-shader unit on the ULX3S: 4 physical lanes, a core at 75 MHz.
+shader unit on the ULX3S: two cores at 75 MHz, with 4 physical lanes each.
 
 The pictures come from `docs/diagrams/*.mmd` (Mermaid). After a change, `just diagrams` draws them again. In all of them,
 a thick line is a queue with its size, and a dotted line is a signal back.
@@ -13,7 +13,8 @@ a thick line is a queue with its size, and a dotted line is a signal back.
 ![Blocks of the shader unit in three clock domains](diagrams/shader-unit.svg)
 
 ## Core
-`rtl/gpu_core.sv`. Every instruction passes the same stages, and only memory instructions leave them.
+`rtl/gpu_core.sv`. Every instruction passes the same stages, and only memory instructions leave them. The
+picture shows one of the two cores.
 
 ![Pipeline of the core](diagrams/core-pipeline.svg)
 
@@ -34,6 +35,8 @@ a thick line is a queue with its size, and a dotted line is a signal back.
 - **All address spaces share one path**, in the order of issue. An `LDS` access waits behind a `GLOB` load that misses.
 - **One lane per cycle** passes, whatever the number of physical lanes (ISS-044). A vector access takes 8 cycles.
 - **A store to `GLOB`** sends a request for each active lane. Stores are not merged.
+- **An `ATOM_ADD` to `GLOB`** does so, too, because `memory_port` adds. A unit with one core adds in its cache: it loads
+  the line, and then sends the sum. Until then, no lane behind it goes on, and the same is true for `LDS`.
 
 ## Limits
 Each of these can hold back the parts before it. The names are those in the RTL.

@@ -2,28 +2,30 @@ flowchart TB
   x2["gpu_core, x2"]
   subgraph front["lsu: one lane per cycle, in order"]
     direction LR
-    lane["lane<br/>next active<br/>lane"] --> check["check<br/>alignment,<br/>limits"] --> wait["wait<br/>queue of<br/>8 lanes"] --> tag["tag, compare<br/>direct-mapped,<br/>lines of 32 bytes"] --> act["act<br/>load that misses: 8 requests,<br/>GLOB store: 1 for each lane"]
+    lane["lane<br/>next active<br/>lane"] --> check["check<br/>alignment,<br/>limits"] --> wait["wait<br/>queue of<br/>8 lanes"] --> tag["tag, compare<br/>direct-mapped,<br/>lines of 32 bytes"] --> act["act<br/>load that misses: 8 requests,<br/>GLOB store or ATOM_ADD:<br/>1 for each lane"]
   end
   subgraph back["lsu: data"]
     direction LR
-    data["data<br/>copy a line: 8 cycles,<br/>read, store or add: 1 lane"] --> align["read1, read2,<br/>align"] --> results["results<br/>of 4<br/>instructions"]
+    data["data<br/>copy a line: 8 cycles,<br/>read, store or add: 1 lane"] --> align["read1, read2,<br/>align"] --> results["results<br/>of 8<br/>instructions"]
   end
   arrays[("cache: 2 KB GLOB, 2 KB CONST<br/>LDS: 16 KB")]
   write["gpu_core, write"]
-  shared["memory_port<br/>host and sequencer go first<br/>up to 64 requests without an answer"]
+  other["lsu of the other core"]
+  shared["memory_port<br/>host and sequencer go first, then the cores<br/>in turns of up to 16 requests<br/>ATOM_ADD: reads, adds and writes, 8 at a time<br/>up to 64 requests without an answer"]
   subgraph memory["Memory clock"]
     direction LR
     halves["sdram_port<br/>two halves<br/>of a word"] --> arbiter["mem_arbiter<br/>display first"] --> control["sdram_ctrl<br/>another row: 8 cycles,<br/>refresh every 7.8 us"]
   end
   sdram[("SDRAM<br/>16 bits, at most 200 MB/s")]
 
-  x2 == "4 instructions" ==> front
+  x2 == "8 instructions" ==> front
   front == "queue,<br/>16 lanes" ==> back
-  back -. "ATOM_ADD: act waits<br/>for the sum" .-> front
+  back -. "ATOM_ADD to LDS:<br/>act waits for the sum" .-> front
   back <--> arrays
   back == "in a free cycle,<br/>or with hold" ==> write
   front == "16 requests,<br/>32 without an answer" ==> shared
-  shared == "4 lines" ==> back
+  other ==> shared
+  shared == "4 lines or<br/>old values of ATOM_ADD" ==> back
   shared == "async FIFO, 16" ==> memory
   memory == "async FIFO, 64" ==> shared
   memory <--> sdram

@@ -3,8 +3,11 @@ flowchart TB
   subgraph core_clock["Core clock, 75 MHz"]
     host["host_port<br/>serial port, 3 Mbaud"]
     sequencer["frame_sequencer<br/>registers, launches,<br/>3 framebuffers in turn"]
-    core["gpu_core<br/>8 warps, 4 physical lanes"]
-    shared["memory_port<br/>host first, then sequencer, then core<br/>up to 64 requests without an answer"]
+    subgraph cores["Two cores: each has its program memory, LDS, caches and performance counters"]
+      direction LR
+      core0["gpu_core 0<br/>8 warps, 4 physical lanes"] <-. "take workgroups<br/>in turn" .-> core1["gpu_core 1<br/>8 warps, 4 physical lanes"]
+    end
+    shared["memory_port<br/>host first, then sequencer, then the cores in turns of 16<br/>adds for ATOM_ADD<br/>up to 64 requests without an answer"]
   end
   subgraph memory_clock["Memory clock, 100 MHz"]
     port["sdram_port<br/>makes two 16-bit halves of a word"]
@@ -20,11 +23,11 @@ flowchart TB
 
   pc <--> host
   host -- "registers" --> sequencer
-  host -- "program" --> core
-  sequencer -- "kernel descriptor" --> core
+  host -- "program, the same for both" --> cores
+  sequencer -- "kernel descriptor" --> cores
   host <--> shared
   sequencer -- "shader parameters" --> shared
-  core <-- "32-bit bus" --> shared
+  cores <-- "32-bit bus<br/>of each core" --> shared
   shared == "requests:<br/>async FIFO, 16" ==> port
   port == "answers:<br/>async FIFO, 64" ==> shared
   port <--> arbiter

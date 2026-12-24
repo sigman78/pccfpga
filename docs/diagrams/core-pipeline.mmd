@@ -1,5 +1,6 @@
 flowchart TB
-  dispatch["dispatcher<br/>puts whole workgroups into 8 warp slots, counts warps at barriers"]
+  other["dispatcher of the other core"]
+  dispatch["dispatcher<br/>takes the next workgroup if it has room and it is its turn,<br/>puts it into 8 warp slots, counts warps at barriers"]
   subgraph front["Fetch and decode: one instruction of each warp at a time"]
     direction LR
     select["select<br/>a warp,<br/>round robin"] --> fetch["fetch<br/>at its pc"] --> word["word<br/>instruction memory,<br/>1024 words"] --> raw["(register)"] --> decode["decode<br/>next pc, BRA"]
@@ -16,13 +17,14 @@ flowchart TB
     direction LR
     x1["x1<br/>integer, branch,<br/>address"] --> x2["x2<br/>memory<br/>leaves here"] --> x35["x3 to x5<br/>rest of multiply,<br/>f16, SFU, SHFL"] --> x6["x6<br/>round,<br/>saturate"] --> x7["x7<br/>choose the<br/>result"]
   end
-  memory["lsu<br/>4 memory instructions of all warps together"]
+  memory["lsu<br/>8 memory instructions of all warps together"]
   write["write<br/>registers and predicates; commit, for the test bench"]
 
+  other <-. "workgroup is taken" .-> dispatch
   dispatch --> front --> issue --> operands --> execute
   execute -- "after x7" --> write
   execute -- "at x2: LD, ST, ATOM_ADD" --> memory
-  memory -- "in a free cycle, or after<br/>8 cycles: hold stops load" --> write
+  memory -- "results: in a free cycle,<br/>or after 8 cycles:<br/>hold stops load" --> write
   execute -. "at x1: pc, EXEC.<br/>Next instruction of the<br/>warp after 12 cycles" .-> front
   execute -. "at x5: done.<br/>Result can be used<br/>after 10 cycles" .-> issue
   memory -. "done" .-> issue

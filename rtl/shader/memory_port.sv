@@ -5,9 +5,9 @@
 // answers of each user are in order too, as rtl/lsu.sv needs it (DEC-078).
 //
 // The users from CORES on are cores. They take turns of up to BURST requests, and of whole lines,
-// because the SDRAM has one open row, and takes 8 cycles to open another one. A core can have an atomic addition: a read, after
-// which the port adds and writes the sum. Until then no core gets to this word, so no other access
-// comes between the two (ARCH-044).
+// because the SDRAM has one open row, and takes 8 cycles to open another one. A core can have an
+// atomic addition: a read, after which the port adds and writes the sum. Until then no core gets to
+// this word, so no other access comes between the two (ARCH-044).
 
 module memory_port #(
     parameter int unsigned USERS = 3,
