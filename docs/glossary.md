@@ -75,7 +75,7 @@ Two columns list other words for a term:
 | **Argument** | A word that the host passes to a kernel through `CONST` | Kernel argument | Parameter, which means a target parameter |
 | **Line** | A block of `COALESCE_LINE_BYTES`, the unit of `GLOB` transfers | Coalescing line | Burst, except on the memory bus |
 | **Coalescing** | Merging the lanes' accesses to the same line into one | Merging | |
-| **Bank** | One of the `LDS_BANKS` memories that can be used in parallel | | |
+| **Bank** | One of the `LDS_BANKS` memories that could be used in parallel. The RTL has none yet (ISS-044) | | |
 | **Bank conflict** | Two lanes need one bank in the same beat (SIM-006) | Bank collision | |
 | **Race** | Two accesses to the same bytes whose order is not fixed, at least one a write (SIM-005) | Data race | Hazard, which is about registers in a pipeline |
 | **Framebuffer** | The buffer in `GLOB` that holds an image | Render target | |
@@ -100,7 +100,8 @@ Two columns list other words for a term:
 | **Warp slot** | A place for one resident warp. There are `MAX_WARPS` | Warp context | Slot alone |
 | **Issue** | Sending the next instruction of a warp to execution | | Dispatch |
 | **Scoreboard** | The part of the core that holds back an instruction until older ones of its warp have written the registers it uses | | |
-| **Coalescer**, **LSU** | The part that merges `GLOB` accesses, and the load/store unit that contains it | | |
+| **LSU** | Load/store unit, `rtl/lsu.sv`: does all memory accesses, one lane per cycle (DEC-078) | Memory unit | |
+| **Coalescer** | A part that would merge the lanes' accesses to one line. The RTL has none (ISS-044) | | |
 | **SFU** | Special function unit: `rcp`, `rsq`, `sin` and `cos` by table (ISA-074) | | |
 | **EBR** | Embedded block RAM of the ECP5, 18 Kbit. Say **block RAM** (BRAM) for any FPGA | | |
 | **DSP** | A hardware multiplier block. On ECP5, count `18x18` multipliers, not slices | DSP block, hardware multiplier | DSP slice as a count on ECP5 |

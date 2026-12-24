@@ -1,7 +1,7 @@
 # Architecture Specification
 
-Rev: 0.10
-Last changed: 2026.12.23
+Rev: 0.11
+Last changed: 2026.12.24
 
 IDs follow `docs/conventions.md`.
 
@@ -18,14 +18,14 @@ Graphics rendering is performed via **tile-based compute rasterization** on the 
 
 | ID | Parameter | Default Value | FPGA Rationale |
 | :--- | :--- | :--- | :--- |
-| **ARCH-001** | **Physical Lanes** | `PHYS_LANES = 2` | Keeps crossbars, coalescers, and BRAM register files compact for timing closure |
+| **ARCH-001** | **Physical Lanes** | `PHYS_LANES = 2` | Keeps the datapath and the BRAM register files compact for timing closure |
 | **ARCH-008** | **Warp Size ($W$)** | `WARP_SIZE = 8` threads on every target | Pumped over `WARP_SIZE / PHYS_LANES` back-to-back beats; amortizes instruction fetch & decode |
 | **ARCH-002** | **Resident warps / core** | `MAX_WARPS = 8` | Interleaving warps hides DSP/BRAM latency and DDR stalls without out-of-order logic |
 | **ARCH-003** | **Vector Register File (`vGPR`)** | `VGPR_POOL_PER_LANE = 512` 32-bit words per lane | 8 $\times$ 18Kb EBR (`512 x 36`) per read port. The 1024-word option uses 8 $\times$ 36Kb BRAM (`1024 x 36`) on Artix-7 and UltraScale+ |
-| **ARCH-004** | **Scalar Register File (`sGPR`)** | 64 $\times$ 32-bit / warp | Shared single BRAM across all lanes for uniform pointers, loop bounds, and `EXEC` masks |
+| **ARCH-004** | **Scalar Register File (`sGPR`)** | 64 $\times$ 32-bit / warp | One small file for all lanes, in two BRAM copies (one per read port), for uniform pointers, loop bounds, and saved `EXEC` masks |
 | **ARCH-005** | **Predicate Registers** | 8 $\times$ $W$-bit / warp | `p0` hardwired to all-1s (unconditional); `p1`–`p7` writable per-lane bitmasks |
-| **ARCH-006** | **Shared memory (`LDS`)** | `LDS_BYTES = 16384` in `LDS_BANKS = 4` banks of 32 bits | Holds a full $16 \times 16$ pixel tile (color + Z-buffer) on-chip |
-| **ARCH-007** | **Instruction Memory** | `IMEM_DEPTH = 1024` words of 64 bits | Two 18Kb EBRs (`512 x 36`) side by side, or one 36Kb BRAM in `512 x 72` SDP mode, deliver 1 instruction/cycle |
+| **ARCH-006** | **Shared memory (`LDS`)** | `LDS_BYTES = 16384` | Holds a full $16 \times 16$ pixel tile (color + Z-buffer) on-chip. One 32-bit memory that serves one lane per cycle: the RTL does not use `LDS_BANKS` (ISS-044) |
+| **ARCH-007** | **Instruction Memory** | `IMEM_DEPTH = 1024` words of 64 bits | Four 18Kb EBRs, or two 36Kb BRAMs in `512 x 72` SDP mode, deliver 1 instruction/cycle |
 
 ---
 
@@ -40,7 +40,7 @@ Graphics rendering is performed via **tile-based compute rasterization** on the 
 ### 3.2 Scalar vs. Vector Split
 Inspired by AMDGCN/RDNA:
 - **ARCH-020** **Vector instructions** execute across all lanes and write a register, predicate or memory location only where `(EXEC & pred_mask)[lane] == 1`. Other lanes keep their old value. There are no exceptions. (DEC-013, DEC-020)
-- **ARCH-021** **Scalar instructions** are those whose `rd` is an `sGPR`. They execute once per warp on a lightweight scalar ALU, ignore `EXEC`, need uniform sources, and must have `pred = 0`. `LD` into an `sGPR` is a scalar load. `sr_zero` as `rd` counts as vector. (DEC-004)
+- **ARCH-021** **Scalar instructions** are those whose `rd` is an `sGPR`. They execute once per warp, ignore `EXEC`, need uniform sources, and must have `pred = 0`. `LD` into an `sGPR` is a scalar load. `sr_zero` as `rd` counts as vector. There is no separate scalar ALU: a scalar instruction takes one beat in the pipeline of the vector instructions, on physical lane 0. (DEC-004)
 - **ARCH-022** **Uniform broadcast:** When a vector instruction reads an `sGPR`, a uniform special register or an inline constant, the value is broadcast to all lanes. `sr_lane_id`, `sr_tid_x` and `sr_tid_y` are *varying*: they differ per lane, and scalar instructions reject them. (DEC-012)
 
 ### 3.3 Windowed `vGPR` Addressing
@@ -67,8 +67,8 @@ Without an `else` block, step 1 branches to `.end` and step 2 is left out. ISA-0
 
 | `space` | Name | Scope | Notes |
 | :---: | :--- | :--- | :--- |
-| `00` | **Global (`GLOB`)** | All warps / Host | Flat 32-bit byte-addressed DRAM; coalesced into bursts of `COALESCE_LINE_BYTES` |
-| `01` | **Shared (`LDS`)** | Workgroup | On-chip SRAM of `LDS_BYTES`, in banks of 32-bit words (`bank = (addr >> 2) % LDS_BANKS`) |
+| `00` | **Global (`GLOB`)** | All warps / Host | Flat 32-bit byte-addressed DRAM. Loads go through a cache with lines of `COALESCE_LINE_BYTES`; stores are not merged (DEC-078) |
+| `01` | **Shared (`LDS`)** | Workgroup | On-chip SRAM of `LDS_BYTES`. The RTL has no banks and serves one lane per cycle (ISS-044) |
 | `10` | **Constant (`CONST`)** | Read-only Grid | Uniform broadcast cache for kernel parameters, matrices, and LUTs. `LD` only |
 | `11` | **Local (`LOCAL`)** | Per-thread (rsvd) | Reserved for thread-private stack spills (backed by Global memory) |
 
@@ -109,6 +109,7 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 ---
 
 ## Changelog
+- **0.11** (2026.12.24): Corrected to match the RTL, without a change to what programs see: scalar instructions use lane 0, `LDS` has no banks (ISS-044), `GLOB` accesses are cached but not coalesced (DEC-078), and the block RAMs of the `sGPR`s and the instruction memory.
 - **0.10** (2026.12.23): Applied DEC-079: added ARCH-052, and said who checks the launch limits.
 - **0.9** (2026.12.23): Applied DEC-075: added ARCH-051.
 - **0.8** (2026.12.23): Applied DEC-068: `if/else` uses the branches of `SAVEXEC` and `SETEXEC.xor`.

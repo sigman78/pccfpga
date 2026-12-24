@@ -16,12 +16,12 @@ memory access in `docs/targets/ecp5/memory.md`. What real kernels wait for is in
 `docs/targets/ecp5/limits.md`.
 
 ## Resources
-| Resource | LFE5U-85F | Estimate for the core (`docs/fpga_target_profiles.md`) |
+| Resource | LFE5U-85F | The core with 2 lanes ([below](#size-and-speed-of-the-core)) |
 | :--- | ---: | :--- |
-| 4-input LUTs **[T]** | 83,640 | below 25,000 |
-| Flip-flops **[T]** | 83,640 | |
-| EBR blocks of 18 Kbit **[D]** **[T]** | 208 | about 34 |
-| `18x18` multipliers **[D]** **[T]** | 156 | 10 to 12 |
+| 4-input LUTs **[T]** | 83,640 | 16,109 |
+| Flip-flops **[T]** | 83,640 | 7,767 |
+| EBR blocks of 18 Kbit **[D]** **[T]** | 208 | 36 |
+| `18x18` multipliers **[D]** **[T]** | 156 | 12 |
 | 54-bit ALUs in the DSP slices **[T]** | 78 | |
 | PLLs **[D]** **[T]** | 4 | |
 
@@ -41,12 +41,12 @@ Blocks that Yosys used, with one write and one read port **[M]**:
 | Memory | EBRs | Used for in `ecp5_85f` |
 | :--- | ---: | :--- |
 | `512x32`, 4 byte enables | 1 | One copy of the sGPRs |
-| `1024x32`, 4 byte enables | 2 | One of the 4 `LDS` banks |
+| `1024x32`, 4 byte enables | 2 | The cache, with its halves for `GLOB` and `CONST`. `LDS` is 4 times as deep |
 | `2048x32`, 4 byte enables | 4 | One copy of the vGPRs of one physical lane (4 lanes of the warp x 512) |
 | `1024x64` | 4 | Instruction memory |
 
-These sizes confirm the EBR estimate: 16 for vGPRs (2 physical lanes, 2 copies), 2 for sGPRs, 8 for `LDS` and 4
-for instructions.
+Together: 16 for vGPRs (2 physical lanes, 2 copies), 2 for sGPRs, 8 for `LDS`, 2 for
+the cache and 4 for instructions. The tables of the `SFU` take the other 4 of the 36.
 
 ### Write block RAM like this
 ```systemverilog

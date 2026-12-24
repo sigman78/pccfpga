@@ -23,7 +23,7 @@ Hardware multithreading across 8 resident warps replaces classic out-of-order CP
 ## 2. Target Microarchitecture Specification
 
 ### 2.1 Pipeline Stages (Primitive-Driven)
-**Built in M3 and M5 (DEC-076, DEC-080).** The comment at the top of `rtl/gpu_core.sv` lists them. There are no handshakes between the stages behind issue, because nothing there ever stops. All instructions pass the same 6 execute stages, and only memory accesses finish outside. The text below is the first plan.
+**Built in M3 and M5 (DEC-076, DEC-080).** The comment at the top of `rtl/gpu_core.sv` lists them. There are no handshakes between the stages behind issue, because nothing there ever stops. All instructions pass the same execute stages (6 then, 7 since DEC-084), and only memory accesses finish outside. The text below is the first plan.
 
 Let FPGA BRAM output registers and DSP pipeline stages dictate depth (~6–7 stages). **All inter-stage boundaries (Fetch/Decode, Issue/Execute, LSU/DRAM) must use explicit `valid`/`ready` handshakes** so adding pipeline registers for Fmax never breaks control FSMs.
 
