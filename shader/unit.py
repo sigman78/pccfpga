@@ -48,7 +48,8 @@ class Register(IntEnum):
     CLOCK_HZ = 22
     SCREEN = 23
     FINISHED = 24  # the framebuffer with the last image
-    CORE = 63  # write: whose counters to read. Read: how many cores there are
+    # Write: whose counters to read. Read: how many cores there are, plus counters.REFETCHED
+    CORE = 63
 
     @property
     def address(self) -> int:

@@ -23,6 +23,7 @@ EVENTS += ("bus_busy", "refetched")
 COUNT = len(KINDS) + len(STATES) + len(EVENTS)
 FIRST = 25  # register
 ADDRESS = REGISTERS + 4 * FIRST
+REFETCHED = 1 << 8  # in `Register.CORE`: this hardware counts refetched lines
 
 # How tables group the kinds
 MATH = ("multiply", "f16", "sfu")
@@ -58,17 +59,22 @@ class Counts:
         return sum(both[name] for name in names) / (self.cycles * self.cores)
 
     @property
-    def refetched(self) -> float:
-        """The share of the lines that the cache had lost just before."""
-        return self.events.get("refetched", 0) / max(self.events["lines"], 1)
+    def refetched(self) -> float | None:
+        """The share of the lines that the cache had just lost. None if nothing counts them."""
+        if "refetched" not in self.events:
+            return None
+        return self.events["refetched"] / max(self.events["lines"], 1)
 
     @property
     def busy(self) -> float:
         return self.share(*BEATS)
 
 
-def parse(words: Sequence[int], cycles: int) -> Counts:
-    """`words` are the COUNT registers from FIRST on, and `cycles` is CYCLES of the same launch."""
+def parse(words: Sequence[int], cycles: int, refetched: bool = True) -> Counts:
+    """`words` are the COUNT registers from FIRST on, and `cycles` is CYCLES of the same launch.
+
+    Without `refetched`, the hardware does not count such lines (`just bitstream --refetched`).
+    """
     if len(words) != COUNT:
         raise ValueError(f"{len(words)} counters, but there are {COUNT}")
     states_at, events_at = len(KINDS), len(KINDS) + len(STATES)
@@ -78,6 +84,8 @@ def parse(words: Sequence[int], cycles: int) -> Counts:
         dict(zip(STATES, words[states_at:events_at], strict=True)),
         dict(zip(EVENTS, words[events_at:], strict=True)),
     )
+    if not refetched:
+        del counts.events["refetched"]
     if cycles and not any(words):
         raise ValueError("this hardware has no performance counters (`just bitstream`)")
     if (total := sum(counts.kinds.values())) != cycles:
@@ -121,7 +129,7 @@ def describe(counts: Counts) -> str:
 
 def thrashes(counts: Counts) -> bool:
     """Whether lines that replace each other in the cache cost time. The limits are a choice."""
-    return counts.refetched >= 0.4 and counts.share("line", "copy") >= 0.05
+    return (counts.refetched or 0) >= 0.4 and counts.share("line", "copy") >= 0.05
 
 
 def limit(counts: Counts) -> str:

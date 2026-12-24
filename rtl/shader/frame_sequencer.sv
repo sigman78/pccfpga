@@ -15,7 +15,8 @@ module frame_sequencer
     parameter int unsigned CLK_HZ = 75_000_000,
     parameter int unsigned WIDTH = 320,
     parameter int unsigned HEIGHT = 240,
-    parameter int unsigned CORES = 1
+    parameter int unsigned CORES = 1,
+    parameter bit REFETCHED = 1'b0  // the cores count refetched lines
 ) (
     input logic clk,
     input logic rst,
@@ -71,7 +72,9 @@ module frame_sequencer
     R_CLOCK_HZ,
     R_SCREEN,
     R_FINISHED,
-    R_CORE = 6'd63  // write: whose counters to read. Read: how many cores there are
+    // Write: whose counters to read. Read: how many cores there are, and in bit 8 whether they count
+    // refetched lines
+    R_CORE = 6'd63
   } reg_e;
 
   typedef enum logic [1:0] {
@@ -201,7 +204,7 @@ module frame_sequencer
       R_CLOCK_HZ: reg_data <= CLK_HZ;
       R_SCREEN: reg_data <= {16'(HEIGHT), 16'(WIDTH)};
       R_FINISHED: reg_data <= 32'(finished_buffer);
-      R_CORE: reg_data <= CORES;
+      R_CORE: reg_data <= CORES | 32'(REFETCHED) << 8;
       default: reg_data <= '0;
     endcase
 

@@ -348,8 +348,11 @@ def events_table(found: list[Measured]) -> list[Row]:
     names = [name.replace("_", " ") for name in counters.EVENTS]
     rows = [["kernel", *names, "of lines"]]
     for m in found:
-        events = [f"{count:,}" for count in m.counts.events.values()]
-        rows.append([m.name, *events, percent(m.counts.refetched)])
+        events = [
+            f"{m.counts.events[n]:,}" if n in m.counts.events else "-" for n in counters.EVENTS
+        ]
+        again = m.counts.refetched
+        rows.append([m.name, *events, "-" if again is None else percent(again)])
     return rows
 
 
@@ -493,8 +496,8 @@ def page(runs: Runs) -> str:
         "What the oldest access did in idle cycles of the memory unit, with two cores": (
             states_table(two)
         ),
-        "Events, with one core": events_table(one),
-        "Events, with two cores": events_table(two),
+        "Events in simulation, with one core": events_table(list(runs["unit-1"].values())),
+        "Events in simulation, with two cores": events_table(list(runs["unit-2"].values())),
         "Board and simulation, with one core": compare_rows(one, runs["unit-1"]),
         "Board and simulation, with two cores": compare_rows(two, runs["unit-2"]),
     }

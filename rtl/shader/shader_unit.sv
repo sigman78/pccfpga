@@ -18,7 +18,9 @@ module shader_unit
     parameter int unsigned READ_DELAY = 6,
     parameter int unsigned SCALE = 2,  // display pixels per pixel, in both directions
     parameter int unsigned CORES = 1,  // up to 4
-    parameter int unsigned COUNTERS = 1  // 0: without performance counters, for a faster clock
+    // 0: no performance counters, 1: all but that of refetched lines, which needs a second memory of tags,
+    // 2: all
+    parameter int unsigned COUNTERS = 2
 ) (
     input logic clk_core,
     input logic rst_core,
@@ -151,7 +153,9 @@ module shader_unit
     always_comb begin
       counted = events[n];
       counted.running = running;
-      if (COUNTERS == 0) counted = '0;  // synthesis then removes all that belongs to them
+      // Synthesis removes all that belongs to what is not counted.
+      if (COUNTERS < 2) counted.refetched = 1'b0;
+      if (COUNTERS == 0) counted = '0;
     end
     perf_counters counters (
         .clk(clk_core),
@@ -192,7 +196,8 @@ module shader_unit
       .CLK_HZ(CORE_HZ),
       .WIDTH(640 / SCALE),
       .HEIGHT(480 / SCALE),
-      .CORES(CORES)
+      .CORES(CORES),
+      .REFETCHED(COUNTERS >= 2)
   ) sequencer (
       .clk(clk_core),
       .rst(rst_core),

@@ -119,9 +119,12 @@ class Board:
     def counts(self) -> counters.Counts:
         """What the last launch or image did. A shader that runs all the time disturbs this."""
         cycles, found = self.get(Register.CYCLES), []
-        for core in range(max(1, self.get(Register.CORE))):
+        cores = self.get(Register.CORE)
+        refetched = bool(cores & counters.REFETCHED)
+        for core in range(max(1, cores % counters.REFETCHED)):
             self.write(Register.CORE.address, [core])
-            found.append(counters.parse(self.read(counters.ADDRESS, counters.COUNT), cycles))
+            words = self.read(counters.ADDRESS, counters.COUNT)
+            found.append(counters.parse(words, cycles, refetched))
         return counters.merge(found)
 
     def image(self) -> list[int]:

@@ -149,7 +149,9 @@ class Session:
 
     async def counts(self) -> None:
         found = []
-        for core in range(await self.get(Register.CORE)):
+        cores = await self.get(Register.CORE)
+        assert cores & counters.REFETCHED
+        for core in range(cores % counters.REFETCHED):
             await self.host.write(Register.CORE.address, [core])
             words = await self.host.read(counters.ADDRESS, counters.COUNT)
             found.append(counters.parse(words, self.result.cycles[-1]))

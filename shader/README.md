@@ -125,7 +125,8 @@ runs, and stay until the next one.
 
 **Events:** `instructions`, and of these `scalar` (once per warp), `loads`, `stores` and `atomics`; `lanes` that the
 memory unit served, `lines` and `writes` that it requested, and `bus_busy` cycles in which a request waited for the bus.
-`refetched` lines are those that their set of the cache had lost just before.
+`refetched` lines are those that their set of the cache had lost just before. The bitstream counts them only if it is
+built with `--refetched` (DEC-104), and tables show a `-` otherwise. In simulation they are always counted.
 
 - **A wait says where time was lost, not what a change would win.** Another limit may take its place. Compare two runs
   with `just measure --against FILE` for that.

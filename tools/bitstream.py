@@ -170,7 +170,7 @@ def build(
     seeds: int,
     need: int,
     check: bool = False,
-    count: bool = True,
+    count: int = 1,
     cores: int = 2,
 ) -> tuple[bool, Path | None]:
     """Whether enough placements reach every clock, and the bitstream of the best one."""
@@ -180,7 +180,7 @@ def build(
     clock = frequency(dividers)
     print(f"core at {float(clock) / 1e6:.2f} MHz with {cores} x {lanes} lanes", flush=True)
     parameters = {"PHYS_LANES": lanes, "SCALE": scale, "CORE_HZ": round(clock)}
-    parameters |= {"COUNTERS": int(count), "CORES": cores}
+    parameters |= {"COUNTERS": count, "CORES": cores}
     names = ("PLL_REFERENCE", "PLL_FEEDBACK", "PLL_OUTPUT")
     synthesize(folder, parameters | dict(zip(names, dividers, strict=True)))
     wanted = required(float(clock))
@@ -244,7 +244,9 @@ def main() -> None:
     parser.add_argument("--lanes", type=int, default=4, choices=(2, 4))
     parser.add_argument("--cores", type=int, default=2, choices=(1, 2), help="default 2")
     parser.add_argument("--scale", type=int, default=2, choices=(1, 2), help="1: 640 x 480 pixels")
-    parser.add_argument("--no-counters", action="store_true", help="leave out the counters")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--no-counters", action="store_true", help="leave out the counters")
+    group.add_argument("--refetched", action="store_true", help="count refetched lines as well")
     parser.add_argument("--seeds", type=int, default=8, help="number of placements (default 8)")
     parser.add_argument("--need", type=int, help="that must reach every clock (default: 3 of 4)")
     parser.add_argument("--check", action="store_true", help="only see whether enough of them do")
@@ -258,7 +260,8 @@ def main() -> None:
         parser.error("--check makes no bitstream that --load could take")
     try:
         options = (args.name, args.mhz, args.lanes, args.scale, args.seeds, need, args.check)
-        passed, bitstream = build(*options, not args.no_counters, args.cores)
+        count = 0 if args.no_counters else 2 if args.refetched else 1
+        passed, bitstream = build(*options, count, args.cores)
         if args.check:
             sys.exit(not passed)
         if bitstream is None:

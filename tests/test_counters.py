@@ -80,6 +80,10 @@ def test_sums_and_words():
     assert counters.describe(lanes) == "beats 100%, nothing else"
 
     words = {"stages": 0, "atomic": 0, "line": 30, "lines": 10}
+    unknown = parse(
+        [*example(**words).kinds.values(), *[0] * 5, 30, 0, 0, *[0] * len(EVENTS)], 170, False
+    )
+    assert unknown.refetched is None and "lost" not in counters.describe(unknown)
     assert counters.limit(example(**words, refetched=3)) == "memory 18%, line 18%"
     full = example(**words, refetched=9)
     assert counters.limit(full) == "memory 18%, line 18%, refetched 90%"
