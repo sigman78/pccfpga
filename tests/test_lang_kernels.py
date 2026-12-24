@@ -16,7 +16,7 @@ from sim.memory import Memory
 from sim.sanitizers import MemoryFault
 from stress import histogram, sobel
 from stress.host import Host
-from tests.test_lang import RandomFlow
+from tests.test_lang import RandomFlow, RandomPairs
 
 ROOT = Path(__file__).resolve().parent.parent
 BLOCK, GRID = (8, 2), (2, 2)  # of the small kernels here
@@ -211,6 +211,40 @@ def test_loads_stay_between_the_stores():
     assert output(body) == [2 + 10 + 2 + 66] * THREADS
 
 
+def test_a_new_value_does_not_overtake_who_reads_the_old_one():
+    """The load is slow, and the constant could be there at once."""
+    data = np.arange(THREADS + 20, dtype=np.uint32)
+    body = """
+        u32 total = 0;
+        u32 factor = u32(i);
+        i32 n = 0;
+        while (true) {
+            if (n == 12) break;
+            n++;
+            total += (data[i + n - 1] ^ 3) * factor;
+            factor = 5;
+        }
+        out[i] = total;"""
+    wanted = [(i ^ 3) * i + sum(((i + n) ^ 3) * 5 for n in range(1, 12)) for i in range(THREADS)]
+    assert output(body, data, parameters=", global u32 *data") == wanted
+
+
+def test_a_pair_does_not_move_a_load_in_front_of_a_store():
+    small = np.zeros(THREADS, np.float16)
+    body = """
+        f16 h = f16(i);
+        f16 a = h * 2.0 + 1.0;
+        a = max(a, 3.0);
+        small[i] = h;
+        f16 b = small[i] * 4.0 + 5.0;
+        b = max(b, 7.0);
+        out[i] = u32(a + b);"""
+    k = kernel(f"{INDEX} {body}", "global u32 *out, global f16 *small")
+    assert sum(i.type == "f16x2" for i in k.program().instrs) == 2
+    found = output(body, small.view(np.uint16), parameters=", global f16 *small")
+    assert found == [max(2 * i + 1, 3) + max(4 * i + 5, 7) for i in range(THREADS)]
+
+
 def test_atomics_and_barriers():
     body = """
         shared u32 count[2];
@@ -301,12 +335,15 @@ def test_the_listing_of_a_kernel():
 # Random kernels ----------------------------------------------------------------------------------
 
 
-class RandomKernel(RandomFlow):
+class RandomKernel(RandomPairs):
     """Adds loads, stores and atomics to random control flow. Each thread has its own 4 words."""
+
+    known = "g"  # an f16 that is there from the start
 
     def __init__(self, seed: int):
         super().__init__(seed)
-        self.names |= {"f16": ["h"], "u32": ["p"], "q16_16": ["s"]}
+        self.names |= {"f16": ["h", "g"], "u32": ["p"], "q16_16": ["s"]}
+        self.groups = [["h", "g"], ["g", "h"]]
         self.counters: list[str] = []  # from 0 to 20, of the loops around the current place
 
     def place(self) -> str:
@@ -370,13 +407,22 @@ class RandomKernel(RandomFlow):
         if kind < 0.22:
             a = self.rng.choice(self.names["u32"])
             return f"atomic_add(bins[{a} & 7], {self.value('u32', 0)});"
-        return super().statement(depth, loops)
+        if kind < 0.36:  # two f16 next to each other in memory
+            at, group = self.rng.randrange(3), (self.rng.choice(self.groups[-4:]) * 2)[:2]
+            if self.rng.random() < 0.5 or not all((n, "f16") in self.free for n in group):
+                values = [self.rng.choice([name, f"{name} * 0.5 + 1.0"]) for name in group]
+                return " ".join(f"small[i * 4 + {at + n}] = {v};" for n, v in enumerate(values))
+            return " ".join(f"{v} = small[i * 4 + {at + n}];" for n, v in enumerate(group))
+        if kind < 0.6:
+            return super().statement(depth, loops)
+        return RandomFlow.statement(self, depth, loops)
 
     def exit(self, loops: int) -> str:
         return super().exit(loops) if loops and self.rng.random() < 0.8 else " return;"
 
     def body(self) -> str:
-        start = "f16 h = f16(i) * 0.25 - 3.0; q8_24 q = -1.625; q16_16 s = 2.5; u32 p = 0x12345678;"
+        start = "f16 h = f16(i) * 0.25 - 3.0; f16 g = f16(thread) * -0.5;"
+        start += " q8_24 q = -1.625; q16_16 s = 2.5; u32 p = 0x12345678;"
         start += " for (i32 n = 0; n < 4; n++) mine[i * 4 + n] = u32(n);"
         first = " ".join(self.statement(0, 0) for _ in range(3))
         text = f"{start} {first} {self.block(3, 0, False)} out[i] = {self.everything()};"
@@ -400,6 +446,8 @@ def check_random(seed: int) -> None:
     data = np.random.default_rng(seed).integers(0, 1 << 32, 2048, np.uint32)
     mine, bins = np.zeros(4 * THREADS, np.uint32), np.zeros(8, np.uint32)
     wide = np.arange(21 * THREADS, dtype=np.uint32)
+    small = (np.arange(4 * THREADS) / 8 - 9).astype(np.float16).view(np.uint16)
     parameters = ", global u32 *data, global u32 *mine, global u32 *bins, global u32 *wide"
+    parameters += ", global f16 *small"
     body = f"out[i] = 0; {RandomKernel(seed).body()}"
-    output(body, data, mine, bins, wide, parameters=parameters)
+    output(body, data, mine, bins, wide, small, parameters=parameters)

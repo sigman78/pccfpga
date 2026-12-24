@@ -4,6 +4,7 @@ import random
 import struct
 import subprocess
 import sys
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from lang import emit, machine, registers
 from lang.ir import Value, compute, walk
 from lang.ir import interpret as run
 from lang.listing import listing, loop_of_pixels
+from lang.schedule import schedule
 from lang.shader import CompiledShader, Pixels, interpret
 from lang.source import CompileError, Source
 from shader.gallery import SHADERS
@@ -20,6 +22,7 @@ from shader.toy import STAGE
 from shader.unit import SECOND, simulate
 from sim import f16
 from sim.asm import Program
+from tools.trace.cost import load_costs
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = sorted((ROOT / "shader").glob("*.pcc"))
@@ -747,15 +750,43 @@ def test_an_order_that_needs_too_many_registers_is_not_used(monkeypatch):
     assert image(f"{body} return r;") == wanted
 
 
-def backwards(code):
-    """Another correct order: all that needs no result of its part comes first."""
-    from lang import schedule as module
+def backwards(code, costs):
+    """Another correct order: results take so long that everything else comes first."""
+    return schedule(code, replace(costs, latency=dict.fromkeys(costs.latency, 100_000)))
 
-    step, module.STEP = module.STEP, 0
-    try:
-        return module.schedule(code)
-    finally:
-        module.STEP = step
+
+def ordered(nodes: list[machine.Node], **latency: int) -> list[int]:
+    """The places that the nodes had before, in their new order."""
+    costs = load_costs()["ecp5_85f"]
+    found = schedule(nodes, replace(costs, latency={**costs.latency, **latency}))
+    return [next(n for n, node in enumerate(nodes) if node is one) for one in found]
+
+
+def test_the_order_follows_the_costs_of_the_target():
+    """The chain of the load comes first only if loads are slower than the other chain."""
+    a, b, c, d, e = (machine.Register("v", "u32") for _ in range(5))
+    zero = machine.Operand(None, "u32")
+    nodes = [
+        machine.Node("MUL", ("u32",), a, [zero, zero]),
+        machine.Node("MUL", ("u32",), b, [machine.Operand(a, "u32"), zero]),
+        machine.Node("LD", ("b32", "glob"), c, [zero, zero], 0),
+        machine.Node("ADD", ("u32",), d, [machine.Operand(b, "u32"), machine.Operand(c, "u32")]),
+        machine.Node("ADD", ("u32",), e, [machine.Operand(d, "u32"), zero]),
+    ]
+    assert ordered(nodes, memory=1, multiply=50) == [0, 2, 1, 3, 4]
+    assert ordered(nodes, memory=500, multiply=50) == [2, 0, 1, 3, 4]
+
+
+def test_a_new_value_waits_for_those_who_read_the_old_one():
+    a, b, c, old = (machine.Register("v", "u32") for _ in range(4))
+    zero = machine.Operand(None, "u32")
+    nodes = [
+        machine.Node("LD", ("b32", "glob"), a, [zero, zero], 0),
+        machine.Node("ADD", ("u32",), b, [machine.Operand(a, "u32"), machine.Operand(old, "u32")]),
+        machine.Node("MOVI", (), old, [], 5),
+        machine.Node("ADD", ("u32",), c, [machine.Operand(b, "u32"), machine.Operand(old, "u32")]),
+    ]
+    assert ordered(nodes) == [0, 1, 2, 3]
 
 
 TWO_AT_A_TIME = """
@@ -991,6 +1022,8 @@ class RandomPairs(RandomFlow):
     Some of them hold bits that no f16 instruction would give, such as those of a denormal.
     """
 
+    known = "x"
+
     def __init__(self, seed: int):
         super().__init__(seed)
         self.groups: list[list[str]] = [["x", "f16(column)"], ["x", "y"]]
@@ -1010,7 +1043,7 @@ class RandomPairs(RandomFlow):
         bits = [
             f"f16.bits({rng.choice(['5_u32', '0x8003_u32', '0x7D01_u32', 'u32(column)'])})",
             "0.5",
-            "x",
+            self.known,
         ]
         k = rng.choice([[self.typed("f16")] * 3, [self.typed("f16") for _ in range(3)]])
         test = self.condition(0)

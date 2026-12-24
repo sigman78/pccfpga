@@ -45,7 +45,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | :--- | :--- |
 | `spec/isa.yaml` | Only source for opcodes, bitfields, legal modifiers, stages and static types |
 | `spec/targets.yaml` | Only source for target parameters and profiles |
-| `spec/costs.yaml` | Costs per profile, for estimates by the trace tools. Measured for `ecp5_85f` |
+| `spec/costs.yaml` | Costs per profile, for estimates by the trace tools and for the order of instructions in `lang/`. Measured for `ecp5_85f` |
 | `docs/architecture.md`, `docs/isa.md`, `docs/verification.md` | Specs (`ARCH`, `ISA`, `SIM` requirements) |
 | `docs/microarchitecture.md`, `docs/diagrams/` | Block structure of the RTL, with pictures. `tools/diagrams.py` draws them |
 | `docs/fpga_target_profiles.md` | Target profiles and launch limits (`TGT` requirements) |

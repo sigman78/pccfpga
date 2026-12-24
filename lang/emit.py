@@ -8,6 +8,7 @@ from lang.registers import allocate, same_kind
 from lang.schedule import schedule
 from lang.source import CompileError, Position
 from sim.asm import P0, C, Kernel, Pred, Program, Reg, bitcast
+from tools.trace.cost import Costs
 
 OPPOSITE = {"z": "nz", "nz": "z"}
 
@@ -15,11 +16,11 @@ OPPOSITE = {"z": "nz", "nz": "z"}
 Places = list[Position | None]  # where in the source each instruction comes from
 
 
-def emit(program: Block) -> tuple[Program, Places]:
+def emit(program: Block, costs: Costs) -> tuple[Program, Places]:
     # The allocator changes nodes, so each try has its own.
     code, numbers = _number(Lowering(program).code)
     try:
-        faster = _number(schedule(Lowering(program).code))
+        faster = _number(schedule(Lowering(program).code, costs))
     except CompileError:  # values that live longer need more registers
         faster = None
     if faster and len(faster[0]) <= len(code):  # they may also need copies, or loads again

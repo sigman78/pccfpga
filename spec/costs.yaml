@@ -1,9 +1,10 @@
-# Costs of instructions, for estimates by tools/trace only (SIM-014).
+# Costs of instructions, for estimates by tools/trace (SIM-014), and for the compiler in lang/ to choose
+# the order of instructions.
 #
 # Those of ecp5_85f are measured on the RTL (DEC-077): `python -m tools.study_instructions` repeats
 # that and compares. `memory` is measured with the SDRAM of the ULX3S and a core at 75 MHz. The simulator never
 # reads this file. The costs are not in isa.yaml, because they describe an implementation and not the
-# ISA: they differ between targets, and changing them does not change any program.
+# ISA: they differ between targets, and changing them does not change the result of any program.
 
 # A profile with the name of a target describes that target. The others are made up, to try out an
 # idea. A profile starts from the costs below and may replace any of them. `target` names the

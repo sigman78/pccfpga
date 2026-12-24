@@ -8,35 +8,52 @@ order of the source, because values that live longer need more registers.
 from collections import defaultdict
 
 from lang.machine import Code, Node, Register
+from tools.trace.cost import F16_ARITHMETIC, Costs
 
-# Cycles until a result can be used, about as in spec/costs.yaml. They only guide the order.
-LATENCY = {"const": 22, "lds": 30, "glob": 50}
-ARITHMETIC = 10
-STEP = 10  # cycles between two instructions of a warp, while others run in between
 MOVABLE = frozenset(
     "ADD SUB MUL MULHI MIN MAX FMA CVT AND OR XOR SHL SHR PACK UNPACK MOVI SEL CMP PLOG SFU COPY "
     "LD ST ATOM_ADD".split()
 )
 
 
-def schedule(code: Code) -> Code:
+def schedule(code: Code, costs: Costs) -> Code:
     found: Code = []
     part: list[Node] = []
-    copies = _copies(code)
+    copies, times = _copies(code), _Times(costs)
     for item in code:
         if isinstance(item, Node) and item.name in MOVABLE and not item.guard:
             part.append(item)
             continue
-        found += _order(part, copies)
+        found += _order(part, copies, times)
         found.append(item)
         part = []
-    return found + _order(part, copies)
+    return found + _order(part, copies, times)
 
 
-def _latency(node: Node) -> int:
-    if node.name in ("LD", "ATOM_ADD"):
-        return LATENCY[node.mods[-1]]
-    return ARITHMETIC
+class _Times:
+    """How long instructions take on the target, from spec/costs.yaml."""
+
+    def __init__(self, costs: Costs):
+        self.costs = costs
+
+    def latency(self, node: Node) -> int:
+        """Cycles until the result can be used. Loads from `GLOB` are expected to miss."""
+        if node.name in ("LD", "ATOM_ADD"):
+            space = node.mods[-1]
+            return self.costs.latency["memory" if space == "glob" else space]
+        if node.name == "COPY":  # mostly both become one register, and this no instruction
+            return 0
+        half = node.mods and node.mods[0] in ("f16", "f16x2") and node.name in F16_ARITHMETIC
+        return self.costs.latency["f16" if half else self.costs.classes[node.name]]
+
+    def turn(self, node: Node) -> int:
+        """Cycles until this warp has its next turn, if all the others do the same."""
+        if node.name == "COPY":
+            return 0
+        target = self.costs.target
+        varying = node.result.kind != "s" if node.result else True
+        beats = target.warp_size // target.phys_lanes if varying else self.costs.occupancy["scalar"]
+        return target.max_warps * beats
 
 
 def _copies(code: Code) -> dict[int, list[int]]:
@@ -54,7 +71,7 @@ def _copies(code: Code) -> dict[int, list[int]]:
     return found
 
 
-def _needs(nodes: list[Node], copies: dict[int, list[int]]) -> list[dict[int, int]]:
+def _needs(nodes: list[Node], copies: dict[int, list[int]], times: _Times) -> list[dict[int, int]]:
     """For each node, those that must come before it, and how many cycles before."""
     needs: list[dict[int, int]] = [{} for _ in nodes]
     writer: dict[int, int] = {}  # by the id of a register
@@ -67,16 +84,14 @@ def _needs(nodes: list[Node], copies: dict[int, list[int]]) -> list[dict[int, in
 
     for n, node in enumerate(nodes):
         read = {id(o.reg) for o in node.reads if isinstance(o.reg, Register)}
-        if node.keeps:
-            read.add(id(node.result))
         for reg in read:
             if reg in writer:
-                after(n, writer[reg], _latency(nodes[writer[reg]]))
+                after(n, writer[reg], times.latency(nodes[writer[reg]]))
         if node.result:
             reg = id(node.result)
             for earlier in readers[reg]:
                 after(n, earlier)
-            if reg in writer:
+            if reg in writer:  # also if each writes one half
                 after(n, writer[reg])
             for old in copies.get(reg, ()):
                 for earlier in readers[old]:
@@ -92,18 +107,19 @@ def _needs(nodes: list[Node], copies: dict[int, list[int]]) -> list[dict[int, in
     return needs
 
 
-def _order(nodes: list[Node], copies: dict[int, list[int]]) -> list[Node]:
+def _order(nodes: list[Node], copies: dict[int, list[int]], times: _Times) -> list[Node]:
     if len(nodes) < 3:
         return nodes
-    needs = _needs(nodes, copies)
+    needs = _needs(nodes, copies, times)
     followers: list[list[tuple[int, int]]] = [[] for _ in nodes]
     for n, before in enumerate(needs):
         for earlier, cycles in before.items():
             followers[earlier].append((n, cycles))
+    turn = [times.turn(node) for node in nodes]
     # How long everything that waits for a node takes at least.
     height = [0] * len(nodes)
     for n in reversed(range(len(nodes))):
-        height[n] = max((max(c, STEP) + height[m] for m, c in followers[n]), default=0)
+        height[n] = max((max(c, turn[n]) + height[m] for m, c in followers[n]), default=0)
     left = [len(before) for before in needs]
     ready = {n: 0 for n, count in enumerate(left) if not count}  # and from when on
     found, now = [], 0
@@ -118,5 +134,5 @@ def _order(nodes: list[Node], copies: dict[int, list[int]]) -> list[Node]:
             needs[n][best] = first + cycles
             if not left[n]:
                 ready[n] = max(needs[n].values())
-        now = first + STEP
+        now = first + turn[best]
     return found

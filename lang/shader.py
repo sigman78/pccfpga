@@ -5,7 +5,7 @@ from fractions import Fraction
 from functools import cached_property, lru_cache
 from pathlib import Path
 
-from lang.build import finish, make
+from lang.build import COSTS, finish, make
 from lang.check import Checker, Local, Result, Vector
 from lang.emit import Places
 from lang.ir import Block, Graph, If, Leave, Loop, Machine, Scope, Set, Value
@@ -27,13 +27,14 @@ def prelude() -> Module:
 @dataclass(frozen=True)
 class CompiledShader:
     source: Source
+    costs: str = COSTS  # the profile of spec/costs.yaml to make it fast for
     _made: dict[tuple[int, int], tuple[Program, Places]] = field(
         default_factory=dict, compare=False
     )
 
     @classmethod
-    def load(cls, path: Path) -> "CompiledShader":
-        shader = cls(Source(str(path), path.read_text(encoding="utf-8")))
+    def load(cls, path: Path, costs: str = COSTS) -> "CompiledShader":
+        shader = cls(Source(str(path), path.read_text(encoding="utf-8")), costs)
         _ = shader.parameters  # find most mistakes now
         return shader
 
@@ -152,7 +153,7 @@ class CompiledShader:
 
     def make(self, width: int, height: int) -> tuple[Program, Places]:
         if (width, height) not in self._made:
-            self._made[width, height] = make(self.tree(width, height))
+            self._made[width, height] = make(self.tree(width, height), self.costs)
         return self._made[width, height]
 
 

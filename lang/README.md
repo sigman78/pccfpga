@@ -168,7 +168,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | `a / b` | `f16`, rounded twice, or `u32` by a constant. There is no divider for anything else |
 | `a % b` | Only `u32` by a power of 2 |
 | `a * b + c` | May be rounded once, as one `FMA`. `fma` always is |
-| `a + 0.0`, `a - 0.0`, `a * 1.0` | Are `a`. For `f16`, C would turn -0.0 into 0.0 in the first one |
+| `a + 0.0`, `a - 0.0`, `a * 1.0` | Are `a`, with no instruction. For `f16`, C would turn -0.0 into 0.0 in the first one, and the instruction would turn denormals into 0 and change the bits of a NaN |
 | Fixed-point `a * b` | Rounds half up. `T.mul` rounds down without `.rnd` |
 | `a << b` | Uses the low 5 bits of `b` |
 | `c ? a : b`, `a && b` | Both sides are computed, unless one uses memory. This changes no result, and `i < n && a[i] > 0` never reads out of range |
@@ -180,11 +180,15 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else reads the counter |
 | Sums | Forms `FMA`. Adds the fixed and uniform parts of an integer or fixed-point sum first |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
-| Order | Starts loads early, and puts something else between a value and its first use |
+| Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |
 | `f16` | Does two equal operations with one `f16x2` instruction, if they do not need each other. Two values may share a register |
 
 **To help with `f16` pairs,** write the same steps for each value, as vectors do. Multiplying both by the same varying
 number needs one instruction more, to have that number twice. Constants cost nothing.
+
+**The profile** is `four_lanes`, the board, unless you name another: `just compile FILE.pcc --costs ecp5_85f`, or
+`CompiledKernel(source, name, costs)`. Only the order of instructions depends on it, so a program gives the same result
+on every target. After new measurements in `spec/costs.yaml`, the compiler uses them by itself.
 
 ## How the compiler is tested
 `tests/test_lang.py` compares three things on every bit: the compiled program in the simulator, an interpreter that knows
@@ -198,7 +202,7 @@ compares all of memory.
 | `julia`, `ball`, 320 × 240 | 3.7% and 12.9% fewer |
 | `lattice`, 160 × 120 | 3.0% fewer |
 | `matmul`, 48 × 48 | 21.6% fewer than `matmul`, 11.2% fewer than `matmul_tuned` |
-| `histogram`, `sobel` | 8.7% and 3.7% fewer |
+| `histogram`, `sobel` | 5.3% and 3.5% fewer |
 
 These are estimates. On the RTL, many launches take longer than estimated (`docs/proposals/ISS-046-performance-study.md`),
 and nothing compiled has been measured there yet.

@@ -60,6 +60,7 @@ Two columns list other words for a term:
 | **Inline constant** | A register ID that stands for a fixed value, `c_*` (ISA-012) | | Immediate |
 | **Immediate** | A value in the instruction word itself, such as `imm16` | Literal | Inline constant |
 | **Half** | The low or high 16 bits of a register, `v0` or `v0.h` (ISA-070) | Half register | |
+| **Pair** | Two `f16` values that the compiler puts into one register, so that one `f16x2` instruction computes both | | Short vector, which the program names |
 | **Short vector** | 2 to 4 `f16` values with one name in the kernel language, such as a `vec3` (ISS-047) | | Vector alone, which is about lanes. `f16x2`, which is one register |
 | **Element** | One value in memory or in a packed register, such as the byte that `UNPACK` extracts | | Lane, component |
 | **Static type** | The type that the assembler tracks for a register to find mistakes (ISA-082) | | |

@@ -6,6 +6,7 @@ from lang.ir import Block, Graph, Set, walk
 from lang.passes import expand_choices, find_varying, optimize, prepare, use_halves
 from shader.toy import STAGE
 from sim.asm import Program
+from tools.trace.cost import load_costs
 
 
 def finish(program: Block, graph: Graph, checker: Checker, fast: bool) -> None:
@@ -25,8 +26,12 @@ def finish(program: Block, graph: Graph, checker: Checker, fast: bool) -> None:
         use_halves(program, graph)
 
 
-def make(tree: Block) -> tuple[Program, Places]:
+COSTS = "four_lanes"  # the profile of spec/costs.yaml for the board, which has 4 lanes
+
+
+def make(tree: Block, costs: str) -> tuple[Program, Places]:
+    """`costs` names a profile of spec/costs.yaml. Only the order of instructions depends on it."""
     expand_choices(tree)
-    program, places = emit(tree)
+    program, places = emit(tree, load_costs()[costs])
     program.check(STAGE)  # an independent check of the compiler
     return program, places

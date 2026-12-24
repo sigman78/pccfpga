@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from lang.build import finish, make
+from lang.build import COSTS, finish, make
 from lang.check import Buffer, Checker, Result
 from lang.emit import Places
 from lang.ir import Block, Graph, Machine, interpret
@@ -23,9 +23,10 @@ SIZES = {"b32": 4, "u16": 2, "i16": 2, "u8": 1, "i8": 1}
 class CompiledKernel:
     source: Source
     name: str
+    costs: str = COSTS  # the profile of spec/costs.yaml to make it fast for
 
     @classmethod
-    def load(cls, path: Path, name: str | None = None) -> "CompiledKernel":
+    def load(cls, path: Path, name: str | None = None, costs: str = COSTS) -> "CompiledKernel":
         """The kernel `name` of a file, or its only one."""
         source = Source(str(path), path.read_text(encoding="utf-8"))
         found = kernel_names(source)
@@ -35,7 +36,7 @@ class CompiledKernel:
             wanted = f"no kernel `{name}`" if name else "not exactly one kernel"
             known = ", ".join(found) or "none"
             raise CompileError(f"the file has {wanted}, but: {known}", Position(source, 0))
-        return cls(source, name)
+        return cls(source, name, costs)
 
     @cached_property
     def module(self) -> Module:
@@ -97,7 +98,7 @@ class CompiledKernel:
     @cached_property
     def made(self) -> tuple[Program, Places, int]:
         tree, shared_bytes = self.tree()
-        return *make(tree), shared_bytes
+        return *make(tree, self.costs), shared_bytes
 
     def program(self) -> Program:
         return self.made[0]
