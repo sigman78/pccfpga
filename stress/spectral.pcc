@@ -1,0 +1,318 @@
+// Light in a flat world: a lamp, and shapes of glass, mirrors and rough walls. Colors come from the
+// wavelength alone, so a prism makes a rainbow.
+//
+// `trace` follows paths of light and adds each to the film. `show` turns the film into an image and
+// lets it fade. A path ends only by chance, at a surface that absorbs it, and never because it is
+// too long: it waits in `rays` and `paths` for the next launch. All amounts are rounded at random,
+// so that the film is right on average, however dim the light is.
+//
+// Lengths are q8.24. The world is 4 wide, and nothing in it is further away than 8.
+
+#include <reciprocal.pcc>
+
+// Random numbers (PCG): `next` steps the state, and `mixed` makes a number of it.
+u32 next(u32 state) { return state * 747796405 + 2891336453; }
+u32 mixed(u32 state) {
+    u32 word = (state >> (state >> 28) + 4 ^ state) * 277803737;
+    return word >> 22 ^ word;
+}
+
+// From 0 to 1, without 1
+q8_24 fraction(u32 number) { return q8_24.bits(number >> 8); }
+
+// a / b for b from 2^-20 to 2 and a from 0 to 8 * b. It has about 18 bits, but fewer for b below
+// 2^-14. That does no harm here: a flat ray that ends too late is still next to the surface.
+q8_24 quotient(q8_24 a, q8_24 b) {
+    bool small = b < 1.0 / 64.0;
+    q8_24 top = small ? a * 256_i32 : a;
+    q8_24 bottom = small ? b * 256_i32 : b;
+    q16_16 inverse = q16_16(rcp(f16(bottom)));
+    q8_24 guess = q8_24.mul.rnd(top, inverse);
+    return guess + q8_24.mul.rnd(top - guess * bottom, inverse);
+}
+
+// The square root with about 20 bits, for a from 2^-24 to 64.
+q8_24 root(q8_24 a) {
+    bool small = a < 1.0 / 1024.0;
+    q8_24 square = small ? a * 4096_i32 : a;
+    q8_24 inverse = q8_24(rsq(f16(square)));
+    q8_24 guess = square * inverse;
+    q8_24 result = guess + (square - guess * guess) * (inverse * 0.5);
+    return small ? result * (1.0 / 64.0) : result;
+}
+
+// Adds a line to the film, from (x, y) into the direction (dx, dy). Each column, or row if the line
+// is steep, gets the length of its part of the line, in two pixels.
+void draw(global u32 *film, i32 width, q16_16 scale, q8_24 x, q8_24 y, q8_24 dx, q8_24 dy, q8_24 t,
+          u32 color, u32 random) {
+    bool steep = abs(dy) > abs(dx);
+    q8_24 along = steep ? dy : dx;
+    q8_24 across = steep ? dx : dy;
+    q16_16 inverse = rcp_q16(along);
+    q16_16 slope = q16_16.mul.rnd(across, inverse);
+    q16_16 start = q16_16.mul.rnd(steep ? y : x, scale);
+    q16_16 side = q16_16.mul.rnd(steep ? x : y, scale);
+    q16_16 end = start + q16_16.mul.rnd(along * t, scale);
+    q16_16 low = min(start, end);
+    q16_16 high = max(start, end);
+    q16_16 longer = abs(inverse);
+    i32 next_along = steep ? width : 1;
+    i32 next_across = steep ? 1 : width;
+    u32 red = color & 1023;
+    u32 green = color >> 10 & 1023;
+    u32 blue = color >> 20;
+    while (low < high) {
+        q16_16 stop = min(floor(low) + 1.0, high);
+        q16_16 place = side + ((low + stop) * 0.5 - start) * slope - 0.5;
+        u32 length = u32.bits((stop - low) * longer);
+        u32 second = u32.bits(place) >> 8 & 255;
+        i32 at = 3 * (i32(low) * next_along + i32(place) * next_across);
+        random = next(random);
+        u32 chance = random >> 12;
+        for (i32 n = 0; n < 2; n++) {
+            u32 part = n == 0 ? 256 - second : second;
+            atomic_add(film[at], (red * length >> 4) * part + chance >> 20);
+            atomic_add(film[at + 1], (green * length >> 4) * part + chance >> 20);
+            atomic_add(film[at + 2], (blue * length >> 4) * part + chance >> 20);
+            at += 3 * next_across;
+        }
+        low = stop;
+    }
+}
+
+// If this point of a circle belongs to the arc. (x, y) is the way from the center to the start.
+bool on_arc(q8_24 t, q8_24 nearest, q8_24 x, q8_24 y, q8_24 dx, q8_24 dy, uniform q8_24 axis_x,
+            uniform q8_24 axis_y, uniform q8_24 limit) {
+    return t > 0.0 && t < nearest && (t * dx + x) * axis_x + (t * dy + y) * axis_y >= limit;
+}
+
+// Goes on with the path of each thread by up to `bounces` lines. A thread without a path starts its
+// next one, until it has started `starts`. `waiting` counts the threads that are not done then.
+//
+// Shapes have 8 numbers: A and B for glass, whose index is A + B / wavelength^2, a point, a
+// direction, a length and a limit. A line goes from the point into the direction. An arc has the
+// point as its center, the length as its radius, and all points that are at least `limit` from the
+// center in that direction. `kinds` has the material in bits 0 and 1 (1 mirror, 2 glass, 3 rough),
+// 4 for an arc, 8 if the inside is on the other side, and in bits 8 to 31 the part of the light
+// that goes on.
+kernel void trace(global q8_24 *shapes, global u32 *kinds, global q8_24 *lamp, global u32 *spectrum,
+                  global q8_24 *rays, global u32 *paths, global u32 *film, global u32 *waiting,
+                  i32 count, i32 width, q16_16 scale, i32 threads, u32 seed, u32 starts,
+                  i32 bounces) {
+    i32 i = column;
+    q8_24 x = rays[4*i];
+    q8_24 y = rays[4*i + 1];
+    q8_24 dx = rays[4*i + 2];
+    q8_24 dy = rays[4*i + 3];
+    u32 random = paths[4*i];
+    u32 band = paths[4*i + 1];      // of the spectrum, or 256 for no path
+    i32 last = i32.bits(paths[4*i + 2]);  // the shape where the ray starts
+    u32 started = paths[4*i + 3];
+    uniform u32 key = mixed(seed);
+
+    for (i32 bounce = 0; bounce < bounces; bounce++) {
+        if (band == 256) {
+            if (started >= starts) break;
+            // Wavelengths and places at the lamp are spread evenly over all paths, from a random
+            // start (Cranley and Patterson, with the R3 sequence of Roberts).
+            u32 number = started * u32(threads) + u32(i);
+            started++;
+            random = mixed(number ^ key);
+            band = number * 0xD1B54A33 + mixed(key + 1) >> 24;
+            q8_24 offset = (fraction(number * 0xABC98389 + mixed(key + 2)) - 0.5) * lamp[4];
+            q8_24 lean = (fraction(number * 0x8CB92BA7 + mixed(key + 3)) - 0.5) * lamp[5];
+            x = lamp[0] - offset * lamp[3];
+            y = lamp[1] + offset * lamp[2];
+            dx = lamp[2] - lean * lamp[3];
+            dy = lamp[3] + lean * lamp[2];
+            q8_24 inverse = q8_24(rsq(f16(dx * dx + dy * dy)));
+            dx = dx * inverse;
+            dy = dy * inverse;
+            last = -1;
+        }
+        q8_24 correction = 1.5 - (dx * dx + dy * dy) * 0.5;
+        dx = dx * correction;
+        dy = dy * correction;
+
+        // The nearest shape. The one where the ray starts needs no smallest distance: a line cannot
+        // be hit again, and of a circle only the far side.
+        q8_24 t = 8.0;
+        i32 hit = -1;
+        for (i32 n = 0; n < count; n++) {
+            uniform q8_24 axis_x = shapes[8*n + 4];
+            uniform q8_24 axis_y = shapes[8*n + 5];
+            uniform q8_24 size = shapes[8*n + 6];
+            q8_24 to_x = shapes[8*n + 2] - x;
+            q8_24 to_y = shapes[8*n + 3] - y;
+            q8_24 beside = to_x * dy - to_y * dx;
+            if ((kinds[n] & 4) == 0) {
+                q8_24 facing = dx * axis_y - dy * axis_x;
+                q8_24 reach = to_x * axis_y - to_y * axis_x;
+                bool back = facing < 0.0;
+                facing = back ? -facing : facing;
+                reach = back ? -reach : reach;
+                q8_24 place = back ? -beside : beside;
+                // Divides only for a hit, so a flat angle loses nothing.
+                if (n != last && facing > 0.000001 && reach > 0.0 && reach < t * facing
+                    && place >= 0.0 && place <= size * facing) {
+                    t = quotient(reach, facing);
+                    hit = n;
+                }
+            } else {
+                uniform q8_24 limit = shapes[8*n + 7];
+                q8_24 square = size * size - beside * beside;
+                if (square > 0.0) {
+                    q8_24 middle = to_x * dx + to_y * dy;
+                    q8_24 chord = root(square);
+                    q8_24 first = n == last ? -1.0 : middle - chord;
+                    q8_24 second = n == last && middle <= 0.0 ? -1.0 : middle + chord;
+                    if (on_arc(first, t, -to_x, -to_y, dx, dy, axis_x, axis_y, limit)) {
+                        t = first;
+                        hit = n;
+                    }
+                    if (on_arc(second, t, -to_x, -to_y, dx, dy, axis_x, axis_y, limit)) {
+                        t = second;
+                        hit = n;
+                    }
+                }
+            }
+        }
+        random = next(random);
+        if (hit < 0) {
+            band = 256;  // slipped through a corner: possible, but none of 37 million lines did
+        } else {
+            draw(film, width, scale, x, y, dx, dy, t, spectrum[2 * band], mixed(random));
+            x += dx * t;
+            y += dy * t;
+            last = hit;
+            u32 kind = kinds[hit];
+            random = next(random);
+            if (mixed(random) >> 8 >= kind >> 8) {
+                band = 256;  // absorbed
+            } else {
+                // The normal, on the side where the ray comes from
+                q8_24 normal_x = shapes[8*hit + 5];
+                q8_24 normal_y = -shapes[8*hit + 4];
+                if ((kind & 4) != 0) {
+                    q8_24 inverse = q8_24(rcp(f16(shapes[8*hit + 6])));
+                    normal_x = (x - shapes[8*hit + 2]) * inverse;
+                    normal_y = (y - shapes[8*hit + 3]) * inverse;
+                    q8_24 unit = 1.5 - (normal_x * normal_x + normal_y * normal_y) * 0.5;
+                    normal_x = normal_x * unit;
+                    normal_y = normal_y * unit;
+                }
+                q8_24 cosine = -(dx * normal_x + dy * normal_y);
+                bool behind = cosine < 0.0;
+                bool inside = behind != ((kind & 8) != 0);
+                normal_x = behind ? -normal_x : normal_x;
+                normal_y = behind ? -normal_y : normal_y;
+                cosine = abs(cosine);
+
+                random = next(random);
+                q8_24 chance = fraction(mixed(random));
+                if ((kind & 3) == 3) {
+                    // Lambert's law in a flat world: all sines are equally likely.
+                    q8_24 sine = chance * 2_i32 - 1.0;
+                    q8_24 up = root(max(1.0 - sine * sine, 0.000001));
+                    dx = normal_x * up - normal_y * sine;
+                    dy = normal_y * up + normal_x * sine;
+                } else {
+                    // Without `out`, the way through the glass, all light is reflected.
+                    q8_24 ratio = 0.0;
+                    q8_24 out = 0.0;
+                    bool through = false;
+                    if ((kind & 3) == 2) {
+                        q8_24 bend = q8_24.bits(spectrum[2 * band + 1]);
+                        q8_24 index = shapes[8*hit] + shapes[8*hit + 1] * bend;
+                        ratio = inside ? index : quotient(1.0, index);
+                        q8_24 square = 1.0 - ratio * ratio * (1.0 - cosine * cosine);
+                        if (square > 0.0) {
+                            // Fresnel, for light that is not polarized
+                            out = root(square);
+                            f16 a = f16(cosine);
+                            f16 b = f16(out);
+                            f16 r = f16(ratio);
+                            f16 s = fma(r, a, -b) * rcp(fma(r, a, b));
+                            f16 p = fma(r, b, -a) * rcp(fma(r, b, a));
+                            through = chance >= q8_24(fma(s, s, p * p) * 0.5);
+                        }
+                    }
+                    if (through) {
+                        q8_24 turn = ratio * cosine - out;
+                        dx = ratio * dx + turn * normal_x;
+                        dy = ratio * dy + turn * normal_y;
+                    } else {
+                        q8_24 twice = cosine * 2_i32;
+                        dx += twice * normal_x;
+                        dy += twice * normal_y;
+                    }
+                }
+            }
+        }
+    }
+
+    rays[4*i] = x;
+    rays[4*i + 1] = y;
+    rays[4*i + 2] = dx;
+    rays[4*i + 3] = dy;
+    paths[4*i] = random;
+    paths[4*i + 1] = band;
+    paths[4*i + 2] = u32.bits(last);
+    paths[4*i + 3] = started;
+    if (band != 256 || started < starts) atomic_add(waiting[0], 1);
+}
+
+// Takes `fade` of 256 parts away. The random rounding keeps the average.
+u32 faded(u32 light, uniform u32 fade, u32 chance) {
+    return light - ((light >> 8) * fade + ((light & 255) * fade + (chance & 255) >> 8));
+}
+
+// Bright light comes close to 1, but never gets there. Then gamma, as a square root.
+i32 exposed(f16 light) {
+    f16 a = max(light, 0.0);
+    f16 b = a * rcp(a + 1.0);
+    return i32.rnd(b * rsq(max(b, 0.0001)) * 255.0);
+}
+
+// Turns the film into an image, with the outlines of all shapes, and lets the film fade. `unit` is
+// the size of a pixel in the world.
+kernel void show(global u32 *film, global u32 *image, global q8_24 *shapes, global u32 *kinds,
+                 i32 count, i32 width, q8_24 unit, q16_16 exposure, u32 fade, u32 seed) {
+    i32 i = row * width + column;
+    u32 first = film[3*i];
+    u32 second = film[3*i + 1];
+    u32 third = film[3*i + 2];
+    f16 a = f16(q16_16.mul.rnd.sat(q8_24.bits(first), exposure));
+    f16 b = f16(q16_16.mul.rnd.sat(q8_24.bits(second), exposure));
+    f16 c = f16(q16_16.mul.rnd.sat(q8_24.bits(third), exposure));
+
+    q8_24 x = unit * column + unit * 0.5;
+    q8_24 y = unit * row + unit * 0.5;
+    i32 line = 0;
+    for (i32 n = 0; n < count; n++) {
+        uniform q8_24 axis_x = shapes[8*n + 4];
+        uniform q8_24 axis_y = shapes[8*n + 5];
+        uniform q8_24 size = shapes[8*n + 6];
+        q8_24 from_x = x - shapes[8*n + 2];
+        q8_24 from_y = y - shapes[8*n + 3];
+        q8_24 along = from_x * axis_x + from_y * axis_y;
+        if ((kinds[n] & 4) == 0) {
+            q8_24 beside = from_x * axis_y - from_y * axis_x;
+            if (abs(beside) < unit * 0.5 && along >= 0.0 && along <= size) line = 48;
+        } else {
+            q8_24 square = from_x * from_x + from_y * from_y - size * size;
+            if (abs(square) < unit * size && along >= shapes[8*n + 7]) line = 48;
+        }
+    }
+
+    // From CIE XYZ to linear sRGB
+    f16 red = fma(a, 3.2406, fma(b, -1.5372, c * -0.4986));
+    f16 green = fma(a, -0.9689, fma(b, 1.8758, c * 0.0415));
+    f16 blue = fma(a, 0.0557, fma(b, -0.204, c * 1.057));
+    image[i] = rgb8(exposed(red) + line, exposed(green) + line, exposed(blue) + line);
+
+    u32 chance = mixed(u32(i) ^ mixed(seed));
+    film[3*i] = faded(first, fade, chance);
+    film[3*i + 1] = faded(second, fade, chance >> 8);
+    film[3*i + 2] = faded(third, fade, chance >> 16);
+}

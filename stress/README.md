@@ -28,9 +28,34 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `sphere_trace` | 3 | Ball on a floor, 24 × 24 image | `f16` precision, `SFU.rsq`, uneven loops, normals from quads |
 | `particles` | 3 | 256 particles with mass, pulled and pushed by 4 centers, 64 × 48 image with trails | `SFU.rsq` in nested loops, bounces that few lanes take, `ATOM_ADD` on crowded pixels |
 | `mesh` | 3 | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |
+| `spectral` | 3 | Light in a flat world: a prism that moves, a lens, a ball, mirrors and rough walls, 48 × 36 image | The longest program, paths that wait in memory for the next launch, materials that send lanes different ways, six `ATOM_ADD`s for each pixel of a line |
 
 `histogram.pcc`, `raster.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
-`particles` and `mesh` exist only in that language. The findings below are older than these two.
+`particles`, `mesh` and `spectral` exist only in that language. The findings below are older than these three.
+
+`python -m stress.display` shows these three in motion at 320 × 240, on the board with `--board PORT` and else as images
+from the simulator. It has its own scene for `spectral`, so that the demo can change without changing what is
+measured.
+
+**`spectral` is unbiased,** as renderers call it: with more paths, the image comes ever closer to the right one, up to
+the last point below.
+- **No path is cut off.** It ends only at a surface that absorbs it. If a launch ends first, the path waits in memory.
+- **What a pixel gets is rounded at random,** so that dim light does not get lost.
+- **All paths of an image end before the prism moves,** so none sees two scenes. The film then fades a little, and the
+  display shows the mean of the last images, in which older ones count less.
+- **What is left:** 256 wavelengths stand for all of them, their colors have 10 bits, positions have 24 bits behind
+  the point, and `f16` decides how much is reflected. A line could slip through a corner, but none of 37 million did.
+
+**An idea for `spectral`, not built: draw in tiles.** Paths are independent, but they add light all over the image. On the
+board, the demo is 1.5 times as fast with two cores: `show` 1.9 times, but the main launch of `trace` only 1.35 times.
+Probably the `ATOM_ADD`s in `GLOB` hold it back. In the loop that draws, 43% of the lanes are busy, because lines next to
+each other differ in length.
+1. `trace` only stores its lines in a list, without atomics.
+2. A second kernel lists the lines that cross each tile of 16 × 16 pixels, as `raster` and `mesh` do for triangles.
+3. A workgroup for each tile adds up its light in `LDS`, and writes each pixel once. No line has more than 16 steps there.
+
+The image stays unbiased. Sorting costs an extra pass, so the gain has to be measured. The version of today would stay as
+the case with scattered atomics.
 
 ## Columns
 | Column | Meaning |
@@ -82,4 +107,5 @@ Add a module with `ABOUT` (what it does, in plain words, for the reports), `STAG
 A kernel in the kernel language is `NAME.pcc` next to the module. List it in `COMPILED_ONLY` if there is no version by
 hand. With an exact reference, write `fma` instead of `a * b + c` in `f16`, because the compiler may round that once or
 twice. The reference repeats the formulas of the kernel, so also test the result in a way that does not:
-`tests/test_stress.py` follows rays to the floor of `mesh`, and moves `particles` in `float64`.
+`tests/test_stress.py` follows rays to the floor of `mesh`, and moves `particles` in `float64`. `tests/test_spectral.py`
+checks the light of `spectral` with the laws of optics.

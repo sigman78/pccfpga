@@ -171,7 +171,7 @@ def test_states_cover_every_cause():
 def test_every_kernel_is_explained():
     """In a sentence or two, and without the jargon of the source comments."""
     texts = {name: module.ABOUT for name, module in MODULES.items()}
-    assert len(set(texts.values())) == len(texts) == 17
+    assert len(set(texts.values())) == len(texts) == 18
     for name, text in texts.items():
         assert text.endswith(".") and 40 <= len(text) <= 200, name
 

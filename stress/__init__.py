@@ -15,6 +15,7 @@ from stress import (
     scan,
     scan_shuffle,
     sobel,
+    spectral,
     sphere_trace,
 )
 
@@ -32,6 +33,7 @@ KERNELS = {
     "sphere_trace": sphere_trace,
     "particles": particles,
     "mesh": mesh,
+    "spectral": spectral,
 }
 # Written in the kernel language only, so there is no version by hand to compare with.
-COMPILED_ONLY = {"particles", "mesh"}
+COMPILED_ONLY = {"particles", "mesh", "spectral"}
