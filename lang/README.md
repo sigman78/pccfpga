@@ -132,6 +132,35 @@ while (count < 32) {
 - **Constants without a type are exact:** `1.0 / 3.0` is a third, and `7 / 2` is 3.5. They are rounded once, to the
   nearest value of the type they get. A fraction as an integer and a value out of range are errors.
 
+## Functions and other files
+```c
+#include "shapes.pcc"      // next to this file
+#include <texture.pcc>     // from the library, lang/library/
+
+q16_16 half_of(q16_16 a) { return a * 0.5; }
+
+kernel void draw(global u32 *image, global u32 *bricks) {
+    image[column] = bilinear(bricks, 0, 32, half_of(q16_16(column)), 0.25);
+}
+```
+
+- **A function** can call any other of the program, also one that comes later. It may take arrays and vectors, and
+  `uniform` in front of a parameter demands a value that is the same for all threads.
+- **There is no call at run time.** The compiler puts the body of a function in the place of each call. So a small function
+  costs nothing, a large one that is called often makes the program long, and a function must not call itself.
+- **An included file** has only functions, and may include others. Each file counts once, however often it is included.
+- **Two functions must not have the same name,** in whatever files they are.
+- **Only what is called** ends up in the program. The compiler reports syntax errors in all of an included file, but other
+  mistakes only in the functions that are used.
+- **There is no other preprocessor:** no `#define`, and no `#if`.
+
+| Library | Functions |
+| :--- | :--- |
+| [`reciprocal.pcc`](library/reciprocal.pcc) | `rcp_q8`, `rcp_q16`: 1 / a with about 20 bits, where `rcp` has 11 |
+| [`texture.pcc`](library/texture.pcc) | `bilinear`, `nearest`: the color of a texture at a point. `mix_colors`, `lit`: arithmetic with `u32` colors |
+
+`tests/test_lang_include.py` must test every function of the library.
+
 ## Values that every function of a pixel shader can read
 | Name | Type | Meaning |
 | :--- | :--- | :--- |

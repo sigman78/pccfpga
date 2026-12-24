@@ -8,6 +8,7 @@ from pathlib import Path
 from lang.build import COSTS, finish, make
 from lang.check import Checker, Local, Result, Vector
 from lang.emit import Places
+from lang.include import read, whole
 from lang.ir import Block, Graph, If, Leave, Loop, Machine, Scope, Set, Value
 from lang.ir import interpret as run
 from lang.source import CompileError, Position, Source
@@ -35,13 +36,13 @@ class CompiledShader:
 
     @classmethod
     def load(cls, path: Path, costs: str = COSTS) -> "CompiledShader":
-        shader = cls(Source(str(path), path.read_text(encoding="utf-8")), costs)
+        shader = cls(read(path), costs)
         _ = shader.parameters  # find most mistakes now
         return shader
 
     @cached_property
     def module(self) -> Module:
-        return parse(self.source)
+        return whole(self.source)
 
     @property
     def about(self) -> str:
@@ -158,7 +159,9 @@ class CompiledShader:
             number = exact[n] if exact else g.convert(column, "f16")
             x = _scaled(checker, number, Fraction(1, height), Fraction(1 - width, 2 * height))
             colors.append(checker.inline(entry, [x, y], [p.at for p in entry.parameters]))
-        checker.unused(functions)
+        # What a file includes is checked only as far as it is used.
+        own = [f for f in self.module.functions if f.at.source == self.source]
+        checker.unused((*prelude().functions, *own))
 
         g.at = None  # the rest belongs to no line
         for n, color in enumerate(colors):

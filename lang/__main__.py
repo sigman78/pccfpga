@@ -7,10 +7,11 @@ import argparse
 import sys
 from pathlib import Path
 
+from lang.include import read
 from lang.kernel import CompiledKernel, kernel_names
 from lang.listing import kernel_listing, listing
 from lang.shader import CompiledShader
-from lang.source import CompileError, Source
+from lang.source import CompileError
 from tools.trace.cost import load_costs
 
 
@@ -30,7 +31,7 @@ def main() -> None:
     if not args.file.is_file():
         parser.error(f"there is no file {args.file}")
     try:
-        source = Source(str(args.file), args.file.read_text(encoding="utf-8"))
+        source = read(args.file)
         if names := kernel_names(source):
             print(
                 "\n".join(kernel_listing(CompiledKernel(source, name, **costs)) for name in names),
