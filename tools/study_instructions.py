@@ -234,7 +234,12 @@ def expected(case: Case, lanes: int) -> tuple[int, int, str]:
     costs = load_costs()[CORES[lanes][1]]
     use = CostModel(Program([ISA.encode(copy_of(case, 0))], costs.target), costs).use(0)
     unit = "l1_hit" if use.unit == "memory" else use.unit
-    return use.beats, costs.latency[unit], unit
+    latency = costs.latency[unit]
+    if case.is_memory and not case.scalar:
+        # The other lanes follow the first one, and then the beats of the result.
+        lane = int(costs.core["atomic"]) if case.name == "ATOM_ADD" else 1
+        latency += (costs.target.warp_size - 1) * lane + use.result_beats - 1
+    return use.beats, latency, unit
 
 
 def differences(case: Case, lanes: int, result: Result) -> list[str]:
@@ -252,12 +257,6 @@ def differences(case: Case, lanes: int, result: Result) -> list[str]:
     return found
 
 
-def is_known(case: Case) -> bool:
-    """Whether the cost model is still too simple for this one (step 6 of ISS-046)."""
-    never_waits = case.name == "CALL" or (case.name == "BRA" and case.detail == "always")
-    return never_waits or (case.is_memory and not case.scalar and case.name != "ST")
-
-
 def study() -> tuple[list[Case], dict[int, list[Result]]]:
     """Every case, and its results for each number of physical lanes."""
     with ProcessPoolExecutor(2) as pool:
@@ -271,15 +270,15 @@ def study() -> tuple[list[Case], dict[int, list[Result]]]:
 
 
 def problems(chosen: list[Case], results: dict[int, list[Result]]) -> list[str]:
-    """Where the cost model is wrong, or right where it is said to be too simple."""
+    """Where the cost model is wrong."""
     found = []
     for lanes, measured in results.items():
         for case, result in zip(chosen, measured, strict=True):
-            wrong = differences(case, lanes, result)
-            if bool(wrong) != is_known(case):
+            if wrong := differences(case, lanes, result):
                 kind = "scalar" if case.scalar else "vector"
-                text = "; ".join(wrong) or "the model is right now, so `is_known` must change"
-                found.append(f"{case.name} {case.detail} ({kind}, {lanes} lanes): {text}")
+                found.append(
+                    f"{case.name} {case.detail} ({kind}, {lanes} lanes): {'; '.join(wrong)}"
+                )
     return found
 
 
@@ -312,8 +311,7 @@ def page(chosen: list[Case], results: dict[int, list[Result]]) -> str:
         if case.scalar and kind != "control":
             kind = "scalar"
         kind += ", 3 vGPRs" if case.three else ""
-        known = is_known(case)
-        groups[kind, case.is_memory, *measured, known][case.name].append(case)
+        groups[kind, case.is_memory, *measured][case.name].append(case)
         everything[kind, case.name] += 1
 
     def cell(values: list[float | None]) -> str:
@@ -324,7 +322,7 @@ def page(chosen: list[Case], results: dict[int, list[Result]]) -> str:
     lines.append("| :--- | :--- | ---: | ---: | ---: | ---: |")
     order = ["scalar", "vector", "vector, 3 vGPRs", "control"]
     for key in sorted(groups, key=lambda k: (k[1], order.index(k[0]), k[2].next, k[2].occupancy)):
-        kind, _, *measured, known = key
+        kind, _, *measured = key
         names = []
         for name, members in groups[key].items():
             details = (
@@ -339,14 +337,7 @@ def page(chosen: list[Case], results: dict[int, list[Result]]) -> str:
             cell([getattr(r, name) for r in measured])
             for name in ("occupancy", "latency", "next", "each")
         ]
-        star = " \\*" if known else ""
-        lines.append(f"| {', '.join(names)}{star} | {kind} | {' | '.join(cells)} |")
-    lines.append("")
-    lines.append(
-        "\\* The cost model of `just trace cost` has other numbers here: it lets a warp wait at\n"
-        "every branch, and gives a vector access the latency of a scalar one. Step 6 of ISS-046\n"
-        "changes that."
-    )
+        lines.append(f"| {', '.join(names)} | {kind} | {' | '.join(cells)} |")
     return INTRO + "\n".join(lines) + "\n"
 
 
@@ -354,7 +345,7 @@ def main() -> int:
     chosen, results = study()
     PAGE.write_text(page(chosen, results), encoding="utf-8", newline="\n")
     wrong = problems(chosen, results)
-    print("\n".join(wrong) or "spec/costs.yaml agrees with the RTL, except where the page has a *")
+    print("\n".join(wrong) or "spec/costs.yaml agrees with the RTL")
     print(f"{len(chosen)} cases, saved as {PAGE.relative_to(ROOT)}")
     return int(bool(wrong))
 

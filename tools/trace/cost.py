@@ -6,26 +6,29 @@ registers, predicates and `EXEC` that they use. Compare estimates with each othe
 one for a speed.
 """
 
-from collections import Counter, deque
+from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from functools import cache
-from heapq import heappop, heappush
 from pathlib import Path
-from typing import NamedTuple
 
 import yaml
 
 from sim.isa import Instr, SpecError, load
-from sim.sanitizers import Counters
 from sim.target import Target, parse_targets, read_spec
 from tools.trace.memory import MemoryAnalysis
 from tools.trace.reader import Program, Trace, WarpKey, warp_key
+from tools.trace.replay import Estimate, Replay, Step
 
 COSTS_PATH = Path(__file__).resolve().parents[2] / "spec" / "costs.yaml"
 OCCUPANCY = {"scalar", "third_vgpr", "iterations"}
 LATENCY = {"alu", "multiply", "f16", "sfu", "lds", "const", "l1_hit", "memory"}
 LATENCY |= {"branch", "exec", "barrier"}
+CORE = {"fetch", "entries", "slots", "atomic", "whole_lines", "hold", "store_waits"}
+CORE |= {"transfer", "row", "queue"}
+# What an idle cycle can wait for: a result, or one of these
+CAUSES = LATENCY | {"fetch", "slots", "write", "launch"}
+MEMORY = ("LD", "ST", "ATOM_ADD")
 PREDICATES = ("pdst", "psrc")
 F16_ARITHMETIC = ("ADD", "SUB", "MIN", "MAX", "CMP", "FMA", "CVT")
 
@@ -41,14 +44,17 @@ class Costs:
     occupancy: dict[str, int]
     latency: dict[str, int]
     classes: dict[str, str]  # instruction name to a name in `latency`
+    core: dict[str, float]  # limits and times of the core and its memory
 
-    def change(self, name: str, value: int) -> "Costs":
+    def change(self, name: str, value: float) -> "Costs":
         """A copy with one cost replaced."""
         if name in self.occupancy:
             return replace(self, occupancy={**self.occupancy, name: value})
         if name in self.latency:
             return replace(self, latency={**self.latency, name: value})
-        known = ", ".join([*self.occupancy, *self.latency])
+        if name in self.core:
+            return replace(self, core={**self.core, name: value})
+        known = ", ".join([*self.occupancy, *self.latency, *self.core])
         raise ValueError(f"unknown cost {name}; choose from {known}")
 
     def refusal(self, words: int, stage: int, kernel: dict) -> str | None:
@@ -78,8 +84,9 @@ def parse_costs(spec: dict) -> dict[str, Costs]:
     classes = dict(named)
     if len(named) != len(classes) or set(classes) != set(load().by_name):
         raise bad("classes must name every instruction once")
-    if set(spec["occupancy"]) != OCCUPANCY or set(spec["latency"]) != LATENCY:
-        raise bad("missing or unknown costs")
+    for part, names in (("occupancy", OCCUPANCY), ("latency", LATENCY), ("core", CORE)):
+        if set(spec[part]) != names:
+            raise bad("missing or unknown costs")
     if not set(classes.values()) <= LATENCY:
         raise bad("a class has no latency")
     hardware = read_spec()
@@ -93,7 +100,8 @@ def parse_costs(spec: dict) -> dict[str, Costs]:
         values = {**found["values"], **changes.pop("parameters", {})}
         entry = {"name": name, "values": values}
         target = parse_targets({**hardware, "profiles": [entry]})[name]
-        costs = Costs(name, base, target, mhz, spec["occupancy"], spec["latency"], classes)
+        parts = spec["occupancy"], spec["latency"], classes, spec["core"]
+        costs = Costs(name, base, target, mhz, *parts)
         for cost, value in changes.items():
             try:
                 costs = costs.change(cost, value)
@@ -102,6 +110,9 @@ def parse_costs(spec: dict) -> dict[str, Costs]:
         numbers = (mhz, *costs.occupancy.values(), *costs.latency.values())
         if any(not isinstance(n, int) or n < 0 for n in numbers) or not mhz:
             raise bad(f"{name}: costs must be whole numbers from 0 up")
+        for cost, value in costs.core.items():
+            if value < (cost in ("entries", "slots", "queue", "fetch", "atomic")):
+                raise bad(f"{name}: {cost} is too small")
         profiles[name] = costs
     return profiles
 
@@ -117,9 +128,14 @@ class Use:
     """What every execution of one pc has in common."""
 
     beats: int
+    extra: int  # of these beats, the ones that only read registers
     unit: str  # a name in `latency`
     reads: tuple[str, ...]
     writes: tuple[str, ...]
+    is_memory: bool
+    is_last: bool  # it waits for everything before it in its warp
+    result: str  # the latency of its result, also if `unit` says how long a branch takes
+    result_beats: int  # that it takes to write what was loaded
 
 
 class CostModel:
@@ -138,6 +154,7 @@ class CostModel:
     def _describe(self, i: Instr) -> Use:
         isa, occupancy = self.program.isa, self.costs.occupancy
         reads, writes = [], []
+        sources: dict[str, str] = {}  # registers in rs1, rs2 and rs3
         for name, kind in isa.by_name[i.name].used_operands(i.space, i.type).items():
             value = getattr(i, name, 0)
             if kind in PREDICATES:
@@ -147,6 +164,8 @@ class CostModel:
             else:
                 continue
             (writes if "dst" in kind else reads).append(register)
+            if name in ("rs1", "rs2", "rs3") and register[1:].isdigit():
+                sources[name] = register
         if i.pred:
             reads.append(f"p{i.pred & 7}")
         scalar = isa.is_scalar(i)
@@ -160,9 +179,24 @@ class CostModel:
         if unit == "multiply":
             each = occupancy["iterations"] if self.target.fma_mode == "ITER4" else 1
             beats = max(beats, -(-lanes // self.target.fma_units) * each)
-        if len({r for r in reads if r[0] == "v"}) > self.target.vgpr_read_ports:
-            beats += occupancy["third_vgpr"]
-        return Use(beats, unit, tuple(reads), tuple(writes))
+        # rs1 and rs2 have a port each, for vGPRs and for sGPRs. rs3 needs a free one of its kind.
+        extra, third = 0, sources.pop("rs3", "")
+        if len([r for r in sources.values() if r[0] == third[:1] and r != third]) == 2:
+            if third[0] == "s" or self.target.vgpr_read_ports == 2:
+                extra = min(1, occupancy["third_vgpr"]) if scalar else occupancy["third_vgpr"]
+        is_memory = i.name in MEMORY
+        wide = is_memory and not scalar and any(r[0] == "v" for r in writes)
+        return Use(
+            beats + extra,
+            extra,
+            unit,
+            tuple(reads),
+            tuple(writes),
+            is_memory,
+            i.name in ("BAR", "EXIT"),
+            "alu" if unit in ("branch", "exec", "barrier") else unit,
+            beats if wide else 1,
+        )
 
     def _unit(self, i: Instr) -> str:
         isa, unit = self.program.isa, self.costs.classes[i.name]
@@ -170,56 +204,11 @@ class CostModel:
             return i.space
         if unit == "exec" and isa.branch_offset(i) is not None:
             return "branch"
+        if i.name in ("CALL", "EXIT") or i.name == "BRA" and not isa.is_conditional(i):
+            return "alu"  # the next pc is known at once
         source = isa.source_type(i) if i.name == "CVT" else None
         half = i.type in ("f16", "f16x2") or (source and source.name == "f16")
         return "f16" if half and i.name in F16_ARITHMETIC else unit
-
-
-@dataclass
-class _Step:
-    pc: int
-    beats: int
-    latency: int
-    bus: int = 0  # cycles on the memory bus
-
-
-@dataclass
-class _Warp:
-    key: WarpKey
-    steps: deque[_Step] = field(default_factory=deque)
-    # Per register, or "next" for the next instruction: when it is ready, why not sooner, and the pc
-    # that it waits for.
-    ready: dict[str, tuple[int, str, int]] = field(default_factory=dict)
-    waiting: bool = False  # at a barrier
-    issued: int = -1
-    row: int = 0
-    free: int = 0  # end of its latest instruction, or its launch
-    next: tuple[int, str, int] = (0, "launch", -1)  # the entry of `ready` that it waits for
-
-
-class Issue(NamedTuple):
-    """One instruction in the replay. All times are estimated cycles."""
-
-    key: WarpKey
-    row: int  # place of the warp among the resident ones
-    pc: int
-    since: int  # when the warp had finished issuing the instruction before, or was launched
-    ready: int  # when everything that this instruction needs was there
-    why: str  # what came last, as a name in `latency`
-    late: int  # the pc that made it, or -1
-    start: int
-    end: int  # of the beats; the result takes longer
-    bus: tuple[int, int]  # when the memory bus moved its lines
-
-
-@dataclass
-class Estimate:
-    cycles: int
-    busy: int
-    waits: Counter[str]  # idle cycles of the pipeline by cause
-    beats_at: Counter[int]
-    waits_at: Counter[int]  # idle cycles by the pc whose result was late
-    schedule: list[Issue] = field(default_factory=list)  # in time order, if it was asked for
 
 
 class CostAnalysis:
@@ -230,36 +219,24 @@ class CostAnalysis:
         self.model = CostModel(program, costs)
         self.memory = MemoryAnalysis(program, costs.target)
         self.kernel = kernel or {}
-        self._warps: dict[WarpKey, _Warp] = {}
+        self._warps: dict[WarpKey, list[Step]] = {}
 
     def add(self, record: dict) -> None:
-        key, pc = warp_key(record), record["pc"]
-        instr = self.model.program.executed(record)
-        use, latency = self.model.use(pc), self.model.costs.latency
-        step = _Step(pc, use.beats, latency[use.unit])
-        target = self.model.target
-        access = self.memory.add(record)
-        if instr.space == "lds":
-            counters = Counters(target)
-            addresses = {op["lane"] or 0: op["addr"] for op in record["mem_ops"]}
-            counters.lds_access(addresses, atomic=instr.name == "ATOM_ADD")
-            step.beats += counters.lds_bank_conflicts
-        elif access:
-            step.beats = max(step.beats, access.lines)  # the coalescer sends a line per beat
-            misses = access.lines - access.hits
-            step.bus = misses * -(-target.coalesce_line_bytes * 8 // target.mem_bus_width)
-            hit = latency["const" if access.space == "const" else "l1_hit"]
-            step.latency = latency["memory"] if misses else hit
-        elif instr.space in ("glob", "const"):
-            step.latency = 0  # no active lane
-        self._warps.setdefault(key, _Warp(key)).steps.append(step)
+        self.model.program.executed(record)  # it must be legal
+        self.memory.add(record)
+        step = Step(record["pc"])
+        if ops := record["mem_ops"]:
+            op = ops[0]
+            addresses = tuple(op["addr"] for op in ops)
+            step = Step(record["pc"], op["space"], op["op"], op["size"], addresses)
+        self._warps.setdefault(warp_key(record), []).append(step)
 
     def beats(self) -> Counter[int]:
         """Occupancy of all executions of each pc, without replaying the trace."""
         found: Counter[int] = Counter()
-        for warp in self._warps.values():
-            for step in warp.steps:
-                found[step.pc] += step.beats
+        for steps in self._warps.values():
+            for step in steps:
+                found[step.pc] += self.model.use(step.pc).beats
         return found
 
     def _resident_limit(self, warps: int) -> int:
@@ -272,84 +249,29 @@ class CostAnalysis:
             limits.append(target.lds_bytes // lds)
         return max(1, min(limits))
 
-    def estimate(self, schedule: bool = False) -> Estimate:
-        """Replay the trace. `schedule` also keeps every issue, which takes memory."""
-        groups: dict[tuple, list[_Warp]] = {}
-        for key, warp in self._warps.items():
-            copy = _Warp(key, deque(warp.steps))
-            groups.setdefault(key[:3], []).append(copy)
-        limit = self._resident_limit(max(map(len, groups.values()), default=1))
-        pending, resident = deque(groups.values()), []
-        result = Estimate(0, 0, Counter(), Counter(), Counter())
-        now = bus_free = turn = 0
-        rows = list(range(limit * max(map(len, groups.values()), default=1)))
-        while pending or resident:
-            while pending and len(resident) < limit:
-                group = pending.popleft()
-                for warp in group:
-                    warp.ready["next"] = warp.next = (now, "launch", -1)
-                    warp.free, warp.row = now, heappop(rows)
-                resident.append(group)
-            choices = [
-                (*warp.next, warp.issued, n, warp, group)
-                for group in resident
-                for n, warp in enumerate(group)
-                if warp.steps and not warp.waiting
-            ]
-            if not choices:  # only possible if the trace stops in the middle of a run
-                break
-            # The warp that is ready first; among those ready now, the one that has waited longest.
-            time, why, late, *_, warp, group = min(
-                choices, key=lambda c: (max(c[0], now), c[3], c[4])
-            )
-            if time > now:
-                result.waits[why] += time - now
-                result.waits_at[late] += time - now
-                now = time
-            step = warp.steps.popleft()
-            warp.issued, turn = turn, turn + 1
-            use = self.model.use(step.pc)
-            start, now = now, now + step.beats
-            result.busy += step.beats
-            result.beats_at[step.pc] += step.beats
-            done = now + step.latency
-            bus = (0, 0)
-            if step.bus:
-                bus = (max(bus_free, done), max(bus_free, done) + step.bus)
-                done = bus_free = bus[1]
-            if schedule:
-                result.schedule.append(
-                    Issue(warp.key, warp.row, step.pc, warp.free, time, why, late, start, now, bus)
-                )
-            warp.free = now
-            why = "memory" if use.unit == "const" and step.bus else use.unit
-            for register in use.writes:
-                # Results arrive in program order, so a fast one waits behind a slow older one.
-                older = warp.ready.get(register, (0, why, step.pc))
-                warp.ready[register] = max((done, why, step.pc), older, key=lambda r: r[0])
-            if use.unit in ("branch", "exec"):
-                warp.ready["next"] = (done, why, step.pc)
-            if use.unit == "barrier":
-                warp.waiting = True
-                if all(w.waiting or not w.steps for w in group):
-                    for w in group:
-                        w.waiting = False
-                        w.ready["next"] = (done, why, step.pc)
-                        w.next = self._ready(w)
-            warp.next = self._ready(warp)
-            if not any(w.steps for w in group):
-                resident.remove(group)
-                for w in group:
-                    heappush(rows, w.row)
-        result.cycles = now
-        return result
-
-    def _ready(self, warp: _Warp) -> tuple[int, str, int]:
-        if not warp.steps:
-            return warp.next
-        use = self.model.use(warp.steps[0].pc)
-        found = [warp.ready[r] for r in ("next", *use.reads) if r in warp.ready]
-        return max(found, key=lambda entry: entry[0])
+    def estimate(self, schedule: bool = False, costs: Costs | None = None) -> Estimate:
+        """Replay the trace. `schedule` also keeps every issue, which takes memory. `costs` replaces
+        those of the analysis."""
+        model = CostModel(self.model.program, costs) if costs else self.model
+        groups: dict[tuple, list[tuple[WarpKey, list[Step]]]] = {}
+        for key, steps in self._warps.items():
+            groups.setdefault(key[:3], []).append((key, steps))
+        warps = max(map(len, groups.values()), default=1)
+        target = self.model.target
+        slots = target.max_warps
+        if vgprs := self.kernel.get("vgpr_count"):
+            slots = min(slots, target.vgpr_pool_per_lane // vgprs)
+        slots = max(slots, warps)
+        replay = Replay(
+            model.costs,
+            model.use,
+            list(groups.values()),
+            slots,
+            self._resident_limit(warps),
+            schedule,
+        )
+        # The core numbers the threads of a workgroup first.
+        return replay.run(max(8, warps * target.warp_size) + 3)
 
 
 def estimate_all(

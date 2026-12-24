@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.15
+Rev: 0.16
 Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.
@@ -35,7 +35,8 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - Tools must also accept files without the first and last lines, such as traces from RTL, if they are given the program.
 
 ---
-- **SIM-014** **Cost Estimates:** Tools may estimate cycles from a finished trace, using the assumed costs in `spec/costs.yaml`. The file has profiles for the targets of interest, and made-up profiles that change costs or target parameters. (DEC-069)
+- **SIM-014** **Cost Estimates:** Tools may estimate cycles from a finished trace, using the costs in `spec/costs.yaml`. The file has profiles for the targets of interest, and made-up profiles that change costs or target parameters. (DEC-069)
+  - For hardware that exists, the costs are measured, and the estimate of every kernel must be within 10% of the RTL. (DEC-085)
   - The simulator does not read the costs, and traces do not contain them, so an estimate never changes a result or the comparison with RTL.
   - Time lines and occupancy views are estimates too.
   - Every estimate names its profile and says that it is an estimate. The costs of `ecp5_85f` are measured on the RTL, and those of other profiles are guesses. (DEC-077)
@@ -63,6 +64,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 ---
 
 ## Changelog
+- **0.16** (2026.12.23): SIM-014 says how good estimates must be, as DEC-085 decided.
 - **0.15** (2026.12.23): Applied DEC-086: more counters in SIM-006, and `counters` in SIM-013.
 - **0.14** (2026.12.23): SIM-013: `rtl` has `memory` instead of `memory_latency`, because kernels now run with the SDRAM.
 - **0.13** (2026.12.23): Applied DEC-085: `cycles` and `rtl` in SIM-013.

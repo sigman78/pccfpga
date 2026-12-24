@@ -66,6 +66,9 @@ KIND_OF = {
     **dict.fromkeys(("multiply", "f16", "sfu"), "wait_math"),
     "alu": "wait_integer",
     **dict.fromkeys(("branch", "exec"), "wait_branch"),
+    "fetch": "wait_fetch",
+    "slots": "slots",
+    "write": "write",
     **dict.fromkeys(("memory", "lds", "const"), "wait_memory"),
     "barrier": "wait_barrier",
     "launch": "empty",
@@ -216,31 +219,58 @@ def shader_launch(shader: Shader | CompiledShader) -> tuple[list[int], KernelDes
     return program.words(STAGE), layout.descriptor(program.vgpr_count), memory
 
 
-def measure(name: str, machine: Machine) -> Measured:
-    """`name` is one of ALL or COMPILED, or the file of another shader."""
-    recorder = Recorder(name, machine)
+def launch_all(name: str, run: Callable[..., Counters]) -> bool:
+    """Let `run` take the place of `sim.core.run`. Returns whether the results were checked.
+
+    `name` is one of ALL or COMPILED, or the file of another shader.
+    """
     file, name = name if name.endswith(".pcc") else None, COMPILED.get(name, name)
     if file and name not in KERNELS or name.startswith("shader-"):
         shader = CompiledShader.load(ROOT / file) if file else SHADERS[name.removeprefix("shader-")]
-        recorder.run(*shader_launch(shader), stage=STAGE, target=TARGET)
-        checked = False
-    else:
-        with (
-            mock.patch.object(stress.host, "run", recorder.run),
-            mock.patch.object(examples.host, "run", recorder.run),
-        ):
-            module = MODULES[name]
-            instead = CompiledKernel.load_all(ROOT / file) if file else ()
-            checked = name in stress.KERNELS
-            if checked:
-                found = module.run(stress.host.Host(module.STAGE, TARGET, instead=instead))
-                wanted = module.reference()
-                for key, array in wanted.items():
-                    if not np.array_equal(found[key], array):
-                        raise RuntimeError(f"{name}: `{key}` is wrong")
-            else:
-                host = examples.host.Host(*EXAMPLE_SIZE, TARGET, instead=instead)
-                module.draw(host)
+        run(*shader_launch(shader), stage=STAGE, target=TARGET)
+        return False
+    instead = CompiledKernel.load_all(ROOT / file) if file else ()
+    with mock.patch.object(stress.host, "run", run), mock.patch.object(examples.host, "run", run):
+        module = MODULES[name]
+        if name not in stress.KERNELS:
+            module.draw(examples.host.Host(*EXAMPLE_SIZE, TARGET, instead=instead))
+            return False
+        found = module.run(stress.host.Host(module.STAGE, TARGET, instead=instead))
+        for key, array in module.reference().items():
+            if not np.array_equal(found[key], array):
+                raise RuntimeError(f"{name}: `{key}` is wrong")
+        return True
+
+
+def estimates(name: str, *changes: dict[str, float]) -> list[list[int]]:
+    """Estimated cycles of each launch, without any hardware: first with the costs of the shader
+    unit, and then with each of `changes`."""
+    base = load_costs()[PROFILE]
+    variants = [base]
+    for change_ in changes:
+        costs = base
+        for cost, value in change_.items():
+            costs = costs.change(cost, value)
+        variants.append(costs)
+    found: list[list[int]] = [[] for _ in variants]
+
+    def run(
+        words: list[int], kernel: KernelDescriptor, memory: Memory, trace=None, **options
+    ) -> Counters:
+        analysis = CostAnalysis(Program(words, load_target(TARGET)), base, asdict(kernel))
+        counted = Core(words, kernel, memory, trace=analysis.add, **options).run()
+        for costs, cycles in zip(variants, found, strict=True):
+            cycles.append(analysis.estimate(costs=costs).cycles)
+        return counted
+
+    launch_all(name, run)
+    return found
+
+
+def measure(name: str, machine: Machine) -> Measured:
+    """`name` is one of ALL or COMPILED, or the file of another shader."""
+    recorder = Recorder(name, machine)
+    checked = launch_all(name, recorder.run)
     if not recorder.same and not checked:
         raise RuntimeError(f"{name}: memory is not that of the simulator")
     return recorder.result()
@@ -296,30 +326,22 @@ def states_table(found: list[Measured]) -> list[Row]:
 
 
 def events_table(found: list[Measured]) -> list[Row]:
-    rows = [["kernel", *(name.replace("_", " ") for name in counters.EVENTS), "estimate"]]
+    rows = [["kernel", *(name.replace("_", " ") for name in counters.EVENTS)]]
     for m in found:
         events = [f"{count:,}" for count in m.counts.events.values()]
-        rows.append([m.name, *events, change(m.estimate, m.counts.cycles)])
+        rows.append([m.name, *events])
     return rows
-
-
-ESTIMATED = {
-    "wait math": ("wait_math",),
-    "wait integer": ("wait_integer",),
-    "wait branch": ("wait_branch", "wait_fetch"),
-    "wait barrier": ("wait_barrier",),
-    "memory unit": counters.IN_MEMORY,
-}
 
 
 def estimate_table(found: list[Measured]) -> list[Row]:
     """The estimate of `just trace cost`, and what was measured, as shares of the real cycles."""
-    rows = [["estimated / measured", "cycles", "beats", *ESTIMATED]]
+    groups = {name: kinds for name, kinds in counters.GROUPS.items() if name.startswith("wait")}
+    rows = [["estimated / measured", "cycles", "beats", *groups]]
     for m in found:
         cycles = m.counts.cycles
         busy = (m.estimate - sum(m.estimated_idle.values())) / cycles
         cells = [f"{busy:.0%} / {m.counts.busy:.0%}"]
-        for kinds in ESTIMATED.values():
+        for kinds in groups.values():
             guess = sum(m.estimated_idle.get(kind, 0) for kind in kinds) / cycles
             cells.append(f"{percent(guess)} / {percent(m.counts.share(*kinds))}")
         rows.append([m.name, change(m.estimate, cycles), *cells])

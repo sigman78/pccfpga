@@ -20,21 +20,15 @@ missing, because nothing follows it.
 | `ADD`, `SUB`, `MUL`, `MULHI`, `MIN`, `MAX`, `FMA`, `CVT`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PACK`, `UNPACK`, `MOVI`, `SFU` | scalar | 1 | 10 | 6 | 1 |
 | `ADD`, `SUB`, `MUL`, `MULHI`, `MIN`, `MAX`, `FMA`, `CVT`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PACK`, `UNPACK`, `MOVI`, `SEL`, `SHFL`, `CMP`, `PLOG`, `SFU` | vector | 4 / 2 | 10 | 6 | 4 / 2 |
 | `FMA`, `PACK` | vector, 3 vGPRs | 6 / 3 | 10 | 6 | 6 / 3 |
-| `NOP` | control | 1 | - | 6 | 1 |
-| `BRA` (`always`) \* | control | 1 | - | 6 | 1 |
-| `CALL` \* | control | 1 | 10 | 6 | 1 |
-| `VOTE` | control | 1 | 10 | 6 | 1 |
+| `NOP`, `BRA` (`always`) | control | 1 | - | 6 | 1 |
+| `CALL`, `VOTE` | control | 1 | 10 | 6 | 1 |
 | `BRA` (`z`, `nz`), `RET`, `SETEXEC` | control | 1 | - | 13 | 1.5 |
 | `SAVEXEC` | control | 1 | 12 | 13 | 1.5 |
 | `BAR` | control | 1 | - | 14 | 2.4 |
 | `LD` | scalar | 1 | 22 | 6 | 5.3 |
 | `ATOM_ADD` | scalar | 1 | 22 | 6 | 7.5 |
-| `LD` \* | vector | 4 / 2 | 32 / 30 | 6 | 8.7 / 8 |
+| `LD` | vector | 4 / 2 | 32 / 30 | 6 | 8.7 / 8 |
 | `ST` | vector | 4 / 2 | - | 6 | 8 |
-| `ATOM_ADD` \* | vector | 4 / 2 | 74 / 72 | 6 | 56 |
+| `ATOM_ADD` | vector | 4 / 2 | 74 / 72 | 6 | 56 |
 | `ST` | vector, 3 vGPRs | 6 / 3 | - | 6 | 8.5 / 8 |
-| `ATOM_ADD` \* | vector, 3 vGPRs | 6 / 3 | 74 / 72 | 6 | 56 |
-
-\* The cost model of `just trace cost` has other numbers here: it lets a warp wait at
-every branch, and gives a vector access the latency of a scalar one. Step 6 of ISS-046
-changes that.
+| `ATOM_ADD` | vector, 3 vGPRs | 6 / 3 | 74 / 72 | 6 | 56 |

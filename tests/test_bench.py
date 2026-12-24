@@ -11,10 +11,10 @@ from test_cost import fixed
 from test_trace import BASE, record_run
 
 from sim.isa import load
-from tools import bench
+from tools import bench, measure
 from tools.bench import FIELDS, STATE_OF, STATES, Detail, Occupancy
 from tools.page import markdown_table
-from tools.trace.cost import LATENCY, CostAnalysis, load_costs
+from tools.trace.cost import CAUSES, CostAnalysis, load_costs
 from tools.trace.listing import GROUPS
 from tools.trace.memory import MemoryAnalysis, address_map
 from tools.trace.reader import Trace
@@ -58,28 +58,33 @@ def occupancy(estimate, columns, first=0, cycles=None):
 
 
 def test_a_schedule_by_hand(tmp_path):
-    """Warp 0: BAR 0-1, EXIT 4-5. Warp 1: BAR 1-2, EXIT 5-6. The barrier opens at 4."""
+    """The warps start at 19 and 20. The barrier opens 13 cycles after the second BAR."""
     _, analysis = analyze(tmp_path, "BAR\nEXIT", block=(16, 1))
     estimate = analysis.estimate(schedule=True)
     times = [(i.row, i.pc, i.since, i.ready, i.why, i.start, i.end) for i in estimate.schedule]
     assert times == [
-        (0, 0, 0, 0, "launch", 0, 1),
-        (1, 0, 0, 0, "launch", 1, 2),
-        (0, 1, 1, 4, "barrier", 4, 5),
-        (1, 1, 2, 4, "barrier", 5, 6),
+        (0, 0, 19, 29, "launch", 29, 30),
+        (1, 0, 20, 30, "launch", 30, 31),
+        (0, 1, 30, 44, "barrier", 44, 45),
+        (1, 1, 31, 45, "barrier", 45, 46),
     ]
-    found = occupancy(estimate, 6)
-    assert found.width == 1
-    assert found.states == {"issuing": 4, "barrier": 5, "queued": 2}
-    assert found.causes == {"barrier": 5}
-    assert [sum(column) for column in found.pipeline] == [1, 1, 0, 0, 1, 1]
+    found = occupancy(estimate, 57)
+    assert found.width == 1 and estimate.cycles == 57
+    assert +found.states == {"issuing": 4, "barrier": 28, "control": 20}
+    assert found.causes == {"barrier": 28, "launch": 20}
+    assert [n for n, column in enumerate(found.pipeline) if sum(column)] == [29, 30, 44, 45]
     state = {place: list(STATES)[cell[0].index(1)] for place, cell in found.warps.items()}
-    assert [state.get((0, n)) for n in range(6)] == [
-        "issuing", "barrier", "barrier", "barrier", "issuing", None,
+    assert [state.get((0, n)) for n in (18, 19, 29, 30, 43, 44, 45)] == [
+        None, "control", "issuing", "barrier", "barrier", "issuing", None,
     ]  # fmt: skip
-    assert [state[1, n] for n in range(6)] == [
-        "queued", "issuing", "barrier", "barrier", "queued", "issuing",
-    ]  # fmt: skip
+
+
+def test_a_warp_that_waits_for_its_turn(tmp_path):
+    """MOVI of warp 0 and 1 are ready at 29 and 30, but each takes 4 beats."""
+    _, analysis = analyze(tmp_path, "MOVI v0, 1\nEXIT", block=(16, 1))
+    first, second, *_ = analysis.estimate(schedule=True).schedule
+    assert (first.ready, first.start, first.end) == (29, 29, 33)
+    assert (second.ready, second.start, second.end) == (30, 33, 37)
 
 
 @pytest.mark.parametrize("columns", [1, 7, 300, 10_000])
@@ -113,6 +118,7 @@ def test_occupancy_adds_up(tmp_path, columns):
     for issue in estimate.schedule:
         gaps[issue.why] += issue.start - end
         end = issue.end
+    gaps["launch"] += estimate.cycles - end  # until the launch is over
     assert +gaps == estimate.waits
     moves = [i.bus for i in estimate.schedule if i.bus[1]]
     assert all(a[1] <= b[0] for a, b in zip(moves, moves[1:], strict=False))  # one at a time
@@ -123,9 +129,10 @@ def test_occupancy_adds_up(tmp_path, columns):
 def test_launches_follow_each_other(tmp_path):
     _, analysis = analyze(tmp_path, "BAR\nEXIT", block=(16, 1))
     estimate = analysis.estimate(schedule=True)
-    found = occupancy(estimate, 10, first=4, cycles=10)
-    assert [sum(column) for column in found.pipeline] == [0, 0, 0, 0, 1, 1, 0, 0, 1, 1]
-    assert min(column for _, column in found.warps) == 4
+    found = occupancy(estimate, 100, first=43, cycles=100)
+    busy = [n for n, column in enumerate(found.pipeline) if sum(column)]
+    assert busy == [43 + 29, 43 + 30, 43 + 44, 43 + 45]
+    assert min(column for _, column in found.warps) == 43 + 19
 
 
 def test_launches_are_added_up(tmp_path):
@@ -152,7 +159,8 @@ def test_mean_ratio():
 
 
 def test_states_cover_every_cause():
-    assert set(STATE_OF) == LATENCY - {"l1_hit"}  # a hit counts as `memory`
+    assert set(STATE_OF) == CAUSES - {"l1_hit"}  # a hit counts as `memory`
+    assert set(STATE_OF) == set(measure.KIND_OF)
     page = (Path(bench.__file__).with_name("bench.html")).read_text(encoding="utf-8")
     states = re.search(r"const STATE = \{(.*?)\n\};", page, re.S)[1]
     causes = re.search(r"const CAUSE = \{(.*?)\};", page, re.S)[1]

@@ -129,7 +129,7 @@ def profile_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def changed_costs(name: str, changes: list[tuple[str, int]]) -> Costs:
+def changed_costs(name: str, changes: list[tuple[str, float]]) -> Costs:
     if name not in load_costs():
         known = ", ".join(load_costs())
         raise TraceError(f"no costs for {name}; choose a --profile from {known}")
@@ -142,7 +142,7 @@ def changed_costs(name: str, changes: list[tuple[str, int]]) -> Costs:
     return costs
 
 
-def compare_costs(trace: Trace, changes: list[tuple[str, int]]) -> None:
+def compare_costs(trace: Trace, changes: list[tuple[str, float]]) -> None:
     """The same launch under every profile."""
     found = estimate_all(trace, [changed_costs(name, changes) for name in load_costs()])
     results = [result for _, _, result in found if result]
@@ -212,7 +212,7 @@ def cost_command(args: argparse.Namespace) -> int:
         ],
         left=1,
     )
-    print("\nwaits: cycles in which no warp could issue, because this result was late")
+    print("\nwaits: cycles in which no warp could issue, because of this instruction")
     return 0
 
 
@@ -569,12 +569,13 @@ def bounds(text: str) -> tuple[int, int]:
     return int(first, 0), int(last or first, 0)
 
 
-def cost_change(text: str) -> tuple[str, int]:
+def cost_change(text: str) -> tuple[str, float]:
     """Parse NAME=VALUE."""
-    name, _, value = text.partition("=")
-    if int(value) < 0:
+    name, _, text = text.partition("=")
+    value = float(text) if "." in text else int(text)
+    if value < 0:
         raise ValueError
-    return name, int(value)
+    return name, value
 
 
 def warp_id(text: str) -> tuple[int, ...]:
@@ -632,7 +633,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="append",
         default=[],
         metavar="NAME=VALUE",
-        help="replace a cost of spec/costs.yaml, such as memory=100",
+        help="replace a cost of spec/costs.yaml, such as slots=8",
     )
     sub = command(
         "times", times_command, "Where instructions waited, in a trace of `just rtl-trace`"
