@@ -236,10 +236,14 @@ def expected(case: Case, lanes: int) -> tuple[int, int, str]:
     unit = "l1_hit" if use.unit == "memory" else use.unit
     latency = costs.latency[unit]
     if case.is_memory and not case.scalar:
-        # The other lanes follow the first one, and then the beats of the result.
-        in_cache = case.name == "ATOM_ADD" and case.instr.space != "lds"
-        lane = int(costs.core["atomic"]) if in_cache else 1
-        latency += (costs.target.warp_size - 1) * lane + use.result_beats - 1
+        # The other steps follow the first one, and then the beats of the result. The lanes use
+        # words that follow each other, so those of a beat need different banks of LDS.
+        steps, step = costs.target.warp_size, 1
+        if case.name != "ATOM_ADD" and case.instr.space == "lds":
+            steps //= costs.target.phys_lanes
+        elif case.name == "ATOM_ADD" and case.instr.space != "lds":
+            step = int(costs.core["atomic"])
+        latency += (steps - 1) * step + use.result_beats - 1
     return use.beats, latency, unit
 
 

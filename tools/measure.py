@@ -429,8 +429,9 @@ The cycles are those of the board, and the rest is from the simulation:
   the other core goes first.
 
 A second run on the board took up to 0.2% more or fewer cycles with one core, and up to 2.4% with
-two, because the order in which their requests meet at the SDRAM changes. So a smaller difference
-with two cores says nothing.
+two, because the order in which their requests meet at the SDRAM changes. In 8 runs with two cores,
+`histogram` varied by 4% and `stress/histogram.pcc` by 8%. So a smaller difference with two cores
+says nothing.
 
 The kinds below name what the core waited for, and not always why. If warps wait for different
 things, results of arithmetic count first. With two cores, `shader-gradient` has more *wait integer*

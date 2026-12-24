@@ -166,7 +166,7 @@ def test_occupancy(small, one_fma_unit, text, beats):
     ],
 )
 def test_steps_of_an_access(tmp_path, access, changes, cycles):
-    """The beats of an access do not depend on its addresses, but its latency does (ISS-044)."""
+    """The beats of an access do not depend on its addresses, but its latency does (DEC-093)."""
     before = [
         "MOVI s0, 5",
         "SHL.u32 v0, sr_lane_id, c_two",

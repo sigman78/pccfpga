@@ -22,7 +22,8 @@ board does, so a miss takes about one cycle more there.
 - **Limit:** what holds the 8 warps back. These are rules of thumb for the numbers below. Only a run
   with that limit relaxed can prove it (step 5 of ISS-046).
   - *8 at a time*: `SLOTS`. The time for each is about an eighth of the latency.
-  - *Memory unit*: it copies one word or serves one lane per cycle, for at least 85% of the time.
+  - *Memory unit*: it copies one word or serves one step per cycle, for at least 85% of the time. A
+    step is one lane, or lanes of a beat in different banks of `LDS`.
   - *Atomic*: one addition at a time.
   - *SDRAM*: it is idle for less than 10% of the time.
   - *Several*: none of these alone.
@@ -42,13 +43,13 @@ board does, so a miss takes about one cycle more there.
 | `LD.const` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
 | `LD.const` 8 lanes, miss, same line | 59 | 59 | 563 | 16.2 | 18.1 | 148 | Memory unit |
 | `LD.lds` scalar | 22 | 22 | 22 | 2.8 | 2.8 | 109 | 8 at a time |
-| `LD.lds` 8 lanes | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
+| `LD.lds` 8 lanes | 24 | 24 | 24 | 3.2 | 3.2 | 761 | 8 at a time |
 | `ST.glob` 1 lane | 22 | 22 | 22 | 3.4 | 4.2 | 87 | Several |
-| `ST.glob` 8 lanes, same line | 29 | 29 | 353 | 13.7 | 15.1 | 175 | SDRAM |
+| `ST.glob` 8 lanes, same line | 29 | 29 | 353 | 13.9 | 15.1 | 173 | SDRAM |
 | `ST.glob` 8 lanes, same line, each access in another row | 29 | 29 | 298 | 17.5 | 19.5 | 137 | SDRAM |
 | `ST.glob` 8 lanes, each lane in another row | 29 | 29 | 184 | 55.0 | 61.4 | 44 | SDRAM |
 | `ST.glob.u8` 8 lanes, 8 bytes | 29 | 29 | 344 | 8.0 | 9.0 | 75 | Memory unit |
-| `ST.lds` 8 lanes | 29 | 29 | 29 | 8.0 | 8.0 | 300 | Memory unit |
+| `ST.lds` 8 lanes | 23 | 23 | 23 | 3.0 | 3.0 | 800 | 8 at a time |
 | `ATOM_ADD.glob` 8 lanes, hit | 72 | 72 | 142 | 56.0 | 59.1 | 43 | Atomic |
 | `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 605 | 88.1 | 97.8 | 27 | Atomic |
 | `ATOM_ADD.lds` 8 lanes | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
@@ -63,12 +64,12 @@ The same runs with 8 warps and without the display.
 - The first six are shares of the time in which some memory instruction is not finished. They
   overlap. The names are those of `docs/microarchitecture.md`, and *crossing* is the queue between
   the clocks.
-- *Copying* and *lanes* are what the memory unit does in that time: it copies a line into the cache,
-  or serves a lane.
+- *Copying* and *steps* are what the memory unit does in that time: it copies a line into the cache,
+  or serves a step.
 - The last three are shares of the memory clock: the SDRAM moves data, opens a row, or has no
   request. The rest goes to refreshes.
 
-| Access | `SLOTS` | `WAITING` | `QUEUE` | `FILLS` | `REQUESTS` | crossing | copying | lanes | moves | rows | idle |
+| Access | `SLOTS` | `WAITING` | `QUEUE` | `FILLS` | `REQUESTS` | crossing | copying | steps | moves | rows | idle |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `LD.glob` scalar, hit | 64% | 0% | 0% | 1% | 0% | 0% | 1% | 35% | 2% | 0% | 97% |
 | `LD.glob` 1 lane, hit | 66% | 0% | 0% | 1% | 0% | 0% | 1% | 32% | 1% | 0% | 98% |
@@ -82,14 +83,14 @@ The same runs with 8 warps and without the display.
 | `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 76% | 94% | 0% | 94% | 0% | 52% | 48% | 6% | 72% | 27% | 0% |
 | `LD.const` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 98% |
 | `LD.const` 8 lanes, miss, same line | 93% | 51% | 51% | 0% | 0% | 0% | 49% | 49% | 73% | 13% | 12% |
-| `LD.lds` scalar | 63% | 0% | 0% | 0% | 0% | 0% | 0% | 37% | 0% | 0% | 99% |
-| `LD.lds` 8 lanes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 0% | 0% | 99% |
+| `LD.lds` scalar | 63% | 0% | 0% | 0% | 0% | 0% | 0% | 36% | 0% | 0% | 99% |
+| `LD.lds` 8 lanes | 66% | 0% | 0% | 0% | 0% | 0% | 0% | 63% | 0% | 0% | 99% |
 | `ST.glob` 1 lane | 56% | 0% | 0% | 0% | 0% | 0% | 0% | 32% | 42% | 4% | 53% |
-| `ST.glob` 8 lanes, same line | 92% | 41% | 0% | 0% | 42% | 42% | 0% | 58% | 87% | 11% | 1% |
+| `ST.glob` 8 lanes, same line | 92% | 42% | 0% | 0% | 42% | 42% | 0% | 58% | 86% | 11% | 1% |
 | `ST.glob` 8 lanes, same line, each access in another row | 94% | 54% | 0% | 0% | 54% | 54% | 0% | 46% | 68% | 30% | 1% |
 | `ST.glob` 8 lanes, each lane in another row | 42% | 85% | 0% | 0% | 85% | 86% | 0% | 15% | 22% | 77% | 0% |
 | `ST.glob.u8` 8 lanes, 8 bytes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 74% | 2% | 23% |
-| `ST.lds` 8 lanes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 0% | 0% | 99% |
+| `ST.lds` 8 lanes | 66% | 0% | 0% | 0% | 0% | 0% | 0% | 66% | 0% | 0% | 99% |
 | `ATOM_ADD.glob` 8 lanes, hit | 98% | 86% | 0% | 0% | 0% | 0% | 0% | 14% | 21% | 0% | 77% |
 | `ATOM_ADD.glob` 8 lanes, miss, same line | 98% | 91% | 0% | 0% | 0% | 0% | 9% | 9% | 27% | 2% | 69% |
 | `ATOM_ADD.lds` 8 lanes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 0% | 0% | 99% |

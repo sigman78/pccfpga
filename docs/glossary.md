@@ -75,7 +75,7 @@ Two columns list other words for a term:
 | **Argument** | A word that the host passes to a kernel through `CONST` | Kernel argument | Parameter, which means a target parameter |
 | **Line** | A block of `COALESCE_LINE_BYTES`, the unit of `GLOB` transfers | Coalescing line | Burst, except on the memory bus |
 | **Coalescing** | Merging the lanes' accesses to the same line into one | Merging | |
-| **Bank** | One of the `LDS_BANKS` memories that are used in parallel (ISS-044) | | |
+| **Bank** | One of the `LDS_BANKS` memories that are used in parallel (DEC-093) | | |
 | **Bank conflict** | Two lanes need one bank in the same beat (SIM-006) | Bank collision | |
 | **Race** | Two accesses to the same bytes whose order is not fixed, at least one a write (SIM-005) | Data race | Hazard, which is about registers in a pipeline |
 | **Framebuffer** | The buffer in `GLOB` that holds an image | Render target | |

@@ -49,7 +49,7 @@ These parameters define a hardware build. The Python simulator and the RTL (`rtl
 | `REG_RAM_OUTREG` | `0`, `1` | — | A register behind the BRAM/EBR output (`1` adds a cycle of read latency for higher $F_{max}$) |
 | `IMEM_DEPTH` | `512`, `1024`, `2048` | Limits | Instruction memory depth in 64-bit words (`512` = 4 KB = 1x 36 Kb BRAM or 2x 18 Kb EBRs) |
 | `LDS_BYTES` | `8192`, `16384` | Limits | `LDS` capacity per core, in bytes |
-| `LDS_BANKS` | `2`, `4`, `8` | Counters | Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Lanes of a beat that use different banks are served in one cycle (ISS-044). Also for the bank conflict counter (SIM-006) |
+| `LDS_BANKS` | `2`, `4`, `8` | Counters | Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Lanes of a beat that use different banks are served in one cycle (DEC-093). Also for the bank conflict counter (SIM-006) |
 <!-- /gen -->
 
 **TGT-004** **Two read ports:** With `VGPR_READ_PORTS = 2`, an instruction reads `rs3` through a port that `rs1` or `rs2` leaves free. A port is free for `rs3` if its own operand is in another register file, or is the same register. If neither port is free, the instruction first reads `rs3` through both, for two beats per cycle. That takes half as many extra cycles as it has beats, but at least 1. This avoids a third copy of the register file.
@@ -90,7 +90,7 @@ The parameters describe more than `rtl/` can build today:
 | :--- | :--- |
 | `PHYS_LANES` | `2` or more. `1` is an error |
 | `VGPR_READ_PORTS`, `REG_RAM_OUTREG`, `FMA_MODE` | Only `2`, `1` and `PIPE`. Other values are an error |
-| `LDS_BANKS` | `2` or more. Only for loads and stores: an `ATOM_ADD` takes a cycle for each lane (ISS-044) |
+| `LDS_BANKS` | `2` or more. Only for loads and stores: an `ATOM_ADD` takes a cycle for each lane (DEC-093) |
 | `FMA_UNITS` | No effect. Every physical lane has its own unit |
 | `HAS_FP32` | No effect |
 | `MEM_BUS_WIDTH` | A line must have at least 4 bus words, and several cores need `32` |

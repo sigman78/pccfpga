@@ -24,28 +24,30 @@ Shares of all cycles of a launch.
 
 | Kernel | Cycles | Beats | Arithmetic | Branch | Fetch | Barrier | Other | `SLOTS` | Result | `hold` | Display | Estimate |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sad | 65,387 | 86% | 4% | - | 2% | - | - | 3% | 1% | 4% | +3% | -1% |
-| histogram-1 | 22,960 | 26% | 12% | - | 4% | - | 1% | 35% | 22% | - | +8% | -2% |
+| sad | 64,151 | 88% | 3% | - | 2% | - | - | 3% | 1% | 3% | +4% | +1% |
+| histogram-1 | 21,568 | 27% | 13% | - | 4% | - | 1% | 32% | 22% | - | +8% | -2% |
 | histogram-2 | 1,549 | 33% | 18% | - | 1% | - | 9% | 10% | 26% | 3% | +0% | +0% |
 | bfs-1 | 1,646 | 13% | 20% | 9% | 5% | - | 3% | 10% | 41% | - | -1% | -1% |
 | bfs-2 | 10,661 | 11% | 24% | 11% | 6% | - | - | 2% | 47% | - | +4% | -0% |
 | bfs-3 | 11,834 | 29% | 31% | 8% | 4% | - | - | 8% | 19% | - | +9% | -0% |
 | bfs-4 | 6,446 | 32% | 26% | 7% | 4% | - | 1% | 7% | 24% | - | +8% | -1% |
 | bfs-5 | 3,745 | 11% | 26% | 13% | 3% | - | 1% | 4% | 41% | - | +9% | -0% |
-| scan | 24,047 | 49% | 14% | 6% | 12% | 4% | 1% | 1% | 13% | - | +3% | -0% |
-| scan_shuffle | 6,782 | 66% | 5% | - | 1% | 1% | 3% | 3% | 16% | 6% | +1% | -0% |
-| bitonic | 40,018 | 49% | 8% | 3% | 12% | 1% | - | 26% | 1% | - | -0% | -0% |
-| bitonic_shuffle | 11,577 | 68% | 1% | - | 8% | 4% | 1% | 1% | 16% | 1% | +0% | +0% |
-| sobel | 92,242 | 73% | 8% | 1% | 2% | - | - | 11% | 3% | 2% | +4% | -1% |
+| scan | 22,790 | 52% | 15% | 6% | 11% | 4% | 1% | 1% | 10% | - | +0% | -0% |
+| scan_shuffle | 6,701 | 67% | 5% | - | 1% | 1% | 3% | 3% | 16% | 5% | +2% | +0% |
+| bitonic | 27,361 | 72% | 5% | 1% | 3% | 2% | - | 14% | 1% | 2% | +0% | -0% |
+| bitonic_shuffle | 10,064 | 78% | 2% | - | 5% | 4% | 1% | 1% | 7% | 1% | +1% | -0% |
+| sobel | 80,751 | 83% | 7% | - | 1% | - | - | 2% | 3% | 3% | +9% | -1% |
 | raster-1 | 2,211 | 13% | 38% | 4% | 6% | - | 2% | - | 37% | - | +0% | +0% |
-| raster-2 | 94,462 | 70% | 2% | - | 1% | - | - | 18% | 5% | 3% | +2% | -0% |
+| raster-2 | 88,644 | 75% | 2% | - | 1% | - | - | 12% | 6% | 3% | +4% | -0% |
 | sphere_trace | 62,138 | 78% | 18% | 1% | 2% | - | - | - | 1% | - | +0% | +0% |
 | particles-1 | 32,898 | 84% | 1% | - | 2% | - | - | 7% | - | 4% | +3% | +0% |
 | particles-2 | 53,145 | 14% | 11% | 2% | 8% | - | - | 59% | 5% | - | +10% | +3% |
 | particles-3 | 112,256 | 73% | 1% | - | 5% | - | 1% | 6% | 5% | 8% | +3% | -0% |
 | mesh-1 | 8,312 | 45% | 2% | - | 3% | - | 1% | 43% | 3% | 3% | +11% | -2% |
 | mesh-3 | 23,070 | 65% | 11% | - | 6% | - | - | 13% | 2% | 2% | +10% | -1% |
-| mesh-4 | 667,825 | 84% | 2% | - | 4% | - | - | 3% | 1% | 7% | +4% | -0% |
+| mesh-4 | 661,509 | 85% | 2% | - | 3% | - | - | 2% | 1% | 7% | +5% | -0% |
+| spectral-1 | 336,950 | 62% | 15% | 1% | 9% | - | - | 12% | - | 1% | +10% | -0% |
+| spectral-4 | 168,963 | 85% | 1% | - | 2% | - | - | 7% | 1% | 4% | +5% | -0% |
 | gradient | 7,853 | 72% | 1% | - | 1% | - | 4% | 7% | 13% | 2% | +8% | +0% |
 | matmul-1 | 87,583 | 66% | 5% | - | 3% | - | - | 23% | 1% | - | +10% | -2% |
 | matmul-3 | 8,200 | 64% | 7% | - | 2% | - | 4% | 4% | 15% | 5% | +8% | -0% |
@@ -74,28 +76,30 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 
 | Kernel | Memory | Lanes | Gap | Stages | Atomic | Copy | Line | Store | Line and store with display |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sad | 8% | 3% | 3% | 1% | - | - | - | - | 3% |
-| histogram-1 | 57% | 16% | - | 6% | 32% | - | 3% | - | 7% |
+| sad | 7% | 3% | 2% | 2% | - | - | 1% | - | 4% |
+| histogram-1 | 54% | 11% | - | 6% | 34% | - | 3% | - | 7% |
 | histogram-2 | 39% | 17% | 2% | 7% | - | 5% | 8% | - | 8% |
 | bfs-1 | 51% | 3% | - | 25% | 12% | 1% | 10% | - | 10% |
 | bfs-2 | 48% | 2% | - | 25% | 14% | - | 7% | - | 7% |
 | bfs-3 | 27% | 2% | - | 7% | 12% | 1% | 5% | - | 5% |
 | bfs-4 | 30% | 3% | - | 5% | 11% | 2% | 9% | - | 9% |
 | bfs-5 | 45% | 2% | - | 25% | 11% | - | 7% | - | 7% |
-| scan | 14% | 8% | - | 3% | - | 2% | 1% | - | 4% |
-| scan_shuffle | 24% | 8% | 4% | 6% | - | 1% | 4% | 1% | 7% |
-| bitonic | 27% | 25% | - | - | - | - | - | 1% | 1% |
-| bitonic_shuffle | 18% | 14% | 1% | 2% | - | - | - | - | 1% |
-| sobel | 16% | 11% | 2% | 1% | - | - | 1% | - | 5% |
+| scan | 11% | 4% | - | 3% | - | 2% | 1% | - | 2% |
+| scan_shuffle | 23% | 7% | 3% | 7% | - | 2% | 4% | 1% | 7% |
+| bitonic | 17% | 13% | 2% | 1% | - | - | - | 1% | 2% |
+| bitonic_shuffle | 10% | 5% | 1% | 2% | - | - | - | - | 2% |
+| sobel | 8% | 2% | 2% | 2% | - | - | 1% | - | 8% |
 | raster-1 | 37% | 2% | - | 16% | 16% | - | 3% | - | 3% |
-| raster-2 | 26% | 17% | 3% | 5% | - | - | 1% | 1% | 3% |
+| raster-2 | 21% | 5% | 3% | 6% | - | - | 1% | 6% | 10% |
 | sphere_trace | 1% | - | - | - | - | - | - | - | - |
 | particles-1 | 12% | 3% | 3% | 2% | - | 2% | 1% | 1% | 5% |
 | particles-2 | 65% | 1% | - | 4% | 50% | 2% | 7% | - | 6% |
 | particles-3 | 19% | 1% | 7% | 2% | - | 2% | 3% | 3% | 9% |
 | mesh-1 | 49% | 12% | 2% | 3% | - | 4% | 26% | 2% | 35% |
 | mesh-3 | 18% | 6% | 2% | 1% | 1% | 2% | 5% | - | 12% |
-| mesh-4 | 10% | 2% | 5% | 2% | - | - | 1% | - | 3% |
+| mesh-4 | 9% | 1% | 5% | 3% | - | - | 1% | - | 3% |
+| spectral-1 | 13% | - | 1% | 2% | 9% | - | 1% | - | 1% |
+| spectral-4 | 12% | 3% | 3% | 2% | - | - | 3% | 1% | 8% |
 | gradient | 22% | 13% | 2% | 5% | - | - | - | 1% | 10% |
 | matmul-1 | 25% | 15% | 6% | 1% | - | 1% | 2% | - | 11% |
 | matmul-3 | 23% | 7% | 4% | 5% | - | 4% | 3% | - | 10% |
@@ -124,20 +128,20 @@ Shares of the time of a launch, while the display is dark:
 | Kernel | Data | Row | Turn | Refresh | Idle | Display | Stores | Merged |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 6% | 1% | - | 1% | 92% | 10% | 4,128 | 100% |
-| histogram-1 | 17% | 1% | - | 1% | 81% | 10% | 0 | - |
+| histogram-1 | 18% | 1% | - | 1% | 80% | 10% | 0 | - |
 | histogram-2 | 38% | 2% | - | 1% | 58% | - | 256 | 50% |
 | bfs-1 | 9% | 4% | - | 1% | 86% | - | 20 | 100% |
 | bfs-2 | 9% | 6% | - | 1% | 84% | 9% | 212 | 100% |
 | bfs-3 | 24% | 9% | - | 1% | 66% | 11% | 240 | 100% |
 | bfs-4 | 31% | 7% | - | 1% | 61% | 7% | 4 | 100% |
 | bfs-5 | 7% | 2% | - | 1% | 90% | 12% | 0 | - |
-| scan | 6% | - | - | 1% | 92% | 10% | 1,024 | 100% |
-| scan_shuffle | 22% | 1% | - | 1% | 75% | 7% | 1,024 | 100% |
-| bitonic | 3% | - | - | 1% | 96% | 10% | 1,024 | 100% |
-| bitonic_shuffle | 7% | - | - | 1% | 92% | 8% | 512 | 100% |
-| sobel | 19% | 1% | - | 1% | 79% | 10% | 8,192 | 100% |
+| scan | 7% | - | - | 1% | 92% | 11% | 1,024 | 100% |
+| scan_shuffle | 23% | 1% | - | 1% | 75% | 7% | 1,024 | 100% |
+| bitonic | 4% | - | - | 1% | 95% | 11% | 1,024 | 100% |
+| bitonic_shuffle | 8% | - | - | 1% | 91% | 9% | 512 | 100% |
+| sobel | 21% | 1% | - | 1% | 76% | 10% | 8,192 | 100% |
 | raster-1 | 9% | 5% | - | 1% | 85% | 2% | 102 | 100% |
-| raster-2 | 13% | 4% | - | 1% | 81% | 10% | 16,384 | 100% |
+| raster-2 | 14% | 5% | - | 1% | 80% | 10% | 16,384 | 100% |
 | sphere_trace | 2% | 1% | - | 1% | 96% | 10% | 1,728 | 100% |
 | particles-1 | 11% | 2% | - | 1% | 86% | 10% | 2,048 | 100% |
 | particles-2 | 30% | 18% | - | 1% | 50% | 10% | 0 | - |
@@ -145,6 +149,8 @@ Shares of the time of a launch, while the display is dark:
 | mesh-1 | 51% | 7% | - | 1% | 41% | 10% | 2,448 | 100% |
 | mesh-3 | 43% | 23% | - | 1% | 33% | 9% | 8,524 | 100% |
 | mesh-4 | 10% | 2% | - | 1% | 87% | 10% | 16,384 | 100% |
+| spectral-1 | 21% | 18% | - | 1% | 59% | 10% | 1,024 | 100% |
+| spectral-4 | 12% | 2% | - | 1% | 85% | 10% | 13,824 | 100% |
 | gradient | 19% | 1% | - | 1% | 79% | 11% | 2,048 | 100% |
 | matmul-1 | 14% | 2% | - | 1% | 83% | 10% | 2,048 | 100% |
 | matmul-3 | 38% | 3% | - | 1% | 58% | 11% | 2,048 | 100% |
@@ -165,21 +171,21 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 
 | Kernel | Instructions |
 | :--- | :--- |
-| sad | 103: `SHR.u32 s14, s14, c_one` 1% |
-| histogram-1 | 15: `LD.u8.glob v2, [s2 + v0 + 0]` 13%<br>29: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 10%<br>23: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 0], v2` 9% |
+| sad | 31: `LD.u8.glob v4, [s1 + v2 + 0]` 1% |
+| histogram-1 | 15: `LD.u8.glob v2, [s2 + v0 + 0]` 14%<br>29: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 11%<br>23: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 0], v2` 10% |
 | histogram-2 | 7: `MIN.u32 v2, v2, s2` 18%<br>5: `LD.b32.glob v2, [s0 + v1 + 0]` 17%<br>8: `ST.u8.glob [s1 + v0 + 0], v2` 12% |
 | bfs-1 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 16%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 10%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 9% |
 | bfs-2 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 19%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 16%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 12% |
 | bfs-3 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 13%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 9%<br>31: `SETEXEC s11` 7% |
 | bfs-4 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 12%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 11%<br>31: `SETEXEC s11` 7% |
 | bfs-5 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 23%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 15%<br>21: `SAVEXEC s10, p2, 12` 7% |
-| scan | 24: `BRA.nz s5, -14` 7%<br>45: `BRA.nz s4, -16` 5%<br>7: `LD.b32.glob v3, [s0 + v0 + 0]` 4% |
+| scan | 24: `BRA.nz s5, -14` 7%<br>7: `LD.b32.glob v3, [s0 + v0 + 0]` 4%<br>45: `BRA.nz s4, -16` 4% |
 | scan_shuffle | 5: `LD.b32.glob v1, [s0 + v0 + 0]` 9%<br>36: `ST.b32.glob [s1 + v0 + 0], v2` 5%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 3% |
-| bitonic | 46: `BRA.nz s8, -23` 10%<br>31: `LD.b32.lds v1, [v7 + sr_zero + 0]` 7%<br>32: `LD.b32.lds v2, [v8 + sr_zero + 0]` 7% |
-| bitonic_shuffle | 65: `LD.b32.lds v4, [v5 + sr_zero + 0]` 14%<br>64: `BAR` 6%<br>48: `ST.b32.glob [s1 + v0 + 0], v3` 2% |
-| sobel | 31: `LD.b32.glob v7, [s0 + v8 + 0]` 3%<br>61: `LD.b32.lds v13, [v10 + s18 + 144]` 2%<br>57: `LD.b32.lds v12, [v10 + s18 + 152]` 2% |
+| bitonic | 31: `LD.b32.lds v1, [v7 + sr_zero + 0]` 3%<br>32: `LD.b32.lds v2, [v8 + sr_zero + 0]` 3%<br>46: `BRA.nz s8, -23` 2% |
+| bitonic_shuffle | 65: `LD.b32.lds v4, [v5 + sr_zero + 0]` 5%<br>48: `ST.b32.glob [s1 + v0 + 0], v3` 3%<br>64: `BAR` 2% |
+| sobel | 31: `LD.b32.glob v7, [s0 + v8 + 0]` 3% |
 | raster-1 | 21: `ATOM_ADD.u32.glob v7, [s1 + v8 + 0], c_one` 25%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 6%<br>17: `SAVEXEC s5, p1, 13` 5% |
-| raster-2 | 108: `LD.b32.lds v16, [v6 + sr_zero + 1792]` 1%<br>106: `LD.b32.lds v16, [v6 + sr_zero + 768]` 1%<br>109: `ST.b32.glob [s5 + v7 + 3072], v16` 1% |
+| raster-2 | 109: `ST.b32.glob [s5 + v7 + 3072], v16` 2%<br>108: `LD.b32.lds v16, [v6 + sr_zero + 1792]` 1%<br>106: `LD.b32.lds v16, [v6 + sr_zero + 768]` 1% |
 | sphere_trace | 48: `PACK.u32.h16 v11, v14, v14` 2%<br>62: `SUB.u32 s14, s14, c_one` 2%<br>60: `SAVEXEC s13, p3, 3` 2% |
 | particles-1 | 44: `LD.u16.glob s0, [s3 + sr_zero + 0]` 3%<br>24: `LD.b32.glob v8, [s24 + v16 + 0]` 2%<br>26: `LD.b32.glob v10, [s23 + v16 + 0]` 1% |
 | particles-2 | 61: `ATOM_ADD.u32.glob sr_zero, [s0 + v9 + 0], v6` 46%<br>63: `ATOM_ADD.u32.glob sr_zero, [s0 + v9 + 4], v7` 15%<br>65: `BRA.nz s0, -26` 3% |
@@ -187,6 +193,8 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | mesh-1 | 20: `LD.b32.glob v9, [s7 + v15 + 0]` 23%<br>62: `LD.b32.glob v8, [s7 + v15 + 12]` 2%<br>23: `LD.b32.glob v8, [s7 + v15 + 4]` 2% |
 | mesh-3 | 136: `LD.b32.glob v28, [s0 + v38 + 0]` 4%<br>20: `LD.u16.glob v34, [s9 + v29 + 0]` 2%<br>178: `ATOM_ADD.u32.glob v29, [s6 + v29 + 0], c_one` 2% |
 | mesh-4 | - |
+| spectral-1 | 355: `ATOM_ADD.u32.glob sr_zero, [s21 + v36 + 8], v33` 4%<br>349: `ATOM_ADD.u32.glob sr_zero, [s21 + v36 + 0], v35` 3%<br>352: `ATOM_ADD.u32.glob sr_zero, [s21 + v36 + 4], v34` 3% |
+| spectral-4 | 9: `LD.b32.glob v29, [s29 + v30 + 0]` 5%<br>54: `LD.b32.glob s0, [s7 + sr_zero + 24]` 2%<br>53: `LD.b32.glob s1, [s6 + sr_zero + 0]` 1% |
 | gradient | 23: `ST.b32.glob [s4 + v7 + 0], v5` 13%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 5%<br>1: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 3% |
 | matmul-1 | 21: `LD.b32.glob v9, [s1 + v5 + 0]` 13%<br>20: `LD.b32.glob v8, [s0 + v3 + 0]` 10%<br>25: `SUB.i32 s5, s5, c_one` 5% |
 | matmul-3 | 9: `LD.b32.glob v2, [s0 + v5 + 0]` 11%<br>22: `ST.b32.glob [s6 + v10 + 0], v3` 6%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 4% |

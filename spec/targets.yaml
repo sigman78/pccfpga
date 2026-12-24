@@ -17,7 +17,7 @@ parameters:
   - {name: REG_RAM_OUTREG, group: memory, values: [0, 1], used_by: rtl, desc: "A register behind the BRAM/EBR output (`1` adds a cycle of read latency for higher $F_{max}$)"}
   - {name: IMEM_DEPTH, group: memory, values: [512, 1024, 2048], used_by: sim, desc: "Instruction memory depth in 64-bit words (`512` = 4 KB = 1x 36 Kb BRAM or 2x 18 Kb EBRs)"}
   - {name: LDS_BYTES, group: memory, values: [8192, 16384], used_by: sim, desc: "`LDS` capacity per core, in bytes"}
-  - {name: LDS_BANKS, group: memory, values: [2, 4, 8], used_by: counters, desc: "Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Lanes of a beat that use different banks are served in one cycle (ISS-044). Also for the bank conflict counter (SIM-006)"}
+  - {name: LDS_BANKS, group: memory, values: [2, 4, 8], used_by: counters, desc: "Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Lanes of a beat that use different banks are served in one cycle (DEC-093). Also for the bank conflict counter (SIM-006)"}
 
   - {name: FMA_UNITS, group: arithmetic, values: [1, 2, 4], used_by: rtl, desc: "Number of 32x32 fixed-point `FMA` units shared across the physical lanes (Stage 2). The RTL always has one in each lane"}
   - {name: FMA_MODE, group: arithmetic, values: [PIPE, ITER4], used_by: rtl, desc: "`PIPE`: 4x `18x18` DSPs per unit, 1 result/cycle. `ITER4`: 1x `18x18` DSP per unit, 4 cycles/result"}

@@ -153,7 +153,7 @@ def test_what_changes_of_the_core_would_gain():
             gain = (single[name] | several[name])[column].replace("-%", "-")
             measured = 0 if gain == "-" else int(gain.removesuffix("%"))
             misses[name, column] = abs(100 * (sum(cycles) / sum(before) - 1) - measured)
-    assert len(misses) == 22 * len(RELAXED)
+    assert len(misses) == 23 * len(RELAXED)
     assert mean(misses.values()) < 1
     assert max(misses.values()) < 7, max(misses, key=misses.get)
 

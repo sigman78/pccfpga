@@ -35,7 +35,7 @@ milestone is checked against the simulator (SIM-007, SIM-009).
 | M1 | Test bench that runs the RTL and the simulator in step (SIM-015), proven with a stub core | **Done** |
 | M2 | One warp, Stage 0. It runs the warps of a launch one after another | **Done** |
 | M3 | 8 warps, pipelined beats, scoreboard, first place and route | **Done** |
-| M4 | Stage 1 and the memory system (DEC-078, DEC-079) | **Done**. `LDS` got its banks later (ISS-044) |
+| M4 | Stage 1 and the memory system (DEC-078, DEC-079) | **Done**. `LDS` got its banks later (DEC-093) |
 | M5 | Stages 2 and 3 (DEC-080) | **Done** |
 
 ## Shader unit: done
@@ -66,7 +66,7 @@ Nothing here is decided. These are the steps with the most to gain, with what is
 | A queue of launches | ISS-053: programs with several launches per image wait for the serial line. `mesh` shows 19.8 images/s, and the cores could do 32 |
 | Launches that overlap | ISS-052: a core that has no more work could go on with the next launch. Only theoretical for now |
 | A faster clock | ISS-045: 80 MHz by default. The placements reach it since DEC-089 |
-| Several lanes per cycle in memory | ISS-044. Matters for kernels that use `LDS` or load textures, not for the shaders so far |
+| Several lanes per cycle in `GLOB` and `CONST` | ISS-044. `LDS` has it (DEC-093). Matters for kernels that load textures, not for the shaders so far |
 | Input from the last image | Shadertoy calls it a buffer. Framebuffers are ordinary memory, so it needs only a uniform with their address |
 
 Open issues that block a stage are listed in `docs/issues.md`.

@@ -24,7 +24,7 @@ Graphics rendering is performed via **tile-based compute rasterization** on the 
 | **ARCH-003** | **Vector Register File (`vGPR`)** | `VGPR_POOL_PER_LANE = 512` 32-bit words per lane | 8 $\times$ 18Kb EBR (`512 x 36`) per read port. The 1024-word option uses 8 $\times$ 36Kb BRAM (`1024 x 36`) on Artix-7 and UltraScale+ |
 | **ARCH-004** | **Scalar Register File (`sGPR`)** | 64 $\times$ 32-bit / warp | One small file for all lanes, in two BRAM copies (one per read port), for uniform pointers, loop bounds, and saved `EXEC` masks |
 | **ARCH-005** | **Predicate Registers** | 8 $\times$ $W$-bit / warp | `p0` hardwired to all-1s (unconditional); `p1`–`p7` writable per-lane bitmasks |
-| **ARCH-006** | **Shared memory (`LDS`)** | `LDS_BYTES = 16384` | Holds a full $16 \times 16$ pixel tile (color + Z-buffer) on-chip. `LDS_BANKS` memories of 32 bits: lanes of a beat that use different ones are served in one cycle (ISS-044) |
+| **ARCH-006** | **Shared memory (`LDS`)** | `LDS_BYTES = 16384` | Holds a full $16 \times 16$ pixel tile (color + Z-buffer) on-chip. `LDS_BANKS` memories of 32 bits: lanes of a beat that use different ones are served in one cycle (DEC-093) |
 | **ARCH-007** | **Instruction Memory** | `IMEM_DEPTH = 1024` words of 64 bits | Four 18Kb EBRs, or two 36Kb BRAMs in `512 x 72` SDP mode, deliver 1 instruction/cycle |
 
 ---
@@ -68,7 +68,7 @@ Without an `else` block, step 1 branches to `.end` and step 2 is left out. ISA-0
 | `space` | Name | Scope | Notes |
 | :---: | :--- | :--- | :--- |
 | `00` | **Global (`GLOB`)** | All warps / Host | Flat 32-bit byte-addressed DRAM. Loads go through a cache with lines of `COALESCE_LINE_BYTES`; stores are not merged (DEC-078) |
-| `01` | **Shared (`LDS`)** | Workgroup | On-chip SRAM of `LDS_BYTES`, in `LDS_BANKS` banks (ISS-044) |
+| `01` | **Shared (`LDS`)** | Workgroup | On-chip SRAM of `LDS_BYTES`, in `LDS_BANKS` banks (DEC-093) |
 | `10` | **Constant (`CONST`)** | Read-only Grid | Uniform broadcast cache for kernel parameters, matrices, and LUTs. `LD` only |
 | `11` | **Local (`LOCAL`)** | Per-thread (rsvd) | Reserved for thread-private stack spills (backed by Global memory) |
 
@@ -109,6 +109,7 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 ---
 
 ## Changelog
+- **0.12** (2026.12.24): Applied DEC-093: `LDS` has banks. In a store with a wrong address, any other lane may have stored already, not only those before the wrong one.
 - **0.11** (2026.12.24): Corrected to match the RTL, without a change to what programs see: scalar instructions use lane 0, `LDS` has no banks (ISS-044), `GLOB` accesses are cached but not coalesced (DEC-078), and the block RAMs of the `sGPR`s and the instruction memory.
 - **0.10** (2026.12.23): Applied DEC-079: added ARCH-052, and said who checks the launch limits.
 - **0.9** (2026.12.23): Applied DEC-075: added ARCH-051.

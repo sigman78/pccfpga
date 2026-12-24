@@ -35,7 +35,7 @@ picture shows one of the two cores.
 - **All address spaces share one path**, in the order of issue. An `LDS` access waits behind a `GLOB` load that misses.
 - **`GLOB` and `CONST`** pass one lane per cycle, whatever the number of physical lanes (ISS-044). A vector access takes
   8 cycles.
-- **`LDS`** has `LDS_BANKS` banks (ISS-044). Lanes of a beat pass in one cycle if they need different banks, or load the
+- **`LDS`** has `LDS_BANKS` banks (DEC-093). Lanes of a beat pass in one cycle if they need different banks, or load the
   same word. So a vector access takes 2 cycles with 4 physical lanes, and up to 8 if its lanes need the same bank.
 - **A store to `GLOB`** sends a request for each active lane. Stores are not merged.
 - **An `ATOM_ADD` to `GLOB`** does so, too, because `memory_port` adds. A unit with one core adds in its cache: it loads

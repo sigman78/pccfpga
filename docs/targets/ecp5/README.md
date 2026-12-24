@@ -41,7 +41,7 @@ Blocks that Yosys used, with one write and one read port **[M]**:
 | Memory | EBRs | Used for in `ecp5_85f` |
 | :--- | ---: | :--- |
 | `512x32`, 4 byte enables | 1 | One copy of the sGPRs |
-| `1024x32`, 4 byte enables | 2 | The cache, with its halves for `GLOB` and `CONST`. `LDS` is 4 times as deep |
+| `1024x32`, 4 byte enables | 2 | The cache, with its halves for `GLOB` and `CONST`, and each of the 4 banks of `LDS` |
 | `2048x32`, 4 byte enables | 4 | One copy of the vGPRs of one physical lane (4 lanes of the warp x 512) |
 | `1024x64` | 4 | Instruction memory |
 
@@ -139,12 +139,17 @@ counters.
 - **Since DEC-088 and DEC-089,** all 8 placements reach every clock, for 75 MHz (core 78.0 / 80.9 / 84.9) and for 80
   MHz (81.9 / 85.2 / 87.7). The unit has 29,908 LUTs, 14,179 flip-flops and 44 EBRs, with the counters. Without the
   counters, which is another synthesis, all 8 do as well (76.8 / 86.1 / 88.3 for 75 MHz).
-- **Two cores (DEC-090), the default, are nearly as fast as one.** For 75 MHz, all 8 placements reach every clock (core
-  76.8 / 80.3 / 82.7). They need 58,748 LUTs (71%), 27,035 flip-flops, 85 EBRs and 48 multipliers. With the same
+- **With banks in `LDS` (DEC-093),** 13 of 16 placements of two cores, the default, reach every clock for 75 MHz (core
+  74.3 / 77.1 / 81.1). They need 62,899 LUTs (75%), 28,645 flip-flops, 85 EBRs and 48 multipliers.
+- **One core with banks is not reliable at 75 MHz.** Only 2 of 8 placements reach it (69.0 / 72.1 / 78.2), with 32,514
+  LUTs, 15,217 flip-flops and 44 EBRs. The slowest path of 5 of them is from `memory.pending` to `memory.taken`. Use
+  `just bitstream --cores 1`, which keeps the best placement, and see that it reaches every clock.
+- **Before the banks, two cores (DEC-090) were nearly as fast as one.** For 75 MHz, all 8 placements reached every clock
+  (core 76.8 / 80.3 / 82.7). They needed 58,748 LUTs (71%), 27,035 flip-flops, 85 EBRs and 48 multipliers. With the same
   source, 7 of 8 of a single core do (73.8 / 82.0 / 88.5), with 30,274 LUTs, 14,412 flip-flops and 44 EBRs. Before
   additions in `LDS` could overlap (DEC-092), it was 7 of 8 with two cores (75.0 / 82.1 / 86.4) and 8 of 8 with one
-  (75.8 / 82.5 / 84.9). In 4 of the 8 placements with one core, the slowest path is now from `memory.pending` to
-  `memory.taken`, and it was in 1 of 8 before, so one core may have lost some margin. For 80 MHz, 6 of 8 did with two
+  (75.8 / 82.5 / 84.9). In 4 of the 8 placements with one core, the slowest path was from `memory.pending` to
+  `memory.taken`, and it was in 1 of 8 before. For 80 MHz, 6 of 8 did with two
   (75.8 / 81.4 / 85.2) in an earlier version, and without the counters all 8 for 75 MHz (78.2 / 79.8 / 81.4). The board
   ran all kernels and shaders with two cores at both clocks. The vGPRs of the second core need fixed places, too: when
   the placer chose them, 2 of 6 placements were fast enough.

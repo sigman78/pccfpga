@@ -1,7 +1,7 @@
 # Proposal: Serve several lanes of `LDS` per cycle
 
 Issue: ISS-044
-Status: step 1 is built on the branch `lds-banks` and is being studied (section 7). Nothing is decided.
+Status: step 1 is built (DEC-093, results in section 7). Steps 2 to 4 of section 1 are not decided.
 
 **Goal:** kernels that work in `LDS` stop waiting for one lane after the other, without a lower clock.
 
@@ -96,37 +96,40 @@ order in the memory unit.
 use 71% of the LUTs, and this logic is needed in each. Small edits have moved the middle placement by 5 MHz
 (`docs/targets/ecp5/README.md`), so one synthesis is not enough to judge it.
 
-## 7. Results of step 1 so far
-**Cycles,** RTL in simulation against the RTL before the change. Negative is faster. Not measured on the board yet.
+## 7. Results of step 1
+**Cycles** on the board, against the RTL before the change. Negative is faster. The simulation says nearly the same.
 
 | Geometric mean | One core | Two cores |
 | :--- | ---: | ---: |
-| 12 stress kernels | -7.0% | -5.7% |
-| The same without `bitonic` and `bitonic_shuffle` | -3.4% | -2.0% |
-| The same without `sobel` either | -2.4% | -1.0% |
-| Shaders | 0.0% | 0.0% |
+| 12 stress kernels, without `spectral`, which is newer | -6.9% | -6.0% |
+| The same without `bitonic` and `bitonic_shuffle` | -3.3% | -2.4% |
+| Shaders | 0.0% | -0.2% |
 
-| Two cores | Change |
-| :--- | ---: |
-| `bitonic`, `bitonic_shuffle` | -30.6%, -12.6% |
-| `sobel` | -11.2% |
-| `raster` | -5.6% |
-| `scan` | -5.0% |
-| `mesh` | -0.9% |
-| `sad`, `bfs`, `sphere_trace`, `particles` | 0.0% |
-| `scan_shuffle` | +1.3% |
-| `histogram` | +1.8% |
+| Kernel | One core | Two cores |
+| :--- | ---: | ---: |
+| `bitonic` | -31.6% | -30.5% |
+| `bitonic_shuffle` | -13.2% | -12.5% |
+| `sobel` | -12.5% | -11.0% |
+| `raster` | -6.0% | -5.3% |
+| `scan` | -5.3% | -5.4% |
+| `histogram` | -5.6% | +2.3% |
+| `stress/histogram.pcc` | -5.6% | +1.6% |
 
-**Clock and size,** two cores at 75 MHz:
+- **`histogram` gets a little slower with two cores.** Its numbers are medians of 8 runs with banks and 8 without, because
+  single runs differ by up to 8%. The SDRAM is busy for 66% of its time, and opens 2.7 rows for 100 half words, not 2.3.
+- **Step 4 of the plan holds:** the stress kernels gain more than 4%, and no program takes over 3% more.
+- **`spectral`** takes exactly as many cycles as before in simulation.
+
+**Clock and size** for 75 MHz:
 
 | | Placements that pass | Core, slowest / middle / fastest | LUTs | Flip-flops |
 | :--- | ---: | ---: | ---: | ---: |
-| Without banks | 8 of 8 | 76.8 / 80.3 / 82.7 MHz | 58,748 | 27,035 |
-| Banks, first version | 5 of 8 | 73.3 / 76.9 / 80.3 MHz | 64,283 | 28,907 |
-| Banks, trimmed, the same cycles | 13 of 16 | 74.3 / 77.1 / 81.1 MHz | 62,899 | 28,645 |
+| Two cores, without banks | 8 of 8 | 76.8 / 80.3 / 82.7 MHz | 58,748 | 27,035 |
+| Two cores, first version | 5 of 8 | 73.3 / 76.9 / 80.3 MHz | 64,283 | 28,907 |
+| Two cores, trimmed, the same cycles | 13 of 16 | 74.3 / 77.1 / 81.1 MHz | 62,899 | 28,645 |
+| One core, without banks | 7 of 8 | 73.8 / 82.0 / 88.5 MHz | 30,274 | 14,412 |
+| One core, trimmed | 2 of 8 | 69.0 / 72.1 / 78.2 MHz | 32,514 | 15,217 |
 
-The first version failed the gate of step 3. The trimmed one passes it, with one placement stopped after 900 s and
-counted as failed. One core with 2 lanes needs 588 cells of LUT memory (`TRELLIS_DPR16X4`), and `tests/test_synth.py`
-allows fewer than 550.
-
-Still open: the board (step 4), and the generated pages and baselines, which describe the RTL without banks.
+The trimmed version passes the gate of step 3 with two cores, which is the default, but not with one. There, the slowest
+path of 5 placements is from `memory.pending` to `memory.taken`. The board ran all programs right with one core and with
+two, with placements that reach every clock.
