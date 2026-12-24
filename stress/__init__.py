@@ -9,6 +9,7 @@ from stress import (
     bitonic,
     bitonic_shuffle,
     feedback,
+    fft,
     histogram,
     join,
     mesh,
@@ -41,5 +42,5 @@ KERNELS = {
 }
 # Written in the kernel language only, so there is no version by hand to compare with.
 COMPILED_ONLY = {"particles", "mesh", "spectral"}
-# From the study on the branch core-v2-study. They are not in the baseline of the counters.
-STUDY = {"feedback": feedback, "spmv": spmv, "join": join, "adpcm": adpcm}
+# They are not in the baseline of the counters. All but `fft` are from the branch core-v2-study.
+STUDY = {"feedback": feedback, "spmv": spmv, "join": join, "adpcm": adpcm, "fft": fft}

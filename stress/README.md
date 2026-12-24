@@ -30,8 +30,8 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `mesh` | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |
 | `spectral` | Light in a flat world: a prism that moves, a lens, a ball, mirrors and rough walls, 48 × 36 image | The longest program, paths that wait in memory for the next launch, materials that send lanes different ways, six `ATOM_ADD`s for each pixel of a line |
 
-Four more come from the study of other cores on the branch `core-v2-study`. They are in `stress.STUDY`, exist only in the kernel
-language, and are not in the baseline of the counters. `just stress NAME` and `just measure NAME` run them:
+Five more are in `stress.STUDY`. They exist only in the kernel language, and are not in the baseline of the counters. All but
+`fft` come from the study of other cores on the branch `core-v2-study`. `just stress NAME` and `just measure NAME` run them:
 
 | Kernel | Workload | Stresses |
 | :--- | :--- | :--- |
@@ -39,6 +39,10 @@ language, and are not in the baseline of the counters. `just stress NAME` and `j
 | `spmv` | A sparse 512 × 512 matrix times a vector, twice | Loads whose address was just loaded, rows of unequal length |
 | `join` | 1024 keys looked up in a hash table | Random loads, an `if` with two sides |
 | `adpcm` | 192 blocks of compressed sound | Signed loads of 8 and 16 bits, long chains of dependent integers |
+| `fft` | The spectrum of a sound: 32 transforms of 256 samples, two at a time, and the loudest tone of each | Complex numbers in `f16` between loads and stores in `LDS`, whose strides change with each of 4 passes |
+
+In `fft`, integers take more than twice as much of the time as `f16`: 41% of the cycles against 18%, with one core. They
+compute addresses, and pack and unpack the pairs. With two cores it is 1.7 times as fast.
 
 `histogram.pcc`, `raster.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
 `particles`, `mesh` and `spectral` exist only in that language. The findings below are older than these three.

@@ -17,6 +17,7 @@ from stress import (
     adpcm,
     bfs,
     feedback,
+    fft,
     fixed,
     half,
     mesh,
@@ -52,6 +53,18 @@ def test_matches_the_reference(name, target, seed, references, small):
     assert differences(module.run(host), references[name]) == []
     if name in KERNELS and name not in COMPILED_ONLY:
         assert max(launch.words for launch in host.launches) <= WORD_LIMIT
+
+
+def test_the_fft_is_one(references):
+    """Its reference has the rounding of f16. NumPy has a transform that knows nothing of ours."""
+    pieces = fft.windowed()
+    found, exact = fft.transform(pieces), np.fft.fft(pieces[0] + 1j * pieces[1])
+    error = np.abs(found[0] + 1j * found[1] - exact)
+    assert np.sqrt(np.mean(error**2)) < 0.002 * np.sqrt(np.mean(np.abs(exact) ** 2))
+    place = references["fft"]["found"] & 255
+    assert place[0] == 0 and 14 <= place[1] < 20 and 84 < place[-1] < 92  # silence, then a rise
+    assert (np.diff(place[1:].astype(int)) > 0).all()
+    assert (references["fft"]["levels"].reshape(-1, 128)[4:16, 100] > 140).all()  # the soft tone
 
 
 def test_inputs_reach_the_hard_cases(references):
