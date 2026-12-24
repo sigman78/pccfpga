@@ -39,28 +39,28 @@ Shares of all cycles of a launch.
 | sobel | 77,110 | 83% | 7% | 1% | 1% | - | - | 3% | 3% | 3% | +5% | +0% |
 | raster-1 | 2,211 | 12% | 38% | 4% | 6% | - | 2% | - | 38% | - | +0% | +0% |
 | raster-2 | 89,145 | 75% | 2% | - | 1% | - | - | 12% | 6% | 3% | +4% | -1% |
-| sphere_trace | 63,518 | 80% | 15% | 1% | 3% | - | - | - | - | - | -0% | +0% |
-| particles-1 | 33,255 | 85% | 1% | - | 2% | - | - | 8% | - | 3% | +3% | -1% |
+| sphere_trace | 52,478 | 68% | 23% | 1% | 7% | - | - | - | 1% | - | +0% | +0% |
+| particles-1 | 27,898 | 84% | 1% | - | 2% | - | - | 9% | 1% | 3% | +3% | +1% |
 | particles-2 | 52,413 | 14% | 10% | 1% | 8% | - | - | 65% | 2% | - | +11% | +3% |
-| particles-3 | 108,708 | 71% | 1% | - | 4% | - | 1% | 9% | 7% | 8% | +6% | -1% |
-| mesh-1 | 8,220 | 46% | 2% | - | 3% | - | 1% | 44% | 2% | 3% | +10% | -2% |
-| mesh-3 | 22,751 | 65% | 10% | 1% | 6% | - | - | 15% | 3% | 1% | +11% | -1% |
-| mesh-4 | 635,438 | 85% | 2% | - | 3% | - | - | 2% | 1% | 6% | +5% | +0% |
-| spectral-1 | 331,967 | 60% | 16% | 1% | 8% | - | - | 13% | 1% | 1% | +9% | -0% |
-| spectral-4 | 165,676 | 84% | 1% | - | 2% | - | - | 8% | 1% | 4% | +4% | -0% |
+| particles-3 | 108,489 | 68% | 2% | - | 6% | - | 1% | 13% | 7% | 4% | +7% | -0% |
+| mesh-1 | 8,184 | 42% | 2% | - | 5% | - | 1% | 46% | 2% | 2% | +12% | -2% |
+| mesh-3 | 22,892 | 63% | 12% | 1% | 7% | - | - | 14% | 2% | 1% | +9% | -1% |
+| mesh-4 | 633,408 | 85% | 2% | - | 3% | - | - | 2% | 1% | 6% | +5% | +0% |
+| spectral-1 | 331,164 | 60% | 16% | 1% | 8% | - | - | 14% | 1% | 1% | +8% | +1% |
+| spectral-4 | 160,484 | 84% | 1% | - | 2% | - | - | 8% | 1% | 4% | +4% | +0% |
 | gradient | 7,085 | 69% | 1% | - | 1% | - | 5% | 7% | 14% | 2% | +12% | +0% |
 | matmul-1 | 86,365 | 66% | 5% | - | 3% | - | - | 24% | 1% | - | +10% | -2% |
 | matmul-3 | 6,930 | 61% | 5% | - | 2% | - | 5% | 4% | 19% | 3% | +12% | +1% |
 | matmul_tuned-1 | 85,821 | 51% | 18% | - | - | - | - | 28% | 2% | - | +10% | -2% |
 | matmul_tuned-3 | 6,930 | 61% | 5% | - | 2% | - | 5% | 4% | 19% | 3% | +12% | +1% |
 | mandelbrot | 85,111 | 80% | 13% | 2% | 3% | - | - | 1% | 1% | - | +0% | +0% |
-| plasma | 12,963 | 81% | 3% | - | 1% | - | 3% | - | 12% | 1% | +2% | -0% |
+| plasma | 10,628 | 69% | 11% | - | 1% | - | 3% | - | 15% | 2% | +2% | -0% |
 | shader-gradient | 15,100 | 87% | 6% | - | 3% | - | 1% | - | 2% | 1% | +13% | -1% |
-| shader-plasma | 51,923 | 97% | 1% | - | - | - | - | - | - | - | +6% | -0% |
-| shader-blobs | 62,531 | 96% | 2% | - | - | - | - | - | - | - | +4% | +0% |
-| shader-julia | 98,976 | 92% | 6% | - | 1% | - | - | - | - | - | +0% | +0% |
-| shader-ball | 104,174 | 96% | 2% | - | 1% | - | - | - | - | - | +1% | +0% |
-| shader-lattice | 771,292 | 98% | 1% | - | - | - | - | - | - | - | +0% | +0% |
+| shader-plasma | 37,610 | 89% | 9% | - | 1% | - | 1% | - | - | - | +8% | +0% |
+| shader-blobs | 45,965 | 86% | 12% | - | 1% | - | - | - | - | - | +4% | +0% |
+| shader-julia | 92,477 | 90% | 7% | 1% | 2% | - | - | - | - | - | +0% | +0% |
+| shader-ball | 77,262 | 93% | 5% | - | 1% | - | - | - | - | - | +2% | +0% |
+| shader-lattice | 693,415 | 97% | 2% | - | - | - | - | - | - | - | +0% | +0% |
 
 ## What the memory unit does meanwhile
 The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
@@ -91,26 +91,26 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 | sobel | 8% | 2% | 2% | 2% | - | - | 1% | - | 6% |
 | raster-1 | 38% | 2% | - | 17% | 16% | - | 3% | - | 3% |
 | raster-2 | 21% | 5% | 3% | 6% | - | - | 1% | 6% | 10% |
-| sphere_trace | 1% | - | - | - | - | - | - | - | - |
-| particles-1 | 11% | 3% | 2% | 1% | - | 2% | 2% | 2% | 6% |
+| sphere_trace | 1% | - | - | 1% | - | - | - | - | - |
+| particles-1 | 12% | 3% | 2% | 2% | - | 2% | 2% | 2% | 7% |
 | particles-2 | 67% | 1% | - | 4% | 53% | 1% | 7% | - | 7% |
-| particles-3 | 24% | 2% | 7% | 3% | - | 4% | 3% | 5% | 14% |
-| mesh-1 | 49% | 13% | 2% | 3% | - | 4% | 25% | 1% | 33% |
-| mesh-3 | 19% | 7% | 2% | 1% | 2% | 2% | 5% | 1% | 12% |
-| mesh-4 | 9% | 1% | 5% | 3% | - | - | 1% | - | 3% |
+| particles-3 | 24% | 3% | 4% | 2% | - | 6% | 4% | 6% | 15% |
+| mesh-1 | 50% | 14% | 2% | 3% | - | 3% | 26% | 2% | 36% |
+| mesh-3 | 17% | 7% | 1% | 1% | 2% | 2% | 5% | - | 13% |
+| mesh-4 | 9% | 1% | 4% | 2% | - | - | 1% | - | 3% |
 | spectral-1 | 15% | - | 1% | 2% | 11% | - | 1% | - | 1% |
-| spectral-4 | 13% | 3% | 3% | 2% | - | 1% | 4% | 1% | 8% |
+| spectral-4 | 14% | 3% | 3% | 2% | - | 1% | 4% | 1% | 8% |
 | gradient | 24% | 15% | 2% | 5% | - | - | - | 2% | 13% |
 | matmul-1 | 25% | 15% | 6% | 1% | - | 1% | 2% | - | 11% |
 | matmul-3 | 27% | 10% | 3% | 6% | - | 5% | 4% | - | 14% |
 | matmul_tuned-1 | 30% | 23% | - | 1% | - | 1% | 4% | - | 13% |
 | matmul_tuned-3 | 27% | 10% | 3% | 6% | - | 5% | 4% | - | 14% |
 | mandelbrot | 2% | 1% | - | 1% | - | - | - | - | - |
-| plasma | 13% | 8% | 1% | 3% | - | - | - | 1% | 3% |
+| plasma | 16% | 10% | 1% | 3% | - | - | - | 1% | 3% |
 | shader-gradient | 2% | - | - | 1% | - | - | - | 1% | 11% |
 | shader-plasma | 1% | - | - | - | - | - | - | - | 3% |
-| shader-blobs | - | - | - | - | - | - | - | - | 2% |
-| shader-julia | - | - | - | - | - | - | - | - | - |
+| shader-blobs | 1% | - | - | - | - | - | - | - | 2% |
+| shader-julia | 1% | - | - | - | - | - | - | - | - |
 | shader-ball | - | - | - | - | - | - | - | - | - |
 | shader-lattice | - | - | - | - | - | - | - | - | - |
 
@@ -142,13 +142,13 @@ Shares of the time of a launch, while the display is dark:
 | sobel | 22% | 1% | - | 1% | 75% | 10% | 8,192 | 100% |
 | raster-1 | 9% | 5% | - | 1% | 85% | 2% | 102 | 100% |
 | raster-2 | 14% | 5% | - | 1% | 80% | 10% | 16,384 | 100% |
-| sphere_trace | 2% | 1% | - | 1% | 96% | 10% | 1,728 | 100% |
-| particles-1 | 11% | 2% | - | 1% | 86% | 10% | 2,048 | 100% |
+| sphere_trace | 2% | 1% | - | 1% | 95% | 10% | 1,728 | 100% |
+| particles-1 | 13% | 2% | - | 1% | 83% | 10% | 2,048 | 100% |
 | particles-2 | 31% | 19% | - | 1% | 49% | 10% | 0 | - |
-| particles-3 | 30% | 6% | - | 1% | 63% | 10% | 18,432 | 100% |
-| mesh-1 | 53% | 7% | - | 1% | 39% | 11% | 2,448 | 100% |
-| mesh-3 | 43% | 24% | - | 1% | 32% | 10% | 8,524 | 100% |
-| mesh-4 | 10% | 2% | - | 1% | 86% | 10% | 16,384 | 100% |
+| particles-3 | 30% | 5% | - | 1% | 64% | 10% | 18,432 | 100% |
+| mesh-1 | 52% | 6% | - | 1% | 41% | 10% | 2,448 | 100% |
+| mesh-3 | 43% | 24% | - | 1% | 31% | 10% | 8,524 | 100% |
+| mesh-4 | 10% | 3% | - | 1% | 86% | 10% | 16,384 | 100% |
 | spectral-1 | 21% | 18% | - | 1% | 59% | 10% | 1,024 | 100% |
 | spectral-4 | 12% | 3% | - | 1% | 84% | 10% | 13,824 | 100% |
 | gradient | 22% | 1% | - | 1% | 77% | 12% | 2,048 | 100% |
@@ -157,12 +157,12 @@ Shares of the time of a launch, while the display is dark:
 | matmul_tuned-1 | 15% | 2% | - | 1% | 82% | 10% | 2,048 | 100% |
 | matmul_tuned-3 | 44% | 3% | - | 1% | 51% | 12% | 2,048 | 100% |
 | mandelbrot | 2% | - | - | 1% | 97% | 10% | 2,048 | 100% |
-| plasma | 12% | - | - | 1% | 87% | 11% | 2,048 | 100% |
+| plasma | 14% | - | - | 1% | 84% | 9% | 2,048 | 100% |
 | shader-gradient | 69% | 11% | - | 1% | 19% | 11% | 13,824 | 100% |
-| shader-plasma | 20% | 3% | - | 1% | 76% | 10% | 13,824 | 100% |
-| shader-blobs | 17% | 2% | - | 1% | 80% | 10% | 13,824 | 100% |
-| shader-julia | 10% | 2% | - | 1% | 86% | 10% | 13,824 | 100% |
-| shader-ball | 10% | 1% | - | 1% | 87% | 10% | 13,824 | 100% |
+| shader-plasma | 28% | 4% | - | 1% | 67% | 9% | 13,824 | 100% |
+| shader-blobs | 23% | 3% | - | 1% | 73% | 10% | 13,824 | 100% |
+| shader-julia | 11% | 2% | - | 1% | 85% | 10% | 13,824 | 100% |
+| shader-ball | 13% | 2% | - | 1% | 83% | 10% | 13,824 | 100% |
 | shader-lattice | 1% | - | - | 1% | 97% | 10% | 13,824 | 100% |
 
 ## Which instructions cost the most
@@ -186,14 +186,14 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | sobel | 30: `LD.b32.glob v7, [s0 + v8 + 0]` 3% |
 | raster-1 | 21: `ATOM_ADD.u32.glob v7, [s1 + v8 + 0], c_one` 25%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 6%<br>17: `SAVEXEC s5, p1, 12` 5% |
 | raster-2 | 109: `ST.b32.glob [s5 + v7 + 3072], v16` 2%<br>108: `LD.b32.lds v16, [v6 + sr_zero + 1792]` 1%<br>33: `LD.b32.glob s13, [s8 + sr_zero + 0]` 1% |
-| sphere_trace | 60: `SAVEXEC s13, p3, 3` 2%<br>62: `SUB.u32 s14, s14, c_one` 2%<br>59: `@p3 CMP.f16.lt p3, v14, s11` 1% |
-| particles-1 | 24: `LD.b32.glob v12, [s25 + v15 + 0]` 2%<br>45: `LD.f16.glob s0, [s3 + sr_zero + 0]` 2%<br>26: `LD.b32.glob v8, [s24 + v15 + 0]` 2% |
+| sphere_trace | 62: `SUB.u32 s14, s14, c_one` 2%<br>51: `FMA.f16 v9, v11, v11, sr_zero` 2%<br>60: `SAVEXEC s13, p3, 3` 2% |
+| particles-1 | 24: `LD.b32.glob v12, [s25 + v15 + 0]` 2%<br>26: `LD.b32.glob v8, [s24 + v15 + 0]` 2%<br>45: `LD.f16.glob s0, [s3 + sr_zero + 0]` 2% |
 | particles-2 | 61: `ATOM_ADD.u32.glob sr_zero, [s0 + v8 + 0], v5` 49%<br>63: `ATOM_ADD.u32.glob sr_zero, [s0 + v8 + 4], v6` 15%<br>65: `BRA.nz s0, -24` 2% |
-| particles-3 | 9: `LD.b32.glob v14, [s8 + v18 + 0]` 8%<br>80: `ST.b32.glob [s8 + v18 + 4], v13` 5%<br>39: `LD.b32.glob s0, [s3 + sr_zero + 4]` 4% |
-| mesh-1 | 20: `LD.b32.glob v9, [s7 + v13 + 0]` 23%<br>62: `LD.b32.glob v4, [s7 + v13 + 12]` 2%<br>66: `LD.b32.glob v5, [s7 + v13 + 20]` 2% |
-| mesh-3 | 134: `LD.b32.glob v7, [s0 + v30 + 0]` 3%<br>174: `ATOM_ADD.u32.glob v21, [s6 + v21 + 0], c_one` 3%<br>19: `LD.u16.glob v26, [s9 + v21 + 0]` 3% |
+| particles-3 | 9: `LD.b32.glob v14, [s8 + v18 + 0]` 9%<br>80: `ST.b32.glob [s8 + v18 + 4], v13` 5%<br>14: `AND.u32 v15, v14, s1` 3% |
+| mesh-1 | 20: `LD.b32.glob v9, [s7 + v13 + 0]` 23%<br>62: `LD.b32.glob v8, [s7 + v13 + 12]` 2%<br>23: `LD.b32.glob v8, [s7 + v13 + 4]` 2% |
+| mesh-3 | 134: `LD.b32.glob v7, [s0 + v30 + 0]` 3%<br>19: `LD.u16.glob v26, [s9 + v21 + 0]` 3%<br>174: `ATOM_ADD.u32.glob v21, [s6 + v21 + 0], c_one` 2% |
 | mesh-4 | - |
-| spectral-1 | 344: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 8], v26` 4%<br>338: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 0], v27` 4%<br>341: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 4], v26` 4% |
+| spectral-1 | 344: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 8], v26` 5%<br>338: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 0], v27` 5%<br>341: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 4], v26` 4% |
 | spectral-4 | 9: `LD.b32.glob v18, [s27 + v24 + 0]` 5%<br>53: `LD.b32.glob s0, [s7 + sr_zero + 24]` 2%<br>52: `LD.b32.glob s1, [s6 + sr_zero + 0]` 1% |
 | gradient | 20: `ST.b32.glob [s4 + v7 + 0], v5` 14%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 5%<br>1: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 3% |
 | matmul-1 | 16: `LD.b32.glob v9, [s1 + v5 + 0]` 14%<br>15: `LD.b32.glob v8, [s0 + v3 + 0]` 10%<br>20: `SUB.i32 s5, s5, c_one` 5% |
@@ -201,9 +201,9 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | matmul_tuned-1 | 18: `ADD.i32 s6, s6, c_four` 18%<br>15: `LD.b32.glob v5, [v2 + s6 + 0]` 15%<br>16: `LD.b32.glob v6, [v3 + s7 + 0]` 13% |
 | matmul_tuned-3 | 6: `LD.b32.glob v2, [s0 + v5 + 0]` 12%<br>18: `ST.b32.glob [s6 + v10 + 0], v3` 9%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 5% |
 | mandelbrot | 19: `SAVEXEC s8, p1, 7` 3%<br>16: `FMA.i32.rnd v7, v5, v5, sr_zero, 24` 2%<br>18: `CMP.i32.le p1, v8, s5` 2% |
-| plasma | 44: `ST.b32.glob [s10 + v15 + 0], v13` 8%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 2%<br>4: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 2% |
+| plasma | 44: `ST.b32.glob [s10 + v15 + 0], v13` 10%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 3%<br>4: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 2% |
 | shader-gradient | 30: `EXIT` 2%<br>25: `OR.u32 v2, v2, s5` 2%<br>22: `ADD.i32 v3, s12, v1` 1% |
-| shader-plasma | - |
+| shader-plasma | 64: `SFU.f16.cos v7, v7` 1%<br>49: `ADD.i32 v2, s17, v1` 1% |
 | shader-blobs | - |
 | shader-julia | - |
 | shader-ball | - |
