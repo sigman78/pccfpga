@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from test_shader import needs_tools
 
+import stress
 from shader import counters
 from shader.counters import BEATS, COUNT, EVENTS, FIRST, KINDS, STATES, parse
 from shader.gallery import SHADERS
@@ -189,6 +190,14 @@ def test_compiled_kernels_are_not_slower_than_by_hand():
     for compiled, hand in zip(found[:3], found[3:], strict=True):
         assert compiled.programs != hand.programs
         assert compiled.counts.cycles < hand.counts.cycles, compiled.name
+
+
+@needs_tools
+def test_large_compiled_kernels_run_on_the_rtl():
+    """`measure` compares their results with the references."""
+    assert not stress.COMPILED_ONLY & set(measure.COMPILED.values())
+    found = measure.measure_all(sorted(stress.COMPILED_ONLY))
+    assert [m.estimate for m in found] == pytest.approx([m.counts.cycles for m in found], rel=0.03)
 
 
 @needs_tools

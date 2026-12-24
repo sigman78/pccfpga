@@ -8,6 +8,7 @@ and divergence are realistic.
 just stress                            run all of them on the default target
 just stress bfs --seed 1 --mix         one of them, with random scheduling and its instruction mix
 just stress raster --report            also analyze the run in the browser
+just stress mesh --png                 also write its image to build/stress/
 just stress all --target reference
 ```
 
@@ -25,13 +26,16 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `sobel` | 2 | 3 × 3 edge filter, 64 × 64 image | Tile border in `LDS`, mixed fixed-point `FMA`, saturation, `PACK` |
 | `raster` | 2 | Triangle bins and 16 × 16 tiles, 64 × 64 image | Append with `ATOM_ADD`, `q8.24` × `q16.16`, Z16 in `LDS`, skipped shading |
 | `sphere_trace` | 3 | Ball on a floor, 24 × 24 image | `f16` precision, `SFU.rsq`, uneven loops, normals from quads |
+| `particles` | 3 | 256 particles with mass, pulled and pushed by 4 centers, 64 × 48 image with trails | `SFU.rsq` in nested loops, bounces that few lanes take, `ATOM_ADD` on crowded pixels |
+| `mesh` | 3 | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |
 
 `histogram.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
+`particles` and `mesh` exist only in that language. The findings below are older than these two.
 
 ## Columns
 | Column | Meaning |
 | :--- | :--- |
-| `words` | Program length of each kernel. The limit is 150 |
+| `words` | Program length of each kernel. The limit is 150 for those written by hand |
 | `steps` | Instructions run by all warps |
 | `scalar` | Share of scalar and control instructions |
 | `lanes` | Lane utilization (SIM-006) |
@@ -73,4 +77,9 @@ Shares are shares of the steps of that kernel, not of time. No instruction below
 ## Adding a kernel
 Add a module with `ABOUT` (what it does, in plain words, for the reports), `STAGE`, `run(host)` and
 `reference()`, and list it in `stress/__init__.py`. Both functions return named arrays that must be equal. The reference must not use the arithmetic in `sim/`. For `f16`, use
-`stress/half.py`, because `np.float16` keeps denormals (ISA-071).
+`stress/half.py`, because `np.float16` keeps denormals (ISA-071), and for fixed-point `stress/fixed.py`.
+
+A kernel in the kernel language is `NAME.pcc` next to the module. List it in `COMPILED_ONLY` if there is no version by
+hand. With an exact reference, write `fma` instead of `a * b + c` in `f16`, because the compiler may round that once or
+twice. The reference repeats the formulas of the kernel, so also test the result in a way that does not:
+`tests/test_stress.py` follows rays to the floor of `mesh`, and moves `particles` in `float64`.

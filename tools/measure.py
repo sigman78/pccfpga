@@ -60,7 +60,11 @@ FILES = {
     **{f"shader-{name}": f"shader/{name}.pcc" for name in SHADERS},
 }
 # Those that also exist in the kernel language, by their file
-COMPILED = {FILES[name]: name for name in ALL if (ROOT / FILES[name]).exists()}
+COMPILED = {
+    FILES[name]: name
+    for name in ALL
+    if name not in stress.COMPILED_ONLY and (ROOT / FILES[name]).exists()
+}
 # The kind of an idle cycle by the cause that the cost model gives (tools/trace/cost.py)
 KIND_OF = {
     **dict.fromkeys(("multiply", "f16", "sfu"), "wait_math"),
@@ -452,6 +456,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"saved as {PAGE.relative_to(ROOT)}")
         return 0
     names = [Path(n).as_posix().removeprefix("./") for n in args.names]
+    only = {FILES[name]: name for name in stress.COMPILED_ONLY}
+    names = [only.get(n, n) for n in names]
     shaders = {n for n in names if Path(n).match("shader/*.pcc") and (ROOT / n).is_file()}
     if unknown := set(names) - set(ALL) - set(COMPILED) - shaders:
         parser.error(f"unknown: {', '.join(sorted(unknown))}")

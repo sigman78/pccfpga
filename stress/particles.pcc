@@ -1,0 +1,112 @@
+// Particles with mass fly around points that pull or push them, and bounce off the walls.
+//
+// Lengths are in pixels and times in steps. A position is q16.16 and a speed q8.24, so that slow
+// particles still move. Forces are f16, because they range over many powers of 2.
+
+// Turns around at a wall, where a particle also loses some speed. `lost` is negative.
+q8_24 bounce(q8_24 speed, q8_24 lost) { return speed * lost; }
+
+// Moves each particle by `steps` steps. Each thread has one particle.
+kernel void move(global q16_16 *position, global q8_24 *speed, global f16 *inverse_mass,
+                 global q16_16 *center, global f16 *strength, i32 centers, i32 steps,
+                 q16_16 right, q16_16 bottom, q8_24 gravity, q8_24 drag) {
+    i32 i = column;
+    q16_16 x = position[2*i];
+    q16_16 y = position[2*i + 1];
+    q8_24 speed_x = speed[2*i];
+    q8_24 speed_y = speed[2*i + 1];
+    f16 lightness = inverse_mass[i];
+    for (i32 step = 0; step < steps; step++) {
+        f16 force_x = 0.0;
+        f16 force_y = 0.0;
+        for (i32 n = 0; n < centers; n++) {
+            uniform q16_16 center_x = center[2*n];
+            uniform q16_16 center_y = center[2*n + 1];
+            f16 to_x = f16(center_x - x);
+            f16 to_y = f16(center_y - y);
+            // The force is strength / r^2. The 16 keeps it finite close to the center.
+            f16 inverse = rsq(fma(to_x, to_x, fma(to_y, to_y, 16.0)));
+            f16 force = strength[n] * inverse * inverse;
+            force_x = fma(to_x * inverse, force, force_x);
+            force_y = fma(to_y * inverse, force, force_y);
+        }
+        // A heavy particle is slow to change its speed. Gravity pulls all of them alike.
+        speed_x += q8_24(force_x * lightness) - speed_x * drag;
+        speed_y += q8_24(force_y * lightness) - speed_y * drag + gravity;
+        speed_x = clamp(speed_x, -4.0, 4.0);  // so that one bounce in a step is enough
+        speed_y = clamp(speed_y, -4.0, 4.0);
+        x += q16_16.rnd(speed_x);
+        y += q16_16.rnd(speed_y);
+        if (x < 1.0) {
+            x = 2.0 - x;
+            speed_x = bounce(speed_x, -0.8);
+        } else if (x > right) {
+            x = right + right - x;
+            speed_x = bounce(speed_x, -0.8);
+        }
+        if (y < 1.0) {
+            y = 2.0 - y;
+            speed_y = bounce(speed_y, -0.8);
+        } else if (y > bottom) {
+            y = bottom + bottom - y;
+            speed_y = bounce(speed_y, -0.8);
+            speed_x = speed_x * 0.9;  // the floor is rough
+        }
+    }
+    position[2*i] = x;
+    position[2*i + 1] = y;
+    speed[2*i] = speed_x;
+    speed[2*i + 1] = speed_y;
+}
+
+// Adds the light of each particle to the four pixels around it. Any number of particles may meet in
+// a pixel. It has two words: red and green in the halves of the first, and blue in the second.
+kernel void splat(global q16_16 *position, global q8_24 *speed, global u32 *light, i32 width) {
+    i32 i = column;
+    q16_16 x = position[2*i] - 0.5;
+    q16_16 y = position[2*i + 1] - 0.5;
+    q8_24 speed_x = speed[2*i];
+    q8_24 speed_y = speed[2*i + 1];
+    // First the limit, because 40 times the largest square would not fit in q8.24.
+    u32 heat = u32(min(speed_x * speed_x + speed_y * speed_y, 1.2) * 40_i32);
+    u32 red = 12 + heat;
+    u32 green = 28;
+    u32 blue = 60 - heat;
+    u32 right = u32.bits(x) >> 12 & 15;  // sixteenths of the light
+    u32 lower = u32.bits(y) >> 12 & 15;
+    i32 corner = i32(y) * width + i32(x);
+    for (i32 n = 0; n < 4; n++) {
+        u32 part = ((n & 1) != 0 ? right : 16 - right) * ((n & 2) != 0 ? lower : 16 - lower);
+        i32 at = 2 * (corner + (n & 1) + (n >> 1) * width);
+        atomic_add(light[at], (red * part >> 4) + ((green * part >> 4) << 16));
+        atomic_add(light[at + 1], blue * part >> 4);
+    }
+}
+
+// More light makes a pixel brighter, but never white at once.
+i32 exposed(u32 light) {
+    f16 a = f16(light);
+    return i32.rnd(a * rcp(a + 400.0) * 255.0);
+}
+
+u32 faded(u32 light) { return min(light * 7 >> 3, 40000); }
+
+// Turns light into colors, marks the centers, and lets the light fade, which leaves trails.
+kernel void show(global u32 *light, global u32 *image, global q16_16 *center,
+                 global f16 *strength, i32 centers, i32 width) {
+    i32 i = row * width + column;
+    u32 first = light[2*i];
+    u32 red = first & 0xFFFF;
+    u32 green = first >> 16;
+    u32 blue = light[2*i + 1];
+    u32 color = rgb8(exposed(red) + 8, exposed(green) + 8, exposed(blue) + 20);
+    for (i32 n = 0; n < centers; n++) {
+        uniform q16_16 center_x = center[2*n];
+        uniform q16_16 center_y = center[2*n + 1];
+        i32 away = max(abs(i32(center_x) - column), abs(i32(center_y) - row));
+        if (away == 1) color = strength[n] > 0.0 ? 0xFF60E0FF : 0xFFFF6060;  // a small ring
+    }
+    image[i] = color;
+    light[2*i] = faded(red) | faded(green) << 16;
+    light[2*i + 1] = faded(blue);
+}

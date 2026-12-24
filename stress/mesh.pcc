@@ -1,0 +1,180 @@
+// Draws textured triangles with lit corners (Gouraud shading) in perspective.
+//
+// `transform` moves and lights the corners, `setup` prepares the triangles and lists them for each
+// tile of 16 x 16 pixels, and `tile` draws a tile. Corners lie on sixteenths of a pixel, so the edges
+// are exact: no pixel between two neighbors is missed or drawn twice.
+//
+// In perspective, u and v are not linear on the screen, but u/w, v/w and 1/w are. So are the colors
+// divided by w. A larger 1/w is closer.
+
+#include <reciprocal.pcc>
+#include <texture.pcc>
+
+// A row of a matrix with 4 columns, times (x, y, z, 1).
+q16_16 row_times(global q16_16 *matrix, uniform i32 at, q16_16 x, q16_16 y, q16_16 z) {
+    q16_16 sum = q16_16.fma.rnd(matrix[at], x, matrix[at + 3]);
+    sum = q16_16.fma.rnd(matrix[at + 1], y, sum);
+    return q16_16.fma.rnd(matrix[at + 2], z, sum);
+}
+
+// How much a surface with this normal faces a direction, from 0 to 1.
+f16 facing(vec3 normal, global q16_16 *directions, uniform i32 at) {
+    f16 sum = normal.x * f16(directions[at]);
+    sum = fma(normal.y, f16(directions[at + 1]), sum);
+    return max(fma(normal.z, f16(directions[at + 2]), sum), 0.0);
+}
+
+// A corner has 8 numbers: position, normal, u and v. `object` has the matrix to the screen, with its
+// rows for x * w, y * w and w, then the way to the light and the way halfway to the eye.
+kernel void transform(global q16_16 *corners, global q16_16 *object, global i32 *screen,
+                      global q8_24 *values, i32 first, i32 count) {
+    if (column >= count) return;
+    i32 i = first + column;
+    q16_16 x = corners[8*i];
+    q16_16 y = corners[8*i + 1];
+    q16_16 z = corners[8*i + 2];
+    q8_24 inverse = rcp_q8(row_times(object, 8, x, y, z));
+    screen[2*i] = i32.rnd(q16_16.mul.rnd(row_times(object, 0, x, y, z), inverse) * 16_i32);
+    screen[2*i + 1] = i32.rnd(q16_16.mul.rnd(row_times(object, 4, x, y, z), inverse) * 16_i32);
+
+    vec3 normal = vec3(f16(corners[8*i + 3]), f16(corners[8*i + 4]), f16(corners[8*i + 5]));
+    f16 light = facing(normal, object, 12);
+    f16 shine = facing(normal, object, 15);
+    shine = shine * shine;
+    shine = shine * shine;
+    shine = shine * shine;
+    values[6*i] = inverse;
+    values[6*i + 1] = q8_24.mul.rnd(corners[8*i + 6], inverse);
+    values[6*i + 2] = q8_24.mul.rnd(corners[8*i + 7], inverse);
+    // Warm light, cold shadows
+    values[6*i + 3] = q8_24(fma(shine, 0.7, fma(light, 1.0, 0.15))) * inverse;
+    values[6*i + 4] = q8_24(fma(shine, 0.7, fma(light, 0.9, 0.2))) * inverse;
+    values[6*i + 5] = q8_24(fma(shine, 0.7, fma(light, 0.7, 0.35))) * inverse;
+}
+
+i32 least(i32 a, i32 b, i32 c) { return min(min(a, b), c); }
+i32 most(i32 a, i32 b, i32 c) { return max(max(a, b), c); }
+
+// An edge is a * column + b * row + c, and at least 0 inside. A pixel right on the edge between two
+// triangles belongs to only one of them: the edge must be on the left or on top.
+void edge(global i32 *records, i32 at, i32 a, i32 b, i32 x, i32 y) {
+    records[at] = a * 16;
+    records[at + 1] = b * 16;
+    records[at + 2] = a * (8 - x) + b * (8 - y) - (a > 0 || a == 0 && b > 0 ? 0 : 1);
+}
+
+// Pixels in q16.16 from sixteenths
+q16_16 pixels(i32 sixteenths) { return q16_16.bits(sixteenths << 12); }
+
+// A record has 32 words: 3 edges, then 6 values with their slopes along x and y and their start.
+kernel void setup(global u16 *indices, global i32 *screen, global q8_24 *values,
+                  global i32 *records, global u32 *counts, global u16 *bins,
+                  i32 triangles, i32 width, i32 height, i32 capacity) {
+    i32 t = column;
+    if (t >= triangles) return;
+    i32 i0 = i32(indices[3*t]);
+    i32 i1 = i32(indices[3*t + 1]);
+    i32 i2 = i32(indices[3*t + 2]);
+    i32 x0 = screen[2*i0];
+    i32 y0 = screen[2*i0 + 1];
+    i32 x1 = screen[2*i1];
+    i32 y1 = screen[2*i1 + 1];
+    i32 x2 = screen[2*i2];
+    i32 y2 = screen[2*i2 + 1];
+    i32 area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);  // twice, in 1/256 of a pixel
+    if (area <= 0) return;  // seen from behind
+    i32 left = max(least(x0, x1, x2) >> 4, 0);
+    i32 right = min(most(x0, x1, x2) >> 4, width - 1);
+    i32 top = max(least(y0, y1, y2) >> 4, 0);
+    i32 bottom = min(most(y0, y1, y2) >> 4, height - 1);
+    if (left > right || top > bottom) return;
+
+    i32 at = 32 * t;
+    edge(records, at, y1 - y2, x2 - x1, x1, y1);
+    edge(records, at + 3, y2 - y0, x0 - x2, x2, y2);
+    edge(records, at + 6, y0 - y1, x1 - x0, x0, y0);
+    f16 inverse = rcp(f16(q16_16.bits(area << 8)));
+    for (i32 n = 0; n < 6; n++) {
+        q8_24 start = values[6*i0 + n];
+        q8_24 to1 = values[6*i1 + n] - start;
+        q8_24 to2 = values[6*i2 + n] - start;
+        q16_16 along = q16_16.mul.rnd(to1, pixels(y2 - y0)) + q16_16.mul.rnd(to2, pixels(y0 - y1));
+        q16_16 across = q16_16.mul.rnd(to1, pixels(x0 - x2)) + q16_16.mul.rnd(to2, pixels(x1 - x0));
+        q8_24 slope_x = q8_24(f16(along) * inverse);
+        q8_24 slope_y = q8_24(f16(across) * inverse);
+        // The start may wrap around, as the pixels inside wrap back.
+        start -= q8_24.mul.rnd(slope_x, pixels(x0 - 8)) + q8_24.mul.rnd(slope_y, pixels(y0 - 8));
+        records[at + 9 + 3*n] = i32.bits(slope_x);
+        records[at + 10 + 3*n] = i32.bits(slope_y);
+        records[at + 11 + 3*n] = i32.bits(start);
+    }
+
+    for (i32 tile_y = top >> 4; tile_y <= bottom >> 4; tile_y++) {
+        for (i32 tile_x = left >> 4; tile_x <= right >> 4; tile_x++) {
+            i32 bin = tile_y * (width >> 4) + tile_x;
+            i32 slot = i32(atomic_add(counts[bin], 1));
+            if (slot < capacity) bins[bin * capacity + slot] = u32(t);
+        }
+    }
+}
+
+// The value number `n` of a triangle at a pixel.
+q8_24 value_at(global i32 *records, uniform i32 at, uniform i32 n, i32 x, i32 y) {
+    uniform q8_24 slope_x = q8_24.bits(records[at + 9 + 3*n]);
+    uniform q8_24 slope_y = q8_24.bits(records[at + 10 + 3*n]);
+    uniform q8_24 start = q8_24.bits(records[at + 11 + 3*n]);
+    return slope_x * x + start + slope_y * y;
+}
+
+// Each workgroup of 16 x 4 threads draws a tile, and each thread 4 of its pixels. The triangles after
+// the first `split` use the second texture.
+kernel void tile(global i32 *records, global u32 *counts, global u16 *bins, global u32 *textures,
+                 global u32 *image, global u32 *keys, i32 width, i32 capacity, i32 split) {
+    shared u32 colors[256];
+    shared u32 nearest_key[256];  // 1/w in the upper half, and then the number of the triangle
+    i32 mine = 16 * thread_y + thread_x;
+    for (i32 n = 0; n < 4; n++) {
+        colors[mine + 64*n] = 0xFF402818;
+        nearest_key[mine + 64*n] = 0;
+    }
+    uniform i32 bin = workgroup_y * (width >> 4) + workgroup_x;
+    uniform i32 listed = min(i32(counts[bin]), capacity);
+    i32 x = 16 * workgroup_x + thread_x;
+    i32 first_y = 16 * workgroup_y + thread_y;
+    for (i32 n = 0; n < listed; n++) {
+        uniform i32 t = i32(bins[bin * capacity + n]);
+        uniform i32 at = 32 * t;
+        i32 e0 = records[at] * x + (records[at + 1] * first_y + records[at + 2]);
+        i32 e1 = records[at + 3] * x + (records[at + 4] * first_y + records[at + 5]);
+        i32 e2 = records[at + 6] * x + (records[at + 7] * first_y + records[at + 8]);
+        uniform i32 down0 = records[at + 1] * 4;
+        uniform i32 down1 = records[at + 4] * 4;
+        uniform i32 down2 = records[at + 7] * 4;
+        for (i32 line = 0; line < 4; line++) {
+            i32 y = first_y + 4 * line;
+            if ((e0 | e1 | e2) >= 0) {
+                q8_24 inverse = value_at(records, at, 0, x, y);
+                u32 key = u32.bits(inverse) >> 8 << 16 | u32(0xFFFF - t);
+                if (key > nearest_key[mine + 64*line]) {
+                    nearest_key[mine + 64*line] = key;
+                    q16_16 w = rcp_q16(inverse);
+                    q16_16 u = q16_16.mul.rnd(value_at(records, at, 1, x, y), w);
+                    q16_16 v = q16_16.mul.rnd(value_at(records, at, 2, x, y), w);
+                    u32 color = bilinear(textures, t < split ? 0 : 1024, 32, u, v);
+                    colors[mine + 64*line] = lit(color,
+                        q16_16.mul.rnd(value_at(records, at, 3, x, y), w),
+                        q16_16.mul.rnd(value_at(records, at, 4, x, y), w),
+                        q16_16.mul.rnd(value_at(records, at, 5, x, y), w));
+                }
+            }
+            e0 += down0;
+            e1 += down1;
+            e2 += down2;
+        }
+    }
+    for (i32 n = 0; n < 4; n++) {
+        i32 out = (first_y + 4*n) * width + x;
+        image[out] = colors[mine + 64*n];
+        keys[out] = nearest_key[mine + 64*n];
+    }
+}
