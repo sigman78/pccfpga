@@ -3,7 +3,7 @@
 A small language with a syntax like C, for pixel shaders on the shader unit and for general kernels (DEC-087). The
 compiler picks instructions and registers, and finds out what has to run only once for 8 threads.
 
-**Status:** both work in the simulator. Nothing compiled has run on the board yet. The plan is
+**Status:** both work in the simulator and in simulation of the RTL. Nothing compiled has run on the board yet. The plan is
 `docs/proposals/ISS-050-kernel-language.md`.
 
 ```c
@@ -196,16 +196,25 @@ nothing of warps and registers, and the same shader written by hand. Random prog
 nested control flow in combinations that nobody would write. `tests/test_lang_kernels.py` does the same for kernels, and
 compares all of memory.
 
-| Program | Estimated cycles (SIM-014, `four_lanes`), compared with the one by hand |
-| :--- | :--- |
-| `gradient`, `plasma`, `blobs`, 320 × 240 | 1.4%, 10.0% and 11.9% fewer |
-| `julia`, `ball`, 320 × 240 | 3.7% and 12.9% fewer |
-| `lattice`, 160 × 120 | 3.0% fewer |
-| `matmul`, 48 × 48 | 21.6% fewer than `matmul`, 11.2% fewer than `matmul_tuned` |
-| `histogram`, `sobel` | 5.3% and 3.5% fewer |
+**How fast it is:** cycles of the shader unit in simulation of the RTL, compared with the version by hand.
+`just measure --compiled` repeats this, and `--board PORT` does it on the board, where nothing compiled has run yet.
 
-These are estimates. On the RTL, many launches take longer than estimated (`docs/proposals/ISS-046-performance-study.md`),
-and nothing compiled has been measured there yet.
+| Program | By hand | Compiled | Change | Estimated change (SIM-014) |
+| :--- | ---: | ---: | ---: | ---: |
+| `gradient` | 16,258 | 16,120 | -0.8% | -3.9% |
+| `plasma` | 58,963 | 52,737 | -10.6% | -10.3% |
+| `blobs` | 70,411 | 60,975 | -13.4% | -12.6% |
+| `julia` | 110,475 | 107,382 | -2.8% | -4.2% |
+| `ball` | 112,092 | 96,499 | -13.9% | -12.8% |
+| `lattice` | 778,871 | 745,262 | -4.3% | -3.1% |
+| `matmul` | 210,469 | 200,293 | -4.8% (-1.4% against `matmul_tuned`) | -18.6% |
+| `histogram` | 50,729 | 50,767 | +0.1% | -5.3% |
+| `sobel` | 96,143 | 93,613 | -2.6% | -3.5% |
+
+- **For shaders, the estimates are good.** They wait little, so fewer instructions make them faster.
+- **For kernels that use memory, they promise too much.** `histogram` waits for `ATOM_ADD` in half of all cycles, and
+  `matmul` for memory in 29%. The estimate leaves out most of that, and no order of instructions changes it.
+- **The order of instructions** alone saves 0% to 3% of the cycles.
 
 `ball` and `lattice` round in other places than their versions by hand. At 64 × 48 pixels, at most 80 of 3072 differ by
 more than 4 of 255, most of them at the edges of the mirrored squares. The other four are equal on every bit.

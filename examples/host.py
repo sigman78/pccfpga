@@ -6,8 +6,10 @@ A pixel is one 32-bit word in the byte order of PACK.rgb8 (ISA-063): red, green,
 
 import struct
 import zlib
+from collections.abc import Sequence
 from pathlib import Path
 
+from lang.kernel import CompiledKernel
 from sim.asm import C, Kernel, Reg, bitcast
 from sim.core import KernelDescriptor, read_hex, run, run_traced
 from sim.memory import Memory
@@ -29,12 +31,14 @@ class Host:
         seed: int | None = None,
         trace: Path | None = None,
         about: str = "",
+        instead: Sequence[CompiledKernel] = (),
     ):
         """`trace` is a path without suffix; launch 1 is traced to `<trace>-1.jsonl`, and so on.
 
         `about` goes into the traces: what the kernel does, in plain words.
+        `instead` are compiled kernels for the launches, in their order, in place of the ones given.
         """
-        self.about = about
+        self.about, self.instead = about, instead
         if width <= 0 or height <= 0 or width % BLOCK or height % BLOCK:
             raise ValueError(f"width and height must be positive multiples of {BLOCK}")
         self.width, self.height = width, height
@@ -61,6 +65,9 @@ class Host:
 
     def launch(self, kernel: Kernel, args: list[int], stage: int) -> None:
         """Assemble a kernel and run one thread per pixel, with `args` in CONST (ARCH-041)."""
+        if self.instead:
+            kernel = self.instead[len(self.launches)]
+            stage = kernel.stage
         program = kernel.program()
         descriptor = KernelDescriptor(
             block_dim=(BLOCK, BLOCK),

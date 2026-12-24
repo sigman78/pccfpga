@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from typing import ClassVar
 
 from lang.build import COSTS, finish, make
 from lang.check import Buffer, Checker, Result
@@ -12,6 +13,7 @@ from lang.ir import Block, Graph, Machine, interpret
 from lang.shader import prelude
 from lang.source import CompileError, Position, Source
 from lang.syntax import Function, Module, parse
+from shader.toy import STAGE
 from sim.asm import Program
 from sim.memory import Memory
 
@@ -24,6 +26,7 @@ class CompiledKernel:
     source: Source
     name: str
     costs: str = COSTS  # the profile of spec/costs.yaml to make it fast for
+    stage: ClassVar[int] = STAGE  # it may use all instructions
 
     @classmethod
     def load(cls, path: Path, name: str | None = None, costs: str = COSTS) -> "CompiledKernel":
@@ -37,6 +40,12 @@ class CompiledKernel:
             known = ", ".join(found) or "none"
             raise CompileError(f"the file has {wanted}, but: {known}", Position(source, 0))
         return cls(source, name, costs)
+
+    @classmethod
+    def load_all(cls, path: Path, costs: str = COSTS) -> list["CompiledKernel"]:
+        """The kernels of a file, in their order."""
+        source = Source(str(path), path.read_text(encoding="utf-8"))
+        return [cls(source, name, costs) for name in kernel_names(source)]
 
     @cached_property
     def module(self) -> Module:

@@ -18,6 +18,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from shader.gallery import SHADERS
 from shader.toy import STAGE
 from sim.core import KernelDescriptor
 from sim.memory import Memory
@@ -284,7 +285,7 @@ def run_program(
 
 
 def run_shader(name: str, setup: Setup) -> Launch:
-    words, kernel, memory = shader_launch(name)
+    words, kernel, memory = shader_launch(SHADERS[name])
     return run_program(f"shader-{name}", words, kernel, memory, setup)
 
 

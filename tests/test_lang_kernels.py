@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 
 from examples import matmul
-from examples.host import FRAMEBUFFER
 from examples.host import Host as ImageHost
 from lang import machine, registers
 from lang.kernel import CompiledKernel, interpret_kernel, kernel_names
@@ -68,40 +67,31 @@ def load(path: str, name: str | None = None) -> CompiledKernel:
 
 
 def test_matmul():
-    n, path = 24, "examples/matmul.pcc"
-    host = ImageHost(n, n)
-    weights = matmul.blur_weights(n)
-    parts = (matmul.picture(n), weights, matmul.transpose(weights, n))
-    image, left, right = map(host.upload, parts)
-    columns, result = host.memory.alloc(4 * n * n), host.memory.alloc(4 * n * n)
-    host.launch(load(path, "multiply_left"), [left, image, columns, n], 3)
-    host.launch(load(path, "multiply_right"), [columns, right, result, n], 3)
-    host.launch(load(path, "show"), [result, n, FRAMEBUFFER], 3)
-    assert host.pixels() == matmul.reference(n, n)
-    by_hand = ImageHost(n, n)
-    matmul.draw(by_hand)
+    n, kernels = 24, CompiledKernel.load_all(ROOT / "examples/matmul.pcc")
+    host, by_hand = ImageHost(n, n, instead=kernels), ImageHost(n, n)
+    for h in (host, by_hand):
+        matmul.draw(h)
+        assert h.pixels() == matmul.reference(n, n)
     steps = [sum(launch.instructions for launch in h.launches) for h in (host, by_hand)]
-    assert steps[0] <= 1.1 * steps[1]
+    assert steps[0] <= 1.1 * steps[1] and steps[0] != steps[1]
 
 
-def test_histogram():
-    host = Host(3)
-    pixels, bins = host.upload(histogram.image()), host.upload(np.zeros(256, np.uint32))
-    packed = host.alloc(256, np.uint8)
+@pytest.mark.parametrize("module", [histogram, sobel])
+def test_stress_kernels(module):
+    """The host launches the compiled kernels in place of the ones by hand."""
+    kernels = CompiledKernel.load_all(Path(module.__file__).with_suffix(".pcc"))
+    host = Host(module.STAGE, instead=kernels)
+    found = module.run(host)
+    for name, wanted in module.reference().items():
+        assert (found[name] == wanted).all()
+    assert [launch.words for launch in host.launches] == [len(k.program().lines) for k in kernels]
+
+
+def test_the_host_must_give_enough_lds():
     count = load("stress/histogram.pcc", "count")
-    host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
-    host.launch(load("stress/histogram.pcc", "pack"), [bins, packed], (64, 1), (4, 1))
-    wanted = histogram.reference()
     assert count.lds_bytes == 1024
-    assert (host.download(bins, 256) == wanted["counts"]).all()
-    assert (host.download(packed, 256, np.uint8) == wanted["bytes"]).all()
-
-
-def test_sobel():
-    host, k = Host(3), load("stress/sobel.pcc")
-    source, result = host.upload(sobel.image()), host.alloc(64 * 64)
-    host.launch(k, [source, result], (16, 4), (4, 4), lds=k.lds_bytes)
-    assert (host.download(result, 64 * 64).reshape(64, 64) == sobel.reference()["image"]).all()
+    with pytest.raises(ValueError, match="`count` needs 1024 bytes of LDS, not 512"):
+        Host(1, instead=[count]).launch(count, [0, 0], (8, 8), lds=512)
 
 
 # Memory ------------------------------------------------------------------------------------------
