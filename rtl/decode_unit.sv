@@ -248,6 +248,8 @@ module decode_unit
     decoded.unit = unit;
     decoded.multiply = multiply;
     decoded.f16 = half_control;
+    // The second f16 unit of a lane has no way from a whole word, so conversions do not use it.
+    decoded.two_beats = !decoded.scalar && (unit == UNIT_SFU || unit == UNIT_F16 && !half_control.from_integer);
     decoded.half = is_f16 && instr.op inside {OP_MIN, OP_MAX, OP_SEL, OP_SHFL};
   end
 

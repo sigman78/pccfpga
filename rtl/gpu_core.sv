@@ -63,7 +63,11 @@ module gpu_core
   localparam int unsigned ENTRY_BITS = $clog2(ENTRIES);
   localparam int unsigned PC_BITS = $clog2(T.imem_depth);
   localparam int unsigned BASE_BITS = $clog2(T.vgpr_pool_per_lane);
-  localparam int unsigned VGPR_WORDS = T.vgpr_pool_per_lane * BEATS;  // per physical lane
+  // The vGPRs of even and odd beats are in different memories. So an instruction with `two_beats`
+  // reads and writes the registers of two beats in one cycle (DEC-100).
+  localparam int unsigned BANKS = BEATS == 1 ? 1 : 2;
+  localparam int unsigned ROWS = BEATS / BANKS;  // of a register in each bank
+  localparam int unsigned VGPR_WORDS = T.vgpr_pool_per_lane * ROWS;  // per physical lane and bank
   localparam int unsigned VGPR_BITS = $clog2(VGPR_WORDS);
   localparam int unsigned SGPR_BITS = $clog2(32'(SGPR_LAST) - 32'(SGPR_FIRST) + 1);
 
@@ -84,7 +88,7 @@ module gpu_core
     logic [PC_BITS-1:0] pc;
     logic [BASE_BITS-1:0] base;  // of its vGPRs
     logic extra;  // this cycle reads rs3 in advance, for two beats
-    logic [2:0] beat;
+    logic [2:0] beat;  // the first of two with `two_beats`
     logic last;  // beat
     logic [31:0] clock;  // sr_clock as this instruction sees it, in all lanes
     logic [31:0] seq;
@@ -277,20 +281,32 @@ module gpu_core
   localparam logic [2:0] LAST_EXTRA = BEATS == 1 ? 3'd0 : 3'(BEATS / 2 - 1);
   logic extra_ends;
   assign extra_ends = beat.decoded.scalar || beat.beat == LAST_EXTRA;
+
+  function automatic logic is_double(logic two_beats);
+    return two_beats && BANKS == 2;
+  endfunction
+
+  function automatic logic has_one_beat(logic scalar, logic two_beats);
+    return scalar || BEATS == 1 || BEATS == 2 && two_beats;
+  endfunction
+
+  logic [2:0] stride;
+  assign stride = is_double(beat.decoded.two_beats) ? 3'd2 : 3'd1;
   assign load = load_valid && !hold && (!beat_valid || beat_last);
 
   always_ff @(posedge clk) begin
     if (load) begin
       beat <= loaded;
       seq[load_warp] <= seq[load_warp] + 1;
-      beat_last <= !loaded.extra && (loaded.decoded.scalar || BEATS == 1);
+      beat_last <= !loaded.extra
+          && has_one_beat(loaded.decoded.scalar, loaded.decoded.two_beats);
     end else if (beat.extra) begin
       beat.beat  <= extra_ends ? '0 : beat.beat + 1;
       beat.extra <= !extra_ends;
-      beat_last  <= extra_ends && (beat.decoded.scalar || BEATS == 1);
+      beat_last  <= extra_ends && has_one_beat(beat.decoded.scalar, beat.decoded.two_beats);
     end else begin
-      beat.beat <= beat.beat + 1;
-      beat_last <= beat.beat + 1 == 3'(BEATS - 1);
+      beat.beat <= beat.beat + stride;
+      beat_last <= beat.beat + stride == 3'(BEATS) - stride;
     end
     beat_valid <= !rst && (load || beat_valid && !beat_last);
     if (start) seq[start_slot] <= '0;
@@ -299,24 +315,23 @@ module gpu_core
   // Operands ------------------------------------------------------------------------------------
   //
   // Port A reads rs1 and port B reads rs2. A port that they leave free reads rs3. In an extra cycle
-  // both read rs3, for beats 2n and 2n + 1.
+  // port A reads rs3. Each port reads the vGPRs of beats 2n and 2n + 1 together, one from each bank.
 
   logic [7:0] vgpr_a, vgpr_b;
   logic [SGPR_BITS-1:0] sgpr_a, sgpr_b;
-  logic [2:0] beat_a, beat_b;
+  logic [2:0] row;
 
   function automatic logic [VGPR_BITS-1:0] vgpr_address(logic [BASE_BITS-1:0] base, logic [7:0] id,
-                                                        logic [2:0] at_beat);
-    return VGPR_BITS'(32'(BASE_BITS'(base + BASE_BITS'(id))) * BEATS + 32'(at_beat));
+                                                        logic [2:0] at_row);
+    return VGPR_BITS'(32'(BASE_BITS'(base + BASE_BITS'(id))) * ROWS + 32'(at_row));
   endfunction
 
   always_comb begin
     vgpr_a = beat.extra || !is_vgpr(beat.instr.rs1) ? beat.instr.rs3 : beat.instr.rs1;
-    vgpr_b = beat.extra || !is_vgpr(beat.instr.rs2) ? beat.instr.rs3 : beat.instr.rs2;
+    vgpr_b = !is_vgpr(beat.instr.rs2) ? beat.instr.rs3 : beat.instr.rs2;
     sgpr_a = SGPR_BITS'(beat.extra || !is_sgpr(beat.instr.rs1) ? beat.instr.rs3 : beat.instr.rs1);
-    sgpr_b = SGPR_BITS'(beat.extra || !is_sgpr(beat.instr.rs2) ? beat.instr.rs3 : beat.instr.rs2);
-    beat_a = beat.extra ? 3'(beat.beat << 1) : beat.beat;
-    beat_b = beat.extra ? 3'(beat.beat << 1 | 1) : beat.beat;
+    sgpr_b = SGPR_BITS'(!is_sgpr(beat.instr.rs2) ? beat.instr.rs3 : beat.instr.rs2);
+    row = beat.extra ? beat.beat : beat.beat >> 1;
   end
 
   // Stage registers
@@ -407,18 +422,27 @@ module gpu_core
 
   logic [LANES-1:0][31:0] result, address, store_data, x1_a_data, x1_b_data, shuffled;
   logic [LANES-1:0] pred_result;
-  logic [LANES-1:0][15:0] looked_up;
+  logic [LANES-1:0][15:0] high_result, x1_high_data;  // of the next beat, with `two_beats`
+  logic [LANES-1:0][1:0][15:0] looked_up;  // for this beat and the next one
   logic [31:0] warp_value;  // the result of VOTE and SAVEXEC
 
   // Writeback, further below
   logic write_valid;
   logic write_register;
   logic [LANES-1:0] write_lanes, write_preds;
+  logic [LANES-1:0] high_write_lanes;  // of the next beat. 0 without `two_beats`
   logic [LANES-1:0][31:0] write_data;
+  logic [LANES-1:0][15:0] high_write_data;
   logic [31:0] sgpr_data_a, sgpr_data_b;
 
   for (genvar n = 0; n < LANES; n++) begin : g_lane
+    logic [BANKS-1:0][31:0] banks_a, banks_b;
     logic [31:0] data_a, data_b, a, b, c, third, extra_data, other_a, other_b, other_c;
+    logic [15:0] high_a, high_b, high_c, high_third;
+    (* keep *) logic is_odd;  // beat
+    always_ff @(posedge clk) is_odd <= read1.beat[0] && BANKS == 2;
+    assign data_a = banks_a[is_odd&&BANKS==2];
+    assign data_b = banks_b[is_odd&&BANKS==2];
 
     always_ff @(posedge clk) begin
       other_a <= special(read1.instr.rs1, 3'(32'(read1.beat) * LANES + n), tid_x[n], tid_y[n]);
@@ -432,8 +456,8 @@ module gpu_core
     logic [31:0] extra_even[4], extra_odd[4];
     always_ff @(posedge clk)
       if (read2_valid && read2.extra) begin
-        extra_even[read2.beat[1:0]] <= is_vgpr(read2.instr.rs3) ? data_a : sgpr_data_a;
-        extra_odd[read2.beat[1:0]]  <= is_vgpr(read2.instr.rs3) ? data_b : sgpr_data_b;
+        extra_even[read2.beat[1:0]] <= is_vgpr(read2.instr.rs3) ? banks_a[0] : sgpr_data_a;
+        extra_odd[read2.beat[1:0]]  <= is_vgpr(read2.instr.rs3) ? banks_a[BANKS-1] : sgpr_data_a;
       end
     assign extra_data = read2.beat[0] ? extra_odd[read2.beat[2:1]] : extra_even[read2.beat[2:1]];
 
@@ -443,6 +467,24 @@ module gpu_core
         RS3_PORT_B: third = operand(read2.instr.rs3, data_b, sgpr_data_b, other_c);
         default: third = extra_data;
       endcase
+
+    // The same for the f16 of the next beat. The operands that differ between threads and are in no
+    // register, sr_lane_id and sr_tid_*, are below 1024. As an f16 they all count as 0 (ISA-071), so
+    // those of this beat will do.
+    always_comb
+      case (read2.decoded.rs3_source)
+        RS3_PORT_A:
+        high_third = 16'(operand(read2.instr.rs3, banks_a[BANKS-1], sgpr_data_a, other_c));
+        RS3_PORT_B:
+        high_third = 16'(operand(read2.instr.rs3, banks_b[BANKS-1], sgpr_data_b, other_c));
+        default: high_third = 16'(extra_odd[read2.beat[2:1]]);
+      endcase
+    always_ff @(posedge clk) begin
+      high_a <= 16'(operand(read2.instr.rs1, banks_a[BANKS-1], sgpr_data_a, other_a));
+      high_b <= 16'(operand(read2.instr.rs2, banks_b[BANKS-1], sgpr_data_b, other_b));
+      high_c <= high_third;
+    end
+    assign x1_high_data[n] = high_a;
 
     always_ff @(posedge clk) begin
       a <= operand(read2.instr.rs1, data_a, sgpr_data_a, other_a);
@@ -473,34 +515,40 @@ module gpu_core
         .use_other(n == 0 && x1.instr.op inside {OP_VOTE, OP_SAVEXEC}),
         .other(warp_value),
         .s6_decoded(x[STAGES-1].decoded),
-        .looked_up(looked_up[n]),
+        .looked_up(looked_up[n][0]),
+        .high_looked_up(looked_up[n][1]),
         .shuffled(shuffled[n]),
         .result(result[n]),
+        .high_result(high_result[n]),
         .pred_result(pred_result[n]),
         .*
     );
 
     // Two copies give two read ports (TGT-004).
-    logic [3:0] we;
-    assign we = {4{write_register && is_vgpr(write.instr.rd) && write_lanes[n]}};
-    ram_1r1w #(
-        .DEPTH(VGPR_WORDS)
-    ) vgprs_a (
-        .waddr(vgpr_address(write.base, write.instr.rd, write.beat)),
-        .wdata(write_data[n]),
-        .raddr(vgpr_address(beat.base, vgpr_a, beat_a)),
-        .rdata(data_a),
-        .*
-    );
-    ram_1r1w #(
-        .DEPTH(VGPR_WORDS)
-    ) vgprs_b (
-        .waddr(vgpr_address(write.base, write.instr.rd, write.beat)),
-        .wdata(write_data[n]),
-        .raddr(vgpr_address(beat.base, vgpr_b, beat_b)),
-        .rdata(data_b),
-        .*
-    );
+    for (genvar m = 0; m < BANKS; m++) begin : g_bank
+      logic [3:0] we;
+      logic [31:0] wdata;
+      assign we = {4{write_register && is_vgpr(write.instr.rd)
+          && (write_lanes[n] && (BANKS == 1 || write.beat[0] == 1'(m))
+          || m == 1 && high_write_lanes[n])}};
+      assign wdata = m == 1 && write.decoded.two_beats ? 32'(high_write_data[n]) : write_data[n];
+      ram_1r1w #(
+          .DEPTH(VGPR_WORDS)
+      ) vgprs_a (
+          .waddr(vgpr_address(write.base, write.instr.rd, 3'(32'(write.beat) / BANKS))),
+          .raddr(vgpr_address(beat.base, vgpr_a, row)),
+          .rdata(banks_a[m]),
+          .*
+      );
+      ram_1r1w #(
+          .DEPTH(VGPR_WORDS)
+      ) vgprs_b (
+          .waddr(vgpr_address(write.base, write.instr.rd, 3'(32'(write.beat) / BANKS))),
+          .raddr(vgpr_address(beat.base, vgpr_b, row)),
+          .rdata(banks_b[m]),
+          .*
+      );
+    end
   end
 
   logic [3:0] sgpr_we;
@@ -527,12 +575,13 @@ module gpu_core
       .*
   );
 
-  logic [LANES-1:0][15:0] angles;
+  // The two threads of a physical lane share a table.
+  logic [LANES-1:0][1:0][15:0] angles;
   for (genvar n = 0; n < LANES; n++) begin : g_angle
-    assign angles[n] = 16'(x1_a_data[n]);
+    assign angles[n] = {x1_high_data[n], 16'(x1_a_data[n])};
   end
   sfu #(
-      .LANES(LANES)
+      .LANES(2 * LANES)
   ) functions (
       .clk,
       .fn(sfu_space_e'(x1.instr.space)),
@@ -751,7 +800,10 @@ module gpu_core
     done[1] <= lsu_take && lsu_last && !rst;  // one cycle late, because `lsu_last` is
     write_valid <= (lsu_write || x_valid[STAGES]) && !rst;
     write_lanes <= of_beat(lsu_write ? lsu_lanes : x[STAGES].lanes, written.beat);
+    high_write_lanes <= !lsu_write && is_double(x[STAGES].decoded.two_beats)
+        ? of_beat(x[STAGES].lanes, x[STAGES].beat + 1) : '0;
     write_data <= lsu_write ? lsu_data : result;
+    high_write_data <= high_result;
     write_preds <= pred_result;
   end
 
@@ -828,6 +880,11 @@ module gpu_core
           record.pd_lanes[3'(32'(write.beat)*LANES+n)] = 1'b1;
           record.pd_data[3'(32'(write.beat)*LANES+n)]  = write_preds[n];
         end
+      end
+    for (int n = 0; n < LANES; n++)
+      if (high_write_lanes[n] && write.decoded.writes_rd) begin
+        record.rd_lanes[3'((32'(write.beat)+1)*LANES+n)] = 1'b1;
+        record.rd_data[3'((32'(write.beat)+1)*LANES+n)]  = 32'(high_write_data[n]);
       end
     if (write_is_access) begin
       record.mem_lanes = access_lanes;

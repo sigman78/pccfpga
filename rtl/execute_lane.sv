@@ -14,6 +14,9 @@ module execute_lane
     input logic [31:0] a,
     input logic [31:0] b,
     input logic [31:0] c,
+    input logic [15:0] high_a,  // operands of the thread in the next beat (DEC-100)
+    input logic [15:0] high_b,
+    input logic [15:0] high_c,
     input logic [1:0] preds,  // {second source, first source} in this lane
     input logic use_other,
     input logic [31:0] other,  // in place of the result of UNIT_INTEGER
@@ -22,9 +25,11 @@ module execute_lane
     input decoded_t s6_decoded,
     /* verilator lint_on UNUSEDSIGNAL */
     input logic [15:0] looked_up,  // by the SFU
+    input logic [15:0] high_looked_up,
     input logic [31:0] shuffled,
     // Stage 7
     output logic [31:0] result,
+    output logic [15:0] high_result,
     output logic pred_result
 );
   type_e kind;
@@ -181,7 +186,7 @@ module execute_lane
   // Multiplication and f16 ------------------------------------------------------------------------
 
   logic [31:0] product;
-  logic [15:0] f16_result;
+  logic [15:0] f16_result, high_f16_result;
 
   multiply_add multiplier (
       .clk,
@@ -202,12 +207,27 @@ module execute_lane
       .result(f16_result)
   );
 
+  f16_control_t high_control;
+  always_comb begin
+    high_control = decoded.f16;
+    high_control.from_integer = 1'b0;
+  end
+  f16_fma high_unit (
+      .clk,
+      .control(high_control),
+      .a(high_a),
+      .b(high_b),
+      .c(high_c),
+      .value('0),
+      .result(high_f16_result)
+  );
+
   // Stage 6 ---------------------------------------------------------------------------------------
   //
   // Rounding an f16 takes most of the cycle, so it does not join the other results here.
 
   logic [31:0] other_result, s7_other;
-  logic [15:0] s7_f16;
+  logic [15:0] s7_f16, s7_high_f16, s7_high_other;
   logic s7_is_f16;
   always_comb begin
     case (s6_decoded.unit)
@@ -222,11 +242,14 @@ module execute_lane
   always_ff @(posedge clk) begin
     s7_other <= other_result;
     s7_f16 <= f16_result;
+    s7_high_f16 <= high_f16_result;
+    s7_high_other <= high_looked_up;
     s7_is_f16 <= s6_decoded.unit == UNIT_F16;
   end
 
   // Stage 7 ---------------------------------------------------------------------------------------
 
   assign result = s7_is_f16 ? 32'(s7_f16) : s7_other;
+  assign high_result = s7_is_f16 ? s7_high_f16 : s7_high_other;
   assign pred_result = s7_pred;
 endmodule

@@ -17,7 +17,7 @@ from tools.trace.memory import LineCache, MemoryAnalysis, pattern
 from tools.trace.reader import Trace
 
 # The arithmetic in these tests uses these numbers, whatever spec/costs.yaml says.
-OCCUPANCY = {"scalar": 1, "third_vgpr": 1, "iterations": 4}
+OCCUPANCY = {"scalar": 1, "third_vgpr": 1, "f16_threads": 2}
 LATENCY = {"alu": 10, "multiply": 10, "f16": 10, "sfu": 10, "lds": 22, "const": 22, "l1_hit": 22}
 LATENCY |= {"memory": 51, "branch": 12, "exec": 12, "barrier": 13}
 CORE = {
@@ -135,7 +135,11 @@ def test_a_full_core_delays_the_next_workgroup(tmp_path):
         ("FMA.i32 v0, v1, v1, v2, 0", {"ecp5_85f": 5}),  # v1 is read through both ports
         ("FMA.i32 v0, v1, s1, v2, 0", {"ecp5_85f": 4}),  # sGPRs have ports of their own
         ("FMA.i32 s0, s1, s2, s3, 0", {"ecp5_85f": 2, "small": 2}),
-        ("SFU.f16.rcp v0, v1", {"ecp5_85f": 4, "reference": 2}),
+        ("SFU.f16.rcp v0, v1", {"ecp5_85f": 2, "small": 4, "reference": 1}),
+        ("ADD.f16 v0, v1, v2", {"ecp5_85f": 2, "small": 4, "reference": 1}),
+        ("FMA.f16 v0, v1, v2, v3", {"ecp5_85f": 3}),
+        ("MIN.f16 v0, v1, v2", {"ecp5_85f": 4}),  # only the f16 unit and the SFU are there twice
+        ("ITOF.i32 v0, v1, 0", {"ecp5_85f": 4}),
         ("SFU.f16.rcp s0, s1", {"ecp5_85f": 1, "reference": 1}),
         ("ST.b32.glob [v0 + v1 + 0], v2", {"ecp5_85f": 5}),
         ("BAR", {"ecp5_85f": 1}),

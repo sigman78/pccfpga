@@ -38,7 +38,7 @@ for bel in ctx.getBels():
         at = ctx.getBelLocation(bel)
         sites[at.x, at.y] = bel
 rams = sorted(name for name, cell in ctx.cells if cell.type == "DP16KD")
-LANE = r"g_core\[(\d)\]\.core\.g_lane\[(\d)\]\.vgprs_"
+LANE = r"g_core\[(\d)\]\.core\.g_lane\[(\d)\]\.g_bank\[\d\]\.vgprs_"
 found = {m.groups() for name in rams if (m := re.search(LANE, name))}
 cores, lanes = (len({pair[n] for pair in found}) for n in (0, 1))
 if lanes not in (2, 4) or cores > len(CORES):
@@ -49,7 +49,7 @@ for core, (left, right) in enumerate(CORES[:cores]):
     if lanes == 2:
         places = [(22, left + right), (46, left + right)]
     for lane, (y, columns) in enumerate(places):
-        name = rf"g_core\[{core}\]\.core\.g_lane\[{lane}\]\.vgprs_[ab]\.mem\.0\.\d+$"
+        name = rf"g_core\[{core}\]\.core\.g_lane\[{lane}\]\.g_bank\[\d\]\.vgprs_[ab]\.mem\.0\.\d+$"
         PLAN.append((name, y, columns))
 placed = 0
 for pattern, y, columns in PLAN:

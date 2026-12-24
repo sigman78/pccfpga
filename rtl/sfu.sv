@@ -1,7 +1,8 @@
 // `rcp`, `rsq`, `sin` and `cos` on f16 by table lookup (ISA-074), in 5 stages. `result` is a
 // register, so it is there in stage 6.
 //
-// Every physical lane can look up a value in each cycle. Two lanes share one block RAM table.
+// Every one of the LANES can look up a value in each cycle. Two of them share one block RAM table. A
+// physical lane has two, for the threads of two beats (DEC-100).
 
 module sfu
   import isa_pkg::*, sfu_pkg::*;

@@ -28,6 +28,7 @@ profiles:
 occupancy:  # beats that an instruction keeps the pipeline busy
   scalar: 1       # scalar and control instructions; vector ones take WARP_SIZE / PHYS_LANES
   third_vgpr: 2   # extra, if rs1, rs2 and rs3 need three read ports (TGT-004). 1 for scalar ones
+  f16_threads: 2  # that a physical lane serves in one beat, for f16 arithmetic and the SFU (DEC-100)
 
 latency:  # cycles after the last beat until the result can be used
   # All arithmetic passes the same pipeline (DEC-076), so its latencies are equal.

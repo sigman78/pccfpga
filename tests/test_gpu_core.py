@@ -1,7 +1,4 @@
-"""The RTL core computes what the simulator does, instruction by instruction (SIM-015).
-
-Only this file builds `gpu_core`, so test files can run in parallel.
-"""
+"""The RTL core computes what the simulator does, instruction by instruction (SIM-015)."""
 
 import copy
 import dataclasses
@@ -77,11 +74,11 @@ def test_lint(target):
 
 @pytest.mark.parametrize("target", TARGETS)
 def test_yosys_accepts_the_core(tmp_path, target):
-    """Synthesis reads the same sources. The memories are 2 copies of the vGPRs for each physical
-    lane, 2 of the sGPRs, the program, the cache, the banks of LDS and the SFU tables for each two
-    lanes."""
+    """Synthesis reads the same sources. The memories are 2 copies of the vGPRs in 2 banks for each
+    physical lane, 2 of the sGPRs, the program, the cache, the banks of LDS and the SFU tables of
+    each lane."""
     lanes = load_target(target).phys_lanes
-    memories = 2 * lanes + 2 + 1 + 1 + load_target(target).lds_banks + lanes // 2
+    memories = 4 * lanes + 2 + 1 + 1 + load_target(target).lds_banks + lanes
     files = [p for p in cosim.sources("gpu_core") if p.parent.name == "rtl"]
     for path in files:  # relative names, because `read_slang` cannot read quoted ones
         shutil.copy(path, tmp_path)
@@ -677,6 +674,27 @@ def test_every_f16_pair_of_edges(tmp_path):
             source += f"FTOI.{kind} v11, v2, {fraction}\nFTOI.{kind}.rnd v11, v10, {fraction}\n"
             source += f"ITOF.{kind} v12, v2, {fraction}\nITOF.{kind} v12, v11, {fraction}\n"
     run_source(source + "EXIT", tmp_path, (64, 1), (16, 1), 4096, data)
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("block", [(64, 1), (1, 64)], ids=["row", "column"])
+def test_f16_of_special_registers(block, target, tmp_path):
+    """The two f16 units of a lane share the special registers (DEC-100). That is right because
+    those that differ between threads are below 1024, and an f16 that small counts as 0."""
+    source = f"MOVI s0, {BASE}\nADD.u32 v0, sr_tid_x, sr_tid_y\nSHL.u32 v0, v0, c_two\n"
+    source += "LD.b32.glob v1, [s0 + v0 + 0]\nMOVI s1, 0x3E00\n"
+    for name in ("sr_tid_x", "sr_tid_y", "sr_lane_id", "sr_warp_id", "sr_bdim_x", "sr_exec"):
+        source += f"""
+            ADD.f16 v2, {name}, v1
+            SUB.f16 v2, v1, {name}
+            FMA.f16 v2, {name}, s1, v1
+            FMA.f16 v2, v1, {name}, s1
+            FMA.f16 v2, v1, s1, {name}
+            FMA.f16 v2, v1, v2, {name}
+            """
+        source += "\n".join(f"SFU.f16.{fn} v3, {name}" for fn in ("rcp", "rsq", "sin", "cos"))
+    data = b"".join((0x3C00 + 37 * n).to_bytes(4, "little") for n in range(64))
+    run_source(source + "\nEXIT", tmp_path, block, data=data, target=target)
 
 
 def test_every_f16_as_a_byte(tmp_path):

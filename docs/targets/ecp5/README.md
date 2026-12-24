@@ -20,7 +20,7 @@ memory access in `docs/targets/ecp5/memory.md`. What real kernels wait for is in
 | :--- | ---: | :--- |
 | 4-input LUTs **[T]** | 83,640 | 16,109 |
 | Flip-flops **[T]** | 83,640 | 7,767 |
-| EBR blocks of 18 Kbit **[D]** **[T]** | 208 | 36 |
+| EBR blocks of 18 Kbit **[D]** **[T]** | 208 | 40 |
 | `18x18` multipliers **[D]** **[T]** | 156 | 12 |
 | 54-bit ALUs in the DSP slices **[T]** | 78 | |
 | PLLs **[D]** **[T]** | 4 | |
@@ -42,11 +42,11 @@ Blocks that Yosys used, with one write and one read port **[M]**:
 | :--- | ---: | :--- |
 | `512x32`, 4 byte enables | 1 | One copy of the sGPRs |
 | `1024x32`, 4 byte enables | 2 | The cache, with its halves for `GLOB` and `CONST`, and each of the 4 banks of `LDS` |
-| `2048x32`, 4 byte enables | 4 | One copy of the vGPRs of one physical lane (4 lanes of the warp x 512) |
+| `1024x32`, 4 byte enables | 2 | One copy of the vGPRs of one physical lane, for the even or the odd beats (2 lanes of the warp x 512) |
 | `1024x64` | 4 | Instruction memory |
 
-Together: 16 for vGPRs (2 physical lanes, 2 copies), 2 for sGPRs, 8 for `LDS`, 2 for
-the cache and 4 for instructions. The tables of the `SFU` take the other 4 of the 36.
+Together: 16 for vGPRs (2 physical lanes, 2 copies, even and odd beats), 2 for sGPRs, 8 for `LDS`, 2 for
+the cache and 4 for instructions. The tables of the `SFU` take the other 8 of the 40, 4 for each physical lane (DEC-100).
 
 ### Write block RAM like this
 ```systemverilog

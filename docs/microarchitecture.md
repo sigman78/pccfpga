@@ -20,6 +20,9 @@ picture shows one of the two cores.
 
 - **Fetch** has one instruction of each warp at a time. The next one can start when decode knows the next `pc`.
 - **Issue** starts one instruction at a time, from any warp. It then has the lanes for its beats.
+- **`ADD.f16`, `SUB.f16`, `FMA.f16` and `SFU`** need half the beats, because each lane has two units for them (DEC-100). The
+  second one works on the thread of the next beat. The vGPRs of even and odd beats are in different block RAMs, so both
+  can be read and written at once.
 - **A result** can be used 10 cycles after the last beat, whatever computed it. The scoreboard learns of it at x5, early
   enough for the next reader to find it in the register.
 - **A branch**, or an instruction that writes `EXEC`, stops fetch for its warp until x1.

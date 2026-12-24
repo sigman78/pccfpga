@@ -48,10 +48,10 @@ These parameters define a hardware build. The Python simulator and the RTL (`rtl
 | `LDS_BANKS` | `2`, `4`, `8` | Counters | Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Lanes of a beat that use different banks are served in one cycle (DEC-093). Also for the bank conflict counter (SIM-006) |
 <!-- /gen -->
 
-**TGT-004** **Two read ports:** The vGPRs have two read ports. An instruction reads `rs3` through a port that `rs1` or `rs2` leaves free. A port is free for `rs3` if its own operand is in another register file, or is the same register. If neither port is free, the instruction first reads `rs3` through both, for two beats per cycle. That takes half as many extra cycles as it has beats, but at least 1. This avoids a third copy of the register file.
+**TGT-004** **Two read ports:** The vGPRs have two read ports. An instruction reads `rs3` through a port that `rs1` or `rs2` leaves free. A port is free for `rs3` if its own operand is in another register file, or is the same register. The registers of even and odd beats are in different memories, so a port reads those of two beats in one cycle (DEC-100). If neither port is free, the instruction first reads `rs3`, for two beats per cycle. That takes half as many extra cycles as the warp has beats (`WARP_SIZE / PHYS_LANES`), but at least 1. This avoids a third copy of the register file.
 
 ### 2.3 Arithmetic
-No parameter changes the arithmetic. Every physical lane has a multiplier for `u32` and `i32`, a unit for `f16`, and a table lookup for `SFU`. The ISA has no `f32`, because wide barrel shifters and leading-zero counters are too large for FPGAs with 4-input LUTs. (DEC-098, ISS-031)
+No parameter changes the arithmetic. Every physical lane has a multiplier for `u32` and `i32`, two units for `f16`, and two table lookups for `SFU`. The two serve different threads, so vector `ADD.f16`, `SUB.f16`, `FMA.f16` and `SFU` take half as many beats as other instructions, but at least 1. (DEC-100) The ISA has no `f32`, because wide barrel shifters and leading-zero counters are too large for FPGAs with 4-input LUTs. (DEC-098, ISS-031)
 
 ### 2.4 External Memory Interface
 <!-- gen:params_external -->
@@ -125,6 +125,7 @@ Measured for the core alone, as in `docs/targets/ecp5/README.md`. The shader uni
 ---
 
 ## Changelog
+- **0.8** (2026.12.24): Applied DEC-100: two `f16` units and two `SFU` lookups in a physical lane, and how TGT-004 reads two beats at once.
 - **0.7** (2026.12.24): Applied DEC-098: removed `STAGE_MAX`, `FMA_UNITS`, `FMA_MODE`, `HAS_FP16`, `HAS_FP32`, `HAS_SFU`, `VGPR_READ_PORTS` and `REG_RAM_OUTREG`, which had one value or no effect.
 - **0.6** (2026.12.24): Corrected to match the RTL: added section 2.6, how TGT-004 reads `rs3`, and measured sizes instead of estimates. No parameter or profile value changed.
 - **0.5** (2026.12.23): Applied DEC-070: removed `ecp5_45f` and `ecp5_25f`, so programs for every profile may use Stage 3 and more memory.

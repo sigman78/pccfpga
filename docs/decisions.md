@@ -9,6 +9,7 @@ each one. The user can still change them.
 The same is true for DEC-092: the user asked to try faster atomic additions, and not for this design.
 For DEC-094 to DEC-099, the user set the direction on 2026-12-24: no fixed-point types in hardware, one `f16` in a
 register, better packing, and no experiments that did not work. The details were chosen without asking.
+DEC-100 was proposed to the user with estimates, and then built at their request.
 
 | ID | Source | Decision | Applied in |
 | :--- | :---: | :--- | :--- |
@@ -111,3 +112,4 @@ register, better packing, and no experiments that did not work. The details were
 | **DEC-097** | ISS-054, user, 2026-12-24 | `PACK.rgb8` takes `f16` channels from 0.0 to 1.0 as well, and always clamps. `PACK.put8` replaces one byte of a word, for an alpha that is computed or for one channel. `UNPACK.f16` reads either half of a word, and `UNPACK.unorm8` turns a byte into an `f16` from 0.0 to 1.0. `LD.f16` and `ST.f16` give a value its type. Supersedes the `PACK` of DEC-050. | ISA-022, ISA-063, ISA-064 |
 | **DEC-098** | ISS-054, 2026-12-24 | The ISA has no stages, and targets have no parameters that the RTL ignores or accepts with one value only. Stages gave the work on version 1 its order, and that is done. Supersedes DEC-007 and part of DEC-054. | ISA-005, TGT-002, TGT-003, `spec/targets.yaml` |
 | **DEC-099** | ISS-054, 2026-12-24 | The inline constants are the integers -1, 1, 2, 3, 4, 8, 16, 32, 64, 128, 255 and 256, and the `f16` numbers 0.5, 1, 2 and -1. The fixed-point constants were used in at most 3 kernels each, and 255 and the powers of 2 are the most common values of `MOVI`. Supersedes DEC-047. | ISA-012 |
+| **DEC-100** | ISS-054, user, 2026-12-24 | A physical lane has two `f16` units and two lookups in the `SFU` tables, for two threads of the warp. So `ADD.f16`, `SUB.f16`, `FMA.f16` and `SFU` take half the beats if they are vector instructions. This gives back the speed that DEC-096 took from `f16`, without pairs: neither the ISA nor a program sees it. The vGPRs of even and odd beats are in different memories, so the registers of two beats are read and written in one cycle, with as many block RAMs as before. The other instructions keep their beats, also `MIN`, `MAX`, `CMP` and the conversions of `f16`. | `rtl/gpu_core.sv`, `rtl/execute_lane.sv`, `spec/costs.yaml` (`f16_threads`), TGT-004, `docs/targets/ecp5/` |

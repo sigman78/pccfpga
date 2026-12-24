@@ -51,10 +51,12 @@ class _Times:
         """Cycles until this warp has its next turn, if all the others do the same."""
         if node.name == "COPY":
             return 0
-        target = self.costs.target
         varying = node.result.kind != "s" if node.result else True
-        beats = target.warp_size // target.phys_lanes if varying else self.costs.occupancy["scalar"]
-        return target.max_warps * beats
+        if varying:
+            beats = self.costs.vector_beats(node.name, node.mods[0] if node.mods else None)
+        else:
+            beats = self.costs.occupancy["scalar"]
+        return self.costs.target.max_warps * beats
 
 
 def _copies(code: Code) -> dict[int, list[int]]:

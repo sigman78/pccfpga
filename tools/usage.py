@@ -206,13 +206,14 @@ def measure_launch(usage: Usage, trace: Trace, costs: Costs) -> CostAnalysis:
         chains.add(record)
         executed[record["pc"]] += 1
     beats = analysis.beats()
-    warp_beats = costs.target.warp_size // costs.target.phys_lanes
     for pc, steps in executed.items():
         instr = program.instr(pc)
         kind = "vector"
         if isa.is_scalar(instr):
             kind = "control" if isa.by_name[instr.name].exec == "control" else "scalar"
-            usage.vector_beats_if_scalar_were_slow += steps * warp_beats
+            usage.vector_beats_if_scalar_were_slow += steps * costs.vector_beats(
+                instr.name, instr.type
+            )
         usage.steps[kind] += steps
         usage.beats[kind] += beats[pc]
         for feature in set(features(isa, instr)):

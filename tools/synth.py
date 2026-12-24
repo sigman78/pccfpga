@@ -29,7 +29,7 @@ TOP = "ulx3s_top"
 BOARD = ["--85k", "--package", "CABGA381", "--speed", "6"]  # DEC-074
 PACKAGES = ["isa_pkg.sv", "target_pkg.sv", "sfu_pkg.sv", "core_pkg.sv"]
 # The registers behind these wires are equal copies, one for each lane, and must stay so.
-KEEP_COPIES = "setattr -set keep 1 w:*lane_instr w:*lane_decoded %u %ci1 c:* %i; "
+KEEP_COPIES = "setattr -set keep 1 w:*lane_instr w:*lane_decoded w:*is_odd %u %u %ci1 c:* %i; "
 LIMIT = 900  # seconds for a placement. The router sometimes never ends.
 CELLS = {
     "TRELLIS_COMB": "LUTs, with those for carries and LUT memory",

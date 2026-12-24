@@ -18,8 +18,10 @@ missing, because nothing follows it.
 | Instructions | Kind | Occupancy | Latency | Fetch interval | Each, 8 warps |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `ADD`, `SUB`, `MUL`, `MIN`, `MAX`, `FMA`, `ITOF`, `FTOI`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PACK`, `UNPACK`, `MOVI`, `SFU` | scalar | 1 | 10 | 6 | 1 |
-| `ADD`, `SUB`, `MUL`, `MIN`, `MAX`, `FMA`, `ITOF`, `FTOI`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PACK`, `UNPACK`, `MOVI`, `SEL`, `SHFL`, `CMP`, `PLOG`, `SFU` | vector | 4 / 2 | 10 | 6 | 4 / 2 |
-| `FMA`, `PACK` | vector, 3 vGPRs | 6 / 3 | 10 | 6 | 6 / 3 |
+| `ADD` (`f16`), `SUB` (`f16`), `FMA` (`f16`), `SFU` | vector | 2 / 1 | 10 | 6 | 2 / 1 |
+| `ADD` (`u32`, `i32`), `SUB` (`u32`, `i32`), `MUL`, `MIN`, `MAX`, `FMA` (`u32`, `u32 rnd`, `i32`, `i32 rnd`), `ITOF`, `FTOI`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PACK`, `UNPACK`, `MOVI`, `SEL`, `SHFL`, `CMP`, `PLOG` | vector | 4 / 2 | 10 | 6 | 4 / 2 |
+| `FMA` (`f16`) | vector, 3 vGPRs | 4 / 2 | 10 | 6 | 4 / 2 |
+| `FMA` (`u32`, `u32 rnd`, `i32`, `i32 rnd`), `PACK` | vector, 3 vGPRs | 6 / 3 | 10 | 6 | 6 / 3 |
 | `NOP`, `BRA` (`always`) | control | 1 | - | 6 | 1 |
 | `CALL`, `VOTE` | control | 1 | 10 | 6 | 1 |
 | `BRA` (`z`, `nz`), `RET`, `SETEXEC` | control | 1 | - | 13 | 1.5 |

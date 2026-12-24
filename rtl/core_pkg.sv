@@ -75,6 +75,7 @@ package core_pkg;
     unit_e unit;
     multiply_t multiply;
     f16_control_t f16;
+    logic two_beats;  // each physical lane computes two threads at once, so it needs half the beats (DEC-100)
     logic half;  // of the other units, this one gives an f16, so bits 31:16 become 0 (ISA-070)
   } decoded_t;
 

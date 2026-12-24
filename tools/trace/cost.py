@@ -21,7 +21,7 @@ from tools.trace.reader import Program, Trace, WarpKey, warp_key
 from tools.trace.replay import Estimate, Replay, Step
 
 COSTS_PATH = Path(__file__).resolve().parents[2] / "spec" / "costs.yaml"
-OCCUPANCY = {"scalar", "third_vgpr"}
+OCCUPANCY = {"scalar", "third_vgpr", "f16_threads"}
 LATENCY = {"alu", "multiply", "f16", "sfu", "lds", "const", "l1_hit", "memory"}
 LATENCY |= {"branch", "exec", "barrier"}
 CORE = {"fetch", "entries", "slots", "atomic", "lds_sum", "whole_lines", "hold", "store_waits"}
@@ -31,6 +31,7 @@ CAUSES = LATENCY | {"fetch", "slots", "write", "launch"}
 MEMORY = ("LD", "ST", "ATOM_ADD")
 PREDICATES = ("pdst", "psrc")
 F16_ARITHMETIC = ("ADD", "SUB", "MIN", "MAX", "CMP", "FMA")
+TWO_THREADS = ("ADD", "SUB", "FMA", "SFU")  # in each physical lane, if they are f16 (DEC-100)
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,13 @@ class Costs:
             return replace(self, core={**self.core, name: value})
         known = ", ".join([*self.occupancy, *self.latency, *self.core])
         raise ValueError(f"unknown cost {name}; choose from {known}")
+
+    def vector_beats(self, name: str, type_: str | None) -> int:
+        """Beats of a vector instruction, without those that only read registers."""
+        beats = self.target.warp_size // self.target.phys_lanes
+        if type_ == "f16" and name in TWO_THREADS:
+            beats = max(1, beats // self.occupancy["f16_threads"])
+        return beats
 
     def refusal(self, words: int, kernel: dict) -> str | None:
         """Why this hardware cannot run a launch (TGT-002), or None if it can."""
@@ -173,8 +181,7 @@ class CostModel:
         if i.name in ("SAVEXEC", "SETEXEC"):
             writes.append("exec")
         unit = self._unit(i)
-        lanes = 1 if scalar else self.target.warp_size
-        beats = occupancy["scalar"] if scalar else lanes // self.target.phys_lanes
+        beats = occupancy["scalar"] if scalar else self.costs.vector_beats(i.name, i.type)
         # rs1 and rs2 have a port each, for vGPRs and for sGPRs. rs3 needs a free one of its kind.
         extra, third = 0, sources.pop("rs3", "")
         if len([r for r in sources.values() if r[0] == third[:1] and r != third]) == 2:
