@@ -67,17 +67,22 @@ def turned(x: float, z: float) -> np.ndarray:
     return np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]]) @ [[1, 0, 0], [0, cx, -sx], [0, sx, cx]]
 
 
-def objects() -> list[tuple[int, int, np.ndarray]]:
-    """For each object its first corner, how many it has, and what `transform` reads of it."""
+def objects(
+    width: int = SIZE, height: int = SIZE, turn: np.ndarray | None = None
+) -> list[tuple[int, int, np.ndarray]]:
+    """For each object its first corner, how many it has, and what `transform` reads of it. `turn`
+    is the rotation of the ring."""
+    ring_turn = turned(-38, 24) if turn is None else turn
+    focal = FOCAL * height / SIZE
     camera = np.eye(4)
     camera[:3, :3] = turned(-22, 0)
     camera[:3, 3] = 0, -0.1, 4.2
     to_eye = -camera[:3, :3].T @ [0, 0, 1]
     halfway = (LIGHT + to_eye) / np.linalg.norm(LIGHT + to_eye)
-    screen = np.array([[FOCAL, 0, SIZE / 2, 0], [0, -FOCAL, SIZE / 2, 0], [0, 0, 1, 0]])
+    screen = np.array([[focal, 0, width / 2, 0], [0, -focal, height / 2, 0], [0, 0, 1, 0]])
     ring = (AROUND + 1) * (ACROSS + 1)
     found = []
-    for first, count, turn in ((0, ring, turned(-38, 24)), (ring, (FLOOR + 1) ** 2, np.eye(3))):
+    for first, count, turn in ((0, ring, ring_turn), (ring, (FLOOR + 1) ** 2, np.eye(3))):
         place = np.eye(4)
         place[:3, :3] = turn
         words = [*(screen @ camera @ place).ravel(), *(turn.T @ LIGHT), *(turn.T @ halfway)]
