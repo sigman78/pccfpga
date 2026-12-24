@@ -1,0 +1,39 @@
+// Looks up keys in a hash table with open addressing: `table` has pairs of a key and a number, and
+// the key 0 is an empty place.
+
+// The end of MurmurHash3, which spreads every bit of the key.
+u32 mixed(u32 h) {
+    h ^= h >> 16;
+    h *= 0x85EBCA6B;
+    h ^= h >> 13;
+    h *= 0xC2B2AE35;
+    return h ^ h >> 16;
+}
+
+kernel void join(global u32 *keys, global u32 *table, u32 mask, global u32 *found,
+                 global u32 *totals) {
+    u32 key = keys[column];
+    u32 at = mixed(key) & mask;
+    u32 number = 0;
+    u32 steps = 1;
+    while (true) {
+        u32 there = table[2 * at];
+        if (there == key) {
+            number = table[2 * at + 1];
+            break;
+        }
+        if (there == 0) {
+            number = 0xFFFFFFFF;
+            break;
+        }
+        at = at + 1 & mask;
+        steps++;
+    }
+    found[column] = number;
+    if (number == 0xFFFFFFFF) {
+        atomic_add(totals[0], 1);
+    } else {
+        atomic_add(totals[1], number);
+    }
+    atomic_add(totals[2], steps);
+}

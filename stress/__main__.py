@@ -15,7 +15,7 @@ import numpy as np
 from examples.host import write_png
 from sim.core import TRACES
 from sim.target import DEFAULT_TARGET, load_target, load_targets
-from stress import KERNELS
+from stress import KERNELS, STUDY
 from stress.host import Arrays, Host
 from tools.page import open_page
 from tools.trace.reader import Trace
@@ -91,7 +91,7 @@ def print_mix(host: Host) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="stress", description=__doc__.splitlines()[0])
-    parser.add_argument("name", nargs="?", default="all", choices=[*KERNELS, "all"])
+    parser.add_argument("name", nargs="?", default="all", choices=[*KERNELS, *STUDY, "all"])
     parser.add_argument("--target", default=DEFAULT_TARGET, choices=load_targets())
     parser.add_argument("--seed", type=int, help="random warp scheduling; default: round-robin")
     parser.add_argument("--mix", action="store_true", help="also show the instruction mix")
@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     print("  ".join(f"{column:>{width(column)}}" for column in COLUMNS))
     failed = False
     for name in names:
-        module = KERNELS[name]
+        module = {**KERNELS, **STUDY}[name]
         trace = TRACES / name if args.trace or args.report else None
         host = Host(args.target, args.seed, trace, module.ABOUT)
         start = time.perf_counter()

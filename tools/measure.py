@@ -70,6 +70,8 @@ COMPILED = {
 }
 # Those that exist only there, by their file
 ONLY = {FILES[name]: name for name in sorted(stress.COMPILED_ONLY)}
+# Not part of a full run
+STUDY = tuple(stress.STUDY)
 # The kind of an idle cycle by the cause that the cost model gives (tools/trace/cost.py)
 KIND_OF = {
     **dict.fromkeys(("multiply", "f16", "sfu"), "wait_math"),
@@ -239,7 +241,7 @@ def shader_launch(shader: Shader | CompiledShader) -> tuple[list[int], KernelDes
 def launch_all(name: str, run: Callable[..., Counters]) -> bool:
     """Let `run` take the place of `sim.core.run`. Returns whether the results were checked.
 
-    `name` is one of ALL or COMPILED, or the file of another shader.
+    `name` is one of ALL, COMPILED or STUDY, or the file of another shader.
     """
     file, name = name if name.endswith(".pcc") else None, COMPILED.get(name, name)
     if file and name not in KERNELS or name.startswith("shader-"):
@@ -248,8 +250,8 @@ def launch_all(name: str, run: Callable[..., Counters]) -> bool:
         return False
     instead = CompiledKernel.load_all(ROOT / file) if file else ()
     with mock.patch.object(stress.host, "run", run), mock.patch.object(examples.host, "run", run):
-        module = MODULES[name]
-        if name not in stress.KERNELS:
+        module = {**MODULES, **stress.STUDY}[name]
+        if name in examples.EXAMPLES:
             module.draw(examples.host.Host(*EXAMPLE_SIZE, TARGET, instead=instead))
             return False
         found = module.run(stress.host.Host(TARGET, instead=instead))
@@ -285,7 +287,7 @@ def estimates(name: str, *changes: dict[str, float]) -> list[list[int]]:
 
 
 def measure(name: str, machine: Machine) -> Measured:
-    """`name` is one of ALL or COMPILED, or the file of another shader."""
+    """`name` is one of ALL, COMPILED or STUDY, or the file of another shader."""
     recorder = Recorder(name, machine)
     checked = launch_all(name, recorder.run)
     if not recorder.same and not checked:
@@ -522,7 +524,8 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("names", nargs="*", metavar="NAME", help=f"{', '.join(ALL)}, or FILE.pcc")
+    listed = ", ".join([*ALL, *STUDY])
+    parser.add_argument("names", nargs="*", metavar="NAME", help=f"{listed}, or FILE.pcc")
     parser.add_argument(
         "--compiled", action="store_true", help="all in the kernel language, and those by hand"
     )
@@ -544,7 +547,7 @@ def main(argv: list[str] | None = None) -> int:
     names = [Path(n).as_posix().removeprefix("./") for n in args.names]
     names = [ONLY.get(n, n) for n in names]
     shaders = {n for n in names if Path(n).match("shader/*.pcc") and (ROOT / n).is_file()}
-    if unknown := set(names) - set(ALL) - set(COMPILED) - shaders:
+    if unknown := set(names) - {*ALL, *COMPILED, *STUDY} - shaders:
         parser.error(f"unknown: {', '.join(sorted(unknown))}")
     if args.board and args.display:
         parser.error("on the board, the display is on as soon as a shader has drawn an image")

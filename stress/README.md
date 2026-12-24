@@ -30,6 +30,16 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `mesh` | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |
 | `spectral` | Light in a flat world: a prism that moves, a lens, a ball, mirrors and rough walls, 48 × 36 image | The longest program, paths that wait in memory for the next launch, materials that send lanes different ways, six `ATOM_ADD`s for each pixel of a line |
 
+Four more come from the study of other cores on the branch `core-v2-study`. They are in `stress.STUDY`, exist only in the kernel
+language, and are not in the baseline of the counters. `just stress NAME` and `just measure NAME` run them:
+
+| Kernel | Workload | Stresses |
+| :--- | :--- | :--- |
+| `feedback` | The last 64 × 64 image, turned and enlarged, with new light, four times | Gathers of 4 pixels along a turned grid, two channels in one integer |
+| `spmv` | A sparse 512 × 512 matrix times a vector, twice | Loads whose address was just loaded, rows of unequal length |
+| `join` | 1024 keys looked up in a hash table | Random loads, an `if` with two sides |
+| `adpcm` | 192 blocks of compressed sound | Signed loads of 8 and 16 bits, long chains of dependent integers |
+
 `histogram.pcc`, `raster.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
 `particles`, `mesh` and `spectral` exist only in that language. The findings below are older than these three.
 

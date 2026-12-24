@@ -10,7 +10,19 @@ import pytest
 from sim.asm import C, Kernel
 from sim.sanitizers import RaceError
 from sim.target import DEFAULT_TARGET, load_targets
-from stress import COMPILED_ONLY, KERNELS, bfs, fixed, half, mesh, particles, sphere_trace
+from stress import (
+    COMPILED_ONLY,
+    KERNELS,
+    STUDY,
+    adpcm,
+    bfs,
+    feedback,
+    fixed,
+    half,
+    mesh,
+    particles,
+    sphere_trace,
+)
 from stress.__main__ import differences, main
 from stress.host import Host, arguments
 from tools import study_f16 as exact
@@ -24,21 +36,21 @@ RUNS += [("small", None)]
 
 @pytest.fixture(scope="module")
 def references():
-    return {name: module.reference() for name, module in KERNELS.items()}
+    return {name: module.reference() for name, module in {**KERNELS, **STUDY}.items()}
 
 
 @pytest.mark.parametrize(("target", "seed"), RUNS)
-@pytest.mark.parametrize("name", KERNELS)
+@pytest.mark.parametrize("name", [*KERNELS, *STUDY])
 def test_matches_the_reference(name, target, seed, references, small):
     """TGT-001 and SIM-004."""
-    module = KERNELS[name]
+    module = {**KERNELS, **STUDY}[name]
     host = Host(target, seed)
     if (name, target) == ("spectral", small):
         with pytest.raises(ValueError, match="IMEM_DEPTH = 512"):
             module.run(host)
         return
     assert differences(module.run(host), references[name]) == []
-    if name not in COMPILED_ONLY:
+    if name in KERNELS and name not in COMPILED_ONLY:
         assert max(launch.words for launch in host.launches) <= WORD_LIMIT
 
 
@@ -56,6 +68,13 @@ def test_inputs_reach_the_hard_cases(references):
     owners = references["raster"]["keys"] & 0xFFFF
     assert len(np.unique(owners)) > 5 and (owners == 0).any()
     assert not (owners == references["raster"]["counts"].size).any()
+    image = references["feedback"]["image"]
+    assert len(np.unique(image)) > 1000 and (image == 0xFF000000).any()
+    assert feedback.LIGHTS[-1][2] in image
+    missing, _, looked = references["join"]["totals"]
+    assert missing == 256 and looked > 2 * 1024
+    samples = references["adpcm"]["samples"]
+    assert samples.max() == 32767 and len(adpcm.steps()) == 89
     image = references["sphere_trace"]["image"]
     assert 0.2 < (image == sphere_trace.BACKGROUND).mean() < 0.8
 
