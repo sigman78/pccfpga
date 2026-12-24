@@ -228,7 +228,8 @@ class CostAnalysis:
         if ops := record["mem_ops"]:
             op = ops[0]
             addresses = tuple(op["addr"] for op in ops)
-            step = Step(record["pc"], op["space"], op["op"], op["size"], addresses)
+            lanes = tuple(op["lane"] or 0 for op in ops)  # a scalar access has none
+            step = Step(record["pc"], op["space"], op["op"], op["size"], addresses, lanes)
         self._warps.setdefault(warp_key(record), []).append(step)
 
     def beats(self) -> Counter[int]:

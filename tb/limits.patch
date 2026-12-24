@@ -1,6 +1,6 @@
 --- a/rtl/gpu_core.sv
 +++ b/rtl/gpu_core.sv
-@@ -25,7 +25,7 @@
+@@ -24,7 +24,7 @@
    import isa_pkg::*, core_pkg::*, target_pkg::*;
  #(
      parameter target_t T = DEFAULT_TARGET,
@@ -9,7 +9,7 @@
      parameter bit SHARED = 1'b0  // other cores use the same memory, so that adds for ATOM_ADD
  ) (
      input logic clk,
-@@ -70,7 +70,7 @@
+@@ -69,7 +69,7 @@
    localparam int unsigned SGPR_BITS = $clog2(32'(SGPR_LAST) - 32'(SGPR_FIRST) + 1);
  
    localparam int unsigned STAGES = 7;  // x1 to x7
@@ -18,7 +18,7 @@
    localparam int unsigned SLOT_BITS = $clog2(SLOTS);
  
    if (T.reg_ram_outreg != 1 || T.vgpr_read_ports != 2 || T.fma_mode != FMA_MODE_PIPE
-@@ -217,6 +217,18 @@
+@@ -216,6 +216,18 @@
    op_t finished;  // what leaves the memory unit
    /* verilator lint_on UNUSEDSIGNAL */
  
@@ -37,7 +37,7 @@
    scoreboard #(
        .WARPS(WARPS),
        .ENTRIES(ENTRIES)
-@@ -231,8 +243,8 @@
+@@ -230,8 +242,8 @@
        .add_legal(legal),
        .add_entry(decode_entry),
        .issue_warp(choice),
@@ -48,7 +48,7 @@
        .*
    );
  
-@@ -639,6 +651,10 @@
+@@ -638,6 +650,10 @@
    // makes one. A store, or an atomic addition without a destination, writes nothing and needs no gap.
  
    op_t accesses[SLOTS];
@@ -59,7 +59,7 @@
    /* verilator lint_off UNUSEDSIGNAL */
    op_t x2, access, failed;
    /* verilator lint_on UNUSEDSIGNAL */
-@@ -660,8 +676,10 @@
+@@ -659,8 +675,10 @@
    assign next_issued = issued + (SLOT_BITS + 1)'(issue && is_memory[choice])
        - (SLOT_BITS + 1)'(done[1]);
    assign hold = lsu_age[3];
@@ -72,7 +72,7 @@
    assign lds_slot = x2.warp;
    assign push_access = '{
        store: x2.decoded.is_store,
-@@ -706,7 +724,7 @@
+@@ -705,7 +723,7 @@
      if (x2_push && x2.beat == '0) accesses[push_slot] <= x2;
      if (x2_push && x2.last) push_slot <= push_slot + 1;
      issued <= next_issued;
@@ -81,7 +81,7 @@
      lsu_age <= !lsu_valid || lsu_take ? '0 : hold ? lsu_age : lsu_age + 1;
      if (rst) begin
        push_slot <= '0;
-@@ -749,7 +767,17 @@
+@@ -748,7 +766,17 @@
  
    // Writeback -----------------------------------------------------------------------------------
  
@@ -102,7 +102,7 @@
      written = x[STAGES];
 --- a/rtl/lsu.sv
 +++ b/rtl/lsu.sv
-@@ -88,7 +88,24 @@
+@@ -93,7 +93,24 @@
    localparam int unsigned FILLS = 4;  // lines on their way
    localparam int unsigned FILL_WORDS = FILLS * LINE_REQUESTS;
    localparam int unsigned FILL_BITS = $clog2(FILL_WORDS);
@@ -113,9 +113,9 @@
 +
 +  // Limits: all lanes that use one line pass at once, a line is copied at once, an atomic addition
 +  // in GLOB takes one cycle, and the length of the queue
-+  logic [$clog2(QUEUE):0] queued;
++  logic [$clog2(QUEUE):0] in_queue;
 +  logic [FILL_BITS:0] arrived_words;
-+  assign queued = queue_tail - queue_head;
++  assign in_queue = queue_tail - queue_head;
 +  assign arrived_words = fill_tail - fill_head;
 +  bit whole_lines = 0, fast_copy = 0, fast_atomic = 0;
 +  int limit_queue = 16;
@@ -128,78 +128,77 @@
    localparam int unsigned REQUESTS = 16;  // waiting for the bus
    localparam int unsigned ANSWERS = 32;  // on their way
  
-@@ -104,6 +121,9 @@
+@@ -112,6 +129,9 @@
      access_t access;
      logic [31:0] addr;
      logic [31:0] data;
-+    // Limits: the lanes that pass with this one, itself included
-+    logic [WARP_SIZE-1:0] group;
++    // Limits: the lanes that use the line of this one, itself included. Not for LDS
++    logic [WARP_SIZE-1:0] sharers;
 +    logic [WARP_SIZE-1:0][31:0] addrs, datas;
    } step_t;
  
    function automatic logic [3:0] bytes_of(mem_type_e element);
-@@ -141,7 +161,18 @@
+@@ -158,7 +178,17 @@
    logic [LANES-1:0][31:0] beat_addr, beat_data;
  
    assign {next_access, next_lanes} = headers[SLOT_BITS'(taken)];
 -  assign lane_last = (pending & (pending - 1)) == '0;
-+  logic [WARP_SIZE-1:0] group;
-+  logic [WARP_SIZE-1:0][31:0] group_addr, group_data;
-+  logic [31:0] group_base;
-+  assign lane_last = (pending & ~group) == '0;
-+  assign group_base = access.space == LD_CONST ? const_base
-+      : access.space == LD_LDS ? 32'(access.lds_base) : '0;
++  logic [WARP_SIZE-1:0] sharers;
++  logic [WARP_SIZE-1:0][31:0] all_addrs, all_datas;
++  logic [31:0] line_base;
++  assign lane_last = (pending & ~sharers) == '0;
++  assign line_base = access.space == LD_CONST ? const_base : '0;
 +  always_comb begin
-+    group = '0;
++    sharers = '0;
 +    for (int n = 0; n < WARP_SIZE; n++)
-+      if (pending[n]) group[n] = n == 32'(lane) || whole_lines && !access.atomic
-+          && (group_base + group_addr[n]) >> LINE_BITS == (group_base + group_addr[lane]) >> LINE_BITS;
++      if (pending[n]) sharers[n] = n == 32'(lane) || whole_lines && !access.atomic && access.space != LD_LDS
++          && (line_base + all_addrs[n]) >> LINE_BITS == (line_base + all_addrs[lane]) >> LINE_BITS;
 +  end
  
    always_comb begin
      lane = '0;
-@@ -153,6 +184,9 @@
+@@ -170,6 +200,9 @@
      always_ff @(posedge clk)
        if (push) beats[32'(push_slot)*BEATS+32'(push_beat)] <= {push_addr[n], push_data[n]};
      assign {beat_addr[n], beat_data[n]} = beats[32'(lane_slot)*BEATS+32'(lane)/LANES];
 +    for (genvar b = 0; b < BEATS; b++) begin : g_all
-+      assign {group_addr[b*LANES+n], group_data[b*LANES+n]} = beats[32'(lane_slot)*BEATS+b];
++      assign {all_addrs[b*LANES+n], all_datas[b*LANES+n]} = beats[32'(lane_slot)*BEATS+b];
 +    end
    end
  
-   step_t check, tag, compare, act;
-@@ -164,7 +198,7 @@
+   // Groups ----------------------------------------------------------------------------------------
+@@ -296,7 +329,7 @@
        arrived <= arrived + 1;
      end
      if (feed) begin
 -      pending[lane] <= 1'b0;
-+      pending <= pending & ~group;
++      pending <= pending & ~sharers;
        if (!lane_valid || lane_last) begin
          lane_valid <= arrived != taken;
          if (arrived != taken) taken <= taken + 1;
-@@ -180,6 +214,9 @@
-       check.access <= access;
+@@ -316,6 +349,9 @@
        check.addr <= beat_addr[32'(lane)%LANES];
        check.data <= beat_data[32'(lane)%LANES];
-+      check.group <= group;
-+      check.addrs <= group_addr;
-+      check.datas <= group_data;
+       // The first group of a beat in LDS answers for all its lanes, so that the first wrong one counts.
++      check.sharers <= sharers;
++      check.addrs <= all_addrs;
++      check.datas <= all_datas;
+       checked <= access.space == LD_LDS ? LANES'(active >> 32'(lane) / LANES * LANES) : lane_group;
+       check_addrs <= beat_addr;
      end
-     if (rst) begin
-       arrived <= '0;
-@@ -239,6 +276,11 @@
-       default: ;
-     endcase
-     located.data <= check.data << {check.addr[1:0], 3'd0};
+@@ -382,6 +418,11 @@
+       located.banks[n] <= BANK_BITS'(check.access.lds_base >> 2)
+           + (n == 0 && check.access.atomic ? check.addr[2+:BANK_BITS] : check_addrs[n][2+:BANK_BITS]);
+     located.data <= spread(check.data, check.access.element);
 +    for (int n = 0; n < WARP_SIZE; n++) begin
 +      located.addrs[n] <= check.addrs[n] + (check.access.space == LD_CONST ? const_base
 +          : check.access.space == LD_LDS ? 32'(check.access.lds_base) : '0);
-+      located.datas[n] <= check.datas[n] << {check.addrs[n][1:0], 3'd0};
++      located.datas[n] <= spread(check.datas[n], check.access.element);
 +    end
      located_strobe <= bytes_of(check.access.element) << check.addr[1:0];
      located_cause <= cause;
      located_valid <= feed && check_valid && !rst;
-@@ -318,19 +360,46 @@
+@@ -461,19 +502,46 @@
    always_ff @(posedge clk)
      if (advance) begin
        is_cached <= compare_cached;
@@ -217,30 +216,30 @@
 -  assign last_request = !miss || requested == '1;
 -  assign fill_ready = fills < ($clog2(FILLS) + 1)'(FILLS) || requested != '0;
 +  // Limits: the words that the lanes of a store write, and which of them have been requested
-+  logic [LINE_WORDS-1:0] words, sent_words;
++  logic [LINE_WORDS-1:0] stored_words, sent_words;
 +  logic [LINE_WORDS-1:0][31:0] word_data;
 +  logic [LINE_WORDS-1:0][3:0] word_strobe;
 +  logic [$clog2(LINE_WORDS)-1:0] store_word;
 +  logic first_request;
 +  always_comb begin
-+    words = '0;
++    stored_words = '0;
 +    word_data = '0;
 +    word_strobe = '0;
 +    for (int n = 0; n < WARP_SIZE; n++)
-+      if (act.group[n])
++      if (act.sharers[n])
 +        for (int b = 0; b < 4; b++)
 +          if ((4'(bytes_of(act.access.element) << act.addrs[n][1:0]) >> b & 4'd1) != '0) begin
-+            words[act.addrs[n][LINE_BITS-1:2]] = 1'b1;
++            stored_words[act.addrs[n][LINE_BITS-1:2]] = 1'b1;
 +            word_strobe[act.addrs[n][LINE_BITS-1:2]][b] = 1'b1;
 +            word_data[act.addrs[n][LINE_BITS-1:2]][b*8+:8] = act.datas[n][b*8+:8];
 +          end
 +    store_word = '0;
 +    for (int w = LINE_WORDS - 1; w >= 0; w--)
-+      if (words[w] && !sent_words[w]) store_word = ($clog2(LINE_WORDS))'(w);
++      if (stored_words[w] && !sent_words[w]) store_word = ($clog2(LINE_WORDS))'(w);
 +  end
 +  assign first_request = requested == '0 && sent_words == '0;
 +  assign last_request = miss ? requested == '1
-+      : (words & ~sent_words & ~(LINE_WORDS'(1) << store_word)) == '0;
++      : (stored_words & ~sent_words & ~(LINE_WORDS'(1) << store_word)) == '0;
 +  always_ff @(posedge clk)
 +    if (rst || advance) sent_words <= '0;
 +    else if (act.access.store && request_valid && request_ready) sent_words[store_word] <= 1'b1;
@@ -254,7 +253,7 @@
        && (!needs_request || request_ready && fill_ready);
    assign allocate = enqueue && miss;
  
-@@ -425,15 +494,14 @@
+@@ -568,15 +636,14 @@
  
    // Lines that have arrived
    logic [BUS_WIDTH-1:0] filled[FILL_WORDS];
@@ -272,24 +271,24 @@
      if (rst) begin
        fill_head <= '0;
        fill_tail <= '0;
-@@ -454,7 +522,6 @@
+@@ -597,7 +664,6 @@
  
    entry_t queue[QUEUE];
-   entry_t entry;
+   entry_t entry, queued;
 -  logic [$clog2(QUEUE):0] queue_head, queue_tail;
    logic entry_valid, entry_done;
- 
-   always_ff @(posedge clk) begin
-@@ -469,7 +536,7 @@
+   lds_lane_t [LANES-1:0] entry_lanes;
+   logic [BANKS-1:0][LANES-1:0] bank_lanes;  // that use each bank
+@@ -617,7 +683,7 @@
        };
        queue_tail <= queue_tail + 1;
      end
 -    queue_ready <= queue_tail - queue_head < ($clog2(QUEUE) + 1)'(QUEUE - 1);
-+    queue_ready <= 32'(queued) < limit_queue - 1;
++    queue_ready <= 32'(in_queue) < limit_queue - 1;
      if (!entry_valid || entry_done) begin
-       entry <= queue[$clog2(QUEUE)'(queue_head)];
-       entry_valid <= queue_head != queue_tail;
-@@ -523,11 +590,15 @@
+       entry <= queued;
+       entry_lanes <= queued_lanes;
+@@ -682,11 +748,15 @@
    assign held = adding && !lds_atomic && !entry.step.none
        && (entry.in_lds || entry.step.access.atomic);
    assign copying = entry_valid && entry.miss && phase == NEW;
@@ -301,8 +300,8 @@
 +  assign line_ready = fast_copy ? 32'(arrived_words) >= LINE_WORDS : fill_head != fill_tail;
 +  assign fetching = 1'b0;
 +  assign line_done = copying && line_ready && (fast_copy || copied == '1);
-+  // Limits: these memories read any words at once, two cycles after the address like a block RAM.
-+  logic [31:0] cache[2*HALF_BYTES/4], lds[T.lds_bytes/4];
++  // Limits: this memory reads any words at once, two cycles after the address like a block RAM.
++  logic [31:0] cache[2*HALF_BYTES/4];
 +  logic adds;  // Limits: a fast addition, in the only cycle that it takes
 +  assign reading = entry_valid && !held && (phase == COPIED || phase == NEW && !entry.miss)
 +      && !(fast_atomic && is_atomic && !request_ready);
@@ -310,7 +309,7 @@
    assign cache_word = {entry.step.access.space == LD_CONST, entry.step.addr[HALF_BITS-1:2]};
    assign lds_word = entry.step.addr[LDS_BITS-1:2];
  
-@@ -541,7 +612,7 @@
+@@ -700,7 +770,7 @@
    end
  
    always_comb begin
@@ -318,17 +317,16 @@
 +    write_word = phase == ADDED ? sum : adds ? cache[cache_word] + entry.step.data : entry.step.data;
      cache_write_word = cache_word;
      cache_we = '0;
-     lds_we = '0;
-@@ -549,63 +620,76 @@
+     lds_store = 1'b0;
+@@ -708,39 +778,53 @@
        write_word = fill_word;
        cache_write_word[$clog2(LINE_WORDS)-1:0] = copied;
        cache_we = {4{line_ready}};
 -    end else if (entry_valid && (reading && is_store || phase == ADDED && added)) begin
 +    end else if (entry_valid && (reading && is_store || atomic_done)) begin
-       if (entry.in_lds) lds_we = entry.strobe;
+       if (entry.in_lds) lds_store = 1'b1;
        else if (entry.present) cache_we = entry.strobe;
      end
-     if (lds_write.valid) lds_we = '1;
    end
  
 -  assign atomic_request = phase == ADDED && !entry.remote;
@@ -370,19 +368,8 @@
 -      .rdata(cache_data),
 -      .*
 -  );
--  ram_1r1w #(
--      .DEPTH(T.lds_bytes / 4)
--  ) lds (
--      .we(lds_we),
--      .waddr(lds_write.valid ? lds_write.word : lds_word),
--      .wdata(lds_write.valid ? sum : entry.step.data),
--      .raddr(lds_word),
--      .rdata(lds_data),
--      .*
--  );
 +  logic [WARP_SIZE-1:0][31:0] read1_words, read2_words;
 +  assign cache_data = read2_words[read2.lane];
-+  assign lds_data = read2_words[read2.lane];
 +  always_ff @(posedge clk) begin
 +    if (copying && line_ready && fast_copy)
 +      for (int w = 0; w < LINE_WORDS; w++)
@@ -390,29 +377,22 @@
 +            <= filled[FILL_BITS'(32'(fill_head) + w)];
 +    else if (reading && is_store) begin
 +      for (int n = 0; n < WARP_SIZE; n++)
-+        if (entry.step.group[n])
++        if (entry.step.sharers[n] && entry.present)
 +          for (int b = 0; b < 4; b++)
-+            if ((4'(bytes_of(entry.step.access.element) << entry.step.addrs[n][1:0]) >> b & 4'd1) != '0) begin
-+              if (entry.in_lds)
-+                lds[entry.step.addrs[n][LDS_BITS-1:2]][b*8+:8] <= entry.step.datas[n][b*8+:8];
-+              else if (entry.present)
-+                cache[{1'b0, entry.step.addrs[n][HALF_BITS-1:2]}][b*8+:8]
-+                    <= entry.step.datas[n][b*8+:8];
-+            end
++            if ((4'(bytes_of(entry.step.access.element) << entry.step.addrs[n][1:0]) >> b & 4'd1) != '0)
++              cache[{1'b0, entry.step.addrs[n][HALF_BITS-1:2]}][b*8+:8] <= entry.step.datas[n][b*8+:8];
 +    end else begin
-+      for (int b = 0; b < 4; b++) begin
-+        if (cache_we[b]) cache[cache_write_word][b*8+:8] <= write_word[b*8+:8];
-+      end
++      for (int b = 0; b < 4; b++) if (cache_we[b]) cache[cache_write_word][b*8+:8] <= write_word[b*8+:8];
 +    end
-+    if (lds_write.valid) lds[lds_write.word] <= sum;
 +    for (int n = 0; n < WARP_SIZE; n++)
-+      read1_words[n] <= entry.in_lds ? lds[entry.step.addrs[n][LDS_BITS-1:2]]
-+          : cache[{entry.step.access.space == LD_CONST, entry.step.addrs[n][HALF_BITS-1:2]}];
++      read1_words[n] <= cache[{entry.step.access.space == LD_CONST, entry.step.addrs[n][HALF_BITS-1:2]}];
 +    read2_words <= read1_words;
 +  end
- 
-   assign value = read2.access.store || read2_remote ? read2.data : read2_in_lds ? lds_data : cache_data;
-   assign old = add_same_1 ? sum : aligned.data;
+   for (genvar b = 0; b < BANKS; b++) begin : g_bank
+     logic [ROW_BITS-1:0] row;
+     logic [31:0] stored;
+@@ -780,14 +864,13 @@
+   assign old = add_same_1 ? sum : values[0];
  
    always_ff @(posedge clk) begin
 -    if (copying && line_ready) copied <= copied + 1;
@@ -432,28 +412,28 @@
      endcase
      read1_valid <= reading;
      read1 <= entry.step;
-@@ -620,6 +704,9 @@
-     aligned_valid <= read2_valid;
-     aligned <= read2;
-     aligned.data <= extend(value >> {read2.addr[1:0], 3'd0}, read2.access.element);
+@@ -813,6 +896,8 @@
+     else if (lds_read2.valid && same_3) values[0] <= sum_1;
+     else if (lds_read2.valid && same_4) values[0] <= sum_2;
+     read2_offsets <= read1_offsets;
 +    for (int n = 0; n < WARP_SIZE; n++)
-+      aligned.datas[n] <= extend((read2.access.store ? read2.datas[n] : read2_words[n])
-+          >> {read2.addrs[n][1:0], 3'd0}, read2.access.element);
-     // The latest addition to the same word counts. That of the cycle before has no sum yet.
-     if (lds_read2.valid && same_2) aligned.data <= sum;
-     else if (lds_read2.valid && same_3) aligned.data <= sum_1;
-@@ -661,8 +748,9 @@
++      aligned.datas[n] <= extend(read2_words[n] >> {read2.addrs[n][1:0], 3'd0}, read2.access.element);
+     addend <= read2.data;
+     add_same_1 <= lds_read2.valid && same_1;
+     if (lds_add.valid || phase == ADDING) sum <= old + addend;
+@@ -850,7 +935,11 @@
    for (genvar n = 0; n < LANES; n++) begin : g_results
      logic [31:0] results[SLOTS*BEATS];
      always_ff @(posedge clk)
--      if (aligned_valid && 32'(aligned.lane) % LANES == n)
--        results[32'(aligned.slot)*BEATS+32'(aligned.lane)/LANES] <= old;
-+      for (int b = 0; b < BEATS; b++)
-+        if (aligned_valid && aligned.group[b*LANES+n])
-+          results[32'(aligned.slot)*BEATS+b] <= aligned.access.atomic ? old : aligned.datas[b*LANES+n];
+-      if (aligned_valid && aligned.group[n])
++      if (aligned.access.space != LD_LDS && !aligned.access.atomic) begin
++        for (int b = 0; b < BEATS; b++)
++          if (aligned_valid && aligned.sharers[b*LANES+n])
++            results[32'(aligned.slot)*BEATS+b] <= aligned.datas[b*LANES+n];
++      end else if (aligned_valid && aligned.group[n])
+         results[32'(aligned.slot)*BEATS+32'(aligned.lane)/LANES] <=
+             n == 0 || aligned.access.atomic ? old : values[n];
      assign data[n] = results[32'(slot)*BEATS+32'(beat)];
-   end
- 
 --- a/rtl/scoreboard.sv
 +++ b/rtl/scoreboard.sv
 @@ -70,8 +70,11 @@

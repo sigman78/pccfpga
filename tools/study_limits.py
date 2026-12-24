@@ -44,8 +44,8 @@ SINGLE = [
     Variant("Slots 16", "16 of them", (SLOTS,)),
     Variant(
         "Lines",
-        "all lanes that use the same line pass the memory unit in one cycle, and a store sends one "
-        "request for each word",
+        "all lanes that use the same line of `GLOB` or `CONST` pass the memory unit in one cycle, "
+        "and a store sends one request for each word",
         (LINES,),
     ),
     Variant(

@@ -290,7 +290,8 @@ board does, so a miss takes about one cycle more there.
 - **Limit:** what holds the 8 warps back. These are rules of thumb for the numbers below. Only a run
   with that limit relaxed can prove it (step 5 of ISS-046).
   - *8 at a time*: `SLOTS`. The time for each is about an eighth of the latency.
-  - *Memory unit*: it copies one word or serves one lane per cycle, for at least 85% of the time.
+  - *Memory unit*: it copies one word or serves one step per cycle, for at least 85% of the time. A
+    step is one lane, or lanes of a beat in different banks of `LDS`.
   - *Atomic*: one addition at a time.
   - *SDRAM*: it is idle for less than 10% of the time.
   - *Several*: none of these alone.
@@ -304,14 +305,14 @@ The same runs with 8 warps and without the display.
 - The first six are shares of the time in which some memory instruction is not finished. They
   overlap. The names are those of `docs/microarchitecture.md`, and *crossing* is the queue between
   the clocks.
-- *Copying* and *lanes* are what the memory unit does in that time: it copies a line into the cache,
-  or serves a lane.
+- *Copying* and *steps* are what the memory unit does in that time: it copies a line into the cache,
+  or serves a step.
 - The last three are shares of the memory clock: the SDRAM moves data, opens a row, or has no
   request. The rest goes to refreshes.
 
 """
 _names = (
-    "Access `SLOTS` `WAITING` `QUEUE` `FILLS` `REQUESTS` crossing copying lanes moves rows idle"
+    "Access `SLOTS` `WAITING` `QUEUE` `FILLS` `REQUESTS` crossing copying steps moves rows idle"
 )
 SHARES_TEXT += f"| {' | '.join(_names.split())} |\n| :--- |{' ---: |' * 11}\n"
 _times = [f"{what}, {n}" for what in ("Latency", "Each") for n in LATENCIES]

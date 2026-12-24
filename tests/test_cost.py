@@ -154,14 +154,18 @@ def test_occupancy(small, one_fma_unit, text, beats):
 @pytest.mark.parametrize(
     ("access", "changes", "cycles"),
     [
-        ("LD.b32.lds v2, [v0 + sr_zero + 0]", {}, 22 + 7 + 3),  # 7 more lanes, and 4 writes
-        ("LD.b32.lds v2, [v0 + sr_zero + 0]", {"whole_lines": 1}, 22 + 3),
-        ("LD.b32.lds v2, [v1 + sr_zero + 0]", {"whole_lines": 1}, 22 + 7 + 3),  # 8 lines
-        ("ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one", {}, 22 + 7 + 3),  # like a load
+        # Two lanes in each beat, and 4 banks
+        ("LD.b32.lds v2, [v0 + sr_zero + 0]", {}, 22 + 3 + 3),  # 3 more steps, and 4 writes
+        ("LD.b32.lds v2, [v1 + sr_zero + 0]", {}, 22 + 7 + 3),  # all lanes need bank 0
+        ("LD.b32.lds v2, [sr_zero + sr_zero + 0]", {}, 22 + 3 + 3),  # and here the same word
+        ("LD.b32.glob v2, [s1 + v0 + 0]", {}, 22 + 7 + 3),
+        ("LD.b32.glob v2, [s1 + v0 + 0]", {"whole_lines": 1}, 22 + 3),
+        ("LD.b32.glob v2, [s1 + v1 + 0]", {"whole_lines": 1}, 22 + 7 + 3),  # 8 lines
+        ("ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one", {}, 22 + 7 + 3),  # a step for each
         ("ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one", {"atomic": 2}, 22 + 7 + 3),  # only GLOB
     ],
 )
-def test_lanes_are_served_one_after_the_other(tmp_path, access, changes, cycles):
+def test_steps_of_an_access(tmp_path, access, changes, cycles):
     """The beats of an access do not depend on its addresses, but its latency does (ISS-044)."""
     before = [
         "MOVI s0, 5",
@@ -169,7 +173,9 @@ def test_lanes_are_served_one_after_the_other(tmp_path, access, changes, cycles)
         "SHL.u32 v1, sr_lane_id, s0",
         "ST.b32.lds [v0 + sr_zero + 0], c_one",
         "ST.b32.lds [v1 + sr_zero + 0], c_one",
-        *["NOP"] * 30,  # until the launch has emptied the caches, and the stores are done
+        f"MOVI s1, {BASE}",
+        "LD.b32.glob v4, [s1 + v1 + 0]",  # all lines come into the cache
+        "ADD.u32 v4, v4, v4",
     ]
     source = "\n".join([*before, access, "ADD.u32 v3, v2, c_one", "EXIT"])
     costs = fixed()

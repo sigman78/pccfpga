@@ -8,6 +8,7 @@ import dataclasses
 import json
 import random
 import shutil
+import struct
 import subprocess
 from concurrent.futures import ProcessPoolExecutor
 
@@ -77,9 +78,10 @@ def test_lint(target):
 @pytest.mark.parametrize("target", TARGETS)
 def test_yosys_accepts_the_core(tmp_path, target):
     """Synthesis reads the same sources. The memories are 2 copies of the vGPRs for each physical
-    lane, 2 of the sGPRs, the program, the cache, the LDS and the SFU tables for each two lanes."""
+    lane, 2 of the sGPRs, the program, the cache, the banks of LDS and the SFU tables for each two
+    lanes."""
     lanes = load_target(target).phys_lanes
-    memories = 2 * lanes + 2 + 1 + 2 + lanes // 2
+    memories = 2 * lanes + 2 + 1 + 1 + load_target(target).lds_banks + lanes // 2
     files = [p for p in cosim.sources("gpu_core") if p.parent.name == "rtl"]
     for path in files:  # relative names, because `read_slang` cannot read quoted ones
         shutil.copy(path, tmp_path)
@@ -439,6 +441,19 @@ def test_the_first_fault_of_a_warp_counts(target, between, latency, tmp_path):
     assert error.__notes__ == ["The RTL reports it too, as fault 1."]
 
 
+@pytest.mark.parametrize("target", TARGETS)
+def test_the_first_wrong_lane_counts(target, tmp_path):
+    """Lane 3 passes together with lane 0 and is misaligned. But lane 1 comes before it, and is
+    outside the 16 bytes of LDS. It needs the bank of lane 0, so its turn would only be later."""
+    source = "AND.u32 v1, sr_lane_id, c_three\nSHL.u32 v1, v1, c_two\n"
+    source += "ST.b32.lds [v1 + sr_zero + 0], sr_zero\n"
+    source += "CMP.u32.eq p1, sr_lane_id, c_one\nCMP.u32.eq p2, sr_lane_id, c_three\n"
+    source += "@p1 MOVI v1, 32\n@p2 MOVI v1, 6\nLD.b32.lds v0, [v1 + sr_zero + 0]"
+    error = run_until_fault(source, tmp_path, target=target)
+    assert "16 bytes of LDS" in str(error)
+    assert error.__notes__ == ["The RTL reports it too, as fault 4."]
+
+
 def test_all_warps_have_an_illegal_word(tmp_path):
     """They all wait for the same time, and one of them is reported with its own pc and warp."""
     source = "MOVI v0, 1\nMUL.u32 v1, v0, v0\nCMP.u32.eq p1, v1, v0\nNOP"
@@ -731,6 +746,74 @@ def test_random_memory(target, seed, tmp_path):
     words = parse(random_memory(rng)).words()
     program = "\n".join(f"{word:016x}" for word in words)
     cosim.cosim(program, kernel, memory, tmp_path, target=target, seed=seed, **options)
+
+
+OWN = 128  # bytes of LDS for each warp in `crowded_banks`
+
+
+def crowded_banks(rng: random.Random, rounds: int) -> tuple[str, list[int]]:
+    """Loads and stores in LDS whose lanes often need the same bank or the same word. Returns the
+    program, and 8 offsets for each round: one for each lane, from CONST."""
+    lines = [f"MOVI s0, {OWN}", "MUL.u32 s0, sr_warp_id, s0", "SHL.u32 v0, sr_lane_id, c_two"]
+    lines += ["AND.u32 v3, sr_lane_id, c_three", "CMP.u32.lt p1, v3, c_two", "ADD.u32 v7, s0, v0"]
+    lines += ["CMP.u32.ne p2, v3, c_one"]
+    lines += [f"ST.b32.lds [v7 + sr_zero + {n}], v7" for n in range(0, OWN, 32)]
+    lines += ["MOVI v4, 5", "MOVI v5, 7", "MOVI v6, 9"]
+    sizes = {"b32": 4, "u8": 1, "i8": 1, "u16": 2, "i16": 2}
+    offsets: list[int] = []
+    for n in range(rounds):
+        guard = rng.choice(["", "", "", "@p1 ", "@~p1 ", "@p2 "])
+        kind, reg = rng.choice(sorted(sizes)), f"v{rng.randrange(4, 7)}"
+        size, what = sizes[kind], rng.random()
+        window = rng.choice([4 * size, 8 * size, 16 * size, 32 * size, OWN])
+        start = rng.randrange(0, OWN - min(window, OWN) + 1, 4)
+        places = list(range(start, min(start + window, OWN), size))
+        if rng.random() < 0.3:  # all in one bank, if there are 4 or 2 of them
+            places = [place for place in places if place & 12 == start & 12] or places
+        if what < 0.5:
+            line = f"LD.{kind}.lds {reg}, [v2 + s0 + 0]"
+        elif what < 0.9:  # no two lanes store the same byte
+            kind = {"i8": "u8", "i16": "u16"}.get(kind, kind)
+            places = places if len(places) >= 8 else list(range(0, OWN, size))
+            line = f"ST.{kind}.lds [v2 + s0 + 0], {reg}"
+        else:
+            places = [place & ~3 for place in places]
+            line = f"ATOM_ADD.u32.lds {reg}, [v2 + s0 + 0], v7"
+        apart = line.startswith("ST")
+        offsets += rng.sample(places, 8) if apart else rng.choices(places, k=8)
+        lines += [f"LD.b32.const v2, [v0 + sr_zero + {32 * n}]", guard + line]
+        # Often several accesses with the same addresses follow each other at once.
+        for _ in range(rng.choice([0, 0, 1, 2])):
+            other = f"v{rng.randrange(4, 7)}"
+            lines.append(
+                line.replace(reg, other) if apart else f"LD.{kind}.lds {other}, [v2 + s0 + 0]"
+            )
+        lines.append(f"ADD.u32 v{rng.randrange(4, 7)}, {reg}, sr_lane_id")
+    return "\n".join([*lines, "EXIT"]), offsets
+
+
+BANKS = {name: (name, ()) for name in TARGETS}
+BANKS["shader unit"] = ("ecp5_85f", (("PHYS_LANES", 4),))  # 4 lanes and 4 banks
+
+
+@pytest.mark.parametrize("core", BANKS)
+@pytest.mark.parametrize("seed", range(8))
+def test_crowded_banks(core, seed, tmp_path):
+    """ISS-044. The LDS of the second workgroup does not begin at bank 0."""
+    target, parameters = BANKS[core]
+    rng = random.Random(seed)
+    source, offsets = crowded_banks(rng, 60)
+    memory = Memory(size=16384)
+    size = 4 * len(offsets)
+    assert memory.alloc(size) == BASE
+    memory.write(BASE, struct.pack(f"<{len(offsets)}I", *offsets))
+    block, grid = [((8, 1), (12, 1)), ((64, 1), (2, 1)), ((16, 1), (6, 1))][seed % 3]
+    lds_bytes = block[0] // 8 * OWN + 4 * (seed % 4)
+    kernel = KernelDescriptor(block, 8, grid, lds_bytes=lds_bytes, const_base=BASE, const_size=size)
+    options = SLOW if seed % 2 else {"latency": (8, 12)}
+    program = "\n".join(f"{word:016x}" for word in parse(source).words())
+    options = options | {"target": target, "parameters": parameters, "seed": seed}
+    cosim.cosim(program, kernel, memory, tmp_path, **options)
 
 
 def crowded_additions(rng: random.Random) -> str:

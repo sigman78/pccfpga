@@ -1,15 +1,15 @@
 flowchart TB
   x2["gpu_core, x2"]
-  subgraph front["lsu: one lane per cycle, in order"]
+  subgraph front["lsu: one step per cycle, in order"]
     direction LR
-    lane["lane<br/>next active<br/>lane"] --> check["check<br/>alignment,<br/>limits"] --> wait["wait<br/>queue of<br/>8 lanes"] --> tag["tag, compare<br/>direct-mapped,<br/>lines of 32 bytes"] --> act["act<br/>load that misses: 8 requests,<br/>GLOB store or ATOM_ADD:<br/>1 for each lane"]
+    lane["lane<br/>next lane, or lanes in<br/>different banks of LDS"] --> check["check<br/>alignment,<br/>limits"] --> wait["wait<br/>queue of<br/>8 steps"] --> tag["tag, compare<br/>direct-mapped,<br/>lines of 32 bytes"] --> act["act<br/>load that misses: 8 requests,<br/>GLOB store or ATOM_ADD:<br/>1 for each lane"]
   end
   subgraph back["lsu: data"]
     direction LR
-    data["data<br/>copy a line: 8 cycles,<br/>read, store or add: 1 lane"] --> align["read1, read2,<br/>align"] -. "sums of<br/>ATOM_ADD to LDS" .-> data
+    data["data<br/>copy a line: 8 cycles,<br/>read, store or add: 1 step"] --> align["read1, read2,<br/>align"] -. "sums of<br/>ATOM_ADD to LDS" .-> data
     align --> results["results<br/>of 8<br/>instructions"]
   end
-  arrays[("cache: 2 KB GLOB, 2 KB CONST<br/>LDS: 16 KB")]
+  arrays[("cache: 2 KB GLOB, 2 KB CONST<br/>LDS: 4 banks of 4 KB")]
   write["gpu_core, write"]
   other["lsu of the other core"]
   shared["memory_port<br/>host and sequencer go first, then the cores<br/>in turns of up to 16 requests<br/>ATOM_ADD: reads, adds and writes, 8 at a time<br/>up to 64 requests without an answer"]
@@ -20,7 +20,7 @@ flowchart TB
   sdram[("SDRAM<br/>16 bits, at most 200 MB/s")]
 
   x2 == "8 instructions" ==> front
-  front == "queue,<br/>16 lanes" ==> back
+  front == "queue,<br/>16 steps" ==> back
   back <--> arrays
   back == "in a free cycle,<br/>or with hold" ==> write
   front == "16 requests,<br/>32 without an answer" ==> shared

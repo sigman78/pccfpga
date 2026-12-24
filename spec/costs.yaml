@@ -10,8 +10,8 @@
 # A profile with the name of a target describes that target. The others are made up, to try out an
 # idea. A profile starts from the costs below and may replace any of them. `target` names the
 # hardware, if it is not the name of the profile, and `parameters` changes that hardware
-# (docs/fpga_target_profiles.md). But every profile has the memory unit of ecp5_85f, which serves one
-# lane at a time: LDS_BANKS changes nothing here, and `whole_lines` is how to try out coalescing.
+# (docs/fpga_target_profiles.md). LDS serves the lanes of a beat that use different LDS_BANKS in one
+# cycle. GLOB and CONST serve one lane at a time, and `whole_lines` is how to try out coalescing there.
 profiles:
   ecp5_85f: {mhz: 75}
   # The same pipeline. The same DRAM takes more cycles of a faster clock. The clock is a guess.
@@ -21,7 +21,7 @@ profiles:
   scalar_pipe:  # a second pipeline for scalar instructions, at its best: they never delay the other
     {target: ecp5_85f, mhz: 75, scalar: 0}
   four_lanes:
-    {target: ecp5_85f, mhz: 75, third_vgpr: 1, parameters: {PHYS_LANES: 4, LDS_BANKS: 8, FMA_UNITS: 4}}
+    {target: ecp5_85f, mhz: 75, third_vgpr: 1, parameters: {PHYS_LANES: 4, FMA_UNITS: 4}}
   slow_memory:
     {target: ecp5_85f, mhz: 75, memory: 100}
 
@@ -36,7 +36,7 @@ latency:  # cycles after the last beat until the result can be used
   multiply: 10    # MUL, MULHI and fixed-point FMA
   f16: 10         # f16 and f16x2 arithmetic, and CVT to or from f16
   sfu: 10
-  lds: 22         # for one lane. Each further lane takes a cycle more, for all accesses
+  lds: 22         # for one lane, or lanes of a beat in different banks. Each further step takes a cycle
   const: 22       # hit in the CONST cache
   l1_hit: 22
   memory: 51      # scalar load that misses, with nothing else on the bus
@@ -50,7 +50,7 @@ core:  # limits and times of the core and of the memory behind it
   slots: 8        # memory instructions that have been issued and are not finished
   atomic: 7       # cycles for each lane of an ATOM_ADD in GLOB
   lds_sum: 4      # until an ATOM_ADD in LDS has written its sum. Other accesses to LDS wait for that
-  whole_lines: 0  # 1: lanes that use the same line are served in one cycle, except for ATOM_ADD
+  whole_lines: 0  # 1: lanes that use the same line of GLOB or CONST pass at once, except for ATOM_ADD
   hold: 8         # cycles that a memory result waits for a gap, before the pipeline stops for it
   store_waits: 0  # 1: a store waits for such a gap, too, although it writes no register
   # The SDRAM has 16 bits and runs at 100 MHz: 2 of its clocks are 1.5 cycles, and refreshes add 2%.

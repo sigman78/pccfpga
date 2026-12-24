@@ -1,7 +1,7 @@
 # Proposal: Serve several lanes of `LDS` per cycle
 
 Issue: ISS-044
-Status: proposed. Nothing here is decided or built.
+Status: step 1 is built on the branch `lds-banks` and is being studied (section 7). Nothing is decided.
 
 **Goal:** kernels that work in `LDS` stop waiting for one lane after the other, without a lower clock.
 
@@ -95,3 +95,38 @@ order in the memory unit.
 4.0% to 5.0% fewer cycles would be lost at 71 to 72 MHz, and the shaders would lose from the first MHz. Two cores already
 use 71% of the LUTs, and this logic is needed in each. Small edits have moved the middle placement by 5 MHz
 (`docs/targets/ecp5/README.md`), so one synthesis is not enough to judge it.
+
+## 7. Results of step 1 so far
+**Cycles,** RTL in simulation against the RTL before the change. Negative is faster. Not measured on the board yet.
+
+| Geometric mean | One core | Two cores |
+| :--- | ---: | ---: |
+| 12 stress kernels | -7.0% | -5.7% |
+| The same without `bitonic` and `bitonic_shuffle` | -3.4% | -2.0% |
+| The same without `sobel` either | -2.4% | -1.0% |
+| Shaders | 0.0% | 0.0% |
+
+| Two cores | Change |
+| :--- | ---: |
+| `bitonic`, `bitonic_shuffle` | -30.6%, -12.6% |
+| `sobel` | -11.2% |
+| `raster` | -5.6% |
+| `scan` | -5.0% |
+| `mesh` | -0.9% |
+| `sad`, `bfs`, `sphere_trace`, `particles` | 0.0% |
+| `scan_shuffle` | +1.3% |
+| `histogram` | +1.8% |
+
+**Clock and size,** two cores at 75 MHz:
+
+| | Placements that pass | Core, slowest / middle / fastest | LUTs | Flip-flops |
+| :--- | ---: | ---: | ---: | ---: |
+| Without banks | 8 of 8 | 76.8 / 80.3 / 82.7 MHz | 58,748 | 27,035 |
+| Banks, first version | 5 of 8 | 73.3 / 76.9 / 80.3 MHz | 64,283 | 28,907 |
+| Banks, trimmed, the same cycles | 13 of 16 | 74.3 / 77.1 / 81.1 MHz | 62,899 | 28,645 |
+
+The first version failed the gate of step 3. The trimmed one passes it, with one placement stopped after 900 s and
+counted as failed. One core with 2 lanes needs 588 cells of LUT memory (`TRELLIS_DPR16X4`), and `tests/test_synth.py`
+allows fewer than 550.
+
+Still open: the board (step 4), and the generated pages and baselines, which describe the RTL without banks.

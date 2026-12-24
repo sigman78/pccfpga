@@ -53,7 +53,7 @@ Xilinx 36 Kb BRAMs and Lattice ECP5 18 Kb EBRs natively provide **1R1W** in simp
 * **Half-Word Write Enables:** Drive native BRAM `BE[1:0]` / `BE[3:2]` for Stage 3 scalar `f16` writes so the untouched half of the register is preserved with zero read-modify-write overhead.
 
 ### 2.4 Memory Subsystem
-**Built in M4, but simpler (DEC-078):** one memory unit in strict order, one lane per cycle, for all three address spaces. There is no coalescer, MSHR table or snooping, because the order makes them unnecessary: loads that miss request their lines at once and wait in a queue. Banks for `LDS` are open (ISS-044).
+**Built in M4, but simpler (DEC-078):** one memory unit in strict order for all three address spaces, with one lane per cycle in `GLOB` and `CONST`. There is no coalescer, MSHR table or snooping, because the order makes them unnecessary: loads that miss request their lines at once and wait in a queue. `LDS` has banks since step 1 of ISS-044, as described below, but without a pipe of its own.
 
 * **IRAM:** Flat 64-bit dual-port BRAM/EBR.
 * **LDS (Shared Memory):** `lds_banks` (power of 2, `>= physical_lanes`) independent 1R1W BRAMs behind a `physical_lanes × lds_banks` crossbar. Detect bank collisions per beat among active lanes; serve one lane per bank and replay colliding lanes on subsequent cycles.

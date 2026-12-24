@@ -18,8 +18,7 @@
 // nothing is ever fetched in vain, and no stage has to be flushed. An instruction that writes EXEC
 // counts as a branch (ISA-044), so everything behind it sees the new value.
 //
-// Fixed for now: REG_RAM_OUTREG = 1, VGPR_READ_PORTS = 2, FMA_MODE = PIPE, a multiplier in each lane,
-// and an LDS that serves one lane per cycle whatever LDS_BANKS says (ISS-044).
+// Fixed for now: REG_RAM_OUTREG = 1, VGPR_READ_PORTS = 2, FMA_MODE = PIPE and a multiplier in each lane.
 
 module gpu_core
   import isa_pkg::*, core_pkg::*, target_pkg::*;

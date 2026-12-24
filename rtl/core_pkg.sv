@@ -149,7 +149,7 @@ package core_pkg;
     logic reading;
     logic storing;
     logic queue_full;
-    logic lane;  // a lane is served
+    logic [3:0] lanes;  // that are served
     logic line;  // a line is requested
     logic write;  // a write is requested
     logic bus_busy;  // a request waits, and the bus does not take it
@@ -167,7 +167,7 @@ package core_pkg;
     logic load;
     logic store;
     logic atomic;
-    logic lane;
+    logic [3:0] lanes;  // how many
     logic line;
     logic write;
     logic bus_busy;

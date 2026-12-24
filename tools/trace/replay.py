@@ -42,6 +42,7 @@ class Step:
     op: str = ""
     size: int = 0
     addresses: tuple[int, ...] = ()  # of the active lanes, in their order
+    lanes: tuple[int, ...] = ()  # their numbers
 
 
 class Issue(NamedTuple):
@@ -101,7 +102,10 @@ class Bus:
 
 
 class MemoryUnit:
-    """Serves the lanes of all accesses, strictly in their order."""
+    """Serves the lanes of all accesses, strictly in their order.
+
+    In LDS, lanes of a beat pass together if each finds its bank free, or a load of the same word.
+    """
 
     QUEUE = 16  # lanes between the look at the tags and the data
     LINES = 4  # on their way
@@ -110,6 +114,7 @@ class MemoryUnit:
         target, core = costs.target, costs.core
         self.bus = Bus(costs)
         self.line_bytes = target.coalesce_line_bytes
+        self.beat, self.banks = target.phys_lanes, target.lds_banks
         size = L1_BYTES[target.l1_mode]
         self.caches = {
             "glob": LineCache(size, self.line_bytes),
@@ -130,13 +135,35 @@ class MemoryUnit:
         """The addresses that are served together."""
         if not step.addresses:
             return [()]  # it passes all stages without an access
-        if not self.whole_lines or step.op == "ATOM_ADD":
+        if step.op != "ATOM_ADD" and step.space == "lds":
+            return self.by_bank(step)
+        if step.op == "ATOM_ADD" or not self.whole_lines:
             return [(address,) for address in step.addresses]
         found: dict[int, tuple[int, ...]] = {}
         for address in step.addresses:
             line = address // self.line_bytes
             found[line] = (*found.get(line, ()), address)
         return found.values()
+
+    def by_bank(self, step: Step) -> list[tuple[int, ...]]:
+        """Each lane goes with the first group that has room for it, like in rtl/lsu.sv."""
+        found: list[tuple[int, ...]] = []
+        groups: list[dict[int, int]] = []  # of the current beat: the word that each bank serves
+        beat = -1
+        for lane, address in zip(step.lanes, step.addresses, strict=True):
+            if lane // self.beat != beat:
+                beat, groups = lane // self.beat, []
+            word = address // 4
+            bank = word % self.banks
+            for n, group in enumerate(groups, len(found) - len(groups)):
+                if bank not in group or step.op == "LD" and group[bank] == word:
+                    group[bank] = word
+                    found[n] += (address,)
+                    break
+            else:
+                groups.append({bank: word})
+                found.append((address,))
+        return found
 
     def reach_act(self, time: int) -> int:
         """When an access that arrives at `time` has passed the stages before `act`."""

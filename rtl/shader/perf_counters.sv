@@ -23,13 +23,14 @@ module perf_counters
   localparam int unsigned STATES = 32'(ACCESS_WRITE) + 1;
   localparam int unsigned EVENTS = 9;
   localparam int unsigned COUNTERS = KINDS + STATES + EVENTS;
+  localparam int unsigned LANES_AT = KINDS + STATES + 5;  // the only one that counts several at once
 
   logic [EVENTS-1:0] counted;
   assign counted = {
     events.bus_busy,
     events.write,
     events.line,
-    events.lane,
+    1'b0,  // events.lanes
     events.atomic,
     events.store,
     events.load,
@@ -39,17 +40,20 @@ module perf_counters
 
   // Each counter is visited every COUNTERS cycles, so it never gets further than that.
   localparam int unsigned LOW_BITS = $clog2(COUNTERS + 1);
+  localparam int unsigned LANES_BITS = $clog2(WARP_SIZE * COUNTERS + 1);
   localparam int unsigned SETTLE = 2 * COUNTERS;
 
   logic clear, busy, is_counter;
   logic [COUNTERS-1:0] add;
   logic [COUNTERS-1:0][LOW_BITS-1:0] low;
+  logic [3:0] add_lanes;
+  logic [LANES_BITS-1:0] low_lanes;
   logic [5:0] visit, first_left;
   logic [$clog2(SETTLE+1)-1:0] settle_left;
   logic [31:0] total;
   // What belongs to the total that the RAM reads: it comes two cycles after its address.
   logic [1:0][5:0] visited;
-  logic [1:0][LOW_BITS-1:0] part;
+  logic [1:0][LANES_BITS-1:0] part;
   logic [1:0] fresh, adds;
 
   always_ff @(posedge clk) begin
@@ -59,6 +63,10 @@ module perf_counters
       add[KINDS+n] <= events.running && events.in_memory && 32'(events.state) == n;
     for (int n = 0; n < EVENTS; n++) add[KINDS+STATES+n] <= events.running && counted[n];
 
+    add_lanes <= events.running ? events.lanes : '0;
+
+    if (clear) low_lanes <= '0;
+    else low_lanes <= (32'(visit) == LANES_AT ? '0 : low_lanes) + LANES_BITS'(add_lanes);
     for (int n = 0; n < COUNTERS; n++)
       if (clear) low[n] <= '0;
       else low[n] <= (32'(visit) == n ? '0 : low[n]) + LOW_BITS'(add[n]);
@@ -72,7 +80,7 @@ module perf_counters
     busy <= clear || settle_left != '0;  // from the first visit on
 
     visited <= {visited[0], visit};
-    part <= {part[0], low[visit]};
+    part <= {part[0], 32'(visit) == LANES_AT ? low_lanes : LANES_BITS'(low[visit])};
     fresh <= {fresh[0], first_left != '0};
     adds <= {adds[0], busy};
     is_counter <= !busy && 32'(reg_index) >= FIRST;

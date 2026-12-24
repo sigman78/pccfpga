@@ -49,7 +49,7 @@ These parameters define a hardware build. The Python simulator and the RTL (`rtl
 | `REG_RAM_OUTREG` | `0`, `1` | — | A register behind the BRAM/EBR output (`1` adds a cycle of read latency for higher $F_{max}$) |
 | `IMEM_DEPTH` | `512`, `1024`, `2048` | Limits | Instruction memory depth in 64-bit words (`512` = 4 KB = 1x 36 Kb BRAM or 2x 18 Kb EBRs) |
 | `LDS_BYTES` | `8192`, `16384` | Limits | `LDS` capacity per core, in bytes |
-| `LDS_BANKS` | `2`, `4`, `8` | Counters | Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`) for the bank conflict counter (SIM-006). The RTL has no banks (ISS-044) |
+| `LDS_BANKS` | `2`, `4`, `8` | Counters | Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Lanes of a beat that use different banks are served in one cycle (ISS-044). Also for the bank conflict counter (SIM-006) |
 <!-- /gen -->
 
 **TGT-004** **Two read ports:** With `VGPR_READ_PORTS = 2`, an instruction reads `rs3` through a port that `rs1` or `rs2` leaves free. A port is free for `rs3` if its own operand is in another register file, or is the same register. If neither port is free, the instruction first reads `rs3` through both, for two beats per cycle. That takes half as many extra cycles as it has beats, but at least 1. This avoids a third copy of the register file.
@@ -73,7 +73,7 @@ No current profile sets `HAS_FP32`, because wide barrel shifters and leading-zer
 | :--- | :--- | :--- | :--- |
 | `L1_MODE` | `BYPASS`, `DM_2KB`, `DM_4KB` | — | Direct-mapped L1 data cache. `DM_*`: this size for `GLOB` and again for `CONST`. `BYPASS`: 2 KB for `CONST`, and loads from `GLOB` always miss |
 | `MEM_BUS_WIDTH` | `32`, `64`, `128` | — | External AXI/Wishbone memory bus width in bits (matches the board's memory controller) |
-| `COALESCE_LINE_BYTES` | `16`, `32`, `64` | Counters | Line size of the L1 cache, and of the coalescing ratio (SIM-006). The LSU does not merge lanes (ISS-044) |
+| `COALESCE_LINE_BYTES` | `16`, `32`, `64` | Counters | Line size of the L1 cache, and of the coalescing ratio (SIM-006). The LSU does not merge lanes in `GLOB` (ISS-044) |
 <!-- /gen -->
 
 ### 2.5 Rules Between Parameters
@@ -90,7 +90,7 @@ The parameters describe more than `rtl/` can build today:
 | :--- | :--- |
 | `PHYS_LANES` | `2` or more. `1` is an error |
 | `VGPR_READ_PORTS`, `REG_RAM_OUTREG`, `FMA_MODE` | Only `2`, `1` and `PIPE`. Other values are an error |
-| `LDS_BANKS` | No effect. `LDS` is one memory, and the memory unit serves one lane per cycle (ISS-044) |
+| `LDS_BANKS` | `2` or more. Only for loads and stores: an `ATOM_ADD` takes a cycle for each lane (ISS-044) |
 | `FMA_UNITS` | No effect. Every physical lane has its own unit |
 | `HAS_FP32` | No effect |
 | `MEM_BUS_WIDTH` | A line must have at least 4 bus words, and several cores need `32` |
@@ -114,7 +114,7 @@ The parameters describe more than `rtl/` can build today:
 | `REG_RAM_OUTREG` | `1` | `1` |
 | `IMEM_DEPTH` | `1024` (8 KB, 4 EBRs) | `1024` (8 KB, 2 BRAMs) |
 | `LDS_BYTES` | `16384` (16 KB, 8 EBRs) | `16384` (16 KB, 4 BRAMs) |
-| `LDS_BANKS` | `4` (not in the RTL) | `8` (not in the RTL) |
+| `LDS_BANKS` | `4` | `8` |
 | `FMA_UNITS` | `2` | `4` |
 | `FMA_MODE` | `PIPE` (4 DSPs/unit) | `PIPE` (4 DSPs/unit) |
 | `HAS_FP16` | `1` | `1` |

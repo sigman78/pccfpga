@@ -148,7 +148,8 @@ module event_unit
   reason_e [WARPS-1:0] reason_1;
   reason_e issued_1;  // the reason of the instruction that is on its way
   access_state_e state_1;
-  logic lane_1, line_1, write_1, bus_busy_1;
+  logic line_1, write_1, bus_busy_1;
+  logic [3:0] lanes_1;
   cycle_e unit_1;
   // An instruction was issued in the cycle before, so `seen.load_warp` is new.
   assign was_issued = seen.load_valid && (loaded || !was_on_its_way);
@@ -184,7 +185,7 @@ module event_unit
     else if (seen.lsu_events.queue_full) state_1 <= ACCESS_QUEUE;
     else if (seen.lsu_events.reading) state_1 <= seen.lsu_events.storing ? ACCESS_STORE : ACCESS_LOAD;
     else state_1 <= ACCESS_STAGES;
-    lane_1 <= seen.lsu_events.lane;
+    lanes_1 <= seen.lsu_events.lanes;
     line_1 <= seen.lsu_events.line;
     write_1 <= seen.lsu_events.write;
     bus_busy_1 <= seen.lsu_events.bus_busy;
@@ -246,7 +247,7 @@ module event_unit
         load: instruction_1 && load_1,
         store: instruction_1 && store_1,
         atomic: instruction_1 && atomic_1,
-        lane: lane_1,
+        lanes: lanes_1,
         line: line_1,
         write: write_1,
         bus_busy: bus_busy_1

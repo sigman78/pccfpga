@@ -35,7 +35,7 @@ milestone is checked against the simulator (SIM-007, SIM-009).
 | M1 | Test bench that runs the RTL and the simulator in step (SIM-015), proven with a stub core | **Done** |
 | M2 | One warp, Stage 0. It runs the warps of a launch one after another | **Done** |
 | M3 | 8 warps, pipelined beats, scoreboard, first place and route | **Done** |
-| M4 | Stage 1 and the memory system (DEC-078, DEC-079) | **Done**, but `LDS` serves one lane per cycle (ISS-044) |
+| M4 | Stage 1 and the memory system (DEC-078, DEC-079) | **Done**. `LDS` got its banks later (ISS-044) |
 | M5 | Stages 2 and 3 (DEC-080) | **Done** |
 
 ## Shader unit: done

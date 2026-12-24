@@ -33,11 +33,14 @@ picture shows one of the two cores.
 ![From a memory instruction to the SDRAM and back](diagrams/memory-path.svg)
 
 - **All address spaces share one path**, in the order of issue. An `LDS` access waits behind a `GLOB` load that misses.
-- **One lane per cycle** passes, whatever the number of physical lanes (ISS-044). A vector access takes 8 cycles.
+- **`GLOB` and `CONST`** pass one lane per cycle, whatever the number of physical lanes (ISS-044). A vector access takes
+  8 cycles.
+- **`LDS`** has `LDS_BANKS` banks (ISS-044). Lanes of a beat pass in one cycle if they need different banks, or load the
+  same word. So a vector access takes 2 cycles with 4 physical lanes, and up to 8 if its lanes need the same bank.
 - **A store to `GLOB`** sends a request for each active lane. Stores are not merged.
 - **An `ATOM_ADD` to `GLOB`** does so, too, because `memory_port` adds. A unit with one core adds in its cache: it loads
   the line, and then sends the sum. Until then, no lane behind it goes on.
-- **An `ATOM_ADD` to `LDS`** takes one cycle for each lane, like a load. It writes the sum 4 cycles after it has read, and
+- **An `ATOM_ADD` to `LDS`** takes one cycle for each lane. It writes the sum 4 cycles after it has read, and
   other kinds of access to `LDS` wait for that (DEC-092).
 
 ## Limits
@@ -48,8 +51,8 @@ Each of these can hold back the parts before it. The names are those in the RTL.
 | Warp slots | `MAX_WARPS` | 8 |
 | Scoreboard, for each warp | `ENTRIES` | 4 instructions |
 | Memory instructions that are not finished, of all warps | `SLOTS` | 8 |
-| Lanes between check and tag | `WAITING` | 8 |
-| Lanes that wait for data | `QUEUE` | 16 |
+| Steps between check and tag. One is a lane, or lanes of `LDS` that pass together | `WAITING` | 8 |
+| Steps that wait for data | `QUEUE` | 16 |
 | Lines on their way | `FILLS` | 4 |
 | Requests that wait for the bus | `REQUESTS` | 16 |
 | Requests of the core without an answer | `ANSWERS` | 32 |
