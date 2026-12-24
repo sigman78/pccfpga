@@ -206,10 +206,11 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Where | What |
 | :--- | :--- |
 | Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
-| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else in the loop reads the counter |
+| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter. Adds a constant in each round instead of computing something like `y + q16_16(4 * n)` again. Counts down to 0 if nothing else in the loop reads the counter |
 | Pixels | Draws 16 pixels in each round instead of 8, if the shader has no branches and the width is a multiple of 16. Each step in `f16` is then one `f16x2` instruction for both blocks |
 | Sums | Forms `FMA`, also for a difference if only a uniform value or a constant has to be negated for it. Adds the fixed and uniform parts of an integer or fixed-point sum first |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
+| `&&`, `\|\|` | Lets each comparison run only for the lanes that it can still decide, which needs no instruction to combine them |
 | Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |
 | `f16` | Does two equal operations with one `f16x2` instruction, if they do not need each other. Two values may share a register |
 
@@ -244,7 +245,7 @@ board gave the right results for all of these programs, and at 320 × 240 pixels
 
 | Program | By hand, one core | Compiled | Change | Estimated change (SIM-014) | By hand, two cores | Compiled | Change |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `gradient` | 15,294 | 15,211 | -0.5% | -0.9% | 14,986 | 14,565 | -2.8% |
+| `gradient` (simulation) | 15,303 | 15,345 | +0.3% | +0.5% | 14,845 | 14,720 | -0.8% |
 | `plasma` | 57,452 | 41,680 | -27.5% | -27.8% | 32,127 | 23,526 | -26.8% |
 | `blobs` | 68,576 | 46,976 | -31.5% | -31.7% | 38,296 | 26,261 | -31.4% |
 | `julia` | 106,597 | 97,747 | -8.3% | -8.3% | 58,400 | 53,549 | -8.3% |
@@ -253,13 +254,14 @@ board gave the right results for all of these programs, and at 320 × 240 pixels
 | `matmul` | 184,839 | 182,247 | -1.4% | -1.5% | 98,117 | 96,395 | -1.8% |
 | `histogram` | 24,713 | 24,596 | -0.5% | -0.4% | 14,213 | 14,066 | -1.0% |
 | `sobel` | 92,533 | 87,883 | -5.0% | -4.4% | 47,517 | 44,850 | -5.6% |
-| `raster` | 96,669 | 100,379 | +3.8% | +3.7% | 53,190 | 54,455 | +2.4% |
+| `raster` (simulation) | 96,673 | 96,116 | -0.6% | -0.6% | 53,082 | 51,967 | -2.1% |
 
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
 - **Kernels that use memory gain little.** `histogram` waits for memory in 53% of all cycles, mostly for `ATOM_ADD`, and
   `matmul` in 23%. No order of instructions changes that.
-- **`raster` is slower than by hand.** For each row of a triangle, the compiler moves three pointers into `LDS` where one
-  would do. Written with `&&` for the three edges, and with `y` computed from the loop counter, it was 16% slower.
+- **`raster` is as fast as by hand.** Its loop over the rows of a triangle has nearly the same instructions.
+- **`gradient` and `raster` are from simulation,** because the compiler has changed their code since the last run on the
+  board. In that run, one core differed from the simulation by 0.2% at most, and two by 1% for these programs.
 - **`julia`, `ball` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 

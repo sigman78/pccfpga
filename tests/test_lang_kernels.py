@@ -322,6 +322,66 @@ def test_the_listing_of_a_kernel():
     assert "histogram.pcc:7: barrier();" in text
 
 
+# What the compiler makes of loops and conditions -------------------------------------------------
+
+
+ONE_ARRAY = ", global q16_16 *a"
+
+
+def names_in_the_loop(body: str) -> list[str]:
+    """The instructions from the start of the last loop to its end."""
+    program = kernel(f"{INDEX} {body}", "global u32 *out" + ONE_ARRAY).program()
+    end = max(n for n, i in enumerate(program.instrs) if i.name == "BRA")
+    return [i.name for i in program.instrs[end + 1 + program.instrs[end].imm : end + 1]]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "q16_16(4 * n) + q16_16(i)",
+        "a[i] - q16_16(n) * 3.0",
+        "q16_16(n * 3 + i)",
+        "q16_16(n << 5) * 2.0",
+        "q16_16.bits(n * 5 + i) * -3.0",
+        "q16_16.bits(n * 3) * -1.0 + q16_16(i)",
+    ],
+)
+def test_a_value_that_follows_the_counter_is_one_addition(value):
+    data = (np.arange(THREADS) * 99_999 - 5_000).astype(np.int32)
+    body = f"q16_16 s = 0.0; for (i32 n = 0; n < 20; n++) {{ q16_16 y = {value}; s ^= y; }}"
+    body = body.replace("s ^= y", "s = max(s * 0.5, y)") + " out[i] = u32.bits(s);"
+    output(body, data, parameters=ONE_ARRAY)
+    names = names_in_the_loop(body)
+    assert not {"CVT", "MUL", "SHL"} & set(names)
+    assert names.count("ADD") == 2 and names.count("FMA") == 1  # this value, the counter; `s * 0.5`
+
+
+def test_arrays_with_the_same_index_share_a_pointer():
+    body = """shared u32 b[1024]; shared u32 c[1024];
+        for (i32 n = 0; n < 16; n++) { b[i + 64 * n] = u32(i); c[i + 64 * n] = u32(n); }
+        out[i] = b[i] + c[i + 64 * 15];"""
+    output(body)
+    assert names_in_the_loop(body).count("ADD") <= 3  # the pointer, `n` and its count
+
+
+@pytest.mark.parametrize("op", ["&&", "||"])
+def test_a_chain_of_conditions_needs_one_instruction_for_each(op):
+    data = np.random.default_rng(6).integers(-3 << 16, 3 << 16, THREADS).astype(np.int32)
+    limits = (
+        ["> 1.0", "< 1.5", "> -1.0", "<= -2.0"]
+        if op == "||"
+        else ["> -1.0", "< 2.0", "> -2.0", "<= 2.5"]
+    )
+    loads = " ".join(f"q16_16 b{n} = a[i ^ {n}];" for n in range(4))  # a load in it needs a branch
+    condition = f" {op} ".join(f"b{n} {limit}" for n, limit in enumerate(limits))
+    body = f"{loads} out[i] = {condition} ? 5 : 7;"
+    found = output(body, data, parameters=ONE_ARRAY)
+    assert {5, 7} == set(found)
+    program = kernel(f"{INDEX} {body}", "global u32 *out" + ONE_ARRAY).program()
+    names = [i.name for i in program.instrs]
+    assert names.count("CMP") == 4 and "PLOG" not in names
+
+
 # Random kernels ----------------------------------------------------------------------------------
 
 
@@ -361,6 +421,22 @@ class RandomKernel(RandomPairs):
             ]
         )
 
+    def moving(self, type_: str) -> str:
+        """A value that changes by the same amount in each round, or almost does."""
+        rng, k = self.rng, self.rng.choice(self.counters)
+        a = rng.choice(self.names[type_])
+        n = rng.choice([-7, 1, 2, 4, 100, 1 << 20])
+        whole = rng.choice([f"{k} * {n}", f"({k} + i) * {n}", f"({k} << 3) - {k}", f"{n} - {k}"])
+        if type_ == "i32":
+            other = rng.choice(self.counters)
+            return rng.choice([f"({whole})", f"({a} + {whole})", f"({whole} - {other} * 5)"])
+        by = rng.choice(["4.0", "-3.0", "0.5", "1.75"])
+        forms = [f"{type_}({whole})", f"({a} + {type_}({whole}))", f"({a} - {type_}({k}) * {by})"]
+        forms.append(f"({type_}.bits({whole}) * {by} + {a})")
+        if type_ == "q8_24":
+            forms.append(f"({a} + q8_24(q16_16({whole})))")
+        return rng.choice(forms)
+
     def loop(self, depth: int, loops: int) -> str:
         """Often a loop with too many rounds to write them out, so that its addresses move."""
         rng, k = self.rng, self.new()
@@ -383,6 +459,8 @@ class RandomKernel(RandomPairs):
     def value(self, type_: str, depth: int) -> str:
         if type_ == "u32" and self.counters and self.rng.random() < 0.5:
             return self.with_counter()
+        if type_ in ("i32", "q16_16", "q8_24") and self.counters and self.rng.random() < 0.5:
+            return self.moving(type_)
         if type_ == "u32" and self.rng.random() < 0.3:
             a = self.rng.choice(self.names["u32"])
             forms = [f"data[{a} & 63]", f"data[({a} & 15) * 3 + {self.rng.randrange(16)}]"]
