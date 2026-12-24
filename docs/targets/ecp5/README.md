@@ -134,11 +134,12 @@ counters.
   82.2 / 86.4. Both have the same flip-flops, and 150 of 28,500 LUTs differ. Five versions of the counters and of the
   branch logic had middles from 73.7 to 79.0 MHz. So a difference of 5 MHz between two versions can be chance, however
   many seeds it has. At 75 MHz, any change to the RTL may need a second look at this check (ISS-045).
-- **80 MHz is possible, but not reliable.** With `--mhz 80`, 4 of 8 placements reach every clock (core 73.6 / 80.1 / 82.4
-  MHz), and with `--mhz 83.3` none does (73.4 / 77.1 / 80.4). A higher goal did not make the placements faster. ISS-045
-  is the next step.
+- **Before DEC-088, 80 MHz was not reliable.** With `--mhz 80`, 4 of 8 placements reach every clock (core 73.6 / 80.1 / 82.4
+  MHz), and with `--mhz 83.3` none does (73.4 / 77.1 / 80.4). A higher goal did not make the placements faster.
+- **Since DEC-087 and DEC-088,** all 8 placements reach every clock, for 75 MHz (core 78.0 / 80.9 / 84.9) and for 80 MHz (81.9 /
+  85.2 / 87.7). The unit has 29,908 LUTs, 14,179 flip-flops and 44 EBRs, with the counters.
 - **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
-- **What limits the core now** is the way from the decision of a branch to `pc` (ISS-045), and the bookkeeping of the
+- **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the bookkeeping of the
   scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement until it got a stage of its own
   (DEC-084).
 - **Routing takes about three quarters of the slowest paths**, so fewer steps in one cycle help more than faster

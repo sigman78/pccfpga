@@ -565,6 +565,12 @@ module gpu_core
 
   logic resolve, taken, first_is_zero;
   logic [WARP_SIZE-1:0] ballot;
+  // The decision goes into registers before it goes to the warp, because the way from the lanes to
+  // `pc` is long. This costs no cycle: fetch reads `pc` 3 cycles after `resolve` at the earliest.
+  logic resolved, jumps, returns;
+  logic [WARP_BITS-1:0] resolved_warp;
+  logic [WARP_SIZE-1:0] resolved_exec;
+  logic [PC_BITS-1:0] branch_pc, return_pc;
   assign resolve = x_valid[1] && x1.last && x1.decoded.is_branch;
   assign first_is_zero = x1_a_data[0] == '0;
   assign ballot = x1.exec & x1_a;
@@ -600,11 +606,17 @@ module gpu_core
       if (legal && !decoded.is_branch && decode_instr.op != OP_EXIT)
         paused[decode_warp] <= 1'b0;
     end
-    if (resolve) begin
-      if (x1.instr.op != OP_BAR) paused[x1.warp] <= 1'b0;
-      if (x1.instr.op == OP_RET) pc[x1.warp] <= PC_BITS'(x1_a_data[0]);
-      else if (taken) pc[x1.warp] <= x1.pc + 1 + PC_BITS'(x1.instr.imm16);
-      exec[x1.warp] <= exec_next;
+    if (resolve && x1.instr.op != OP_BAR) paused[x1.warp] <= 1'b0;
+    resolved <= resolve && !rst;
+    jumps <= taken || x1.instr.op == OP_RET;
+    returns <= x1.instr.op == OP_RET;
+    resolved_warp <= x1.warp;
+    resolved_exec <= exec_next;
+    branch_pc <= x1.pc + 1 + PC_BITS'(x1.instr.imm16);
+    return_pc <= PC_BITS'(x1_a_data[0]);
+    if (resolved) begin
+      if (jumps) pc[resolved_warp] <= returns ? return_pc : branch_pc;
+      exec[resolved_warp] <= resolved_exec;
     end
     for (int n = 0; n < WARPS; n++) if (release_group && release_slots[n]) paused[n] <= 1'b0;
     if (start) begin

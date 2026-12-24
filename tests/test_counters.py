@@ -154,7 +154,7 @@ def test_measure(tmp_path, capsys):
         kinds=counts.kinds | {"slots": counts.kinds["slots"] + counts.cycles},
     )
     [_, row] = measure.estimate_table([again])
-    assert row[0] == "shader-gradient" and row[1] == "-1.3%" and row[2] == "87% / 86%"
+    assert row[0] == "shader-gradient" and row[1] == "-1.3%" and row[2] == "86% / 86%"
     [_, row] = measure.changes_table([replace(again, counts=slower, programs="x")], before)
     assert row[3:] == ["+100.0%", "ANOTHER PROGRAM, wait slot +100%"]
 
