@@ -55,7 +55,7 @@ A language with a syntax like C, and its compiler (DEC-087). `lang/README.md` de
 | L3 | `if`, loops, `break`, `continue`, `return` | **Done**: `julia` equals the one by hand, `ball` and `lattice` differ only in rounding. |
 | L4 | Short `if`, reloading of constants, vectors, `just compile` | **Done** in the simulator: all six shaders work. Still to do: a run on the board |
 | L5 | General kernels with buffers, `LDS`, atomics and barriers | **Done** in the simulator: `matmul`, `histogram` and `sobel` give the results of their references |
-| L6 | Two `f16` in one instruction, regrouped sums, order of instructions | **Done** in simulation of the RTL: the six shaders take 0.8% to 13.9% fewer cycles than by hand, `matmul` 4.8% and `sobel` 2.6% fewer, and `histogram` as many. Still to do: a run on the board |
+| L6 | Two `f16` in one instruction, regrouped sums, order of instructions | **Done** in simulation of the RTL: the six shaders take 7% to 43% fewer cycles than by hand (`julia`, `ball` and `lattice` partly because of better math), `matmul` 4.8% and `sobel` 3.4% fewer, and `histogram` as many. Still to do: a run on the board |
 
 ## Next
 Nothing here is decided. These are the steps with the most to gain, with what is known about them:

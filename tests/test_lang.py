@@ -67,7 +67,7 @@ def in_the_loop(program: Program) -> list[str]:
 # `ball` by hand rounds in other places, and `lattice` by hand measures positions in other units.
 # These are the pixels of 3072 that may differ by more than 4 of 255. In `ball` they are at the
 # edges of the squares in the mirror, and in both shaders others differ a little.
-EDGES = {"ball": 80, "lattice": 10}
+EDGES = {"ball": 40, "lattice": 10}
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)

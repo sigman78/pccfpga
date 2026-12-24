@@ -190,6 +190,11 @@ number needs one instruction more, to have that number twice. Constants cost not
 **To stay without branches,** write `c ? a : b`, `min`, `max` and `clamp` instead of `if`. One `if` or loop
 that stays in the program makes the whole shader draw 8 pixels at a time.
 
+**To give common pixels a short way,** return early for them, or for the others. In `shader/ball.pcc`, most rays miss the
+ball. If they went on together with the reflected ones, everything after that would be varying. On their own, their
+colors are computed once per row. This took away 29% of its cycles. Pixels that go different ways run one after the
+other, so it pays only if neighbors mostly agree.
+
 **To repeat a pattern in fixed-point,** choose the unit so that the pattern repeats where the 32 bits wrap around. Then
 nothing has to cut positions off. `shader/lattice.pcc` does this with `q8_24` and saves 6 of 25 instructions in each
 step.
@@ -213,7 +218,7 @@ compares all of memory.
 | `plasma` | 58,963 | 41,033 | -30.4% | -30.6% |
 | `blobs` | 70,411 | 47,882 | -32.0% | -32.0% |
 | `julia` | 110,475 | 101,778 | -7.9% | -7.9% |
-| `ball` | 112,092 | 94,921 | -15.3% | -15.3% |
+| `ball` | 112,092 | 63,576 | -43.3% | -43.3% |
 | `lattice` | 778,871 | 563,300 | -27.7% | -27.7% |
 | `matmul` | 210,469 | 200,293 | -4.8% (-1.4% against `matmul_tuned`) | -5.0% |
 | `histogram` | 50,729 | 50,767 | +0.1% | +0.1% |
@@ -222,9 +227,9 @@ compares all of memory.
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
 - **Kernels that use memory gain little.** `histogram` waits for `ATOM_ADD` in half of all cycles, and `matmul` for memory
   in 29%. No order of instructions changes that.
-- **`julia` and `lattice` also use better math** than their versions by hand, which could do the same.
+- **`julia`, `ball` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 
 `ball` rounds in other places than its version by hand, and `lattice` measures positions in other units. At 64 × 48
-pixels, at most 80 of 3072 in `ball` and 10 in `lattice` differ by more than 4 of 255. The other four are equal on every
+pixels, at most 40 of 3072 in `ball` and 10 in `lattice` differ by more than 4 of 255. The other four are equal on every
 bit.
