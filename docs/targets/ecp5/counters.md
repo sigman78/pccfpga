@@ -22,6 +22,11 @@ A second run on the board took up to 0.2% more or fewer cycles with one core, an
 two, because the order in which their requests meet at the SDRAM changes. So a smaller difference
 with two cores says nothing.
 
+The kinds below name what the core waited for, and not always why. If warps wait for different
+things, results of arithmetic count first. With two cores, `shader-gradient` has more *wait integer*
+and *wait math* because the full SDRAM stops some warps, and the others cannot hide each other's
+short waits any more.
+
 | kernel | one core | two cores | speed | empty | SDRAM, one | SDRAM, two | rows, one | rows, two | behind the other |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | sad | 65,474 | 33,458 | 1.96 x | 1% | 8% | 19% | 2.9 | 3.2 | 1% |

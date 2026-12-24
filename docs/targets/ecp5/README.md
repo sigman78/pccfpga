@@ -136,18 +136,19 @@ counters.
   many seeds it has. At 75 MHz, any change to the RTL may need a second look at this check (ISS-045).
 - **Before DEC-089, 80 MHz was not reliable.** With `--mhz 80`, 4 of 8 placements reach every clock (core 73.6 / 80.1 / 82.4
   MHz), and with `--mhz 83.3` none does (73.4 / 77.1 / 80.4). A higher goal did not make the placements faster.
-- **Since DEC-088 and DEC-089,** all 8 placements reach every clock, for 75 MHz (core 78.0 / 80.9 / 84.9) and for 80 MHz (81.9 /
-  85.2 / 87.7). The unit has 29,908 LUTs, 14,179 flip-flops and 44 EBRs, with the counters.
-  Without the counters, which is another synthesis, all 8 do as well (76.8 / 86.1 / 88.3 for 75 MHz).
-- **Two cores (DEC-090), the default, are nearly as fast as one.** All 8 placements for 75 MHz reach every clock (core 80.6 / 81.6 / 82.4), and
-  6 of 8 for 80 MHz (75.8 / 81.4 / 85.2). They need 58,407 LUTs (70%), 26,707 flip-flops, 85 EBRs and 48 multipliers.
-  Without the counters, all 8 for 75 MHz do (78.2 / 79.8 / 81.4). With the same source, all 8 of a single core do (81.1 /
-  83.7 / 88.8), with 30,383 LUTs, 14,270 flip-flops and 44 EBRs. The board ran all kernels and shaders with two cores at both clocks.
-  The vGPRs of the second core need fixed places, too: when the placer chose them, 2 of 6 placements were fast enough.
+- **Since DEC-088 and DEC-089,** all 8 placements reach every clock, for 75 MHz (core 78.0 / 80.9 / 84.9) and for 80
+  MHz (81.9 / 85.2 / 87.7). The unit has 29,908 LUTs, 14,179 flip-flops and 44 EBRs, with the counters. Without the
+  counters, which is another synthesis, all 8 do as well (76.8 / 86.1 / 88.3 for 75 MHz).
+- **Two cores (DEC-090), the default, are nearly as fast as one.** All 8 placements for 75 MHz reach every clock (core
+  80.6 / 81.6 / 82.4), and 6 of 8 for 80 MHz (75.8 / 81.4 / 85.2). They need 58,407 LUTs (70%), 26,707 flip-flops, 85
+  EBRs and 48 multipliers. Without the counters, all 8 for 75 MHz do (78.2 / 79.8 / 81.4). With the same source, all 8
+  of a single core do (81.1 / 83.7 / 88.8), with 30,383 LUTs, 14,270 flip-flops and 44 EBRs. The board ran all kernels
+  and shaders with two cores at both clocks. The vGPRs of the second core need fixed places, too: when the placer
+  chose them, 2 of 6 placements were fast enough.
 - **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
-- **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the bookkeeping of the
-  scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement until it got a stage of its own
-  (DEC-084).
+- **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
+  bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement
+  until it got a stage of its own (DEC-084).
 - **Routing takes about three quarters of the slowest paths**, so fewer steps in one cycle help more than faster
   logic. Copies of control registers for each lane helped, too. Yosys merges equal registers, so `tools/synth.py` marks
   them to be kept.

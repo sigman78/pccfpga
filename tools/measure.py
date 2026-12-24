@@ -426,6 +426,11 @@ A second run on the board took up to 0.2% more or fewer cycles with one core, an
 two, because the order in which their requests meet at the SDRAM changes. So a smaller difference
 with two cores says nothing.
 
+The kinds below name what the core waited for, and not always why. If warps wait for different
+things, results of arithmetic count first. With two cores, `shader-gradient` has more *wait integer*
+and *wait math* because the full SDRAM stops some warps, and the others cannot hide each other's
+short waits any more.
+
 """
 RUNS = ("board-1", "board-2", "unit-1", "unit-2")  # by the number of cores
 Runs = dict[str, dict[str, Measured]]
