@@ -106,7 +106,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just toolchain` | Install the hardware tools into `.tools/`, or show their versions |
 | `just synth` | Place and route the core for the ULX3S. Writes `report.md` and `report.json` to `build/synth/`. Not part of `just check` |
 | `just bitstream --load` | Build the shader unit and load it into the board. Writes `report.md` and `report.json` to `build/shader/<name>/` |
-| `just bitstream --cores 1`, `just measure --cores 1` | With one core and not two. The studies of single instructions, memory, limits and bottlenecks always use one |
+| `just bitstream --cores 1 --seeds 24 --need 1`, `just measure --cores 1` | With one core and not two. Few of its placements reach 75 MHz. The studies of single instructions, memory, limits and bottlenecks always use one |
 | `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 15 minutes, and 30 if a placement does not end. `--no-counters` leaves out the performance counters, and `--refetched` adds that of refetched lines, for about 930 LUTs with two cores |
 | `just shader --board PORT --check` | Compare the board with the simulator |
 | `just measure [NAME ...]` | Run kernels and shaders on the shader unit, and read from its performance counters what limited them. `--compiled` compares those in the kernel language with the ones by hand, and `FILE.pcc` runs one of them. `--board PORT` does it on the board, `--against FILE` compares with an earlier run, and `--against baseline` with the one in `docs/targets/ecp5/baseline/`. Use this one first, before and after a change |

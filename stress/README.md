@@ -41,8 +41,9 @@ Five more are in `stress.STUDY`. They exist only in the kernel language, and are
 | `adpcm` | 192 blocks of compressed sound | Signed loads of 8 and 16 bits, long chains of dependent integers |
 | `fft` | The spectrum of a sound: 32 transforms of 256 samples, two at a time, and the loudest tone of each | Complex numbers in `f16` between loads and stores in `LDS`, whose strides change with each of 4 passes |
 
-In `fft`, integers take more than twice as much of the time as `f16`: 41% of the cycles against 18%, with one core. They
-compute addresses, and pack and unpack the pairs. With two cores it is 1.7 times as fast.
+In `fft`, the arithmetic of `f16` is only 23% of the beats. `PACK` and `UNPACK` of the pairs take 21%, because they need two
+beats for a warp, and most `f16` instructions one (DEC-100). Most of the rest computes addresses. With two cores it is 1.7
+times as fast.
 
 `histogram.pcc`, `raster.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
 `particles`, `mesh` and `spectral` exist only in that language. The findings below are older than these three.

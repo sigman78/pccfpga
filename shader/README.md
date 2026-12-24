@@ -63,11 +63,13 @@ pixels. The display shows 59.5 images per second, and faster shaders wait for it
 | `lattice` | 20.4 | 3,471,000 to 3,904,000 | 19 | 10.2 | 6,926,000 to 7,791,000 | A ray that takes up to 20 steps, through endless balls |
 | compiled | 29.9 | 2,368,000 to 2,656,000 | 28 | 15.0 | 4,719,000 to 5,304,000 | |
 
-`just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --cores 1 --load` puts one core on the
-board. The cycles of an animated shader depend on the part of the animation that was seen.
+`just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --cores 1 --seeds 24 --need 1 --load`
+puts one core on the board. Few placements of one core reach 75 MHz (`docs/targets/ecp5/README.md`), so it needs many
+seeds. The cycles of an animated shader depend on the part of the animation that was seen.
 
-With two cores, an image takes about half the cycles. The compiled `plasma` and `blobs` take 60% to 62% of them, and `gradient` gains nothing, because the SDRAM is then busy for 93% of the
-time and opens nearly twice as many rows (small image in simulation, `docs/targets/ecp5/counters.md`).
+With two cores, an image takes about half the cycles. The compiled `plasma` and `blobs` take 60% to 62% of them, and
+`gradient` gains nothing, because the SDRAM is then busy for 93% of the time and opens nearly twice as many rows (small
+image in simulation, `docs/targets/ecp5/counters.md`).
 
 In all but `gradient`, arithmetic fills 76% to 93% of the cycles with one core, and 68% to 86% with two (small images, in simulation), so more lanes or a
 faster clock would help, and faster memory would not.
