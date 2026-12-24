@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.19
+Rev: 0.20
 Last changed: 2026.12.24
 
 IDs follow `docs/conventions.md`.
@@ -64,7 +64,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 ---
 
 ## Changelog
-- **0.19** (2026.12.24): Applied DEC-096 and DEC-098: no register halves in SIM-002, SIM-007 and SIM-015, and no `stage` in SIM-013.
+- **0.20** (2026.12.24): Applied DEC-096 and DEC-098: no register halves in SIM-002, SIM-007 and SIM-015, and no `stage` in SIM-013.
 - **0.19** (2026.12.24): Applied DEC-093 to SIM-006: the RTL has banks. The counters did not change.
 - **0.18** (2026.12.24): SIM-006 says that the RTL has no banks and no coalescing. The counters did not change.
 - **0.17** (2026.12.23): Applied DEC-088: two commits in one cycle in SIM-015.

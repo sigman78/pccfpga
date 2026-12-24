@@ -97,7 +97,7 @@ def test_yosys_accepts_the_core(tmp_path, target):
 @pytest.mark.parametrize("timing", [{}, SLOW], ids=["fast", "slow"])
 @pytest.mark.parametrize("name", ["vector_add", "strided_fill", "2d_gradient"])
 def test_proof_kernels(name, timing, target, tmp_path, monkeypatch):
-    """The exit criterion of M2. The NumPy checks of Stage 0 look at the memory of the RTL."""
+    """The exit criterion of M2. The NumPy checks look at the memory of the RTL."""
 
     def run(words, kernel, memory, seed):
         return run_rtl(words, kernel, memory, tmp_path, target=target, seed=seed, **timing)
@@ -122,7 +122,7 @@ def test_special_registers(block, target, tmp_path):
 
 
 def random_program(rng: random.Random, clock: bool) -> str:
-    """A Stage 0 program that uses every opcode, type and operand kind, with loops and branches."""
+    """A program of integer instructions with every kind of operand, loops, branches and `GLOB`."""
     isa = load()
     lines = [f"MOVI v{n}, {rng.choice(EDGE):#x}" for n in range(8)]
     lines += [f"MOVI s{n}, {rng.choice(EDGE):#x}" for n in range(8)]
@@ -142,16 +142,11 @@ def random_program(rng: random.Random, clock: bool) -> str:
     ]
     uniform = [f"s{n}" for n in range(8)] + ["sr_zero", "sr_exec", "sr_bid_x"]
     uniform += ["sr_clock"] * clock
-    uniform += [r.name for r in isa.named if r.bits is not None and r.stage == 0]
+    uniform += [r.name for r in isa.named if r.bits is not None]
     varying = [f"v{n}" for n in range(8)] * 2 + ["sr_lane_id", "sr_tid_x"]
-    alu = [
-        f"{op.name}.{type_}"
-        for op in isa.ops
-        if op.stage == 0 and op.name not in ("LD", "ST") and op.types
-        for type_ in op.types
-        if isa.type_tables["types"][type_].stage == 0
-    ]
-    assert len(alu) == 12
+    names = ("ADD", "SUB", "MUL", "MIN", "MAX", "AND", "OR", "XOR", "SHL", "SHR")
+    alu = [f"{name}.{t}" for name in names for t in isa.by_name[name].types if t != "f16"]
+    assert len(alu) == 16
     loads = [("b32", 4), ("u8", 1), ("i8", 1), ("u16", 2), ("i16", 2)]
     stores = [("b32", 4), ("u8", 1), ("u16", 2)]
 
@@ -266,7 +261,7 @@ def test_third_operand(target, tmp_path):
     """
     stores = ["[v1 + v0 + 0], v2", "[v1 + v0 + 32], v0", "[v1 + v0 + 64], v1", "[s0 + v0 + 96], v2"]
     stores += ["[v3 + s1 + 128], s2", "[s0 + v0 + 160], s0"]
-    stores += ["[v3 + sr_zero + 192], v2", "[v1 + v4 + 224], v2", "[v1 + v0 + 256], c_q16_half"]
+    stores += ["[v3 + sr_zero + 192], v2", "[v1 + v4 + 224], v2", "[v1 + v0 + 256], c_128"]
     # Every lane stores the same value at one address
     stores += ["[s0 + s1 + 288], s2", "[s0 + s1 + 292], s1", "[s0 + s1 + 296], s0"]
     source = setup + "\n".join(f"ST.b32.glob {store}" for store in stores) + "\nEXIT"
@@ -544,7 +539,7 @@ def test_decoder_knows_every_legal_word(tmp_path):
     assert not wrong, wrong[:20]
 
 
-# Stages 1 to 3 -----------------------------------------------------------------------------------
+# Arithmetic -------------------------------------------------------------------------------------
 
 F16_EDGE = [0x0000, 0x8000, 0x0001, 0x83FF, 0x0400, 0x8400, 0x3BFF, 0x3C00, 0xBC00, 0x3C01, 0x3555]
 F16_EDGE += [0x7BFF, 0xFBFF, 0x7C00, 0xFC00, 0x7E00, 0xFD01, 0x4248, 0xC000, 0x1400, 0x9400, 0x6400]
@@ -648,7 +643,7 @@ def test_random_arithmetic(target, seed, tmp_path):
 
 
 def test_every_f16_pair_of_edges(tmp_path):
-    """ADD, MIN, MAX, FMA and CMP on all pairs of special numbers, and SFU and CVT on many."""
+    """Arithmetic on all pairs of special numbers, and SFU, FTOI, ITOF and PACK on many numbers."""
     rng = random.Random(3)
     pairs = [(a, b) for a in F16_EDGE for b in F16_EDGE]
     pairs += [(rng.getrandbits(16), rng.getrandbits(16)) for _ in range(1024 - len(pairs))]
@@ -659,25 +654,69 @@ def test_every_f16_pair_of_edges(tmp_path):
         SHL.u32 v1, sr_bid_x, c_eight
         ADD.u32 v0, v0, v1
         LD.b32.glob v2, [s0 + v0 + 0]
-        ADD.f16 v3, v2, v2.h
-        SUB.f16 v3.h, v2, v2.h
-        FMA.f16 v4, v2, v2.h, v2
-        FMA.f16 v4.h, v2, v2, v2.h
-        FMA.f16x2 v5, v2, v4, v3
-        MIN.f16 v6, v2, v2.h
-        MAX.f16 v6.h, v2, v2.h
-        CMP.f16.eq p1, v2, v2.h
-        CMP.f16.ne p2, v2, v2.h
-        CMP.f16.lt p3, v2, v2.h
-        CMP.f16.le p4, v2, v2.h
+        UNPACK.f16 v10, v2, 1
+        ADD.f16 v3, v2, v10
+        SUB.f16 v3, v2, v10
+        FMA.f16 v4, v2, v10, v2
+        FMA.f16 v5, v2, v2, v10
+        FMA.f16 v5, v2, v4, v5
+        MIN.f16 v6, v2, v10
+        MAX.f16 v6, v2, v10
+        CMP.f16.eq p1, v2, v10
+        CMP.f16.ne p2, v2, v10
+        CMP.f16.lt p3, v2, v10
+        CMP.f16.le p4, v2, v10
+        PACK.f16.rgb8 v7, v2, v10, v4, 77
+        PACK.f16.put8 v7, v7, v10, 3
+        PACK.f16.put8 v7, v7, v2, 1
         """
     for number, fn in enumerate(("rcp", "rsq", "sin", "cos")):
-        source += f"SFU.f16.{fn} v{7 + number}, v2\nSFU.f16.{fn} v{7 + number}.h, v2.h\n"
-    for kind in ("i32", "u32", "q16_16", "q8_24"):
-        for mode in ("", ".rnd", ".sat", ".rnd.sat"):
-            source += f"CVT.{kind}.f16{mode} v11, v2\n"
-        source += f"CVT.f16.{kind} v12, v2\nCVT.f16.{kind} v12.h, v11\n"
+        source += f"SFU.f16.{fn} v{6 + number}, v2\nSFU.f16.{fn} v{6 + number}, v10\n"
+    for kind in ("i32", "u32"):
+        for fraction in range(32):
+            source += f"FTOI.{kind} v11, v2, {fraction}\nFTOI.{kind}.rnd v11, v10, {fraction}\n"
+            source += f"ITOF.{kind} v12, v2, {fraction}\nITOF.{kind} v12, v11, {fraction}\n"
     run_source(source + "EXIT", tmp_path, (64, 1), (16, 1), 4096, data)
+
+
+def test_every_f16_as_a_byte(tmp_path):
+    """PACK.f16 on all 65536 numbers, and UNPACK.unorm8 on all bytes (ISA-063, ISA-064)."""
+    source = """
+        MUL.u32 v0, sr_bid_x, sr_bdim_x
+        MUL.u32 v0, v0, c_three
+        MUL.u32 v1, sr_tid_x, c_three
+        ADD.u32 v0, v0, v1
+        ADD.u32 v1, v0, c_one
+        ADD.u32 v2, v0, c_two
+        PACK.f16.rgb8 v3, v0:f16, v1:f16, v2:f16, 255
+        UNPACK.unorm8 v4, v0, 0
+        UNPACK.unorm8 v5, v0, 1
+        SHL.u32 v6, v0, c_sixteen
+        UNPACK.unorm8 v7, v6, 2
+        UNPACK.unorm8 v7, v6, 3
+        PACK.f16.rgb8 v3, v4, v5, v7, 0
+        EXIT"""
+    run_source(source, tmp_path, (64, 1), (342, 1))
+
+
+def test_every_shift_of_a_product(tmp_path):
+    """ISA-061: FMA with all shifts, on numbers of all sizes."""
+    rng = random.Random(9)
+    data = b"".join(random_word(rng).to_bytes(4, "little") for _ in range(1024))
+    source = f"""
+        MOVI s0, {BASE}
+        SHL.u32 v0, sr_tid_x, c_two
+        SHL.u32 v1, sr_bid_x, c_eight
+        ADD.u32 v0, v0, v1
+        LD.b32.glob v1, [s0 + v0 + 0]
+        LD.b32.glob v2, [s0 + v0 + 256]
+        LD.b32.glob v3, [s0 + v0 + 512]
+        """
+    for shift in range(33):
+        for kind in ("u32", "i32"):
+            cast = ", ".join(f"v{n}:{kind}" for n in (1, 2, 3))
+            source += f"FMA.{kind} v4, {cast}, {shift}\nFMA.{kind}.rnd v4, {cast}, {shift}\n"
+    run_source(source + "EXIT", tmp_path, (64, 1), (14, 1), 4096, data)
 
 
 def random_memory(rng: random.Random) -> str:
@@ -693,7 +732,7 @@ def random_memory(rng: random.Random) -> str:
     lines += ["AND.u32 v3, sr_lane_id, c_three", "CMP.u32.lt p1, v3, c_two"]
     lines += [f"ST.b32.lds [v1 + sr_zero + {offset}], v0" for offset in range(0, 32, 4)]
     lines += ["MOVI v4, 5", "MOVI v5, 7", "MOVI v6, 9", "MOVI v7, 11", "MOVI s4, 13"]
-    sizes = {"b32": 4, "u8": 1, "i8": 1, "u16": 2, "i16": 2}
+    sizes = {"b32": 4, "u8": 1, "i8": 1, "u16": 2, "i16": 2, "f16": 2}
     epoch = 0
     for _ in range(70):
         guard = rng.choice(["", "", "", "@p1 ", "@~p1 "])
@@ -759,7 +798,7 @@ def crowded_banks(rng: random.Random, rounds: int) -> tuple[str, list[int]]:
     lines += ["CMP.u32.ne p2, v3, c_one"]
     lines += [f"ST.b32.lds [v7 + sr_zero + {n}], v7" for n in range(0, OWN, 32)]
     lines += ["MOVI v4, 5", "MOVI v5, 7", "MOVI v6, 9"]
-    sizes = {"b32": 4, "u8": 1, "i8": 1, "u16": 2, "i16": 2}
+    sizes = {"b32": 4, "u8": 1, "i8": 1, "u16": 2, "i16": 2, "f16": 2}
     offsets: list[int] = []
     for n in range(rounds):
         guard = rng.choice(["", "", "", "@p1 ", "@~p1 ", "@p2 "])
@@ -901,7 +940,7 @@ KERNEL_TESTS = [
     (test_kernels_groups, "parallel_reduction"),
     (test_kernels_groups, "tile_binner"),
     (test_kernels_fixed, "gemm"),
-    (test_kernels_f16, "packed_matrix_multiply"),
+    (test_kernels_f16, "matrix_multiply"),
     (test_kernels_f16, "quad_derivatives_and_warp_sums"),
 ]
 
@@ -909,11 +948,11 @@ KERNEL_TESTS = [
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("timing", [{"latency": (8, 12)}, SLOW], ids=["fast", "slow"])
 @pytest.mark.parametrize(("module", "name"), KERNEL_TESTS, ids=[name for _, name in KERNEL_TESTS])
-def test_proof_kernels_of_higher_stages(module, name, timing, target, tmp_path, monkeypatch):
+def test_larger_proof_kernels(module, name, timing, target, tmp_path, monkeypatch):
     """The exit criteria of M4 and M5, with the checks of the simulator tests."""
 
-    def run(words, kernel, memory, seed, stage):
-        return run_rtl(words, kernel, memory, tmp_path, target=target, stage=stage, **timing)
+    def run(words, kernel, memory, seed):
+        return run_rtl(words, kernel, memory, tmp_path, target=target, **timing)
 
     monkeypatch.setattr(test_kernels_groups, "run", run)
     getattr(module, f"test_{name}")(seed=None)
@@ -928,8 +967,8 @@ EXAMPLE_SIZES |= {"plasma": (24, 16)}
 def test_examples(name, target, tmp_path, monkeypatch):
     """The example shaders draw the image of their plain Python reference."""
 
-    def run(words, kernel, memory, seed, stage, target):
-        options = {"target": target, "stage": stage, "latency": (8, 12)}
+    def run(words, kernel, memory, seed, target):
+        options = {"target": target, "latency": (8, 12)}
         return run_rtl(words, kernel, memory, tmp_path, **options)
 
     monkeypatch.setattr(examples.host, "run", run)
@@ -945,9 +984,9 @@ STRESS = ["histogram", "scan_shuffle", "bitonic_shuffle", "sphere_trace"]
 def test_stress_kernels(name, tmp_path, monkeypatch):
     """Shared memory, atomics, shuffles and f16 in larger kernels."""
 
-    def run(words, kernel, memory, stage, target, **_):
+    def run(words, kernel, memory, target, **_):
         program = "\n".join(f"{word:016x}" for word in words)
-        options = {"target": target, "stage": stage, "latency": (8, 12)}
+        options = {"target": target, "latency": (8, 12)}
         outcome = cosim.cosim(program, kernel, memory, tmp_path, **options)
         memory.__dict__.update(outcome.memory.__dict__)
         return outcome.counters

@@ -26,26 +26,26 @@ package core_pkg;
     RS3_EXTRA
   } rs3_source_e;
 
-  // What `multiply_add` does. Shifts are in units of 8 bits.
+  // What `multiply_add` does
   typedef struct packed {
     logic is_signed;  // factors
-    logic convert;  // `CVT`: the second factor is a power of 2
-    logic from_f16;  // the source is f16
-    logic [1:0] left;  // shift of a source that is not f16
+    logic from_f16;  // `FTOI`: the first operand is an f16, and there is no second one
     logic add;  // the third operand
-    logic [2:0] shift;  // to the right: S of ISA-061
+    logic [5:0] shift;  // to the right, up to 32
     logic round;
-    logic saturate;
-    logic to_unsigned;  // limits of u32 instead of i32
+    // Only for FTOI
+    logic to_unsigned;
+    logic [2:0] extra;  // fraction bits above 24, which shift to the left
+    logic [5:0] limit;  // numbers with this exponent, or a higher one, are too large
   } multiply_t;
 
   // What `f16_fma` does
   typedef struct packed {
     logic add;  // instead of multiplying first
     logic subtract;
-    logic from_fixed;  // `CVT` to f16
+    logic from_integer;  // `ITOF`, and bytes that stand for 0.0 to 1.0
     logic value_signed;
-    logic [1:0] fraction;  // bits of the source behind the point, in units of 8
+    logic [5:0] top;  // exponent that the integer would have if its highest bit were 1
   } f16_control_t;
 
   // Which unit computes the result
@@ -75,8 +75,7 @@ package core_pkg;
     unit_e unit;
     multiply_t multiply;
     f16_control_t f16;
-    logic [2:0] high;  // use the high half of an operand as the low one: {rs3, rs2, rs1}
-    logic [1:0] halves;  // of rd to write: {high, low}
+    logic half;  // of the other units, this one gives an f16, so bits 31:16 become 0 (ISA-070)
   } decoded_t;
 
   // What the memory pipeline has to know about an instruction
@@ -188,8 +187,7 @@ package core_pkg;
     logic rd_en;  // the instruction has a destination, even if no lane is active, but not sr_zero
     logic [7:0] rd_id;
     logic [WARP_SIZE-1:0] rd_lanes;  // lanes written
-    logic [1:0] rd_halves;  // halves written: {high, low}. The same if no lane is active
-    logic [WARP_SIZE-1:0][31:0] rd_data;  // an f16 result is in the half that is written
+    logic [WARP_SIZE-1:0][31:0] rd_data;
     // Predicate
     logic pd_en;
     logic [2:0] pd_id;

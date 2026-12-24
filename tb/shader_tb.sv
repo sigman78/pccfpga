@@ -14,7 +14,6 @@ module shader_tb;
   function automatic target_t build();
     target_t t = ECP5_85F;
     t.phys_lanes = LANES;
-    t.fma_units  = LANES;
     return t;
   endfunction
 

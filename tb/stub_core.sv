@@ -89,11 +89,11 @@ module stub_core
     int idle;
     int found = $fscanf(file, "%h %h %h %h %h %h %h %h", idle, c.bid_x, c.bid_y, c.warp_id, c.seq,
                         c.pc, c.exec_mask, c.clock);
-    found += $fscanf(file, "%h %h %h %h %h", c.rd_en, c.rd_id, c.rd_lanes, c.rd_halves, c.rd_data);
+    found += $fscanf(file, "%h %h %h %h", c.rd_en, c.rd_id, c.rd_lanes, c.rd_data);
     found += $fscanf(file, "%h %h %h %h", c.pd_en, c.pd_id, c.pd_lanes, c.pd_data);
     found += $fscanf(file, "%h %h", c.exec_en, c.exec_data);
     found += $fscanf(file, "%h %h %h", c.mem_lanes, c.mem_addr, c.mem_data);
-    if (found != 22) return 1'b0;
+    if (found != 21) return 1'b0;
     c.instr = imem[c.pc[$clog2(T.imem_depth)-1:0]];
     current <= c;
     gap <= idle;

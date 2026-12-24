@@ -194,7 +194,7 @@ package isa_pkg;
     return id >= SGPR_FIRST && id <= SGPR_LAST;
   endfunction
 
-  // Value of an inline constant, or 0 for any other register (DEC-047)
+  // Value of an inline constant, or 0 for any other register (ISA-012)
   function automatic logic [31:0] constant_bits(logic [7:0] id);
     case (id)
       C_ONE: return 32'h00000001;

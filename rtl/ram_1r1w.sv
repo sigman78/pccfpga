@@ -1,5 +1,5 @@
 // Block RAM with one write port and one read port, 32 bits wide with byte enables, and a register
-// behind its output (REG_RAM_OUTREG): the data comes two clock edges after the address.
+// behind its output: the data comes two clock edges after the address.
 //
 // Reading the address that is being written returns an undefined value
 // (docs/targets/ecp5/README.md). Simulation returns a wrong one, so that a use of it is noticed.

@@ -19,7 +19,6 @@ module ulx3s_top
   function automatic target_t build(target_t t, int unsigned lanes);
     if (lanes != 0) begin
       t.phys_lanes = lanes;
-      t.fma_units  = lanes;
     end
     return t;
   endfunction

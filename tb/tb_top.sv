@@ -12,7 +12,6 @@ module tb_top;
     target_t t = `TARGET;
 `ifdef LANES
     t.phys_lanes = `LANES;
-    t.fma_units  = `LANES;
 `endif
     return t;
   endfunction
@@ -53,7 +52,6 @@ module tb_top;
   logic [1:0][WARP_SIZE-1:0] commit_exec_mask;
   logic [1:0] commit_rd_en, commit_pd_en, commit_exec_en;
   logic [1:0][7:0] commit_rd_id;
-  logic [1:0][1:0] commit_rd_halves;
   logic [1:0][2:0] commit_pd_id;
   logic [1:0][WARP_SIZE-1:0] commit_rd_lanes, commit_pd_lanes, commit_mem_lanes;
   logic [1:0][WARP_SIZE-1:0] commit_pd_data, commit_exec_data;
@@ -96,7 +94,6 @@ module tb_top;
     assign commit_rd_en[n] = commit[n].rd_en;
     assign commit_rd_id[n] = commit[n].rd_id;
     assign commit_rd_lanes[n] = commit[n].rd_lanes;
-    assign commit_rd_halves[n] = commit[n].rd_halves;
     assign commit_rd_data[n] = commit[n].rd_data;
     assign commit_pd_en[n] = commit[n].pd_en;
     assign commit_pd_id[n] = commit[n].pd_id;

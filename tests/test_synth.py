@@ -11,13 +11,13 @@ from tools import bitstream, synth, toolchain
 @pytest.mark.skipif(not toolchain.installed(), reason="needs the tools of `just toolchain`")
 def test_memories_and_multipliers(tmp_path):
     """Block RAM: 16 for vGPRs, 2 for sGPRs, 4 for instructions, and the rest for `LDS`, the L1 and
-    the SFU tables (docs/targets/ecp5/README.md). Each physical lane has 6 multipliers: 4 for
-    integers and 2 for the halves of f16x2."""
+    the SFU tables (docs/targets/ecp5/README.md). Each physical lane has 5 multipliers: 4 for
+    integers and 1 for f16."""
     synth.synthesize(tmp_path, {})
     log = (tmp_path / "yosys.log").read_text(encoding="utf-8")
     cells = {name: int(n) for n, name in re.findall(r"^ +(\d+) +([A-Z]\w+)$", log, re.MULTILINE)}
     assert cells["DP16KD"] == 36
-    assert cells["MULT18X18D"] == 12
+    assert cells["MULT18X18D"] == 10
     assert cells["TRELLIS_DPR16X4"] < 650  # short queues and tables only
     netlist = json.loads((tmp_path / "netlist.json").read_text(encoding="utf-8"))
     wrapper = synth.wrapper_cells(netlist)  # two shift registers and the pins

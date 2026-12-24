@@ -4,16 +4,14 @@
 
 module execute_lane
   import isa_pkg::*, core_pkg::*;
-#(
-    parameter int unsigned HAS_FP16 = 1
-) (
+(
     input logic clk,
     // Stage 1
     /* verilator lint_off UNUSEDSIGNAL */
     input instr_t instr,
     input decoded_t decoded,
     /* verilator lint_on UNUSEDSIGNAL */
-    input logic [31:0] a,  // with the high half in place of the low one, if `decoded.high` says so
+    input logic [31:0] a,
     input logic [31:0] b,
     input logic [31:0] c,
     input logic [1:0] preds,  // {second source, first source} in this lane
@@ -30,18 +28,12 @@ module execute_lane
     output logic pred_result
 );
   type_e kind;
-  logic is_half, is_pair, is_signed;
+  logic is_f16, is_signed;
   assign kind = type_e'(instr.type_code);
-  assign is_half = kind == TYPE_F16;
-  assign is_pair = kind == TYPE_F16X2;
+  assign is_f16 = kind == TYPE_F16;
   assign is_signed = kind != TYPE_U32;
 
   // Integers --------------------------------------------------------------------------------------
-
-  function automatic logic [7:0] clamp(logic [31:0] value, logic negative_possible);
-    if (negative_possible && value[31]) return '0;
-    return value[31:8] != '0 ? 8'hFF : value[7:0];
-  endfunction
 
   logic [31:0] simple, s2_simple, s3_simple, s4_simple, s5_simple, s6_simple;
   logic [15:0] part_16;
@@ -49,6 +41,39 @@ module execute_lane
   logic logic_pred;
   assign part_16 = instr.imm16[0] ? a[31:16] : a[15:0];
   assign part_8 = 8'(a >> {instr.imm16[1:0], 3'd0});
+
+  // PACK.rgb8 and PACK.put8 (ISA-063): bytes from three channels. The one of `put8` takes the places of
+  // all, and `s2_put` says which byte of the word it replaces. The bytes of an f16 come 2 stages later.
+
+  logic is_put, color_f16, s2_color_f16, s3_color_f16;
+  logic [3:0] put, s2_put, s3_put;
+  logic [2:0][31:0] channels;
+  logic [2:0][7:0] bytes, half_bytes;
+  logic [31:0] packed_word, s3_colored;
+  assign is_put = instr.space == PACK_PUT8;
+  assign color_f16 = instr.op == OP_PACK && is_f16 && instr.space != PACK_H16;
+  assign put = is_put ? 4'd1 << instr.imm16[1:0] : 4'b0111;
+  assign channels = {is_put ? b : c, b, is_put ? b : a};
+
+  for (genvar n = 0; n < 3; n++) begin : g_channel
+    f16_to_byte convert (
+        .clk,
+        .x(channels[n][15:0]),
+        .result(half_bytes[n])
+    );
+    always_comb
+      if (is_signed && channels[n][31]) bytes[n] = '0;
+      else bytes[n] = channels[n][31:8] != '0 ? 8'hFF : channels[n][7:0];
+  end
+
+  always_comb begin
+    packed_word = is_put ? a : {instr.imm16[7:0], 24'd0};
+    s3_colored  = s3_simple;
+    for (int n = 0; n < 4; n++) begin
+      if (put[n]) packed_word[n*8+:8] = bytes[n%3+32'(n==3)];
+      if (s3_color_f16 && s3_put[n]) s3_colored[n*8+:8] = half_bytes[n%3+32'(n==3)];
+    end
+  end
 
   always_comb begin
     case (instr.op)
@@ -59,18 +84,12 @@ module execute_lane
       OP_XOR: simple = a ^ b;
       OP_SHL: simple = a << b[4:0];  // ISA-023
       OP_SHR: simple = is_signed ? 32'(signed'(a) >>> b[4:0]) : a >> b[4:0];
-      OP_PACK:
-      case (instr.space)
-        PACK_RGB8: simple = {instr.imm16[7:0], c[7:0], b[7:0], a[7:0]};
-        PACK_RGB8_SAT:
-        simple = {instr.imm16[7:0], clamp(c, is_signed), clamp(b, is_signed), clamp(a, is_signed)};
-        default: simple = {b[15:0], a[15:0]};
-      endcase
+      OP_PACK: simple = instr.space == PACK_H16 ? {b[15:0], a[15:0]} : packed_word;
       OP_UNPACK:
       case (instr.type_code)
         MEM_U8: simple = 32'(part_8);
         MEM_I8: simple = 32'(signed'(part_8));
-        MEM_U16: simple = 32'(part_16);
+        MEM_U16, MEM_F16: simple = 32'(part_16);
         default: simple = 32'(signed'(part_16));
       endcase
       OP_SEL: simple = preds[0] ? a : b;
@@ -105,41 +124,35 @@ module execute_lane
   cmp_space_e s2_form;
   logic [31:0] s2_a, s2_b;
   logic s2_less, s2_equal, s2_f16, s2_both_zero, s2_pred, s3_pred, s4_pred, s5_pred, s6_pred, s7_pred;
-  logic s2_low_equal;
-  logic [1:0] s2_half_less, s2_a_nan, s2_b_nan;
+  logic s2_low_equal, s2_half_less, s2_a_nan, s2_b_nan;
 
   always_ff @(posedge clk) begin
     s2_op <= instr.op;
     s2_form <= cmp_space_e'(instr.space);
-    s2_f16 <= is_half || is_pair;
+    s2_f16 <= is_f16;
     s2_less <= {is_signed ^ a[31], a[30:0]} < {is_signed ^ b[31], b[30:0]};
     s2_equal <= a == b;
     s2_low_equal <= a[15:0] == b[15:0];
     s2_both_zero <= a[14:10] == '0 && b[14:10] == '0;
-    s2_a <= is_half || is_pair ? {flush(a[31:16]), flush(a[15:0])} : a;
-    s2_b <= is_half || is_pair ? {flush(b[31:16]), flush(b[15:0])} : b;
-    for (int h = 0; h < 2; h++) begin
-      s2_half_less[h] <= order(flush(a[h*16+:16])) < order(flush(b[h*16+:16]));
-      s2_a_nan[h] <= is_nan(a[h*16+:15]);
-      s2_b_nan[h] <= is_nan(b[h*16+:15]);
-    end
+    s2_a <= is_f16 ? 32'(flush(a[15:0])) : a;
+    s2_b <= is_f16 ? 32'(flush(b[15:0])) : b;
+    s2_half_less <= order(flush(a[15:0])) < order(flush(b[15:0]));
+    s2_a_nan <= is_nan(a[14:0]);
+    s2_b_nan <= is_nan(b[14:0]);
     s2_pred <= logic_pred;
   end
 
   logic [31:0] picked;
-  logic [1:0] pick_a;
-  logic less, equal, unordered, compared;
+  logic pick_a, less, equal, unordered, compared;
   always_comb begin
-    for (int h = 0; h < 2; h++) begin
-      pick_a[h] = (s2_op == OP_MIN) == (s2_f16 ? s2_half_less[h] : s2_less);
-      if (s2_f16 && s2_a_nan[h]) pick_a[h] = 1'b0;
-      if (s2_f16 && s2_b_nan[h]) pick_a[h] = 1'b1;
-      picked[h*16+:16] = pick_a[h] ? s2_a[h*16+:16] : s2_b[h*16+:16];
-      if (s2_f16 && s2_a_nan[h] && s2_b_nan[h]) picked[h*16+:16] = 16'h7E00;
-    end
-    unordered = s2_f16 && (s2_a_nan[0] || s2_b_nan[0]);
+    pick_a = (s2_op == OP_MIN) == (s2_f16 ? s2_half_less : s2_less);
+    if (s2_f16 && s2_a_nan) pick_a = 1'b0;
+    if (s2_f16 && s2_b_nan) pick_a = 1'b1;
+    picked = pick_a ? s2_a : s2_b;
+    if (s2_f16 && s2_a_nan && s2_b_nan) picked = 32'h7E00;
+    unordered = s2_f16 && (s2_a_nan || s2_b_nan);
     equal = s2_f16 ? s2_low_equal || s2_both_zero : s2_equal;
-    less = s2_f16 ? s2_half_less[0] && !s2_both_zero : s2_less;
+    less = s2_f16 ? s2_half_less && !s2_both_zero : s2_less;
     case (s2_form)
       CMP_EQ: compared = equal && !unordered;
       CMP_NE: compared = !equal || unordered;
@@ -151,7 +164,11 @@ module execute_lane
   always_ff @(posedge clk) begin
     s2_simple <= simple;
     s3_simple <= s2_op inside {OP_MIN, OP_MAX} ? picked : s2_simple;
-    s4_simple <= s3_simple;
+    s4_simple <= s3_colored;
+    s2_color_f16 <= color_f16;
+    s3_color_f16 <= s2_color_f16;
+    s2_put <= put;
+    s3_put <= s2_put;
     s5_simple <= s4_simple;
     s6_simple <= s5_simple;
     s3_pred <= s2_op == OP_CMP ? compared : s2_pred;
@@ -163,9 +180,10 @@ module execute_lane
 
   // Multiplication and f16 ------------------------------------------------------------------------
 
-  logic [31:0] product, f16_result;
+  logic [31:0] product;
+  logic [15:0] f16_result;
 
-  multiply_add fixed (
+  multiply_add multiplier (
       .clk,
       .control(decoded.multiply),
       .a,
@@ -174,54 +192,41 @@ module execute_lane
       .result(product)
   );
 
-  if (HAS_FP16 != 0) begin : g_f16
-    for (genvar h = 0; h < 2; h++) begin : g_half
-      f16_control_t control;
-      always_comb begin
-        control = decoded.f16;
-        control.from_fixed &= h == 0;
-      end
-      f16_fma unit (
-          .clk,
-          .control,
-          .a(a[h*16+:16]),
-          .b(b[h*16+:16]),
-          .c(c[h*16+:16]),
-          .value(a),
-          .result(f16_result[h*16+:16])
-      );
-    end
-  end else begin : g_no_f16
-    assign f16_result = '0;
-  end
+  f16_fma half_unit (
+      .clk,
+      .control(decoded.f16),
+      .a(a[15:0]),
+      .b(b[15:0]),
+      .c(c[15:0]),
+      .value(instr.op == OP_UNPACK ? {4{part_8}} : a),
+      .result(f16_result)
+  );
 
   // Stage 6 ---------------------------------------------------------------------------------------
   //
   // Rounding an f16 takes most of the cycle, so it does not join the other results here.
 
-  logic [31:0] other_result, s7_other, s7_f16;
-  logic s7_is_f16, s7_only_high;
-  always_comb
+  logic [31:0] other_result, s7_other;
+  logic [15:0] s7_f16;
+  logic s7_is_f16;
+  always_comb begin
     case (s6_decoded.unit)
       UNIT_MULTIPLY: other_result = product;
       UNIT_SFU: other_result = 32'(looked_up);
       UNIT_SHUFFLE: other_result = shuffled;
       default: other_result = s6_simple;
     endcase
+    if (s6_decoded.half) other_result[31:16] = '0;
+  end
 
   always_ff @(posedge clk) begin
     s7_other <= other_result;
     s7_f16 <= f16_result;
     s7_is_f16 <= s6_decoded.unit == UNIT_F16;
-    s7_only_high <= s6_decoded.halves == 2'b10;
   end
 
   // Stage 7 ---------------------------------------------------------------------------------------
 
-  always_comb begin
-    result = s7_is_f16 ? s7_f16 : s7_other;
-    // One half goes to both, and the byte enables choose.
-    if (s7_only_high) result[31:16] = result[15:0];
-  end
+  assign result = s7_is_f16 ? 32'(s7_f16) : s7_other;
   assign pred_result = s7_pred;
 endmodule

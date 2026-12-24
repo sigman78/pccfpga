@@ -109,7 +109,7 @@ def test_fields_match_the_encoder(tmp_path):
         op, found = ISA.by_name[i.name], [int(n) for n in line.split()]
         type_ = op.types[i.type].code if i.type else 0
         space = op.spaces[i.space].code if i.space else 0
-        imm = i.imm | sum(1 << op.halves[name] for name in i.high)
+        imm = i.imm
         assert found[:6] == [op.op, i.pred, type_, space, i.rd, i.rs1], i
         assert found[10] == ISA.is_scalar(i), i
         if "imm32" in op.operands:

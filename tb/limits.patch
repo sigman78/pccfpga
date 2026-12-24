@@ -1,6 +1,6 @@
 --- a/rtl/gpu_core.sv
 +++ b/rtl/gpu_core.sv
-@@ -24,7 +24,7 @@
+@@ -23,7 +23,7 @@ module gpu_core
    import isa_pkg::*, core_pkg::*, target_pkg::*;
  #(
      parameter target_t T = DEFAULT_TARGET,
@@ -9,7 +9,7 @@
      parameter bit SHARED = 1'b0  // other cores use the same memory, so that adds for ATOM_ADD
  ) (
      input logic clk,
-@@ -69,7 +69,7 @@
+@@ -68,7 +68,7 @@ module gpu_core
    localparam int unsigned SGPR_BITS = $clog2(32'(SGPR_LAST) - 32'(SGPR_FIRST) + 1);
  
    localparam int unsigned STAGES = 7;  // x1 to x7
@@ -17,8 +17,8 @@
 +  localparam int unsigned SLOTS = 16;  // memory instructions that are issued and not finished
    localparam int unsigned SLOT_BITS = $clog2(SLOTS);
  
-   if (T.reg_ram_outreg != 1 || T.vgpr_read_ports != 2 || T.fma_mode != FMA_MODE_PIPE
-@@ -216,6 +216,18 @@
+   if (BEATS > 4) begin : g_unsupported
+@@ -214,6 +214,18 @@ module gpu_core
    op_t finished;  // what leaves the memory unit
    /* verilator lint_on UNUSEDSIGNAL */
  
@@ -37,7 +37,7 @@
    scoreboard #(
        .WARPS(WARPS),
        .ENTRIES(ENTRIES)
-@@ -230,8 +242,8 @@
+@@ -228,8 +240,8 @@ module gpu_core
        .add_legal(legal),
        .add_entry(decode_entry),
        .issue_warp(choice),
@@ -48,7 +48,7 @@
        .*
    );
  
-@@ -638,6 +650,10 @@
+@@ -624,6 +636,10 @@ module gpu_core
    // makes one. A store, or an atomic addition without a destination, writes nothing and needs no gap.
  
    op_t accesses[SLOTS];
@@ -59,7 +59,7 @@
    /* verilator lint_off UNUSEDSIGNAL */
    op_t x2, access, failed;
    /* verilator lint_on UNUSEDSIGNAL */
-@@ -659,8 +675,10 @@
+@@ -645,8 +661,10 @@ module gpu_core
    assign next_issued = issued + (SLOT_BITS + 1)'(issue && is_memory[choice])
        - (SLOT_BITS + 1)'(done[1]);
    assign hold = lsu_age[3];
@@ -72,7 +72,7 @@
    assign lds_slot = x2.warp;
    assign push_access = '{
        store: x2.decoded.is_store,
-@@ -705,7 +723,7 @@
+@@ -691,7 +709,7 @@ module gpu_core
      if (x2_push && x2.beat == '0) accesses[push_slot] <= x2;
      if (x2_push && x2.last) push_slot <= push_slot + 1;
      issued <= next_issued;
@@ -81,7 +81,7 @@
      lsu_age <= !lsu_valid || lsu_take ? '0 : hold ? lsu_age : lsu_age + 1;
      if (rst) begin
        push_slot <= '0;
-@@ -748,7 +766,17 @@
+@@ -734,7 +752,17 @@ module gpu_core
  
    // Writeback -----------------------------------------------------------------------------------
  
@@ -102,7 +102,7 @@
      written = x[STAGES];
 --- a/rtl/lsu.sv
 +++ b/rtl/lsu.sv
-@@ -93,7 +93,24 @@
+@@ -93,7 +93,24 @@ module lsu
    localparam int unsigned FILLS = 4;  // lines on their way
    localparam int unsigned FILL_WORDS = FILLS * LINE_REQUESTS;
    localparam int unsigned FILL_BITS = $clog2(FILL_WORDS);
@@ -128,7 +128,7 @@
    localparam int unsigned REQUESTS = 16;  // waiting for the bus
    localparam int unsigned ANSWERS = 32;  // on their way
  
-@@ -112,6 +129,9 @@
+@@ -112,6 +129,9 @@ module lsu
      access_t access;
      logic [31:0] addr;
      logic [31:0] data;
@@ -138,7 +138,7 @@
    } step_t;
  
    function automatic logic [3:0] bytes_of(mem_type_e element);
-@@ -158,7 +178,17 @@
+@@ -158,7 +178,17 @@ module lsu
    logic [LANES-1:0][31:0] beat_addr, beat_data;
  
    assign {next_access, next_lanes} = headers[SLOT_BITS'(taken)];
@@ -157,7 +157,7 @@
  
    always_comb begin
      lane = '0;
-@@ -170,6 +200,9 @@
+@@ -170,6 +200,9 @@ module lsu
      always_ff @(posedge clk)
        if (push) beats[32'(push_slot)*BEATS+32'(push_beat)] <= {push_addr[n], push_data[n]};
      assign {beat_addr[n], beat_data[n]} = beats[32'(lane_slot)*BEATS+32'(lane)/LANES];
@@ -167,7 +167,7 @@
    end
  
    // Groups ----------------------------------------------------------------------------------------
-@@ -296,7 +329,7 @@
+@@ -296,7 +329,7 @@ module lsu
        arrived <= arrived + 1;
      end
      if (feed) begin
@@ -176,7 +176,7 @@
        if (!lane_valid || lane_last) begin
          lane_valid <= arrived != taken;
          if (arrived != taken) taken <= taken + 1;
-@@ -316,6 +349,9 @@
+@@ -316,6 +349,9 @@ module lsu
        check.addr <= beat_addr[32'(lane)%LANES];
        check.data <= beat_data[32'(lane)%LANES];
        // The first group of a beat in LDS answers for all its lanes, so that the first wrong one counts.
@@ -186,7 +186,7 @@
        checked <= access.space == LD_LDS ? LANES'(active >> 32'(lane) / LANES * LANES) : lane_group;
        check_addrs <= beat_addr;
      end
-@@ -382,6 +418,11 @@
+@@ -382,6 +418,11 @@ module lsu
        located.banks[n] <= BANK_BITS'(check.access.lds_base >> 2)
            + (n == 0 && check.access.atomic ? check.addr[2+:BANK_BITS] : check_addrs[n][2+:BANK_BITS]);
      located.data <= spread(check.data, check.access.element);
@@ -198,7 +198,7 @@
      located_strobe <= bytes_of(check.access.element) << check.addr[1:0];
      located_cause <= cause;
      located_valid <= feed && check_valid && !rst;
-@@ -461,19 +502,46 @@
+@@ -461,19 +502,46 @@ module lsu
    always_ff @(posedge clk)
      if (advance) begin
        is_cached <= compare_cached;
@@ -253,7 +253,7 @@
        && (!needs_request || request_ready && fill_ready);
    assign allocate = enqueue && miss;
  
-@@ -568,15 +636,14 @@
+@@ -568,15 +636,14 @@ module lsu
  
    // Lines that have arrived
    logic [BUS_WIDTH-1:0] filled[FILL_WORDS];
@@ -271,7 +271,7 @@
      if (rst) begin
        fill_head <= '0;
        fill_tail <= '0;
-@@ -597,7 +664,6 @@
+@@ -597,7 +664,6 @@ module lsu
  
    entry_t queue[QUEUE];
    entry_t entry, queued;
@@ -279,7 +279,7 @@
    logic entry_valid, entry_done;
    lds_lane_t [LANES-1:0] entry_lanes;
    logic [BANKS-1:0][LANES-1:0] bank_lanes;  // that use each bank
-@@ -617,7 +683,7 @@
+@@ -617,7 +683,7 @@ module lsu
        };
        queue_tail <= queue_tail + 1;
      end
@@ -288,7 +288,7 @@
      if (!entry_valid || entry_done) begin
        entry <= queued;
        entry_lanes <= queued_lanes;
-@@ -682,11 +748,15 @@
+@@ -682,11 +748,15 @@ module lsu
    assign held = adding && !lds_atomic && !entry.step.none
        && (entry.in_lds || entry.step.access.atomic);
    assign copying = entry_valid && entry.miss && phase == NEW;
@@ -309,7 +309,7 @@
    assign cache_word = {entry.step.access.space == LD_CONST, entry.step.addr[HALF_BITS-1:2]};
    assign lds_word = entry.step.addr[LDS_BITS-1:2];
  
-@@ -700,7 +770,7 @@
+@@ -700,7 +770,7 @@ module lsu
    end
  
    always_comb begin
@@ -318,7 +318,7 @@
      cache_write_word = cache_word;
      cache_we = '0;
      lds_store = 1'b0;
-@@ -708,39 +778,53 @@
+@@ -708,39 +778,53 @@ module lsu
        write_word = fill_word;
        cache_write_word[$clog2(LINE_WORDS)-1:0] = copied;
        cache_we = {4{line_ready}};
@@ -350,14 +350,7 @@
          data: '0,
          strobe: '0}
 -      : '{write: 1'b1, atomic: 1'b0, word: act.addr[31:2], data: act.data, strobe: act_strobe};
-+      : '{
-+          write: 1'b1,
-+          atomic: 1'b0,
-+          word: {act.addr[31:LINE_BITS], store_word},
-+          data: word_data[store_word],
-+          strobe: word_strobe[store_word]
-+      };
- 
+-
 -  ram_1r1w #(
 -      .DEPTH(2 * HALF_BYTES / 4)
 -  ) cache (
@@ -368,6 +361,14 @@
 -      .rdata(cache_data),
 -      .*
 -  );
++      : '{
++          write: 1'b1,
++          atomic: 1'b0,
++          word: {act.addr[31:LINE_BITS], store_word},
++          data: word_data[store_word],
++          strobe: word_strobe[store_word]
++      };
++
 +  logic [WARP_SIZE-1:0][31:0] read1_words, read2_words;
 +  assign cache_data = read2_words[read2.lane];
 +  always_ff @(posedge clk) begin
@@ -391,7 +392,7 @@
    for (genvar b = 0; b < BANKS; b++) begin : g_bank
      logic [ROW_BITS-1:0] row;
      logic [31:0] stored;
-@@ -780,14 +864,13 @@
+@@ -780,14 +864,13 @@ module lsu
    assign old = add_same_1 ? sum : values[0];
  
    always_ff @(posedge clk) begin
@@ -412,7 +413,7 @@
      endcase
      read1_valid <= reading;
      read1 <= entry.step;
-@@ -813,6 +896,8 @@
+@@ -813,6 +896,8 @@ module lsu
      else if (lds_read2.valid && same_3) values[0] <= sum_1;
      else if (lds_read2.valid && same_4) values[0] <= sum_2;
      read2_offsets <= read1_offsets;
@@ -421,7 +422,7 @@
      addend <= read2.data;
      add_same_1 <= lds_read2.valid && same_1;
      if (lds_add.valid || phase == ADDING) sum <= old + addend;
-@@ -850,7 +935,11 @@
+@@ -850,7 +935,11 @@ module lsu
    for (genvar n = 0; n < LANES; n++) begin : g_results
      logic [31:0] results[SLOTS*BEATS];
      always_ff @(posedge clk)
@@ -436,7 +437,7 @@
      assign data[n] = results[32'(slot)*BEATS+32'(beat)];
 --- a/rtl/scoreboard.sv
 +++ b/rtl/scoreboard.sv
-@@ -70,8 +70,11 @@
+@@ -70,8 +70,11 @@ module scoreboard
  
    assign add_entry = tail[add_warp];
  
@@ -451,7 +452,7 @@
    end
 --- a/tb/core_probe.sv
 +++ b/tb/core_probe.sv
-@@ -122,17 +122,8 @@
+@@ -122,17 +122,8 @@ bind gpu_core core_probe #(
      .beat_last,
      .beat_id({beat.warp, beat.entry}),
      .done,
@@ -473,7 +474,7 @@
      .request(memory.request_push && !memory.atomic_request),
 --- a/tb/sdram_model.sv
 +++ b/tb/sdram_model.sv
-@@ -146,7 +146,7 @@
+@@ -146,7 +146,7 @@ module sdram_model #(
          automatic logic [3:0]    command = {csn, rasn, casn, wen};
          automatic int            b       = int'(ba);
          automatic logic [AW-1:0] addr    = {ba, bank_row[ba], a[COL_BITS-1:0]};
@@ -484,7 +485,7 @@
              power_up();
 --- a/tb/shader_tb.sv
 +++ b/tb/shader_tb.sv
-@@ -35,7 +35,10 @@
+@@ -34,7 +34,10 @@ module shader_tb;
    /* verilator public_off */
    logic clk_core = 0, clk_memory = 0, clk_pixel = 0;
    always #(500_000_000.0 / CORE_HZ) clk_core = !clk_core;

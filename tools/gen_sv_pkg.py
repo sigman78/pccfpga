@@ -119,7 +119,7 @@ def isa_package(isa: Isa) -> str:
             "  endfunction\n"
             for name, ids in ranges.items()
         ),
-        "  // Value of an inline constant, or 0 for any other register (DEC-047)\n"
+        "  // Value of an inline constant, or 0 for any other register (ISA-012)\n"
         + function(
             "logic [31:0]",
             "constant_bits",

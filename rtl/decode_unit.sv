@@ -7,43 +7,44 @@ module decode_unit
     output decoded_t decoded,
     output logic legal  // the core knows it, and every bit outside the used fields is 0 (ISA-003)
 );
-  type_e kind, source;
-  logic is_int, is_fixed, is_f16, is_pair, from_f16, element, half_word;
+  type_e kind;
+  mem_type_e element;
+  logic is_int, is_f16, is_type, is_element, half_word;
   assign kind = type_e'(instr.type_code);
-  assign source = type_e'(instr.imm16[2:0]);  // of CVT
+  assign element = mem_type_e'(instr.type_code);
   assign is_int = kind inside {TYPE_U32, TYPE_I32};
-  assign is_fixed = kind inside {TYPE_U32, TYPE_I32, TYPE_Q16_16, TYPE_Q8_24};
   assign is_f16 = kind == TYPE_F16;
-  assign is_pair = kind == TYPE_F16X2;
-  assign from_f16 = source == TYPE_F16;
-  assign element = instr.type_code inside {MEM_B32, MEM_U8, MEM_I8, MEM_U16, MEM_I16};
-  assign half_word = instr.type_code inside {MEM_U16, MEM_I16};
-
-  // Fraction bits in units of 8
-  function automatic logic [1:0] fraction(type_e of);
-    return of == TYPE_Q16_16 ? 2'd2 : of == TYPE_Q8_24 ? 2'd3 : 2'd0;
-  endfunction
+  assign is_type = is_int || is_f16;
+  assign is_element = element inside {MEM_B32, MEM_U8, MEM_I8, MEM_U16, MEM_I16, MEM_F16};
+  assign half_word = element inside {MEM_U16, MEM_I16, MEM_F16};
 
   logic known, has_rd, has_pd;
-  logic [2:0] reads, high;
+  logic [2:0] reads;
   logic [1:0] pred_reads;  // {second source, first source}
   logic [2:0] pred_first, pred_second;
   logic [15:0] imm_used;
   unit_e unit;
   multiply_t multiply;
-  logic signed [2:0] left;
+  f16_control_t half_control;
+  logic [5:0] fraction;
+  assign fraction = {1'b0, instr.imm16[4:0]};  // of ITOF and FTOI
 
   always_comb begin
     known = 1'b0;
     has_rd = 1'b0;
     has_pd = 1'b0;
     reads = 3'b000;
-    high = 3'b000;
     pred_reads = 2'b00;
     imm_used = '0;
     unit = UNIT_INTEGER;
     multiply = '0;
-    left = 3'(fraction(kind)) - 3'(fraction(source));
+    half_control = '{
+        add: instr.op != OP_FMA,
+        subtract: instr.op == OP_SUB,
+        from_integer: 1'b0,
+        value_signed: kind == TYPE_I32,
+        top: 6'd46 - fraction
+    };
     case (instr.op)
       OP_NOP, OP_EXIT, OP_BAR: known = instr.space == '0;
       OP_BRA: begin
@@ -82,88 +83,96 @@ module decode_unit
         reads = 3'b011;
       end
       OP_ADD, OP_SUB, OP_MIN, OP_MAX: begin
-        known = instr.space == '0 && (is_fixed || is_f16 || is_pair);
+        known = instr.space == '0 && is_type;
         has_rd = 1'b1;
         reads = 3'b011;
-        if (is_f16) imm_used = 16'h0007;
-        if ((is_f16 || is_pair) && instr.op inside {OP_ADD, OP_SUB}) unit = UNIT_F16;
+        if (is_f16 && instr.op inside {OP_ADD, OP_SUB}) unit = UNIT_F16;
       end
-      OP_MUL, OP_MULHI: begin
+      OP_MUL: begin
         known = instr.space == '0 && is_int;
         has_rd = 1'b1;
         reads = 3'b011;
         unit = UNIT_MULTIPLY;
         multiply.is_signed = kind == TYPE_I32;
-        multiply.shift = instr.op == OP_MULHI ? 3'd4 : 3'd0;
       end
       OP_FMA: begin
         has_rd = 1'b1;
         reads = 3'b111;
-        if (is_f16 || is_pair) begin
-          known = instr.space == '0;
-          imm_used = is_f16 ? 16'h000F : '0;
+        if (is_f16) begin
+          known = instr.space == FMA_PLAIN;
           unit = UNIT_F16;
         end else begin
-          known = is_fixed && kind != TYPE_U32 && instr.imm16[2:0] == '0 && instr.imm16[5:3] <= 3'd4;
-          imm_used = 16'h0038;
+          known = is_int && instr.space inside {FMA_PLAIN, FMA_RND} && instr.imm16[5:0] <= 6'd32;
+          imm_used = 16'h003F;
           unit = UNIT_MULTIPLY;
-          multiply.is_signed = 1'b1;
+          multiply.is_signed = kind == TYPE_I32;
           multiply.add = 1'b1;
-          multiply.shift = instr.imm16[5:3];
-          {multiply.saturate, multiply.round} = instr.space;
+          multiply.shift = instr.imm16[5:0];
+          multiply.round = instr.space[0];
         end
       end
-      OP_CVT: begin
-        known = (is_fixed || is_f16 && instr.space == '0) && instr.imm16[2:0] <= 3'(TYPE_F16)
-            && kind != source;
+      OP_ITOF: begin
+        known = instr.space == '0 && is_int;
         has_rd = 1'b1;
         reads = 3'b001;
-        imm_used = 16'h0007;
-        if (from_f16) imm_used = 16'h000F;
-        if (is_f16) imm_used = 16'h0017;
-        high[0] = from_f16 && instr.imm16[3];
-        unit = is_f16 ? UNIT_F16 : UNIT_MULTIPLY;
-        multiply.is_signed = from_f16 || source != TYPE_U32;
-        multiply.convert = 1'b1;
-        multiply.from_f16 = from_f16;
-        if (from_f16) multiply.shift = 3'd3 - 3'(fraction(kind));
-        else if (left < 0) multiply.shift = -left;
-        else multiply.left = 2'(left);
-        {multiply.saturate, multiply.round} = instr.space;
+        imm_used = 16'h001F;
+        unit = UNIT_F16;
+        half_control.from_integer = 1'b1;
+      end
+      OP_FTOI: begin
+        known = instr.space inside {FTOI_PLAIN, FTOI_RND} && is_int;
+        has_rd = 1'b1;
+        reads = 3'b001;
+        imm_used = 16'h001F;
+        unit = UNIT_MULTIPLY;
+        multiply.is_signed = 1'b1;
+        multiply.from_f16 = 1'b1;
+        multiply.round = instr.space[0];
+        // An f16 is an integer in units of 2**-24.
+        if (fraction[4:3] == 2'd3) multiply.extra = fraction[2:0];
+        else multiply.shift = 6'd24 - fraction;
         multiply.to_unsigned = kind == TYPE_U32;
+        multiply.limit = (kind == TYPE_U32 ? 6'd47 : 6'd46) - fraction;
       end
       OP_PACK: begin
-        known = instr.space == PACK_RGB8_SAT ? is_int
-            : kind == TYPE_U32 && instr.space inside {PACK_RGB8, PACK_H16};
+        known = instr.space == PACK_H16 ? kind == TYPE_U32 || is_f16
+            : is_type && instr.space inside {PACK_RGB8, PACK_PUT8};
         has_rd = 1'b1;
-        reads = instr.space == PACK_H16 ? 3'b011 : 3'b111;
-        imm_used = instr.space == PACK_H16 ? '0 : 16'h00FF;
+        reads = instr.space == PACK_RGB8 ? 3'b111 : 3'b011;
+        if (instr.space == PACK_RGB8) imm_used = 16'h00FF;
+        if (instr.space == PACK_PUT8) imm_used = 16'h0003;
       end
       OP_UNPACK: begin
-        known = instr.space == '0 && element && instr.type_code != MEM_B32
+        known = instr.space == '0 && (is_element && element != MEM_B32 || element == MEM_UNORM8)
             && !(half_word && instr.imm16[1]);
         has_rd = 1'b1;
         reads = 3'b001;
         imm_used = 16'h0003;
+        if (element == MEM_UNORM8) begin
+          unit = UNIT_F16;
+          // Four copies of the byte are x * (2**32 - 1) / 255. That is near enough to x / 255.
+          half_control.from_integer = 1'b1;
+          half_control.value_signed = 1'b0;
+          half_control.top = 6'd14;
+        end
       end
       OP_SEL: begin
-        known = instr.space == '0 && (is_fixed || is_f16 || is_pair) && !is_sgpr(instr.rd);
+        known = instr.space == '0 && is_type && !is_sgpr(instr.rd);
         has_rd = 1'b1;
         reads = 3'b011;
         pred_reads = 2'b01;
       end
       OP_SHFL: begin
-        known = instr.space inside {SHFL_IDX, SHFL_XOR} && (is_fixed || is_f16 || is_pair)
+        known = instr.space inside {SHFL_IDX, SHFL_XOR} && is_type
             && !is_sgpr(instr.rd);
         has_rd = 1'b1;
         reads = 3'b011;
         unit = UNIT_SHUFFLE;
       end
       OP_CMP: begin
-        known = is_fixed || is_f16;
+        known = is_type;
         has_pd = 1'b1;
         reads = 3'b011;
-        if (is_f16) imm_used = 16'h0006;
       end
       OP_PLOG: begin
         known = instr.space inside {PLOG_AND, PLOG_OR, PLOG_XOR};
@@ -176,14 +185,14 @@ module decode_unit
         pred_reads = 2'b01;
       end
       OP_LD: begin
-        known = instr.space inside {LD_GLOB, LD_LDS, LD_CONST} && element;
+        known = instr.space inside {LD_GLOB, LD_LDS, LD_CONST} && is_element;
         has_rd = 1'b1;
         reads = 3'b011;
         imm_used = '1;
       end
       OP_ST: begin
         known = instr.space inside {ST_GLOB, ST_LDS}
-            && instr.type_code inside {MEM_B32, MEM_U8, MEM_U16};
+            && element inside {MEM_B32, MEM_U8, MEM_U16, MEM_F16};
         reads = 3'b111;
         imm_used = '1;
       end
@@ -197,13 +206,10 @@ module decode_unit
         known = is_f16;
         has_rd = 1'b1;
         reads = 3'b001;
-        imm_used = 16'h0003;
         unit = UNIT_SFU;
       end
       default: ;
     endcase
-    if (is_f16 && instr.op inside {OP_ADD, OP_SUB, OP_MIN, OP_MAX, OP_FMA, OP_CMP, OP_SFU})
-      high = instr.imm16[3:1];
   end
 
   // vGPRs and sGPRs have their own ports, so rs3 only competes with operands of its own kind. One
@@ -241,23 +247,14 @@ module decode_unit
       decoded.rs3_source = free_b ? RS3_PORT_B : RS3_EXTRA;
     decoded.unit = unit;
     decoded.multiply = multiply;
-    decoded.f16 = '{
-        add: instr.op != OP_FMA,
-        subtract: instr.op == OP_SUB,
-        from_fixed: instr.op == OP_CVT,
-        value_signed: source != TYPE_U32,
-        fraction: fraction(source)
-    };
-    decoded.high = high;
-    decoded.halves = 2'b11;
-    if (is_f16 && instr.op inside {OP_ADD, OP_SUB, OP_MIN, OP_MAX, OP_FMA, OP_SFU, OP_CVT})
-      decoded.halves = (instr.op == OP_CVT ? instr.imm16[4] : instr.imm16[0]) ? 2'b10 : 2'b01;
+    decoded.f16 = half_control;
+    decoded.half = is_f16 && instr.op inside {OP_MIN, OP_MAX, OP_SEL, OP_SHFL};
   end
 
   // Reserved bits and registers -------------------------------------------------------------------
 
   function automatic logic readable(logic [7:0] id);
-    return id <= SR_CLOCK || id >= C_ONE && id <= C_F16X2_NEG_ONE;
+    return id <= SR_CLOCK || id >= C_ONE && id <= C_F16_NEG_ONE;
   endfunction
 
   function automatic logic varies(logic [7:0] id);

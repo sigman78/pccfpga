@@ -117,7 +117,7 @@ module lsu
   function automatic logic [3:0] bytes_of(mem_type_e element);
     case (element)
       MEM_U8, MEM_I8: return 4'b0001;
-      MEM_U16, MEM_I16: return 4'b0011;
+      MEM_U16, MEM_I16, MEM_F16: return 4'b0011;
       default: return 4'b1111;
     endcase
   endfunction
@@ -126,7 +126,7 @@ module lsu
   function automatic logic [31:0] spread(logic [31:0] value, mem_type_e element);
     case (element)
       MEM_U8, MEM_I8: return {4{value[7:0]}};
-      MEM_U16, MEM_I16: return {2{value[15:0]}};
+      MEM_U16, MEM_I16, MEM_F16: return {2{value[15:0]}};
       default: return value;
     endcase
   endfunction
@@ -136,7 +136,7 @@ module lsu
     case (element)
       MEM_U8: return 32'(value[7:0]);
       MEM_I8: return 32'(signed'(value[7:0]));
-      MEM_U16: return 32'(value[15:0]);
+      MEM_U16, MEM_F16: return 32'(value[15:0]);
       MEM_I16: return 32'(signed'(value[15:0]));
       default: return value;
     endcase
@@ -337,7 +337,7 @@ module lsu
   logic hit, act_hit;
 
   function automatic logic [2:0] size_of(mem_type_e element);
-    return element inside {MEM_U8, MEM_I8} ? 3'd1 : element inside {MEM_U16, MEM_I16} ? 3'd2 : 3'd4;
+    return element inside {MEM_U8, MEM_I8} ? 3'd1 : element inside {MEM_U16, MEM_I16, MEM_F16} ? 3'd2 : 3'd4;
   endfunction
 
   // The limit is there with `check`.

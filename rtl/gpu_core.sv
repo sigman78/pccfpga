@@ -18,7 +18,6 @@
 // nothing is ever fetched in vain, and no stage has to be flushed. An instruction that writes EXEC
 // counts as a branch (ISA-044), so everything behind it sees the new value.
 //
-// Fixed for now: REG_RAM_OUTREG = 1, VGPR_READ_PORTS = 2, FMA_MODE = PIPE and a multiplier in each lane.
 
 module gpu_core
   import isa_pkg::*, core_pkg::*, target_pkg::*;
@@ -72,8 +71,7 @@ module gpu_core
   localparam int unsigned SLOTS = 8;  // memory instructions that are issued and not finished
   localparam int unsigned SLOT_BITS = $clog2(SLOTS);
 
-  if (T.reg_ram_outreg != 1 || T.vgpr_read_ports != 2 || T.fma_mode != FMA_MODE_PIPE
-      || BEATS > 4) begin : g_unsupported
+  if (BEATS > 4) begin : g_unsupported
     $error("gpu_core: unsupported target");
   end
 
@@ -407,11 +405,6 @@ module gpu_core
     return LANES'(mask >> 32'(at_beat) * LANES);
   endfunction
 
-  // With `high`, the high half of a register takes the place of its low half (ISA-070).
-  function automatic logic [31:0] swap(logic [31:0] value, logic high);
-    return high ? {value[31:16], value[31:16]} : value;
-  endfunction
-
   logic [LANES-1:0][31:0] result, address, store_data, x1_a_data, x1_b_data, shuffled;
   logic [LANES-1:0] pred_result;
   logic [LANES-1:0][15:0] looked_up;
@@ -419,7 +412,7 @@ module gpu_core
 
   // Writeback, further below
   logic write_valid;
-  logic [3:0] write_bytes;
+  logic write_register;
   logic [LANES-1:0] write_lanes, write_preds;
   logic [LANES-1:0][31:0] write_data;
   logic [31:0] sgpr_data_a, sgpr_data_b;
@@ -452,10 +445,10 @@ module gpu_core
       endcase
 
     always_ff @(posedge clk) begin
-      a <= swap(operand(read2.instr.rs1, data_a, sgpr_data_a, other_a), read2.decoded.high[0]);
+      a <= operand(read2.instr.rs1, data_a, sgpr_data_a, other_a);
       b <= read2.instr.op inside {OP_MOVI, OP_CALL} ? other_b
-          : swap(operand(read2.instr.rs2, data_b, sgpr_data_b, other_b), read2.decoded.high[1]);
-      c <= swap(third, read2.decoded.high[2]);
+          : operand(read2.instr.rs2, data_b, sgpr_data_b, other_b);
+      c <= third;
       address[n] <= a + b + 32'(signed'(x1.instr.imm16));  // ISA-030
       store_data[n] <= c;
     end
@@ -473,9 +466,7 @@ module gpu_core
       lane_decoded <= read2.decoded;
     end
 
-    execute_lane #(
-        .HAS_FP16(T.has_fp16)
-    ) lane (
+    execute_lane lane (
         .instr(lane_instr),
         .decoded(lane_decoded),
         .preds({x1_b[3'(32'(x1.beat)*LANES+n)], x1_a[3'(32'(x1.beat)*LANES+n)]}),
@@ -491,7 +482,7 @@ module gpu_core
 
     // Two copies give two read ports (TGT-004).
     logic [3:0] we;
-    assign we = write_bytes & {4{is_vgpr(write.instr.rd) && write_lanes[n]}};
+    assign we = {4{write_register && is_vgpr(write.instr.rd) && write_lanes[n]}};
     ram_1r1w #(
         .DEPTH(VGPR_WORDS)
     ) vgprs_a (
@@ -513,9 +504,8 @@ module gpu_core
   end
 
   logic [3:0] sgpr_we;
-  assign write_bytes = {4{write_valid && write.decoded.writes_rd}}
-      & {{2{write.decoded.halves[1]}}, {2{write.decoded.halves[0]}}};
-  assign sgpr_we = write_bytes & {4{is_sgpr(write.instr.rd) && write_lanes[0]}};
+  assign write_register = write_valid && write.decoded.writes_rd;
+  assign sgpr_we = {4{write_register && is_sgpr(write.instr.rd) && write_lanes[0]}};
   ram_1r1w #(
       .DEPTH(WARPS << SGPR_BITS)
   ) sgprs_a (
@@ -537,22 +527,18 @@ module gpu_core
       .*
   );
 
-  if (T.has_sfu != 0) begin : g_sfu
-    logic [LANES-1:0][15:0] angles;
-    for (genvar n = 0; n < LANES; n++) begin : g_angle
-      assign angles[n] = 16'(x1_a_data[n]);
-    end
-    sfu #(
-        .LANES(LANES)
-    ) functions (
-        .clk,
-        .fn(sfu_space_e'(x1.instr.space)),
-        .x(angles),
-        .result(looked_up)
-    );
-  end else begin : g_no_sfu
-    assign looked_up = '0;
+  logic [LANES-1:0][15:0] angles;
+  for (genvar n = 0; n < LANES; n++) begin : g_angle
+    assign angles[n] = 16'(x1_a_data[n]);
   end
+  sfu #(
+      .LANES(LANES)
+  ) functions (
+      .clk,
+      .fn(sfu_space_e'(x1.instr.space)),
+      .x(angles),
+      .result(looked_up)
+  );
 
   shuffle #(
       .LANES(LANES)
@@ -821,7 +807,6 @@ module gpu_core
     header.clock = op.clock;
     header.rd_en = op.decoded.writes_rd;
     header.rd_id = op.instr.rd;
-    header.rd_halves = op.decoded.halves;
     header.pd_en = op.decoded.writes_pd;
     header.pd_id = op.instr.rd[2:0];
     header.exec_en = op.instr.op inside {OP_SAVEXEC, OP_SETEXEC};

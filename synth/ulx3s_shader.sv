@@ -35,7 +35,6 @@ module ulx3s_shader
 );
   function automatic target_t build(target_t t, int unsigned lanes);
     t.phys_lanes = lanes;
-    t.fma_units  = lanes;
     return t;
   endfunction
 

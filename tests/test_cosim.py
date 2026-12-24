@@ -28,7 +28,7 @@ needs_tools = pytest.mark.skipif(
     not cosim.available(), reason="needs g++, make and the tools of `just toolchain`"
 )
 
-# Everything that a commit can report: scalar, vector, half and predicate writes, EXEC, all three
+# Everything that a commit can report: scalar, vector, f16 and predicate writes, EXEC, all three
 # address spaces, elements of each size, lanes without an access, a barrier and sr_clock.
 SOURCE = """
         LD.b32.const s0, [sr_zero + sr_zero + 0]    // output
@@ -48,7 +48,7 @@ SOURCE = """
         BAR
         LD.u16.lds v5, [v4 + sr_zero + 2]
         ATOM_ADD.u32.glob v6, [s1 + sr_zero + 0], c_one
-        ADD.f16 v7.h, c_f16x2_one, c_f16x2_half
+        ADD.f16 v7, c_f16_one, c_f16_half
         SEL.f16 v8, v7, v7, p1
         PLOG.or p2, p1, ~p1
         VOTE.ballot s3, p1
@@ -69,16 +69,13 @@ class Launch:
     words: list[int]
     kernel: KernelDescriptor
     memory: Memory  # before the launch
-    stage: int | None = None
 
     def core(self, **options) -> Core:
-        return Core(
-            self.words, self.kernel, copy.deepcopy(self.memory), stage=self.stage, **options
-        )
+        return Core(self.words, self.kernel, copy.deepcopy(self.memory), **options)
 
     def record(self, seed: int | None = 5) -> stub.Recording:
         memory = copy.deepcopy(self.memory)
-        return stub.record(self.words, self.kernel, memory, stage=self.stage, seed=seed)
+        return stub.record(self.words, self.kernel, memory, seed=seed)
 
 
 @pytest.fixture(scope="module")
@@ -99,7 +96,7 @@ def kernel_launches(name: str, monkeypatch) -> list[Launch]:
     original = host.run
 
     def capture(words, kernel, memory, **options):
-        found.append(Launch(words, kernel, copy.deepcopy(memory), options["stage"]))
+        found.append(Launch(words, kernel, copy.deepcopy(memory)))
         return original(words, kernel, memory, **options)
 
     monkeypatch.setattr(host, "run", capture)
@@ -136,7 +133,6 @@ PLANTED = {
     "scalar_register": ("VOTE", "rd_data", 1, "rd_writes"),
     "register_number": ("SHL", "rd_id", 1, "rd_writes"),
     "register_lanes": ("MOVI", "rd_lanes", 1, "rd_writes"),
-    "register_half": ("ADD", "rd_halves", 1, "rd_writes"),
     "special_register": ("SHL", "rd_id", 0xC9 ^ 4, "rd_writes"),
     "predicate": ("CMP", "pd_data", 0x08, "rd_writes"),
     "predicate_lanes": ("PLOG", "pd_lanes", 0x08, "rd_writes"),
@@ -201,7 +197,7 @@ def test_commits_written_by_hand():
         MOVI s1, 0x1000
         ADD.u32 v2, sr_lane_id, c_one
         CMP.u32.lt p3, sr_lane_id, c_three
-        ADD.f16 v4.h, c_f16x2_one, c_f16x2_one
+        ADD.f16 v4, c_f16_one, c_f16_one
         @p3 ST.u8.glob [s1 + sr_lane_id + 2], v2
         ADD.u32 sr_zero, v2, v2
         SETEXEC c_four
@@ -217,12 +213,10 @@ def test_commits_written_by_hand():
     common = [{"seq": n, "pc": n, "instr": w, "exec_mask": 0xFF} for n, w in enumerate(words)]
     common[7]["exec_mask"] = 0b100
     changes = [
-        {"rd_en": 1, "rd_id": 129, "rd_lanes": 1, "rd_halves": 3, "rd_data": 0x1000},
-        {"rd_en": 1, "rd_id": 2, "rd_lanes": 0xFF, "rd_halves": 3}
-        | {"rd_data": lanes(1, 2, 3, 4, 5, 6, 7, 8)},
+        {"rd_en": 1, "rd_id": 129, "rd_lanes": 1, "rd_data": 0x1000},
+        {"rd_en": 1, "rd_id": 2, "rd_lanes": 0xFF} | {"rd_data": lanes(1, 2, 3, 4, 5, 6, 7, 8)},
         {"pd_en": 1, "pd_id": 3, "pd_lanes": 0xFF, "pd_data": 0b00000111},
-        {"rd_en": 1, "rd_id": 4, "rd_lanes": 0xFF, "rd_halves": 2}
-        | {"rd_data": lanes(*[0x40000000] * 8)},  # 2.0 in the high half
+        {"rd_en": 1, "rd_id": 4, "rd_lanes": 0xFF} | {"rd_data": lanes(*[0x4000] * 8)},
         {"mem_lanes": 0b111, "mem_addr": lanes(0x1002, 0x1003, 0x1004), "mem_data": lanes(1, 2, 3)},
         {},
         {"exec_en": 1, "exec_data": 0b100},
@@ -244,19 +238,6 @@ def test_a_wrong_instruction_word_is_reported(launch):
     with pytest.raises(Mismatch) as caught:
         check(launch, [*commits[:at], wrong, *commits[at + 1 :]])
     expect_report(caught.value, commits[at], "instr")
-
-
-def test_uninitialized_halves_are_not_compared(launch):
-    """SIM-007: the RTL copies a half that was never written, and cannot know it."""
-    commits = launch.record().commits
-    at = find(launch, commits, "SEL")
-    assert commits[at].rd_halves == 3
-    junk = sum(0xBEEF << 32 * lane for lane in range(8))
-    check(launch, [*commits[:at], replace(commits[at], rd_data=commits[at].rd_data | junk)]
-          + commits[at + 1 :])  # fmt: skip
-    wrong = replace(commits[at], rd_data=commits[at].rd_data ^ 1 << 16)
-    with pytest.raises(Mismatch, match="rd_writes"):
-        check(launch, [*commits[:at], wrong, *commits[at + 1 :]])
 
 
 def test_the_clock_comes_from_the_rtl(launch):
@@ -329,7 +310,7 @@ def test_a_program_error_keeps_its_own_report(launch):
     words = parse("ADD.u32 v0, v1, v1\nEXIT").words()
     bad = replace(launch, words=words)
     with pytest.raises(PoisonError, match="pc 0 `ADD.u32"):
-        check(bad, [Commit(instr=words[0], exec_mask=0xFF, rd_en=1, rd_lanes=0xFF, rd_halves=3)])
+        check(bad, [Commit(instr=words[0], exec_mask=0xFF, rd_en=1, rd_lanes=0xFF)])
 
 
 # The memory model
@@ -426,7 +407,7 @@ def cosimulate(launch, commits, folder, max_gap=3, plusargs=(), **options):
     replay.write_text(stub.replay_file(commits, max_gap), encoding="utf-8")
     program = "\n".join(f"{word:016x}" for word in launch.words)
     assert read_hex(program) == launch.words
-    options = {"core": cosim.STUB, "stage": launch.stage, **options}
+    options = {"core": cosim.STUB, **options}
     plusargs = (f"+replay={replay.as_posix()}", *plusargs)
     return cosim.cosim(program, launch.kernel, launch.memory, folder, plusargs=plusargs, **options)
 

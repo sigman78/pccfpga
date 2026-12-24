@@ -1,8 +1,8 @@
 // `a * b + c` on f16, rounded once (ISA-071, ISA-072), in 6 stages. The last one is behind the last
 // register, so `result` still has to be registered.
 //
-// It also does `a + b` and `a - b`, and rounds the integer or fixed-point number `value` to f16
-// (ISA-073).
+// It also does `a + b` and `a - b`, and rounds the integer `value` to f16, which may have fraction
+// bits (ISA-073).
 
 module f16_fma
   import core_pkg::*;
@@ -39,9 +39,9 @@ module f16_fma
   assign p_sign = a[15] ^ y[15];
 
   logic [10:0] p2_a, p2_y, p2_z;
-  logic [4:0] p2_fraction_bits;
+  logic [5:0] p2_top;
   logic signed [7:0] p_exponent, z_exponent, distance;
-  logic p2_p_sign, p2_z_sign, p2_nan, p2_inf, p2_inf_sign, p2_fixed, p2_fixed_sign;
+  logic p2_p_sign, p2_z_sign, p2_nan, p2_inf, p2_inf_sign, p2_integer, p2_integer_sign;
   logic [31:0] p2_value;
 
   always_ff @(posedge clk) begin
@@ -53,21 +53,22 @@ module f16_fma
     z_exponent <= 8'(z[14:10]);
     p2_p_sign <= p_sign;
     p2_z_sign <= z[15];
-    p2_nan <= !control.from_fixed && (any_nan || a_inf && y_zero || y_inf && a_zero
+    p2_nan <= !control.from_integer && (any_nan || a_inf && y_zero || y_inf && a_zero
         || (a_inf || y_inf) && z_inf && p_sign != z[15]);
-    p2_inf <= !control.from_fixed && (a_inf || y_inf || z_inf);
+    p2_inf <= !control.from_integer && (a_inf || y_inf || z_inf);
     p2_inf_sign <= z_inf ? z[15] : p_sign;
-    p2_fixed <= control.from_fixed;
-    p2_fixed_sign <= control.value_signed && value[31];
-    p2_fraction_bits <= {control.fraction, 3'd0};
+    p2_integer <= control.from_integer;
+    p2_integer_sign <= control.value_signed && value[31];
+    p2_top <= control.top;
     p2_value <= value;
   end
 
   // Stage 2: multiply, and compare the exponents --------------------------------------------------
 
   logic s2_p_small, s2_far, s2_p_sign, s2_c_sign, s2_nan, s2_inf, s2_inf_sign;
-  logic s2_fixed, s2_fixed_sign;
-  logic [4:0] s2_shift, s2_fraction_bits;
+  logic s2_integer, s2_integer_sign;
+  logic [4:0] s2_shift;
+  logic [5:0] s2_top;
   logic signed [7:0] s2_exponent;
   logic [21:0] s2_p;
   logic [10:0] s2_c;
@@ -86,9 +87,9 @@ module f16_fma
     s2_nan <= p2_nan;
     s2_inf <= p2_inf;
     s2_inf_sign <= p2_inf_sign;
-    s2_fixed <= p2_fixed;
-    s2_fixed_sign <= p2_fixed_sign;
-    s2_fraction_bits <= p2_fraction_bits;
+    s2_integer <= p2_integer;
+    s2_integer_sign <= p2_integer_sign;
+    s2_top <= p2_top;
     s2_value <= p2_value;
   end
 
@@ -96,7 +97,7 @@ module f16_fma
 
   logic [24:0] small_term, s3_big, s3_small;
   logic [55:0] aligned;
-  logic s3_big_sign, s3_small_sign, s3_nan, s3_inf, s3_inf_sign, s3_fixed, s3_fixed_sign;
+  logic s3_big_sign, s3_small_sign, s3_nan, s3_inf, s3_inf_sign, s3_integer, s3_integer_sign;
   logic signed [7:0] s3_top;  // exponent of a result whose highest bit is bit 31
   logic [31:0] s3_value;
 
@@ -111,10 +112,10 @@ module f16_fma
     s3_nan <= s2_nan;
     s3_inf <= s2_inf;
     s3_inf_sign <= s2_inf_sign;
-    s3_fixed <= s2_fixed;
-    s3_fixed_sign <= s2_fixed_sign;
-    s3_top <= s2_fixed ? 8'd46 - 8'(s2_fraction_bits) : s2_exponent + 8'd2;
-    s3_value <= s2_fixed_sign ? -s2_value : s2_value;
+    s3_integer <= s2_integer;
+    s3_integer_sign <= s2_integer_sign;
+    s3_top <= s2_integer ? 8'(s2_top) : s2_exponent + 8'd2;
+    s3_value <= s2_integer_sign ? -s2_value : s2_value;
   end
 
   // Stage 4: add, and make the result positive
@@ -131,10 +132,10 @@ module f16_fma
   assign opposite = {1'b0, s3_small} - {1'b0, s3_big};
 
   always_ff @(posedge clk) begin
-    s4_size <= s3_fixed ? s3_value : {!subtract ? sum : difference[25] ? opposite : difference, 6'd0};
+    s4_size <= s3_integer ? s3_value : {!subtract ? sum : difference[25] ? opposite : difference, 6'd0};
     s4_top <= s3_top;
     if (s3_inf) s4_sign <= s3_inf_sign;
-    else if (s3_fixed) s4_sign <= s3_fixed_sign;
+    else if (s3_integer) s4_sign <= s3_integer_sign;
     else if (!subtract) s4_sign <= s3_big_sign;
     else if (difference == '0) s4_sign <= 1'b0;  // an exact 0
     else s4_sign <= difference[25] ? s3_small_sign : s3_big_sign;
