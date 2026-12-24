@@ -98,18 +98,18 @@ def verilator_options(core: str, target: str, parameters: Parameters = ()) -> li
 def build(core: str, target: str, parameters: Parameters = ()) -> Path:
     """Compile the test bench and return its folder. Verilator skips what is up to date."""
     folder = BUILD / "-".join([core, target, *(f"{name}{value}" for name, value in parameters)])
-    folder.mkdir(parents=True, exist_ok=True)
     libraries = config.libs_dir
     # cocotb's own build step would take Verilator from the PATH (DEC-072).
-    result = toolchain.run(
-        "verilator",
-        *("--cc", "--exe", "--build", "-j", "0", "--vpi", "--prefix", "Vtop", "-o", "tb_top"),
-        *("--Mdir", folder),
-        *("-LDFLAGS", f"-Wl,-rpath,{libraries} -L{libraries} -lcocotbvpi_verilator"),
-        *verilator_options(core, target, parameters),
-        config.share_dir / "lib" / "verilator" / "verilator.cpp",
-        *sources(core),
-    )
+    with toolchain.building(folder):
+        result = toolchain.run(
+            "verilator",
+            *("--cc", "--exe", "--build", "-j", "0", "--vpi", "--prefix", "Vtop", "-o", "tb_top"),
+            *("--Mdir", folder),
+            *("-LDFLAGS", f"-Wl,-rpath,{libraries} -L{libraries} -lcocotbvpi_verilator"),
+            *verilator_options(core, target, parameters),
+            config.share_dir / "lib" / "verilator" / "verilator.cpp",
+            *sources(core),
+        )
     if result.returncode:
         raise toolchain.ToolError(f"cannot build {core}:\n{result.stdout}{result.stderr}")
     return folder

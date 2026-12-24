@@ -133,8 +133,9 @@ difference (SIM-015). `tests/test_gpu_core.py` shows how to use it.
 - **A core** is a module in `rtl/` with the ports of `tb/stub_core.sv` (ARCH-051). `core=` names it.
 - **Results** are in the given folder: `bench.log`, and `rtl.jsonl` with the trace of the RTL. `just trace` reads it, so
   `just trace diff sim.jsonl rtl.jsonl` shows the instructions before a difference.
-- **Builds** are in `build/cosim/`, one folder per core and target. Tests of one core belong in one file, because two
-  files that run in parallel must not build in the same folder.
+- **Builds** are in `build/cosim/`, one folder per core and target. Only one process at a time builds in a
+  folder, and others wait for it (`building` in `tools/toolchain.py`). So tests may run in parallel. Some of them
+  start processes of their own, and one part of the suite can then need more than 1.5 GB.
 - **The clock** comes from the bench, which reads outputs just before the rising edge. So nothing depends on when an
   HDL simulator updates a register.
 - **cocotb only starts the finished simulation.** Its own build step would take Verilator from the `PATH`, and the

@@ -16,7 +16,14 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "2026-12-23"
@@ -68,6 +75,27 @@ def run(tool: str, *args: str | Path, **options) -> subprocess.CompletedProcess:
         raise ToolError(f"{tool} is not in {SUITE}")
     options = {"capture_output": True, "text": True, "encoding": "utf-8", "env": env} | options
     return subprocess.run([program, *map(str, args)], **options)
+
+
+@contextmanager
+def building(folder: Path) -> Iterator[None]:
+    """Make the folder, and wait until no other process builds in it.
+
+    Two builds at once overwrite the precompiled headers of each other. The compiler then fails, or
+    takes all memory. The system ends the lock with the process, so none stays behind.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "build.lock").open("wb") as file:
+        if sys.platform == "win32":
+            while True:
+                try:
+                    msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:  # after 10 s
+                    continue
+        else:
+            fcntl.flock(file, fcntl.LOCK_EX)
+        yield
 
 
 def download(path: Path) -> None:

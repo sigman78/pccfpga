@@ -111,21 +111,22 @@ def build(lanes: int, scale: int, core_hz: int, relaxed: bool = False, cores: in
 def _build(lanes: int, scale: int, core_hz: int, relaxed: bool, cores: int) -> Path:
     kind = ("-relaxed" if relaxed else "") + (f"-{cores}-cores" if cores > 1 else "")
     folder = BUILD / f"shader-{lanes}-{scale}-{core_hz}{kind}"
-    folder.mkdir(parents=True, exist_ok=True)
-    files = relaxed_sources(folder / "sources") if relaxed else sources()
-    libraries = config.libs_dir
-    parameters = {"LANES": lanes, "SCALE": scale, "CORE_HZ": core_hz, "CORES": cores}
-    result = toolchain.run(
-        "verilator",
-        *("--cc", "--exe", "--build", "-j", "0", "--vpi", "--prefix", "Vtop", "-o", "shader_tb"),
-        *("--timing", "--timescale", "1ns/1ps", "--assert", "--top-module", "shader_tb"),
-        *(("-Wno-ZERODLY",) if relaxed else ("-Wall",)),
-        *(f"-G{name}={value}" for name, value in parameters.items()),
-        *("--Mdir", folder),
-        *("-LDFLAGS", f"-Wl,-rpath,{libraries} -L{libraries} -lcocotbvpi_verilator"),
-        config.share_dir / "lib" / "verilator" / "verilator.cpp",
-        *files,
-    )
+    with toolchain.building(folder):
+        files = relaxed_sources(folder / "sources") if relaxed else sources()
+        libraries = config.libs_dir
+        parameters = {"LANES": lanes, "SCALE": scale, "CORE_HZ": core_hz, "CORES": cores}
+        result = toolchain.run(
+            "verilator",
+            *("--cc", "--exe", "--build", "-j", "0", "--vpi", "--prefix", "Vtop"),
+            *("-o", "shader_tb"),
+            *("--timing", "--timescale", "1ns/1ps", "--assert", "--top-module", "shader_tb"),
+            *(("-Wno-ZERODLY",) if relaxed else ("-Wall",)),
+            *(f"-G{name}={value}" for name, value in parameters.items()),
+            *("--Mdir", folder),
+            *("-LDFLAGS", f"-Wl,-rpath,{libraries} -L{libraries} -lcocotbvpi_verilator"),
+            config.share_dir / "lib" / "verilator" / "verilator.cpp",
+            *files,
+        )
     if result.returncode:
         raise toolchain.ToolError(f"cannot build shader_tb:\n{result.stdout}{result.stderr}")
     return folder

@@ -2,6 +2,8 @@
 
 import hashlib
 import io
+import subprocess
+import sys
 import tarfile
 
 import pytest
@@ -63,3 +65,19 @@ def test_download(suite, monkeypatch, tmp_path):
 def test_unknown_system(suite, capsys):
     assert toolchain.main([]) == 1
     assert "no archive is listed for" in capsys.readouterr().err
+
+
+def test_one_process_at_a_time_builds_in_a_folder(tmp_path):
+    code = """
+import sys, time
+from pathlib import Path
+from tools.toolchain import building
+folder = Path(sys.argv[1])
+with building(folder):
+    (folder / "busy").mkdir()  # fails if it exists
+    time.sleep(0.1)
+    (folder / "busy").rmdir()
+"""
+    command = [sys.executable, "-c", code, tmp_path / "new"]
+    processes = [subprocess.Popen(command, cwd=toolchain.ROOT) for _ in range(4)]
+    assert [process.wait() for process in processes] == [0] * 4
