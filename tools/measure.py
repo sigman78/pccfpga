@@ -6,6 +6,8 @@ just measure stress/sobel.pcc         one of them alone
 just measure sobel --display          while the display reads an image
 just measure --board /dev/ttyUSB0     the same on the board
 just measure --against FILE           what has changed since that run
+just measure --against baseline       or since the results in docs/targets/ecp5/baseline/
+just measure --cores 1                on a unit with one core and not two
 just measure --page                   write docs/targets/ecp5/counters.md from saved full runs
 
 The counters are in the hardware (rtl/event_unit.sv), so simulation and board count the same things.
@@ -22,7 +24,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Protocol
 from unittest import mock
@@ -50,6 +52,7 @@ from tools.trace.reader import Program
 from tools.usage import EXAMPLE_SIZE, KERNELS, MODULES
 
 FOLDER = ROOT / "build" / "measure"
+BASELINE = ROOT / "docs" / "targets" / "ecp5" / "baseline"
 PAGE = ROOT / "docs" / "targets" / "ecp5" / "counters.md"
 PROFILE = CORES[unit_run.LANES][1]  # of spec/costs.yaml
 SHADER_SIZE = (96, 72)
@@ -86,6 +89,7 @@ class Measured:
     estimate: int  # cycles
     estimated_idle: dict[str, int]  # by kind
     same: bool  # memory is that of the simulator. If not, the results are right in another way
+    sdram: dict[str, int] = field(default_factory=dict)  # tb/sdram_probe.sv, in simulation
 
     @classmethod
     def load(cls, data: dict) -> "Measured":
@@ -95,8 +99,9 @@ class Measured:
 class Machine(Protocol):
     def __call__(
         self, words: list[int], kernel: KernelDescriptor, base: int, image: bytes
-    ) -> tuple[Counts, bytes]:
-        """Run a launch on a copy of memory. Returns what it counted, and memory afterwards."""
+    ) -> tuple[Counts, bytes, dict[str, int]]:
+        """Run a launch on a copy of memory. Returns what it counted, memory afterwards, and what
+        the SDRAM did, if that is known."""
         ...
 
 
@@ -107,11 +112,11 @@ class Simulated:
 
     def __call__(
         self, words: list[int], kernel: KernelDescriptor, base: int, image: bytes
-    ) -> tuple[Counts, bytes]:
+    ) -> tuple[Counts, bytes, dict[str, int]]:
         launch = unit_run.run(
             words, kernel, base, image, self.display, probes=False, cores=self.cores
         )
-        return launch.counts, launch.image
+        return launch.counts, launch.image, launch.sdram
 
 
 class OnBoard:
@@ -127,7 +132,7 @@ class OnBoard:
 
     def __call__(
         self, words: list[int], kernel: KernelDescriptor, base: int, image: bytes
-    ) -> tuple[Counts, bytes]:
+    ) -> tuple[Counts, bytes, dict[str, int]]:
         known = self.known if self.base == base else b""
         for start in range(0, len(image), self.PART):
             part = image[start : start + self.PART]
@@ -138,7 +143,7 @@ class OnBoard:
         counts = self.board.counts()
         result = self.board.read(base, len(image) // 4)
         self.base, self.known = base, struct.pack(f"<{len(result)}I", *result)
-        return counts, self.known
+        return counts, self.known, {}
 
 
 def check_events(name: str, counts: Counts, wanted: Counters) -> None:
@@ -164,6 +169,7 @@ class Recorder:
         self.counts: list[Counts] = []
         self.hash = hashlib.sha256()
         self.estimate, self.idle, self.same = 0, Counter[str](), True
+        self.sdram = Counter[str]()
 
     def run(
         self,
@@ -173,7 +179,8 @@ class Recorder:
         trace: Callable[[dict], None] | None = None,
         **options,
     ) -> Counters:
-        counts, image = self.machine(words, kernel, memory.base, memory.image())
+        counts, image, sdram = self.machine(words, kernel, memory.base, memory.image())
+        self.sdram.update(sdram)
         analysis = CostAnalysis(
             Program(words, load_target(TARGET)), load_costs()[PROFILE], asdict(kernel)
         )
@@ -208,6 +215,7 @@ class Recorder:
             self.estimate,
             dict(self.idle),
             self.same,
+            dict(self.sdram),
         )
 
 
@@ -289,8 +297,8 @@ def measure_all(names: list[str], display: bool = False, cores: int = 1) -> list
 
 def save(path: Path, found: list[Measured]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = [asdict(measured) for measured in found]
-    path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
+    lines = [json.dumps(asdict(measured)) for measured in found]
+    path.write_text("[\n" + ",\n".join(lines) + "\n]\n", encoding="utf-8", newline="\n")
 
 
 def load(path: Path) -> dict[str, Measured]:
@@ -369,15 +377,16 @@ def changes_table(found: list[Measured], before: dict[str, Measured]) -> list[Ro
     return rows
 
 
-def compiled_table(found: list[Measured]) -> list[Row]:
-    """The kernels that were measured both by hand and compiled, and what the estimates say."""
-    rows = [["compiled", "by hand", "compiled", "change", "estimated change"]]
+def compiled_table(found: list[Measured], estimated: bool = True) -> list[Row]:
+    """The kernels that were measured both by hand and compiled, and what the estimates say, which
+    are for one core."""
+    rows = [["compiled", "by hand", "compiled", "change", *["estimated change"] * estimated]]
     by_name = {m.name: m for m in found}
     for m in found:
         if hand := by_name.get(COMPILED.get(m.name, "")):
             cycles = m.counts.cycles, hand.counts.cycles
-            guess = change(m.estimate, hand.estimate)
-            rows.append([m.name, f"{cycles[1]:,}", f"{cycles[0]:,}", change(*cycles), guess])
+            row = [m.name, f"{cycles[1]:,}", f"{cycles[0]:,}", change(*cycles)]
+            rows.append([*row, *[change(m.estimate, hand.estimate)] * estimated])
     return rows
 
 
@@ -394,12 +403,44 @@ def text(rows: list[Row]) -> str:
 
 INTRO = """# What the counters of the hardware say
 
-Generated by `just measure --page`. Do not edit. All kernels ran on the board and in simulation, on
-the same shader unit with 4 physical lanes at 75 MHz, and with the same data. The display was dark.
-Several launches of a kernel count together. The images are small: {} x {} pixels for the examples,
-and {} x {} for the shaders. `shader/README.md` explains the counters.
+Generated by `just measure --page` from the files in `baseline/`. Do not edit. All programs ran on
+the board and in simulation, on the same shader unit with 4 physical lanes for each core at 75 MHz,
+and with the same data. The display was dark. Several launches of a kernel count together. The
+images are small: {} x {} pixels for the examples, and {} x {} for the shaders. A name with `.pcc`
+is a program in the kernel language, and all others are written by hand. `shader/README.md` explains
+the counters.
 
 """.format(*EXAMPLE_SIZE, *SHADER_SIZE)
+CORES_TEXT = """## One core and two
+The cycles are those of the board, and the rest is from the simulation:
+
+- **Empty:** the share of the cycles of both cores in which a core has no warp, mostly because it
+  is done before the other one.
+- **SDRAM:** the share of the time in which it moves data, opens a row or refreshes.
+- **Rows:** how many are opened for 100 half words. More of them with two cores means that these
+  disturb each other.
+- **Behind the other:** the share of the cycles of a core in which its request waits because that of
+  the other core goes first.
+
+"""
+RUNS = ("board-1", "board-2", "unit-1", "unit-2")  # by the number of cores
+Runs = dict[str, dict[str, Measured]]
+
+
+def cores_rows(runs: Runs) -> list[Row]:
+    rows = [["kernel", "one core", "two cores", "speed", "empty"]]
+    rows[0] += ["SDRAM, one", "SDRAM, two", "rows, one", "rows, two", "behind the other"]
+    for name, two in runs["board-2"].items():
+        cycles = runs["board-1"][name].counts.cycles, two.counts.cycles
+        units = [runs[run][name] for run in ("unit-1", "unit-2")]
+        cells = [f"{cycles[0]:,}", f"{cycles[1]:,}", f"{cycles[0] / cycles[1]:.2f} x"]
+        cells.append(percent(units[1].counts.share("empty")))
+        cells += [percent(1 - m.sdram["idle"] / m.sdram["all"]) for m in units]
+        cells += [f"{100 * m.sdram['rows'] / max(1, m.sdram['core']):.1f}" for m in units]
+        counts = units[1].counts
+        cells.append(percent(units[1].sdram["other"] / (counts.cycles * counts.cores)))
+        rows.append([name, *cells])
+    return rows
 
 
 def compare_rows(board: list[Measured], unit: dict[str, Measured]) -> list[Row]:
@@ -420,15 +461,43 @@ def compare_rows(board: list[Measured], unit: dict[str, Measured]) -> list[Row]:
     return rows
 
 
-def page(board: list[Measured], unit: dict[str, Measured]) -> str:
+def page(runs: Runs) -> str:
+    one, two = (list(runs[f"board-{cores}"].values()) for cores in (1, 2))
     parts = {
-        "Board and simulation": compare_rows(board, unit),
-        "What each cycle was, on the board": kinds_table(board),
-        "What the oldest access did in idle cycles of the memory unit": states_table(board),
-        "Events": events_table(board),
+        "Compiled and by hand, on the board with one core": compiled_table(one),
+        "Compiled and by hand, on the board with two cores": compiled_table(two, False),
+        "What each cycle was, with one core": kinds_table(one),
+        "What each cycle was, with two cores": kinds_table(two),
+        "What the oldest access did in idle cycles of the memory unit, with one core": (
+            states_table(one)
+        ),
+        "What the oldest access did in idle cycles of the memory unit, with two cores": (
+            states_table(two)
+        ),
+        "Events, with one core": events_table(one),
+        "Events, with two cores": events_table(two),
+        "Board and simulation, with one core": compare_rows(one, runs["unit-1"]),
+        "Board and simulation, with two cores": compare_rows(two, runs["unit-2"]),
     }
-    tables = [f"## {title}\n{markdown_table(rows[0], rows[1:])}" for title, rows in parts.items()]
+    rows = cores_rows(runs)
+    tables = [CORES_TEXT + markdown_table(rows[0], rows[1:])]
+    tables += [f"## {title}\n{markdown_table(rows[0], rows[1:])}" for title, rows in parts.items()]
     return INTRO + "\n".join(tables)
+
+
+def write_page(folder: Path = FOLDER) -> None:
+    """Make the last runs of all programs the baseline, and write the page about them."""
+    runs = {
+        name: load(folder / f"{name}.json") for name in RUNS if (folder / f"{name}.json").exists()
+    }
+    for name in RUNS:
+        if set(runs.get(name, ())) != {*ALL, *COMPILED}:
+            raise ValueError(
+                f"no run of all programs in {name}.json: use --all, with --cores or --board"
+            )
+    for name, found in runs.items():
+        save(BASELINE / f"{name}.json", list(found.values()))
+    PAGE.write_text(page(runs), encoding="utf-8", newline="\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -442,17 +511,18 @@ def main(argv: list[str] | None = None) -> int:
         "--compiled", action="store_true", help="all in the kernel language, and those by hand"
     )
     parser.add_argument("--display", action="store_true", help="the display shows an image")
-    parser.add_argument("--cores", type=int, default=1, help="only in simulation (default 1)")
+    parser.add_argument("--all", action="store_true", help="by hand and compiled, for --page")
+    parser.add_argument("--cores", type=int, default=2, help="only in simulation (default 2)")
     parser.add_argument("--board", metavar="PORT", help="serial port, such as /dev/ttyUSB0")
-    parser.add_argument("--against", type=Path, metavar="FILE", help="a run that was saved before")
+    parser.add_argument("--against", type=Path, metavar="FILE", help="a saved run, or `baseline`")
     parser.add_argument("-o", "--output", type=Path, help="default: in build/measure/")
-    parser.add_argument("--page", action="store_true", help="only write the page")
+    parser.add_argument("--page", action="store_true", help="make the last runs the baseline")
     args = parser.parse_args(argv)
     if args.page:
-        board, unit = (load(FOLDER / f"{name}.json") for name in ("board", "unit"))
-        if not set(ALL) == set(board) == set(unit):
-            parser.error("this needs a run of all kernels on the board, and one in simulation")
-        PAGE.write_text(page(list(board.values()), unit), encoding="utf-8", newline="\n")
+        try:
+            write_page()
+        except ValueError as e:
+            parser.error(str(e))
         print(f"saved as {PAGE.relative_to(ROOT)}")
         return 0
     names = [Path(n).as_posix().removeprefix("./") for n in args.names]
@@ -461,26 +531,32 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unknown: {', '.join(sorted(unknown))}")
     if args.board and args.display:
         parser.error("on the board, the display is on as soon as a shader has drawn an image")
-    before = load(args.against) if args.against else {}
     if args.compiled:
         names += [n for both in zip(COMPILED.values(), COMPILED, strict=True) for n in both]
+    if args.all:
+        names += [*ALL, *COMPILED]
     names = list(dict.fromkeys(names)) or ALL
     if args.board:
         machine = OnBoard(args.board)
         found = [measure(name, machine) for name in names]
     else:
         found = measure_all(names, args.display, args.cores)
-    where = "board" if args.board else "unit-display" if args.display else "unit"
-    where += f"-{found[0].counts.cores}-cores" if found[0].counts.cores > 1 else ""
-    where += "-compiled" if args.compiled else ""
+    cores = found[0].counts.cores
+    where = f"{'board' if args.board else 'unit'}-{cores}"
+    before = {}
+    if args.against:
+        same = args.against == Path("baseline")
+        before = load(BASELINE / f"{where}.json" if same else args.against)
+    where += "-display" if args.display else ""
+    where += "-compiled" if args.compiled else "-some" if args.names and not args.all else ""
     output = args.output or FOLDER / f"{where}.json"
     save(output, found)
     tables = [kinds_table(found), states_table(found), events_table(found)]
-    if found[0].counts.cores == 1:  # the estimate is for one
+    if cores == 1:  # the estimate is for one
         tables.append(estimate_table(found))
     if before:
         tables.append(changes_table(found, before))
-    if len(both := compiled_table(found)) > 1:
+    if len(both := compiled_table(found, cores == 1)) > 1:
         tables.append(both)
     print("\n\n".join(map(text, tables)))
     if others := [m.name for m in found if not m.same]:

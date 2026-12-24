@@ -48,7 +48,7 @@ def run(
     """Run a launch on memory that has `image` from address `base` on.
 
     `relaxed` is that of shader_sim.run. Without `probes`, this is faster, but only the counters of
-    the hardware are there, and the fields of the probes are empty. Several `cores` need that.
+    the hardware and the probe of the SDRAM are there. Several `cores` need that.
 
     Nothing here checks the program or its result: the simulator has to run the launch, too.
     """
@@ -69,12 +69,17 @@ def run(
     ]
     with tempfile.TemporaryDirectory() as folder:
         result = shader_sim.run(
-            steps, Path(folder), *UNIT, times=probes, show=display, relaxed=relaxed, cores=cores
+            steps,
+            Path(folder),
+            *UNIT,
+            times=probes,
+            sdram=True,
+            show=display,
+            relaxed=relaxed,
+            cores=cores,
         )
     if result.error or result.faults:
         raise RuntimeError(result.error or f"the core reports a fault: {result.faults}")
-    if not probes:
-        return Launch(result.cycles[-1], result.saved[-1], {}, {}, {}, [], result.counts[-1])
     # The display reads one line of the image every 6,350 cycles of the memory clock.
     sdram = result.sdram[-1]
     if (
@@ -84,5 +89,7 @@ def run(
         and not sdram["display"] > sdram["all"] // 20 - 640
     ):
         raise RuntimeError(f"the display was not in the expected state: {sdram}")
+    if not probes:
+        return Launch(result.cycles[-1], result.saved[-1], {}, {}, sdram, [], result.counts[-1])
     last = result.times[-1], result.limits[-1], sdram, result.states[-1], result.counts[-1]
     return Launch(result.cycles[-1], result.saved[-1], *last)

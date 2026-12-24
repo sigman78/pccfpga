@@ -25,7 +25,7 @@ Requested by the user on 2026-12-22. `tools/trace/README.md` describes them: pro
 analysis, register history and state, comparison of two runs, and an HTML report. `diff` is meant to
 become the comparison between RTL and simulator. SIM-013 defines the file format.
 
-## RTL: done for one core
+## RTL: done
 The plan was `docs/rtl_bring_up_handoff.md`, in milestones M0 to M5. The ISA is final for it (DEC-071). Each
 milestone is checked against the simulator (SIM-007, SIM-009).
 
@@ -39,12 +39,12 @@ milestone is checked against the simulator (SIM-007, SIM-009).
 | M5 | Stages 2 and 3 (DEC-080) | **Done** |
 
 ## Shader unit: done
-A complete system on the ULX3S, in the way of Shadertoy: `shader/README.md`. It draws 320 × 240 pixels. Four of
-the six shaders keep up with the 59.5 images per second of the display, the fractal reaches 34 to 59.5, and the ray
-marcher 9 (DEC-081, DEC-082). Every image that
-was read back from the board equals the simulator's.
+A complete system on the ULX3S, in the way of Shadertoy: `shader/README.md`. It draws 320 × 240 pixels, with two cores
+(DEC-091). Five of the six shaders keep up with the 59.5 images per second of the display, and the ray marcher reaches 18,
+or 25 when it is compiled (DEC-081, DEC-082, DEC-090). Every image that was read back from the board equals the
+simulator's.
 
-## Kernel language: done in the simulator
+## Kernel language: done
 A language with a syntax like C, and its compiler (DEC-087). `lang/README.md` describes what works today, and
 `docs/proposals/ISS-050-kernel-language.md` the plan.
 
@@ -53,16 +53,15 @@ A language with a syntax like C, and its compiler (DEC-087). `lang/README.md` de
 | L1 | Parser, types, straight-line code, `FMA`, registers, interpreter | **Done**: `gradient` and `plasma` equal those written by hand, bit for bit |
 | L2 | Work per row, common subexpressions | **Done**: so does `blobs` |
 | L3 | `if`, loops, `break`, `continue`, `return` | **Done**: `julia` equals the one by hand, `ball` and `lattice` differ only in rounding. |
-| L4 | Short `if`, reloading of constants, vectors, `just compile` | **Done** in the simulator: all six shaders work. Still to do: a run on the board |
-| L5 | General kernels with buffers, `LDS`, atomics and barriers | **Done** in the simulator: `matmul`, `histogram` and `sobel` give the results of their references |
-| L6 | Two `f16` in one instruction, regrouped sums, order of instructions | **Done** in simulation of the RTL: the six shaders take 0.8% to 13.9% fewer cycles than by hand, `matmul` 4.8% and `sobel` 2.6% fewer, and `histogram` as many. Still to do: a run on the board |
+| L4 | Short `if`, reloading of constants, vectors, `just compile` | **Done**: all six shaders work, also on the board |
+| L5 | General kernels with buffers, `LDS`, atomics and barriers | **Done**: `matmul`, `histogram` and `sobel` give the results of their references, also on the board |
+| L6 | Two `f16` in one instruction, regrouped sums, order of instructions | **Done**: on the board, the six shaders take 0.8% to 31.6% fewer cycles than by hand, `matmul` 1.5% and `sobel` 5.2% fewer, and `histogram` as many |
 
 ## Next
 Nothing here is decided. These are the steps with the most to gain, with what is known about them:
 
 | Step | Why |
 | :--- | :--- |
-| Two cores by default | DEC-090: `just bitstream --cores 2` works on the board, at 75 and at 80 MHz, and takes 58,400 of 83,640 LUTs. A third core would not fit |
 | Launches that overlap | ISS-052: a core that has no more work could go on with the next launch |
 | A faster clock | ISS-045: 80 MHz by default. The placements reach it since DEC-089 |
 | Several lanes per cycle in memory | ISS-044. Matters for kernels that use `LDS` or load textures, not for the shaders so far |

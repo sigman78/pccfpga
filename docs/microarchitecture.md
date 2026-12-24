@@ -56,7 +56,8 @@ Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What th
 `docs/targets/ecp5/bottlenecks.md`, and what a larger limit would gain in `docs/targets/ecp5/limits.md`.
 
 ## Several cores
-`shader_unit` has one core by default. With `CORES` = 2, both run the same launch (DEC-090):
+The bitstream for the ULX3S has two cores (DEC-091), and `just bitstream --cores 1` builds it with one. `CORES` of
+`shader_unit` sets their number. Both run the same launch (DEC-090):
 
 - **The next workgroup goes to the core that has room for it.** Both dispatchers count through the same workgroups in
   row-major order. A core with enough free slots claims the next one, but only in its own turn, once every 4 cycles.
@@ -70,6 +71,9 @@ Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What th
   value, and updates its cache. Up to 8 can be on their way, so nothing behind them waits as it does in a single core.
 - **The cores take turns at the memory port**, of up to 16 requests. The SDRAM has one open row, and takes 8 of its
   cycles to open another. With turns of one request, the shader `gradient` took 3 times as long.
+
+How much faster two cores are, and how much they disturb each other at the SDRAM, is in
+[`docs/targets/ecp5/counters.md`](targets/ecp5/counters.md#one-core-and-two).
 
 ## Performance counters
 `event_unit` watches the core and gives every cycle one kind, and `perf_counters` counts them for the host (DEC-086).

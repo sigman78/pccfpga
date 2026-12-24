@@ -1,7 +1,8 @@
 // Notes what the SDRAM of the shader unit does during a launch (DEC-085). It is bound into
 // shader_unit from outside. With the plusarg +sdram=FILE it writes `name value` lines at the end of
-// each launch, after a line `launch`. `port` and `crossing` are cycles of the core, and all others
-// are cycles of the memory clock. `moving`, `refresh`, `row`, `turn` and `idle` add up to `all`.
+// each launch, after a line `launch`. `port`, `crossing`, `other` and `same_word` are cycles of the
+// core, and all others are cycles of the memory clock. `moving`, `refresh`, `row`, `turn` and `idle`
+// add up to `all`. It works for any number of cores.
 
 module sdram_probe (
     input logic clk_core,
@@ -9,6 +10,9 @@ module sdram_probe (
     input logic launched,
     input logic launch_ready,
     input logic port_full,
+    input logic [3:0] allowed,  // for each core: its request could go
+    input logic [3:0] taken,  // it goes
+    input logic [3:0] blocked,  // its request waits for an atomic addition to the same word
     input logic crossing_full,
     input logic core_half,
     input logic display_half,
@@ -40,15 +44,18 @@ module sdram_probe (
   logic running, refreshing;
   int port;  // too many requests of all users have no answer
   int crossing;  // the queue between the clocks takes no request
+  int other, same_word;  // of all cores together: another core goes first, or `blocked`
 
   always @(posedge clk_core)
     if (file != 0) begin
       if (launched) begin
         running <= 1'b1;
-        {port, crossing} <= '0;
+        {port, crossing, other, same_word} <= '0;
       end else if (running) begin
         if (port_full) port <= port + 1;
         if (crossing_full) crossing <= crossing + 1;
+        if (taken != '0) other <= other + $countones(allowed & ~taken);
+        same_word <= same_word + $countones(blocked);
         if (launch_ready) begin
           running <= 1'b0;
           $fdisplay(file, "launch\nport %0d\ncrossing %0d", port, crossing);
@@ -57,6 +64,7 @@ module sdram_probe (
           $fdisplay(file, "turn %0d\nidle %0d", counts.turn, counts.idle);
           $fdisplay(file, "core %0d\ndisplay %0d", counts.core, counts.display);
           $fdisplay(file, "rows %0d", counts.rows);
+          $fdisplay(file, "other %0d\nsame_word %0d", other, same_word);
         end
       end
     end
@@ -85,6 +93,9 @@ bind shader_unit sdram_probe sdram_limits (
     .launched(launch_valid && launch_ready),
     .launch_ready,
     .port_full(!shared.has_room),
+    .allowed(4'(shared.allowed[USERS-1:CORE])),
+    .taken(4'(shared.taken[USERS-1:CORE])),
+    .blocked(4'(shared.valid[USERS-1:CORE] & shared.conflict[USERS-1:CORE])),
     .crossing_full(out_valid && !out_ready),
     .core_half(memory.request_valid && memory.half_ready),
     .display_half(display_valid && display_ready),

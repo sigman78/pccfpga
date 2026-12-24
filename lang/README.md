@@ -3,7 +3,7 @@
 A small language with a syntax like C, for pixel shaders on the shader unit and for general kernels (DEC-087). The
 compiler picks instructions and registers, and finds out what has to run only once for 8 threads.
 
-**Status:** both work in the simulator and in simulation of the RTL. Nothing compiled has run on the board yet. The plan is
+**Status:** both work in the simulator, in simulation of the RTL and on the board. The plan is
 `docs/proposals/ISS-050-kernel-language.md`.
 
 ```c
@@ -204,20 +204,21 @@ nothing of warps and registers, and the same shader written by hand. Random prog
 nested control flow in combinations that nobody would write. `tests/test_lang_kernels.py` does the same for kernels, and
 compares all of memory.
 
-**How fast it is:** cycles of the shader unit in simulation of the RTL, compared with the version by hand.
-`just measure --compiled` repeats this, and `--board PORT` does it on the board, where nothing compiled has run yet.
+**How fast it is:** cycles on the board, compared with the version by hand, with small images.
+`just measure --compiled --board PORT` repeats this, and without `--board` it does so in simulation of the RTL. The
+board gave the right results for all of these programs, and at 320 × 240 pixels the same images as the simulator.
 
-| Program | By hand | Compiled | Change | Estimated change (SIM-014) |
-| :--- | ---: | ---: | ---: | ---: |
-| `gradient` | 16,258 | 15,173 | -6.7% | -8.8% |
-| `plasma` | 58,963 | 41,033 | -30.4% | -30.6% |
-| `blobs` | 70,411 | 47,882 | -32.0% | -32.0% |
-| `julia` | 110,475 | 101,778 | -7.9% | -7.9% |
-| `ball` | 112,092 | 94,921 | -15.3% | -15.3% |
-| `lattice` | 778,871 | 563,300 | -27.7% | -27.7% |
-| `matmul` | 210,469 | 200,293 | -4.8% (-1.4% against `matmul_tuned`) | -5.0% |
-| `histogram` | 50,729 | 50,767 | +0.1% | +0.1% |
-| `sobel` | 96,143 | 92,908 | -3.4% | -4.0% |
+| Program | By hand, one core | Compiled | Change | Estimated change (SIM-014) | By hand, two cores | Compiled | Change |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gradient` | 15,293 | 15,171 | -0.8% | -0.9% | 14,739 | 14,595 | -1.0% |
+| `plasma` | 57,467 | 41,707 | -27.4% | -27.8% | 32,147 | 23,566 | -26.7% |
+| `blobs` | 68,576 | 46,935 | -31.6% | -31.7% | 38,282 | 26,544 | -30.7% |
+| `julia` | 106,629 | 97,746 | -8.3% | -8.3% | 58,378 | 53,572 | -8.2% |
+| `ball` | 110,082 | 92,613 | -15.9% | -15.8% | 60,435 | 51,015 | -15.6% |
+| `lattice` | 776,837 | 559,029 | -28.0% | -28.0% | 417,695 | 300,661 | -28.0% |
+| `matmul` | 184,774 | 182,006 | -1.5% | -1.5% | 97,889 | 96,209 | -1.7% |
+| `histogram` | 50,118 | 49,963 | -0.3% | -0.2% | 26,983 | 26,407 | -2.1% |
+| `sobel` | 92,563 | 87,783 | -5.2% | -4.4% | 47,529 | 45,141 | -5.0% |
 
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
 - **Kernels that use memory gain little.** `histogram` waits for `ATOM_ADD` in half of all cycles, and `matmul` for memory

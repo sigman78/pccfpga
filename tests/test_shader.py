@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from lang.shader import CompiledShader
 from shader.board import Board, BoardError
 from shader.gallery import SHADERS
 from shader.toy import Shader, Toy, Uniform
@@ -32,6 +33,7 @@ from tools import bitstream, bottlenecks, study_limits, study_memory, toolchain
 from tools.rtl_trace import Setup
 
 needs_tools = pytest.mark.skipif(not cosim.available(), reason="needs the tools and a compiler")
+ROOT = Path(__file__).resolve().parent.parent
 FREE = 0x300000  # memory that no shader uses
 
 
@@ -212,10 +214,15 @@ def test_the_unit_recovers_from_a_fault(tmp_path):
     assert result.images[0] == simulate(SHADERS["gradient"], 320, 240, 9)[0]
 
 
-def test_plasma_has_no_block_in_the_middle():
+@pytest.mark.parametrize(
+    "shader",
+    [SHADERS["plasma"], CompiledShader.load(ROOT / "shader" / "plasma.pcc")],
+    ids=("hand", "pcc"),
+)
+def test_plasma_has_no_block_in_the_middle(shader):
     """Squares below 2**-14 count as 0, which once gave 4 x 4 pixels in the middle one color."""
     width, height = 320, 240
-    pixels, _ = simulate(SHADERS["plasma"], width, height)
+    pixels, _ = simulate(shader, width, height)
 
     def jump(at: int, other: int) -> int:
         shifts = (0, 8, 16)

@@ -8,7 +8,7 @@ module ulx3s_shader
     parameter target_t TARGET = DEFAULT_TARGET,
     parameter int unsigned PHYS_LANES = 4,
     parameter int unsigned SCALE = 2,
-    parameter int unsigned CORES = 1,
+    parameter int unsigned CORES = 2,
     parameter int unsigned COUNTERS = 1,
     parameter int unsigned CORE_HZ = 75_000_000,
     parameter int unsigned PLL_REFERENCE = 1,

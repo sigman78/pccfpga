@@ -139,6 +139,7 @@ def run(
     core_hz: int = 80_000_000,
     buttons: int = 0,
     times: bool = False,
+    sdram: bool = False,
     show: bool = False,
     relaxed: dict[str, int] | None = None,
     cores: int = 1,
@@ -147,7 +148,7 @@ def run(
 
     With `show`, the display reads buffer 0 all the time, even if no image was drawn.
     `relaxed` runs a copy of the unit with other limits: the plusargs of tb/limits.patch.
-    Both `times` and `relaxed` are only for one core.
+    Both `times` and `relaxed` are only for one core. `sdram` needs only the probe of the SDRAM.
     """
     if (times or relaxed is not None) and cores > 1:
         raise ValueError("the probes and tb/limits.patch are for one core")
@@ -157,8 +158,9 @@ def run(
     outcome, log = folder / "result.pickle", folder / "bench.log"
     outcome.unlink(missing_ok=True)
     (folder / "job.pickle").write_bytes(pickle.dumps((steps, scale, buttons)))
-    probes = {name: folder / f"{name}.txt" for name in PROBED}
-    plusargs = [f"+{name}={path}" for name, path in probes.items()] if times else []
+    names = PROBED if times else ("sdram",) if sdram else ()
+    probes = {name: folder / f"{name}.txt" for name in names}
+    plusargs = [f"+{name}={path}" for name, path in probes.items()]
     plusargs += ["+show"] if show else []
     plusargs += [f"+{name}={value}" for name, value in (relaxed or {}).items()]
     with suppress(SystemExit, RuntimeError):  # what counts is the result that the bench writes
@@ -176,11 +178,12 @@ def run(
         text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else "(no log)"
         raise RuntimeError(f"the test bench stopped without a result:\n{text[-4000:]}")
     result: Result = pickle.loads(outcome.read_bytes())
-    if times and not result.error:
-        result.times = read_times(probes["times"])
-        result.limits = read_limits(probes["limits"])
+    if probes and not result.error:
         result.sdram = read_limits(probes["sdram"])
-        result.states = read_states(probes["states"])
+        if times:
+            result.times = read_times(probes["times"])
+            result.limits = read_limits(probes["limits"])
+            result.states = read_states(probes["states"])
         for path in probes.values():
             path.unlink()
     return result

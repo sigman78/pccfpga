@@ -171,7 +171,7 @@ def build(
     need: int,
     check: bool = False,
     count: bool = True,
-    cores: int = 1,
+    cores: int = 2,
 ) -> tuple[bool, Path | None]:
     """Whether enough placements reach every clock, and the bitstream of the best one."""
     folder = BUILD / name
@@ -242,7 +242,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--mhz", type=float, default=75, help="clock of the core (default 75)")
     parser.add_argument("--lanes", type=int, default=4, choices=(2, 4))
-    parser.add_argument("--cores", type=int, default=1, choices=(1, 2), help="default 1")
+    parser.add_argument("--cores", type=int, default=2, choices=(1, 2), help="default 2")
     parser.add_argument("--scale", type=int, default=2, choices=(1, 2), help="1: 640 x 480 pixels")
     parser.add_argument("--no-counters", action="store_true", help="leave out the counters")
     parser.add_argument("--seeds", type=int, default=8, help="number of placements (default 8)")

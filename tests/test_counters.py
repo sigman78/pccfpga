@@ -143,7 +143,7 @@ def test_a_trace_has_the_counters(tmp_path):
 def test_measure(tmp_path, capsys):
     """The counters are the same in each run, and tables show what has changed."""
     path = tmp_path / "before.json"
-    assert measure.main(["bfs", "shader-gradient", "-o", str(path)]) == 0
+    assert measure.main(["bfs", "shader-gradient", "--cores", "1", "-o", str(path)]) == 0
     assert "another order of the warps than in the simulator: bfs" in capsys.readouterr().out
     before = measure.load(path)
     [again] = measure.measure_all(["shader-gradient"])
@@ -193,12 +193,43 @@ def test_compiled_kernels_are_not_slower_than_by_hand():
 
 
 @needs_tools
-def test_page_of_the_board():
-    """The page is current for these kernels: their cycles in simulation are still the same."""
-    page = measure.PAGE.read_text(encoding="utf-8").splitlines()
-    for found in measure.measure_all(["bfs", "scan_shuffle", "shader-gradient"]):
-        [row, *_] = [line.split(" | ") for line in page if line.startswith(f"| {found.name} |")]
-        assert row[2] == f"{found.counts.cycles:,}", "run `just measure`, also with --board, --page"
+@pytest.mark.parametrize("cores", [1, 2])
+def test_the_baseline_is_current(cores):
+    """The cycles of these programs in simulation are still the same."""
+    baseline = measure.load(measure.BASELINE / f"unit-{cores}.json")
+    names = ["bfs", "scan_shuffle", "shader-gradient", "stress/histogram.pcc"]
+    for found in measure.measure_all(names, cores=cores):
+        old = "run `just measure --all`, with --cores 1 and 2 and with --board, and then --page"
+        assert found == baseline[found.name], old
+
+
+@needs_tools
+@pytest.mark.parametrize("cores", [1, 2])
+def test_what_the_sdram_does(cores):
+    """The probe of the SDRAM and the counters of all cores see the same."""
+    [bfs, image] = measure.measure_all(["bfs", "shader-gradient"], cores=cores)
+    for found in (bfs, image):
+        sdram = found.sdram
+        parts = ("moving", "refresh", "row", "turn", "idle")
+        assert sum(sdram[name] for name in parts) == sdram["all"]
+        assert sdram["display"] == 0 and abs(sdram["core"] - sdram["moving"]) <= 16
+        assert 0 < sdram["rows"] < sdram["core"]
+        assert (sdram["other"] > 0) == (cores == 2)
+    # Only the atomic additions of several cores are done outside of them.
+    assert (bfs.sdram["same_word"] > 0) == (cores == 2) and image.sdram["same_word"] == 0
+
+
+def test_page_of_the_baseline(monkeypatch, tmp_path):
+    assert set(measure.RUNS) == {file.stem for file in measure.BASELINE.glob("*.json")}
+    page = measure.PAGE.read_text(encoding="utf-8")
+    monkeypatch.setattr(measure, "PAGE", tmp_path / "page.md")
+    before = {name: (measure.BASELINE / f"{name}.json").read_text() for name in measure.RUNS}
+    monkeypatch.setattr(measure, "BASELINE", tmp_path)
+    measure.write_page(measure.ROOT / "docs" / "targets" / "ecp5" / "baseline")
+    assert (tmp_path / "page.md").read_text(encoding="utf-8") == page
+    assert before == {name: (tmp_path / f"{name}.json").read_text() for name in measure.RUNS}
+    with pytest.raises(ValueError, match="no run of all programs in board-1.json"):
+        measure.write_page(tmp_path / "none")
 
 
 @needs_tools
@@ -206,8 +237,8 @@ def test_measure_finds_wrong_results():
     shader_sim.build(*unit_run.UNIT)
 
     def broken(words, kernel, base, image):
-        counts, result = measure.Simulated()(words, kernel, base, image)
-        return counts, bytes(len(result))
+        counts, result, sdram = measure.Simulated()(words, kernel, base, image)
+        return counts, bytes(len(result)), sdram
 
     with pytest.raises(RuntimeError, match="is wrong"):
         measure.measure("scan_shuffle", broken)
@@ -215,8 +246,8 @@ def test_measure_finds_wrong_results():
         measure.measure("shader-gradient", broken)
 
     def lazy(words, kernel, base, image):
-        counts, result = measure.Simulated()(words, kernel, base, image)
-        return replace(counts, events=counts.events | {"stores": 1}), result
+        counts, result, sdram = measure.Simulated()(words, kernel, base, image)
+        return replace(counts, events=counts.events | {"stores": 1}), result, sdram
 
     with pytest.raises(RuntimeError, match="1 stores, but 864 expected"):
         measure.measure("shader-gradient", lazy)
