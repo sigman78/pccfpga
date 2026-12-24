@@ -139,12 +139,14 @@ counters.
 - **Since DEC-088 and DEC-089,** all 8 placements reach every clock, for 75 MHz (core 78.0 / 80.9 / 84.9) and for 80
   MHz (81.9 / 85.2 / 87.7). The unit has 29,908 LUTs, 14,179 flip-flops and 44 EBRs, with the counters. Without the
   counters, which is another synthesis, all 8 do as well (76.8 / 86.1 / 88.3 for 75 MHz).
-- **Two cores (DEC-090), the default, are nearly as fast as one.** All 8 placements for 75 MHz reach every clock (core
-  80.6 / 81.6 / 82.4), and 6 of 8 for 80 MHz (75.8 / 81.4 / 85.2). They need 58,407 LUTs (70%), 26,707 flip-flops, 85
-  EBRs and 48 multipliers. Without the counters, all 8 for 75 MHz do (78.2 / 79.8 / 81.4). With the same source, all 8
-  of a single core do (81.1 / 83.7 / 88.8), with 30,383 LUTs, 14,270 flip-flops and 44 EBRs. The board ran all kernels
-  and shaders with two cores at both clocks. The vGPRs of the second core need fixed places, too: when the placer
-  chose them, 2 of 6 placements were fast enough.
+- **Two cores (DEC-090), the default, are nearly as fast as one.** For 75 MHz, 7 of 8 placements reach every clock (core
+  75.0 / 82.1 / 86.4), and the last one misses it by less than 0.1 MHz. They need 58,287 LUTs (70%), 26,707 flip-flops,
+  85 EBRs and 48 multipliers. With the same source, all 8 of a single core do (75.8 / 82.5 / 84.9), with 30,198 LUTs,
+  14,246 flip-flops and 44 EBRs. An earlier synthesis, in which a single core still had parts for several, reached 80.6
+  / 81.6 / 82.4 with two cores and 81.1 / 83.7 / 88.8 with one. For 80 MHz, 6 of 8 did with two (75.8 / 81.4 / 85.2),
+  and without the counters all 8 for 75 MHz (78.2 / 79.8 / 81.4). The board ran all kernels and shaders with two cores at
+  both clocks. The vGPRs of the second core need fixed places, too: when the placer chose them, 2 of 6 placements were
+  fast enough.
 - **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement
