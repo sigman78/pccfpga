@@ -170,6 +170,8 @@ counters.
   every clock (73.8 / 78.9 / 80.5).
 - **With two ways in the cache for `GLOB` (DEC-105),** two cores need 69,937 LUTs (84%), 32,501 flip-flops, 105 EBRs and 48
   multipliers. All 8 placements reach every clock (76.9 / 79.2 / 83.5). The tag comparison is not among the slowest paths.
+  With one core, only 3 of 24 placements do (62.1 / 72.8 / 77.1), with 35,672 LUTs, 17,117 flip-flops and 54 EBRs. The
+  paths that are too slow go through the counters and the dispatcher. So one core is only for measurements.
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement
