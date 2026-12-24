@@ -13,7 +13,7 @@ from lang.listing import kernel_listing
 from lang.source import CompileError, Source
 from sim.memory import Memory
 from sim.sanitizers import MemoryFault
-from stress import histogram, sobel
+from stress import histogram, raster, sobel
 from stress.host import Host
 from tests.test_lang import RandomFlow, RandomPairs
 
@@ -76,7 +76,7 @@ def test_matmul():
     assert steps[0] <= 1.1 * steps[1] and steps[0] != steps[1]
 
 
-@pytest.mark.parametrize("module", [histogram, sobel])
+@pytest.mark.parametrize("module", [histogram, raster, sobel])
 def test_stress_kernels(module):
     """The host launches the compiled kernels in place of the ones by hand."""
     kernels = CompiledKernel.load_all(Path(module.__file__).with_suffix(".pcc"))

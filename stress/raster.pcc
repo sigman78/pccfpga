@@ -1,0 +1,79 @@
+// Draws flat triangles in tiles, with a depth test and a brightness that changes across each one.
+//
+// `binning` lists the triangles of each tile of 16 x 16 pixels, and `tile` draws a tile in LDS.
+
+// Lists each triangle in the tiles that its box touches. A box has 4 bytes, in pixels.
+kernel void binning(global u8 *boxes, global u32 *counts, global u32 *bins, i32 capacity) {
+    i32 t = column;
+    if (t >= capacity) return;
+    i32 left = i32(boxes[4*t] >> 4);
+    i32 top = i32(boxes[4*t + 1] >> 4);
+    i32 right = i32(boxes[4*t + 2] >> 4);
+    i32 bottom = i32(boxes[4*t + 3] >> 4);
+    for (i32 y = top; y <= bottom; y++) {
+        for (i32 x = left; x <= right; x++) {
+            i32 bin = 4*y + x;
+            bins[bin * capacity + i32(atomic_add(counts[bin], 1))] = u32(t);
+        }
+    }
+}
+
+// A * x + C of a plane, which holds for all rows. All products here round down, not to nearest.
+q16_16 along(global i32 *records, uniform i32 at, q16_16 x) {
+    return q16_16.fma(q8_24.bits(records[at]), x, q16_16.bits(records[at + 2]));
+}
+
+// A record has 16 words: A, B and C of three edges, of the depth and of the brightness, then a color.
+// Each thread draws 4 pixels of a column.
+kernel void tile(global i32 *records, global u32 *counts, global u32 *bins, i32 capacity,
+                 global u32 *image, global u32 *keys) {
+    shared u32 colors[256];
+    shared u32 nearest_key[256];  // depth in the upper half, and then the number of the triangle
+    i32 mine = 16 * thread_y + thread_x;
+    for (i32 n = 0; n < 4; n++) {
+        colors[mine + 64*n] = 0xFF281C14;
+        nearest_key[mine + 64*n] = 0xFFFFFFFF;
+    }
+    uniform i32 bin = 4 * workgroup_y + workgroup_x;
+    uniform i32 listed = i32(counts[bin]);
+    q16_16 x = q16_16(column) + 0.5;
+    i32 first_row = 16 * workgroup_y + thread_y;  // a tile has 16 rows, but only 4 rows of threads
+    q16_16 first_y = q16_16(first_row) + 0.5;
+    for (i32 n = 0; n < listed; n++) {
+        uniform u32 t = bins[bin * capacity + n];
+        uniform i32 at = 16 * i32(t);
+        q16_16 edge0 = along(records, at, x);
+        q16_16 edge1 = along(records, at + 3, x);
+        q16_16 edge2 = along(records, at + 6, x);
+        q16_16 depth = along(records, at + 9, x);
+        q16_16 light = along(records, at + 12, x);
+        uniform q8_24 down0 = q8_24.bits(records[at + 1]);
+        uniform q8_24 down1 = q8_24.bits(records[at + 4]);
+        uniform q8_24 down2 = q8_24.bits(records[at + 7]);
+        uniform q8_24 down_depth = q8_24.bits(records[at + 10]);
+        uniform q8_24 down_light = q8_24.bits(records[at + 13]);
+        uniform u32 color = u32.bits(records[at + 15]);
+        q16_16 y = first_y;
+        for (i32 line = 0; line < 4; line++) {
+            // Inside if the least of the three is
+            if (min(min(q16_16.fma(down0, y, edge0), q16_16.fma(down1, y, edge1)),
+                    q16_16.fma(down2, y, edge2)) >= 0.0) {
+                u32 far = u32(i32(max(q16_16.fma(down_depth, y, depth), 0.0)));
+                u32 key = far << 16 | t;
+                if (key < nearest_key[mine + 64*line]) {
+                    nearest_key[mine + 64*line] = key;
+                    q16_16 bright = q16_16.fma(down_light, y, light);
+                    colors[mine + 64*line] = rgb8(i32.mul.rnd(i32(color & 255), bright),
+                                                  i32.mul.rnd(i32(color >> 8 & 255), bright),
+                                                  i32.mul.rnd(i32(color >> 16 & 255), bright));
+                }
+            }
+            y += 4.0;
+        }
+    }
+    for (i32 n = 0; n < 4; n++) {
+        i32 out = (first_row + 4*n) * 64 + column;
+        image[out] = colors[mine + 64*n];
+    }
+    for (i32 n = 0; n < 4; n++) keys[(first_row + 4*n) * 64 + column] = nearest_key[mine + 64*n];
+}

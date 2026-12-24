@@ -29,7 +29,7 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `particles` | 3 | 256 particles with mass, pulled and pushed by 4 centers, 64 × 48 image with trails | `SFU.rsq` in nested loops, bounces that few lanes take, `ATOM_ADD` on crowded pixels |
 | `mesh` | 3 | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |
 
-`histogram.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
+`histogram.pcc`, `raster.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
 `particles` and `mesh` exist only in that language. The findings below are older than these two.
 
 ## Columns

@@ -252,10 +252,13 @@ compares all of memory.
 | `matmul` | 210,469 | 200,293 | -4.8% (-1.4% against `matmul_tuned`) | -5.0% |
 | `histogram` | 50,729 | 50,767 | +0.1% | +0.1% |
 | `sobel` | 96,143 | 92,908 | -3.4% | -4.0% |
+| `raster` | 110,118 | 113,093 | +2.7% | +1.5% |
 
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
 - **Kernels that use memory gain little.** `histogram` waits for `ATOM_ADD` in half of all cycles, and `matmul` for memory
   in 29%. No order of instructions changes that.
+- **`raster` is slower than by hand.** For each row of a triangle, the compiler moves three pointers into `LDS` where one
+  would do. Written with `&&` for the three edges, and with `y` computed from the loop counter, it was 16% slower.
 - **`julia`, `ball` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 
