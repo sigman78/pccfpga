@@ -330,7 +330,7 @@ def test_a_finished_load_is_not_starved(target, tmp_path):
     ],
 )
 def test_only_a_register_needs_the_write_port(target, access, waits, tmp_path):
-    """DEC-087: an access without a destination finishes while the pipeline writes in each cycle."""
+    """DEC-088: an access without a destination finishes while the pipeline writes in each cycle."""
     busy = "\n".join(f"ADD.u32 v{n % 6}, sr_lane_id, s0" for n in range(30))
     source = f"MOVI s2, {BASE}\nMOVI s0, 1\nSHL.u32 v7, sr_tid_x, c_two\n{access}\n{busy}\nEXIT"
     run_source(source, tmp_path, target=target, block=(64, 1), vgprs=8, times=True)

@@ -24,7 +24,7 @@ a thick line is a queue with its size, and a dotted line is a signal back.
 - **A branch**, or an instruction that writes `EXEC`, stops fetch for its warp until x1.
 - **Memory results** have no write port of their own. They wait for a cycle in which no other instruction writes, and
   after 8 cycles they stop the pipeline to get one. A store, or an `ATOM_ADD` without a destination, writes nothing
-  and does not wait (DEC-087).
+  and does not wait (DEC-088).
 
 ## Memory path
 `rtl/lsu.sv`, then `rtl/shader/memory_port.sv` and `rtl/shader/sdram_port.sv`.
@@ -56,7 +56,7 @@ Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What th
 `docs/targets/ecp5/bottlenecks.md`, and what a larger limit would gain in `docs/targets/ecp5/limits.md`.
 
 ## Several cores
-`shader_unit` has one core by default. With `CORES` = 2, both run the same launch (DEC-089):
+`shader_unit` has one core by default. With `CORES` = 2, both run the same launch (DEC-090):
 
 - **The next workgroup goes to the core that has room for it.** Both dispatchers count through the same workgroups in
   row-major order. A core with enough free slots claims the next one, but only in its own turn, once every 4 cycles.
@@ -80,7 +80,7 @@ Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What th
 - **Each warp remembers what it waited for.** From the end of a wait to the first beat it takes about 4 cycles more, and
   they belong to that wait.
 - **A warp behind a branch can wait for memory.** If all its entries in the scoreboard are in use and the oldest is an
-  access, that access counts and not the branch. Before DEC-087 it was the branch.
+  access, that access counts and not the branch. Before DEC-088 it was the branch.
 - **Only 6 bits of each counter are in flip-flops.** They are added to 32-bit totals in one block RAM, one counter in each
   cycle. 34 whole counters in flip-flops took 2,700 LUTs instead of 1,400.
 - **Their cost in clock is in `docs/targets/ecp5/README.md`**, and what they say about real kernels on the board in

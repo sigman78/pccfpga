@@ -1,0 +1,230 @@
+# Kernel Language
+
+A small language with a syntax like C, for pixel shaders on the shader unit and for general kernels (DEC-087). The
+compiler picks instructions and registers, and finds out what has to run only once for 8 threads.
+
+**Status:** both work in the simulator and in simulation of the RTL. Nothing compiled has run on the board yet. The plan is
+`docs/proposals/ISS-050-kernel-language.md`.
+
+```c
+// A colorful pattern of three moving waves: along x, along y and around the middle.
+pixel u32 plasma(f16 x, f16 y) {
+    f16 distance = sqrt(x*x + y*y);
+    f16 wave = sin(x * 1.5 + phase(0.17))
+             + sin(y * 1.25 + phase(0.11))
+             + sin(distance * -3.0 + phase(0.31));
+    return rainbow(wave * 0.25 + phase(0.05));
+}
+```
+
+```text
+just shader shader/plasma.pcc --time 3                       draw one image with the simulator
+just shader shader/plasma.pcc --board /dev/ttyUSB0           run it on the board
+just compile shader/plasma.pcc                               show its instructions, next to the source
+just compile stress/histogram.pcc                            the same for each kernel of a file
+```
+
+## A pixel shader
+- One function `pixel u32 name(f16 x, f16 y)` computes the color of a pixel. `x` and `y` are 0 in the middle, and the
+  image is 1 high.
+- Other functions, before or after it. Each call is inlined, so a function must not call itself. Every way through a
+  function must end with `return`, unless it is `void`.
+- `param f16 zoom = 1.5;` is a shader parameter: a value that the host may change at any time.
+- A comment in the first line says what the shader shows.
+
+## A kernel
+```c
+kernel void count(global u8 *pixels, global u32 *bins) {
+    shared u32 mine[256];
+    for (i32 n = 0; n < 4; n++) mine[thread + 64 * n] = 0;
+    barrier();
+    for (i32 n = 0; n < 16; n++)
+        atomic_add(mine[pixels[workgroup_x * 1024 + 64 * n + thread]], 1);
+    barrier();
+    for (i32 n = 0; n < 4; n++) atomic_add(bins[thread + 64 * n], mine[thread + 64 * n]);
+}
+```
+
+- **A file** holds one or more functions `kernel void name(...)`, and other functions as above. Those may be `void` too.
+- **Parameters** are the words that the host passes, in this order: arrays as `global T *name`, and single numbers. A
+  number is the same for all threads.
+- **`shared T name[N];`** is an array in `LDS` that a workgroup shares. It stands in the kernel itself, and `N` is a
+  constant. It holds nothing at the start.
+- **Elements** are `u32`, `i32`, `q16_16`, `q8_24`, `f16`, and `u16`, `i16`, `u8`, `i8`. The last four are read as `u32`
+  or `i32`, and only their low bits are written.
+- **An array is no value.** It can be passed to a function, but there is no arithmetic with pointers.
+- **`atomic_add(a[i], b)`** adds to a `u32` or `i32`, and gives the old value.
+- **`barrier()`** waits for all threads of the workgroup. All of them must get there, so it is an error below a varying
+  condition, or after some threads may have left with `return` or `break`.
+- **The compiler does not check an index.** The simulator stops at an access outside of all buffers. The hardware
+  notices it only for `shared` arrays, at the end of the workgroup's `LDS` (ARCH-052).
+
+| Values that every function can read | Meaning |
+| :--- | :--- |
+| `column`, `row` | Position of the thread in the whole grid |
+| `thread_x`, `thread_y`, `thread` | Position in its workgroup, and its number there |
+| `workgroup_x`, `workgroup_y` | Position of the workgroup in the grid |
+| `workgroup_width`, `workgroup_height` | Size of a workgroup in threads |
+
+All of them are `i32`. Python launches a kernel like one written by hand:
+
+```python
+count = CompiledKernel.load(Path("stress/histogram.pcc"), "count")
+host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
+```
+
+## Types
+`u32`, `i32`, `f16`, fixed-point `q16_16` and `q8_24`, and `bool`. Nothing is converted by itself: write `a != 0` for a
+condition, and `c ? 1 : 0` for a number.
+
+| Write | For |
+| :--- | :--- |
+| `i32(a)`, `i32.rnd(a)`, `i32.sat(a)`, `i32.rnd.sat(a)` | A conversion that rounds down or half up, and wraps or clamps |
+| `u32.bits(a)` | The same bits as another type |
+| `uniform f16 a = ...;` | A promise that `a` is the same for 8 neighboring pixels. The compiler checks it. Without `uniform`, it finds out by itself |
+
+## Vectors
+`vec2`, `vec3` and `vec4` hold 2 to 4 `f16`:
+
+```c
+vec3 normal = normalize(from - center);
+f16 shade = max(dot(normal, light), 0.0);
+vec2 floor_xz = to.xz * s + from.xz;
+color.r += 0.5;
+```
+
+- **Make one** with `vec3(x, y, 1.0)`, `vec3(a.xy, 1.0)`, or `vec3(0.0)` for the same number three times.
+- **Elements** are `.xyzw` or `.rgba`, one or more in any order. An assignment can change some of them.
+- **`+ - * /` and the functions for `f16`** work on each element. A single number goes with every element: `v * 2.0`.
+- **They cost nothing.** Each element is a value of its own, and those that nobody reads are not computed.
+
+## Control flow
+`if`, `else`, `for`, `while`, `do`, `break`, `continue` and `return` work as in C, also when neighboring pixels go
+different ways:
+
+```c
+u32 count = 0;
+while (count < 32) {
+    q8_24 xx = zx * zx;
+    q8_24 yy = zy * zy;
+    if (xx + yy > 4.0) break;        // some pixels stop here, and the others go on
+    zy = (zx + zx) * zy + imaginary;
+    zx = xx - yy + real;
+    count++;
+}
+```
+
+- **What it costs:** 8 pixels run together. If they disagree about an `if`, both sides run one after the other. A loop
+  runs until the last of the 8 pixels leaves it.
+- **`uniform` after a varying condition:** a variable that only some pixels change is varying from there on. So is a
+  counter after a loop that pixels leave in different rounds, although it is uniform inside the loop.
+- **A variable needs a value on every way** to the place that reads it. The compiler checks this.
+- **There is no code after** `return`, `break` or `continue` in the same block.
+
+## Literals
+| Type | Suffix |
+| :--- | :--- |
+| `u32`, `i32`, `f16` | `7_u32`, `255_i32`, `1.5_f16` |
+| `q16_16` | `3.2_q16`, `3.2_q16.16` or `3.2_q16_16` |
+| `q8_24` | `0.25_q8`, `0.25_q8.24` or `0.25_q8_24` |
+
+- **Without a suffix,** a literal takes the type that is needed: `x * 1.5`. If nothing says which, it needs a suffix.
+- **Constants without a type are exact:** `1.0 / 3.0` is a third, and `7 / 2` is 3.5. They are rounded once, to the
+  nearest value of the type they get. A fraction as an integer and a value out of range are errors.
+
+## Values that every function of a pixel shader can read
+| Name | Type | Meaning |
+| :--- | :--- | :--- |
+| `column`, `row` | `i32` | The pixel, counted from the top left |
+| `width`, `height` | exact constant | Size of the image |
+| `frame`, `buttons` | `u32` | Number of the image, and the buttons of the board |
+| `time` | `q16_16` | Seconds |
+
+## Operators and functions
+Operators are those of C: `+ - * / % & | ^ ~ << >>`, `== != < <= > >=`, `&& || !` and `c ? a : b`. Assignments with
+`=`, `+=`, `++` and so on are statements.
+
+| Function | Result |
+| :--- | :--- |
+| `min(a, b)`, `max(a, b)`, `clamp(a, low, high)`, `abs(a)` | For every type |
+| `floor(a)`, `fract(a)` | For `f16` and fixed-point |
+| `sin(a)`, `cos(a)`, `sqrt(a)`, `rcp(a)`, `rsq(a)` | `f16`. `rcp` is 1 / a and `rsq` is 1 / sqrt(a) |
+| `mix(a, b, t)`, `fma(a, b, c)` | `f16`: from `a` to `b`, and `a * b + c` rounded once |
+| `q8_24.mul(a, b)`, `i32.fma.rnd(a, b, c)` | Fixed-point with mixed formats. The name says the type of the result |
+| `dot(a, b)`, `length(a)`, `normalize(a)` | For vectors. `normalize` of a vector with length 0 is NaN |
+| `rgb8(r, g, b)` | A color from three `i32`, cut off at 0 and 255 |
+| `phase(speed)`, `wave(speed, size, middle, turn)` | Values that change with the time |
+| `rgb(color)`, `levels(r, g, b)` | A color from a `vec3` between 0 and 1, or from three `f16` between 0 and 255 |
+| `rainbow(a)`, `palette(a, r, g, b)` | A color that goes around with `a` |
+
+The last three rows are written in the language itself: [`prelude.pcc`](prelude.pcc).
+
+## Where it differs from C
+| Topic | Rule |
+| :--- | :--- |
+| `sin`, `cos` | Take turns, not radians: `sin(0.25)` is 1 |
+| `i32(a)` | Rounds down: `i32(-0.5_f16)` is -1 |
+| `7 / 2` | Is 3.5, because constants are exact. `floor(7 / 2)` is 3 |
+| `a / b` | `f16`, rounded twice, or `u32` by a constant. There is no divider for anything else |
+| `a % b` | Only `u32` by a power of 2 |
+| `a * b + c` | May be rounded once, as one `FMA`. `fma` always is |
+| `a + 0.0`, `a - 0.0`, `a * 1.0` | Are `a`, with no instruction. For `f16`, C would turn -0.0 into 0.0 in the first one, and the instruction would turn denormals into 0 and change the bits of a NaN |
+| Fixed-point `a * b` | Rounds half up. `T.mul` rounds down without `.rnd` |
+| `a << b` | Uses the low 5 bits of `b` |
+| `c ? a : b`, `a && b` | Both sides are computed, unless one uses memory. This changes no result, and `i < n && a[i] > 0` never reads out of range |
+
+## What the compiler does for speed
+| Where | What |
+| :--- | :--- |
+| Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
+| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else in the loop reads the counter |
+| Pixels | Draws 16 pixels in each round instead of 8, if the shader has no branches and the width is a multiple of 16. Each step in `f16` is then one `f16x2` instruction for both blocks |
+| Sums | Forms `FMA`. Adds the fixed and uniform parts of an integer or fixed-point sum first |
+| `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
+| Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |
+| `f16` | Does two equal operations with one `f16x2` instruction, if they do not need each other. Two values may share a register |
+
+**To help with `f16` pairs,** write the same steps for each value, as vectors do. Multiplying both by the same varying
+number needs one instruction more, to have that number twice. Constants cost nothing.
+
+**To stay without branches,** write `c ? a : b`, `min`, `max` and `clamp` instead of `if`. One `if` or loop
+that stays in the program makes the whole shader draw 8 pixels at a time.
+
+**To repeat a pattern in fixed-point,** choose the unit so that the pattern repeats where the 32 bits wrap around. Then
+nothing has to cut positions off. `shader/lattice.pcc` does this with `q8_24` and saves 6 of 25 instructions in each
+step.
+
+**The profile** is `four_lanes`, the board, unless you name another: `just compile FILE.pcc --costs ecp5_85f`, or
+`CompiledKernel(source, name, costs)`. Only the order of instructions depends on it, so a program gives the same result
+on every target. After new measurements in `spec/costs.yaml`, the compiler uses them by itself.
+
+## How the compiler is tested
+`tests/test_lang.py` compares three things on every bit: the compiled program in the simulator, an interpreter that knows
+nothing of warps and registers, and the same shader written by hand. Random programs do the first two, for operators and
+nested control flow in combinations that nobody would write. `tests/test_lang_kernels.py` does the same for kernels, and
+compares all of memory.
+
+**How fast it is:** cycles of the shader unit in simulation of the RTL, compared with the version by hand.
+`just measure --compiled` repeats this, and `--board PORT` does it on the board, where nothing compiled has run yet.
+
+| Program | By hand | Compiled | Change | Estimated change (SIM-014) |
+| :--- | ---: | ---: | ---: | ---: |
+| `gradient` | 16,258 | 15,173 | -6.7% | -8.8% |
+| `plasma` | 58,963 | 41,033 | -30.4% | -30.6% |
+| `blobs` | 70,411 | 47,882 | -32.0% | -32.0% |
+| `julia` | 110,475 | 101,778 | -7.9% | -7.9% |
+| `ball` | 112,092 | 94,921 | -15.3% | -15.3% |
+| `lattice` | 778,871 | 563,300 | -27.7% | -27.7% |
+| `matmul` | 210,469 | 200,293 | -4.8% (-1.4% against `matmul_tuned`) | -5.0% |
+| `histogram` | 50,729 | 50,767 | +0.1% | +0.1% |
+| `sobel` | 96,143 | 92,908 | -3.4% | -4.0% |
+
+- **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
+- **Kernels that use memory gain little.** `histogram` waits for `ATOM_ADD` in half of all cycles, and `matmul` for memory
+  in 29%. No order of instructions changes that.
+- **`julia` and `lattice` also use better math** than their versions by hand, which could do the same.
+- **The order of instructions** alone saves 0% to 3% of the cycles.
+
+`ball` rounds in other places than its version by hand, and `lattice` measures positions in other units. At 64 × 48
+pixels, at most 80 of 3072 in `ball` and 10 in `lattice` differ by more than 4 of 255. The other four are equal on every
+bit.

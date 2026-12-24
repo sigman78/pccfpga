@@ -160,6 +160,38 @@ def test_measure(tmp_path, capsys):
     assert row[3:] == ["+100.0%", "ANOTHER PROGRAM, wait slot +100%"]
 
 
+def test_table_of_compiled_kernels():
+    """Only those that were measured in both ways are in it."""
+    assert measure.COMPILED["stress/sobel.pcc"] == "sobel"
+    assert set(measure.COMPILED.values()) <= set(measure.ALL)
+    assert all((RTL.parent / file).is_file() for file in measure.COMPILED)
+    hand = measure.Measured("sobel", "", 1, example(), 200, {}, True)
+    faster = replace(hand, name="stress/sobel.pcc", estimate=150)
+    alone = replace(hand, name="shader/ball.pcc")
+    rows = measure.compiled_table([hand, faster, alone])
+    assert rows[1:] == [["stress/sobel.pcc", "170", "170", "+0.0%", "-25.0%"]]
+
+
+@pytest.mark.parametrize(
+    "name", ["shader/none.pcc", "shader/toy.py", "stress/bfs.pcc", "lang/prelude.pcc"]
+)
+def test_measure_refuses_other_files(name, capsys):
+    with pytest.raises(SystemExit):
+        measure.main([name])
+    assert f"unknown: {name}" in capsys.readouterr().err
+
+
+@needs_tools
+def test_compiled_kernels_are_not_slower_than_by_hand():
+    """On the RTL. Their results are checked as well."""
+    files = ["examples/matmul.pcc", "stress/sobel.pcc", "shader/plasma.pcc"]
+    names = [*files, *(measure.COMPILED[file] for file in files)]
+    found = measure.measure_all(names)
+    for compiled, hand in zip(found[:3], found[3:], strict=True):
+        assert compiled.programs != hand.programs
+        assert compiled.counts.cycles < hand.counts.cycles, compiled.name
+
+
 @needs_tools
 def test_page_of_the_board():
     """The page is current for these kernels: their cycles in simulation are still the same."""

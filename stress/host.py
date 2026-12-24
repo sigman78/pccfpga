@@ -4,11 +4,13 @@ A stress kernel module has STAGE, run(host) and reference(). Both functions retu
 must be equal.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+from lang.kernel import CompiledKernel
 from sim.asm import C, Kernel, Reg
 from sim.core import KernelDescriptor, read_hex, run, run_traced
 from sim.memory import Memory
@@ -38,12 +40,15 @@ class Host:
         seed: int | None = None,
         trace: Path | None = None,
         about: str = "",
+        instead: Sequence[CompiledKernel] = (),
     ):
         """`trace` is a path without suffix; launch 1 is traced to `<trace>-1.jsonl`, and so on.
 
         `about` goes into the traces: what the kernel does, in plain words.
+        `instead` are compiled kernels for the launches, in their order, in place of the ones given.
         """
-        self.about = about
+        self.about, self.instead = about, instead
+        stage = max([stage, *(kernel.stage for kernel in instead)])
         self.stage, self.target, self.seed, self.trace = stage, target, seed, trace
         self.memory = Memory()
         self.launches: list[Launch] = []
@@ -74,6 +79,12 @@ class Host:
         lds: int = 0,
     ) -> None:
         """Assemble and run a kernel, with `args` as the words of CONST (ARCH-041)."""
+        if self.instead:
+            kernel = self.instead[len(self.launches)]
+            if kernel.lds_bytes > lds:
+                raise ValueError(
+                    f"`{kernel.name}` needs {kernel.lds_bytes} bytes of LDS, not {lds}"
+                )
         program = kernel.program()
         descriptor = KernelDescriptor(
             block_dim=block,

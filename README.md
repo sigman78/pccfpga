@@ -44,6 +44,8 @@ just trace show squares
 | `just example NAME` | Draw an example into `build/`; `all` draws every one. See [`examples/README.md`](examples/README.md) |
 | `just stress` | Run small real workloads that stress the ISA. See [`stress/README.md`](stress/README.md) |
 | `just shader NAME` | Draw a pixel shader with the simulator or on a ULX3S board. See [`shader/README.md`](shader/README.md) |
+| `just shader FILE.pcc` | The same for a shader in the kernel language. See [`lang/README.md`](lang/README.md) |
+| `just compile FILE.pcc` | Show the instructions of such a shader, or of kernels in this language, next to their source lines |
 | `just sim FILE` | Run a `.s` or `.hex` kernel. `--trace` records it in `build/trace` |
 | `just bench --open` | Compare all these kernels on one page, with `--measure` or `--board PORT` also what limits them on the hardware: estimated time lines, occupancy, memory and use of the ISA. Also writes `build/bench.md` and `build/bench.json` for scripts and language models |
 | `just usage` | Show which parts of the ISA all these kernels use, and what they are missing |

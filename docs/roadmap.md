@@ -44,14 +44,27 @@ the six shaders keep up with the 59.5 images per second of the display, the frac
 marcher 9 (DEC-081, DEC-082). Every image that
 was read back from the board equals the simulator's.
 
+## Kernel language: done in the simulator
+A language with a syntax like C, and its compiler (DEC-087). `lang/README.md` describes what works today, and
+`docs/proposals/ISS-050-kernel-language.md` the plan.
+
+| Milestone | Content | State |
+| :---: | :--- | :--- |
+| L1 | Parser, types, straight-line code, `FMA`, registers, interpreter | **Done**: `gradient` and `plasma` equal those written by hand, bit for bit |
+| L2 | Work per row, common subexpressions | **Done**: so does `blobs` |
+| L3 | `if`, loops, `break`, `continue`, `return` | **Done**: `julia` equals the one by hand, `ball` and `lattice` differ only in rounding. |
+| L4 | Short `if`, reloading of constants, vectors, `just compile` | **Done** in the simulator: all six shaders work. Still to do: a run on the board |
+| L5 | General kernels with buffers, `LDS`, atomics and barriers | **Done** in the simulator: `matmul`, `histogram` and `sobel` give the results of their references |
+| L6 | Two `f16` in one instruction, regrouped sums, order of instructions | **Done** in simulation of the RTL: the six shaders take 0.8% to 13.9% fewer cycles than by hand, `matmul` 4.8% and `sobel` 2.6% fewer, and `histogram` as many. Still to do: a run on the board |
+
 ## Next
 Nothing here is decided. These are the steps with the most to gain, with what is known about them:
 
 | Step | Why |
 | :--- | :--- |
-| Two cores by default | DEC-089: `just bitstream --cores 2` works on the board, at 75 and at 80 MHz, and takes 58,400 of 83,640 LUTs. A third core would not fit |
+| Two cores by default | DEC-090: `just bitstream --cores 2` works on the board, at 75 and at 80 MHz, and takes 58,400 of 83,640 LUTs. A third core would not fit |
 | Launches that overlap | ISS-052: a core that has no more work could go on with the next launch |
-| A faster clock | ISS-045: 80 MHz by default. The placements reach it since DEC-088 |
+| A faster clock | ISS-045: 80 MHz by default. The placements reach it since DEC-089 |
 | Several lanes per cycle in memory | ISS-044. Matters for kernels that use `LDS` or load textures, not for the shaders so far |
 | Input from the last image | Shadertoy calls it a buffer. Framebuffers are ordinary memory, so it needs only a uniform with their address |
 

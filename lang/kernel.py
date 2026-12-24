@@ -1,0 +1,168 @@
+"""Compile a kernel. The result can be launched like a `sim.asm.Kernel`."""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+from typing import ClassVar
+
+from lang.build import COSTS, finish, make
+from lang.check import Buffer, Checker, Result
+from lang.emit import Places
+from lang.ir import Block, Graph, Machine, interpret
+from lang.shader import prelude
+from lang.source import CompileError, Position, Source
+from lang.syntax import Function, Module, parse
+from shader.toy import STAGE
+from sim.asm import Program
+from sim.memory import Memory
+
+WARP = 8
+SIZES = {"b32": 4, "u16": 2, "i16": 2, "u8": 1, "i8": 1}
+
+
+@dataclass(frozen=True)
+class CompiledKernel:
+    source: Source
+    name: str
+    costs: str = COSTS  # the profile of spec/costs.yaml to make it fast for
+    stage: ClassVar[int] = STAGE  # it may use all instructions
+
+    @classmethod
+    def load(cls, path: Path, name: str | None = None, costs: str = COSTS) -> "CompiledKernel":
+        """The kernel `name` of a file, or its only one."""
+        source = Source(str(path), path.read_text(encoding="utf-8"))
+        found = kernel_names(source)
+        if name is None and len(found) == 1:
+            name = found[0]
+        if name not in found:
+            wanted = f"no kernel `{name}`" if name else "not exactly one kernel"
+            known = ", ".join(found) or "none"
+            raise CompileError(f"the file has {wanted}, but: {known}", Position(source, 0))
+        return cls(source, name, costs)
+
+    @classmethod
+    def load_all(cls, path: Path, costs: str = COSTS) -> list["CompiledKernel"]:
+        """The kernels of a file, in their order."""
+        source = Source(str(path), path.read_text(encoding="utf-8"))
+        return [cls(source, name, costs) for name in kernel_names(source)]
+
+    @cached_property
+    def module(self) -> Module:
+        return parse(self.source)
+
+    @cached_property
+    def entry(self) -> Function:
+        return next(f for f in self.module.functions if (f.role, f.name) == ("kernel", self.name))
+
+    @property
+    def arguments(self) -> tuple[str, ...]:
+        """The names of the words that the host passes, in their order."""
+        return tuple(p.name for p in self.entry.parameters)
+
+    def tree(self, fast: bool = True) -> tuple[Block, int]:
+        """The whole kernel, and how many bytes of LDS it needs."""
+        g, entry = Graph(fast), self.entry
+        if entry.type != "void":
+            raise CompileError("a kernel must be `kernel void name(...)`", entry.at)
+        program = g.block
+
+        def special(name: str) -> Result:
+            return g.special(f"sr_{name}", "i32")
+
+        def position(axis: str) -> Result:
+            start = g.binary("MUL", special(f"bid_{axis}"), special(f"bdim_{axis}"))
+            return g.binary("ADD", start, special(f"tid_{axis}"), products=(True, False))
+
+        warp = g.binary("SHL", g.special("sr_warp_id"), g.constant("u32", 3))
+        built_in: dict[str, Result] = {
+            "column": position("x"),
+            "row": position("y"),
+            "thread": g.binary("ADD", g.bits(warp, "i32"), special("lane_id")),
+            "thread_x": special("tid_x"),
+            "thread_y": special("tid_y"),
+            "workgroup_x": special("bid_x"),
+            "workgroup_y": special("bid_y"),
+            "workgroup_width": special("bdim_x"),
+            "workgroup_height": special("bdim_y"),
+        }
+        functions = (*prelude().functions, *self.module.functions)
+        checker = Checker(Module(functions, ()), g, built_in)
+        values: list[Result] = []
+        for n, p in enumerate(entry.parameters):
+            space, *rest = p.type.split()
+            if space == "shared" or p.type in ("vec2", "vec3", "vec4"):
+                raise CompileError(f"the host cannot pass a {p.type}", p.at)
+            if rest:
+                values.append(Buffer(space, rest[0], g.word(n, "u32")))
+            elif p.type == "bool":
+                values.append(g.compare("ne", g.word(n, "u32"), g.constant("u32", 0)))
+            else:
+                values.append(g.word(n, p.type))
+        checker.inline(entry, values, [p.at for p in entry.parameters])
+        checker.unused(self.module.functions)
+        finish(program, g, checker, fast)
+        return program, checker.shared_bytes
+
+    @cached_property
+    def made(self) -> tuple[Program, Places, int]:
+        tree, shared_bytes = self.tree()
+        return *make(tree, self.costs), shared_bytes
+
+    def program(self) -> Program:
+        return self.made[0]
+
+    @property
+    def lds_bytes(self) -> int:
+        return self.made[2]
+
+
+def kernel_names(source: Source) -> list[str]:
+    return [f.name for f in parse(source).functions if f.role == "kernel"]
+
+
+class _Thread(Machine):
+    def __init__(self, words: list[int], specials: dict[str, int], glob: Memory, lds: Memory):
+        super().__init__(words)
+        self.specials, self.spaces = specials, {"glob": glob, "lds": lds}
+
+    def special(self, name: str) -> int:
+        return self.specials[name]
+
+    def load(self, space: str, address: int, format: str) -> int:
+        return self.spaces[space].load(address, SIZES[format], signed=format[0] == "i")
+
+    def store(self, space: str, address: int, format: str, value: int) -> None:
+        size = SIZES[format]
+        self.spaces[space].store(address, size, value & (1 << 8 * size) - 1)
+
+
+def interpret_kernel(
+    kernel: CompiledKernel,
+    words: list[int],
+    memory: Memory,
+    block: tuple[int, int],
+    grid: tuple[int, int] = (1, 1),
+    fast: bool = True,
+) -> None:
+    """Run the tree alone, one thread after the other up to each barrier."""
+    tree, shared_bytes = kernel.tree(fast)
+    words = [w & 0xFFFFFFFF for w in words]
+    for group_y in range(grid[1]):
+        for group_x in range(grid[0]):
+            lds = Memory.lds(shared_bytes)
+            threads: list[Iterator[None]] = []
+            for n in range(block[0] * block[1]):
+                specials = {
+                    "sr_tid_x": n % block[0],
+                    "sr_tid_y": n // block[0],
+                    "sr_lane_id": n % WARP,
+                    "sr_warp_id": n // WARP,
+                    "sr_bid_x": group_x,
+                    "sr_bid_y": group_y,
+                    "sr_bdim_x": block[0],
+                    "sr_bdim_y": block[1],
+                }
+                threads.append(interpret(tree, _Thread(words, specials, memory, lds)))
+            while threads:
+                threads = [t for t in threads if next(t, "end") is None]

@@ -77,7 +77,7 @@ They are shares of all cycles. They say where time was lost, and step 5 has to s
   (before step 6).
 
 ### What step 5 says
-The numbers were in `docs/targets/ecp5/limits.md`, which now describes the core after DEC-087: cycles of a copy of the core in which one limit is relaxed, with the
+The numbers were in `docs/targets/ecp5/limits.md`, which now describes the core after DEC-088: cycles of a copy of the core in which one limit is relaxed, with the
 result of every kernel checked. This is the ranked list, by what we get for the work:
 
 | Rank | Change | Stress kernels | Examples | Shaders | Work, as a guess | Issue |
@@ -119,7 +119,7 @@ errors are in the last column of `docs/targets/ecp5/bottlenecks.md`.
   all cycles (`matmul`), because the two have different rules for a warp that waited for several things.
 - **What is left** is the SDRAM. 22 of the 24 kinds of accesses in `docs/targets/ecp5/memory.md` are within 2.5%, but if
   every lane needs another row, loads are 3.5% too slow and stores 5% too fast. The display is not in the model.
-- `tests/test_replay.py` checks the model against the pages of the study. They now describe the core after DEC-087.
+- `tests/test_replay.py` checks the model against the pages of the study. They now describe the core after DEC-088.
   Two costs had to change, and every launch is still within 2%. Loops that only wait for the SDRAM are up to 7% off.
 
 ## 4. Plan

@@ -1,0 +1,8 @@
+// Red follows x, green follows y and blue the number of the image.
+
+pixel u32 gradient(f16 x, f16 y) {
+    u32 red = u32(column * floor((255 << 16) / (width - 1))) >> 16;
+    u32 green = u32(row) * floor((255 << 16) / (height - 1)) >> 16;
+    u32 blue = frame & 0xFF;
+    return red | (green << 8 | blue << 16 | 0xFF000000);
+}

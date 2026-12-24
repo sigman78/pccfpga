@@ -1,6 +1,8 @@
 """Run kernels on the hardware, and read from its counters what they waited for.
 
 just measure                          all kernels and shaders, in simulation of the shader unit
+just measure --compiled               those in the kernel language, next to the ones by hand
+just measure stress/sobel.pcc         one of them alone
 just measure sobel --display          while the display reads an image
 just measure --board /dev/ttyUSB0     the same on the board
 just measure --against FILE           what has changed since that run
@@ -29,10 +31,12 @@ import numpy as np
 
 import examples.host
 import stress.host
+from lang.kernel import CompiledKernel
+from lang.shader import CompiledShader
 from shader import counters
 from shader.counters import Counts
 from shader.gallery import SHADERS
-from shader.toy import STAGE
+from shader.toy import STAGE, Shader
 from shader.unit import SECOND, Layout
 from sim.core import Core, KernelDescriptor
 from sim.memory import Memory
@@ -50,6 +54,13 @@ PAGE = ROOT / "docs" / "targets" / "ecp5" / "counters.md"
 PROFILE = CORES[unit_run.LANES][1]  # of spec/costs.yaml
 SHADER_SIZE = (96, 72)
 ALL = [*KERNELS, *(f"shader-{name}" for name in SHADERS)]
+FILES = {
+    **{name: f"stress/{name}.pcc" for name in stress.KERNELS},
+    **{name: f"examples/{name}.pcc" for name in examples.EXAMPLES},
+    **{f"shader-{name}": f"shader/{name}.pcc" for name in SHADERS},
+}
+# Those that also exist in the kernel language, by their file
+COMPILED = {FILES[name]: name for name in ALL if (ROOT / FILES[name]).exists()}
 # The kind of an idle cycle by the cause that the cost model gives (tools/trace/cost.py)
 KIND_OF = {
     **dict.fromkeys(("multiply", "f16", "sfu"), "wait_math"),
@@ -200,9 +211,9 @@ class Recorder:
         )
 
 
-def shader_launch(name: str) -> tuple[list[int], KernelDescriptor, Memory]:
+def shader_launch(shader: Shader | CompiledShader) -> tuple[list[int], KernelDescriptor, Memory]:
     """One image, but smaller than on the board."""
-    shader, layout = SHADERS[name], Layout(*SHADER_SIZE)
+    layout = Layout(*SHADER_SIZE)
     program = shader.program(*SHADER_SIZE)
     memory = Memory(size=layout.bytes)
     layout.allocate(memory)
@@ -212,16 +223,22 @@ def shader_launch(name: str) -> tuple[list[int], KernelDescriptor, Memory]:
 
 
 def launch_all(name: str, run: Callable[..., Counters]) -> bool:
-    """Let `run` take the place of `sim.core.run`. Returns whether the results were checked."""
-    if name.startswith("shader-"):
-        run(*shader_launch(name.removeprefix("shader-")), stage=STAGE, target=TARGET)
+    """Let `run` take the place of `sim.core.run`. Returns whether the results were checked.
+
+    `name` is one of ALL or COMPILED, or the file of another shader.
+    """
+    file, name = name if name.endswith(".pcc") else None, COMPILED.get(name, name)
+    if file and name not in KERNELS or name.startswith("shader-"):
+        shader = CompiledShader.load(ROOT / file) if file else SHADERS[name.removeprefix("shader-")]
+        run(*shader_launch(shader), stage=STAGE, target=TARGET)
         return False
+    instead = CompiledKernel.load_all(ROOT / file) if file else ()
     with mock.patch.object(stress.host, "run", run), mock.patch.object(examples.host, "run", run):
-        if name not in stress.KERNELS:
-            examples.EXAMPLES[name].draw(examples.host.Host(*EXAMPLE_SIZE, TARGET))
-            return False
         module = MODULES[name]
-        found = module.run(stress.host.Host(module.STAGE, TARGET))
+        if name not in stress.KERNELS:
+            module.draw(examples.host.Host(*EXAMPLE_SIZE, TARGET, instead=instead))
+            return False
+        found = module.run(stress.host.Host(module.STAGE, TARGET, instead=instead))
         for key, array in module.reference().items():
             if not np.array_equal(found[key], array):
                 raise RuntimeError(f"{name}: `{key}` is wrong")
@@ -254,6 +271,7 @@ def estimates(name: str, *changes: dict[str, float]) -> list[list[int]]:
 
 
 def measure(name: str, machine: Machine) -> Measured:
+    """`name` is one of ALL or COMPILED, or the file of another shader."""
     recorder = Recorder(name, machine)
     checked = launch_all(name, recorder.run)
     if not recorder.same and not checked:
@@ -351,6 +369,18 @@ def changes_table(found: list[Measured], before: dict[str, Measured]) -> list[Ro
     return rows
 
 
+def compiled_table(found: list[Measured]) -> list[Row]:
+    """The kernels that were measured both by hand and compiled, and what the estimates say."""
+    rows = [["compiled", "by hand", "compiled", "change", "estimated change"]]
+    by_name = {m.name: m for m in found}
+    for m in found:
+        if hand := by_name.get(COMPILED.get(m.name, "")):
+            cycles = m.counts.cycles, hand.counts.cycles
+            guess = change(m.estimate, hand.estimate)
+            rows.append([m.name, f"{cycles[1]:,}", f"{cycles[0]:,}", change(*cycles), guess])
+    return rows
+
+
 def text(rows: list[Row]) -> str:
     """Columns for the terminal. The first one is on the left, and so is a last one with words."""
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
@@ -407,7 +437,10 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("names", nargs="*", metavar="NAME", help=", ".join(ALL))
+    parser.add_argument("names", nargs="*", metavar="NAME", help=f"{', '.join(ALL)}, or FILE.pcc")
+    parser.add_argument(
+        "--compiled", action="store_true", help="all in the kernel language, and those by hand"
+    )
     parser.add_argument("--display", action="store_true", help="the display shows an image")
     parser.add_argument("--cores", type=int, default=1, help="only in simulation (default 1)")
     parser.add_argument("--board", metavar="PORT", help="serial port, such as /dev/ttyUSB0")
@@ -422,12 +455,16 @@ def main(argv: list[str] | None = None) -> int:
         PAGE.write_text(page(list(board.values()), unit), encoding="utf-8", newline="\n")
         print(f"saved as {PAGE.relative_to(ROOT)}")
         return 0
-    if unknown := set(args.names) - set(ALL):
+    names = [Path(n).as_posix().removeprefix("./") for n in args.names]
+    shaders = {n for n in names if Path(n).match("shader/*.pcc") and (ROOT / n).is_file()}
+    if unknown := set(names) - set(ALL) - set(COMPILED) - shaders:
         parser.error(f"unknown: {', '.join(sorted(unknown))}")
     if args.board and args.display:
         parser.error("on the board, the display is on as soon as a shader has drawn an image")
     before = load(args.against) if args.against else {}
-    names = args.names or ALL
+    if args.compiled:
+        names += [n for both in zip(COMPILED.values(), COMPILED, strict=True) for n in both]
+    names = list(dict.fromkeys(names)) or ALL
     if args.board:
         machine = OnBoard(args.board)
         found = [measure(name, machine) for name in names]
@@ -435,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
         found = measure_all(names, args.display, args.cores)
     where = "board" if args.board else "unit-display" if args.display else "unit"
     where += f"-{found[0].counts.cores}-cores" if found[0].counts.cores > 1 else ""
+    where += "-compiled" if args.compiled else ""
     output = args.output or FOLDER / f"{where}.json"
     save(output, found)
     tables = [kinds_table(found), states_table(found), events_table(found)]
@@ -442,6 +480,8 @@ def main(argv: list[str] | None = None) -> int:
         tables.append(estimate_table(found))
     if before:
         tables.append(changes_table(found, before))
+    if len(both := compiled_table(found)) > 1:
+        tables.append(both)
     print("\n\n".join(map(text, tables)))
     if others := [m.name for m in found if not m.same]:
         print(

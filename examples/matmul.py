@@ -7,7 +7,15 @@ second one colors the result.
 
 from math import comb
 
-from examples.host import Host, argument, constant, pixel_position, store_pixel, word_offset
+from examples.host import (
+    FRAMEBUFFER,
+    Host,
+    argument,
+    constant,
+    pixel_position,
+    store_pixel,
+    word_offset,
+)
 from sim.asm import C, Kernel, bitcast
 
 ABOUT = (
@@ -111,7 +119,8 @@ def blur(host: Host, kernel=multiply_kernel) -> int:
 
 
 def draw(host: Host, kernel=multiply_kernel) -> None:
-    host.launch(show_kernel(), [blur(host, kernel), host.width], STAGE)
+    # The kernel here knows where the framebuffer is, and the one of matmul.pcc does not.
+    host.launch(show_kernel(), [blur(host, kernel), host.width, FRAMEBUFFER], STAGE)
 
 
 def multiply(a: list[int], b: list[int], n: int) -> list[int]:

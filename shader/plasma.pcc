@@ -1,0 +1,9 @@
+// A colorful pattern of three moving waves: along x, along y and around the middle.
+
+pixel u32 plasma(f16 x, f16 y) {
+    f16 distance = sqrt(x*x + y*y);
+    f16 wave = sin(x * 1.5 + phase(0.17))
+             + sin(y * 1.25 + phase(0.11))
+             + sin(distance * -3.0 + phase(0.31));
+    return rainbow(wave * 0.25 + phase(0.05));
+}

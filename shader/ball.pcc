@@ -1,0 +1,50 @@
+// A mirror ball jumps on a floor of squares, with its shadow. Every ray is solved exactly.
+//
+// The camera is at the origin and looks along z. The ball has radius 1, and the floor is at y = -1.
+// A ray that hits the ball goes on as its reflection, so all rays end at the floor or in the sky.
+
+pixel u32 ball(f16 x, f16 y) {
+    uniform vec3 light = vec3(-0.48, 0.74, -0.47);
+    uniform f16 height_of_jump = max(wave(0.41, 0.9, 0.0, 0.0), wave(0.41, 0.9, 0.0, 0.5));  // |sin|
+    uniform vec3 center = vec3(wave(0.13, 1.1, 0.0, 0.0), height_of_jump, 3.0);
+
+    // The ray is (x, y, 1). Find s with |s * ray - center| = 1. What depends on y only stands in
+    // parentheses, so it is computed once per row.
+    f16 square = x*x + (y*y + 1.0);
+    f16 along = x*center.x + (y*center.y + center.z);
+    uniform f16 rest = -(dot(center.xy, center.xy) + 8.0);  // 1 - |center|^2, with 3 * 3 = 9
+    f16 root = square*rest + along*along;
+    bool hit = root > 0.0;
+
+    vec3 from = vec3(0.0);
+    vec3 to = vec3(x, y, 1.0);
+    f16 shade = 0.0;
+    if (hit) {
+        f16 s = (along - sqrt(root)) * rcp(square);
+        from = vec3(x * s, y * s, s);
+        vec3 normal = from - center;
+        to -= normal * (2.0 * dot(to, normal));  // the reflection
+        shade = max(dot(normal, light), 0.0);
+    }
+
+    vec3 color;
+    if (to.y < -0.03) {
+        f16 s = (-1.0 - from.y) * rcp(to.y);
+        vec2 floor_xz = to.xz * s + from.xz;
+        f16 level = f16((i32(floor_xz.x) ^ i32(floor_xz.y)) & 1) * 0.55 + 0.4;
+        // Shadow: does the way to the light come closer than 1 to the center of the ball?
+        vec3 up = vec3(center.x - floor_xz.x, center.y + 1.0, center.z - floor_xz.y);
+        f16 near = dot(up, light);
+        if (dot(up, up) - near*near < 1.0) level *= 0.35;
+        color = vec3(230.0, 200.0, 150.0) * level;
+    } else {  // The sky is brighter at the horizon.
+        color = vec3(-220.0, -160.0, -40.0) * max(to.y, 0.0) + vec3(170.0, 200.0, 240.0);
+    }
+    if (hit) {  // a little darker than what the ball mirrors, with a light spot
+        f16 spot = shade * shade;
+        spot *= spot;
+        spot *= spot;
+        color = spot * 130.0 + (color * 0.7 + vec3(25.0, 10.0, 35.0));
+    }
+    return levels(color.r, color.g, color.b);
+}

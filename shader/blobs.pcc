@@ -1,0 +1,15 @@
+// Three moving charges. The color follows the sum of 1 / distance squared.
+
+f16 charge(f16 x, f16 y, uniform q16_16 speed_x, uniform q16_16 speed_y, uniform f16 turn) {
+    f16 across = x - wave(speed_x, 0.55, 0.0, turn + 0.25);
+    f16 down = y - wave(speed_y, 0.35, 0.0, turn);
+    return 1.0 / (across*across + (down*down + 0.004));  // never 1 / 0
+}
+
+pixel u32 blobs(f16 x, f16 y) {
+    f16 total = charge(x, y, 0.11, 0.17, 0.0)
+              + charge(x, y, 0.13, 0.07, 0.3)
+              + charge(x, y, 0.05, 0.19, 0.6);
+    // 1 / total grows slowly near the charges and fast far away from them.
+    return palette(1.0 / total * 6.0 + phase(0.1), 0.5, 0.6, 0.75);
+}

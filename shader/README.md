@@ -17,7 +17,11 @@ The picture has 320 × 240 pixels, shown twice as large at 640 × 480 on the GPD
 resets everything, and the other buttons are a uniform.
 
 ## Write a shader
-A shader is a Python function that emits instructions for one pixel. Add it to `shader/gallery.py`:
+There are two ways. The kernel language is shorter and picks registers and instructions by itself:
+[`lang/README.md`](../lang/README.md). `just shader shader/plasma.pcc` draws a file in it.
+
+The other way has full control. A shader is a Python function that emits instructions for one pixel. Add it to
+`shader/gallery.py`:
 
 ```python
 def rings(t: Toy) -> Reg:

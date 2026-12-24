@@ -10,7 +10,7 @@ no limit is changed, the copy takes exactly as many cycles as the unit. A change
 also come from another order of the warps, and up to 5% in `matmul`, whose warps share their lines.
 Means are geometric.
 
-*Slots 4* and *gaps* are how the core was before DEC-087. *Slots* and *entries* could be built much
+*Slots 4* and *gaps* are how the core was before DEC-088. *Slots* and *entries* could be built much
 like this. *Lines*, *atomic* and *copy* use memories with as many ports as they like, so they are
 upper bounds.
 

@@ -26,6 +26,8 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `raster` | 2 | Triangle bins and 16 × 16 tiles, 64 × 64 image | Append with `ATOM_ADD`, `q8.24` × `q16.16`, Z16 in `LDS`, skipped shading |
 | `sphere_trace` | 3 | Ball on a floor, 24 × 24 image | `f16` precision, `SFU.rsq`, uneven loops, normals from quads |
 
+`histogram.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
+
 ## Columns
 | Column | Meaning |
 | :--- | :--- |

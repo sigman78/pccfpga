@@ -42,7 +42,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - Every estimate names its profile and says that it is an estimate. The costs of `ecp5_85f` are measured on the RTL, and those of other profiles are guesses. (DEC-077)
 - **SIM-015** **Co-Simulation:** The core has a commit port, `commit_t` in `rtl/core_pkg.sv`. For each commit, the test bench runs the next instruction of the same warp in the simulator and compares the two bit for bit. (DEC-073)
   - A commit describes one whole instruction, whatever its number of beats. It has the contents of a SIM-007 record, plus the instruction word and the value of `sr_clock` that the instruction saw (SIM-008).
-  - Two instructions can commit in the same cycle, if one of them accessed memory and writes no register. So the port has two places. (DEC-087)
+  - Two instructions can commit in the same cycle, if one of them accessed memory and writes no register. So the port has two places. (DEC-088)
   - It names the warp by workgroup and `sr_warp_id`, not by warp slot. The dispatcher may choose slots as it likes.
   - Every instruction commits exactly once, even if no lane is active. Warps may commit in any order. Instructions of one warp may too, because `seq` gives their program order.
   - `BAR` and `EXIT` commit after everything before them in their warp. Nothing after a `BAR` commits before all warps of the workgroup have committed theirs.
@@ -65,7 +65,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 ---
 
 ## Changelog
-- **0.17** (2026.12.23): Applied DEC-087: two commits in one cycle in SIM-015.
+- **0.17** (2026.12.23): Applied DEC-088: two commits in one cycle in SIM-015.
 - **0.16** (2026.12.23): SIM-014 says how good estimates must be, as DEC-085 decided.
 - **0.15** (2026.12.23): Applied DEC-086: more counters in SIM-006, and `counters` in SIM-013.
 - **0.14** (2026.12.23): SIM-013: `rtl` has `memory` instead of `memory_latency`, because kernels now run with the SDRAM.
