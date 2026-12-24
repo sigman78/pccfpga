@@ -240,23 +240,24 @@ board gave the right results for all of these programs, and at 320 × 240 pixels
 
 | Program | By hand, one core | Compiled | Change | Estimated change (SIM-014) | By hand, two cores | Compiled | Change |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `gradient` | 15,122 | 15,011 | -0.7% | -0.7% | 14,563 | 14,618 | +0.4% |
-| `plasma` | 51,915 | 49,807 | -4.1% | -4.1% | 29,064 | 27,751 | -4.5% |
-| `blobs` | 62,537 | 55,903 | -10.6% | -10.6% | 34,937 | 31,242 | -10.6% |
-| `julia` | 98,977 | 94,107 | -4.9% | -4.9% | 54,090 | 51,601 | -4.6% |
-| `ball` | 104,193 | 59,937 | -42.5% | -42.5% | 57,216 | 32,771 | -42.7% |
-| `lattice` | 771,292 | 554,802 | -28.1% | -28.0% | 415,282 | 298,541 | -28.1% |
-| `matmul` | 180,950 | 180,894 | 0.0% | -0.1% | 96,217 | 95,628 | -0.6% |
-| `histogram` | 23,182 | 23,102 | -0.3% | -0.1% | 14,801 | 14,751 | -0.3% |
-| `sobel` | 77,325 | 75,087 | -2.9% | -3.3% | 39,898 | 38,931 | -2.4% |
-| `raster` | 91,402 | 91,287 | -0.1% | +0.2% | 50,742 | 50,260 | -0.9% |
+| `gradient` | 15,119 | 15,015 | -0.7% | -0.7% | 14,793 | 14,628 | -1.1% |
+| `plasma` | 37,594 | 31,997 | -14.9% | -15.1% | 21,070 | 18,141 | -13.9% |
+| `blobs` | 45,963 | 35,832 | -22.0% | -22.0% | 25,658 | 20,028 | -21.9% |
+| `julia` | 92,478 | 87,014 | -5.9% | -5.9% | 50,490 | 47,652 | -5.6% |
+| `ball` | 77,233 | 48,201 | -37.6% | -37.6% | 42,539 | 26,804 | -37.0% |
+| `lattice` | 693,416 | 473,040 | -31.8% | -31.8% | 372,815 | 254,372 | -31.8% |
+| `matmul` | 180,823 | 180,951 | +0.1% | -0.1% | 96,324 | 95,903 | -0.4% |
+| `histogram` | 23,156 | 23,072 | -0.4% | -0.1% | 14,518 | 13,831 | -4.7% |
+| `sobel` | 77,503 | 75,059 | -3.2% | -3.3% | 40,122 | 38,430 | -4.2% |
+| `raster` | 91,313 | 91,151 | -0.2% | +0.2% | 50,694 | 50,137 | -1.1% |
 
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
 - **Kernels that use memory gain little.** `histogram` and `matmul` wait for memory most of the time that they wait, and no
   order of instructions changes that.
-- **Version 1 of the ISA was better for the compiled `plasma` and `blobs`.** There, one instruction could compute two `f16`,
-  and only the compiler used that much. They took 27.5% and 31.5% fewer cycles than by hand, and now 4.1% and 10.6%
-  (DEC-096). The versions by hand got faster at the same time.
+- **`f16` got fast again without pairs.** In version 1 of the ISA, one instruction could compute two `f16`, and only the
+  compiler used that much. Version 2 dropped it (DEC-096), and the compiled `plasma` and `blobs` took 18% to 19% more cycles. Now
+  each lane computes the `f16` of two threads at once (DEC-100), and they take 23% to 24% fewer than in version 1. The versions
+  by hand gain from it, too.
 - **`julia`, `ball` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 
