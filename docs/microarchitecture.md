@@ -50,9 +50,26 @@ Each of these can hold back the parts before it. The names are those in the RTL.
 | Requests of the core without an answer | `ANSWERS` | 32 |
 | Requests of all users without an answer | `DEPTH` of `memory_port` | 64 |
 | Requests between the clocks | FIFO in `sdram_port` | 16 |
+| Atomic additions of all cores, only with several | `ATOMICS` of `memory_port` | 8 |
 
 Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What they cost real kernels is in
 `docs/targets/ecp5/bottlenecks.md`, and what a larger limit would gain in `docs/targets/ecp5/limits.md`.
+
+## Several cores
+`shader_unit` has one core by default. With `CORES` = 2, both run the same launch (DEC-089):
+
+- **The next workgroup goes to the core that has room for it.** Both dispatchers count through the same workgroups in
+  row-major order. A core with enough free slots claims the next one, but only in its own turn, once every 4 cycles.
+  Then both go on to the one after it. A workgroup stays on its core, with its `LDS` and its barriers.
+- **A launch starts on both cores at once, and ends when both are done.** One of them can be without work at the end. A
+  launch with one workgroup uses one core.
+- **Each core has its own program memory and caches.** Nothing keeps the caches equal, and nothing has to: workgroups see
+  what others wrote only after the launch (ARCH-043), and every launch starts with empty caches.
+- **`memory_port` does the atomic additions**, because those of all cores count (ARCH-044). The request is a read. When
+  its answer comes, the port adds and writes the sum, and until then no core gets to this word. The core gets the old
+  value, and updates its cache. Up to 8 can be on their way, so nothing behind them waits as it does in a single core.
+- **The cores take turns at the memory port**, of up to 16 requests. The SDRAM has one open row, and takes 8 of its
+  cycles to open another. With turns of one request, the shader `gradient` took 3 times as long.
 
 ## Performance counters
 `event_unit` watches the core and gives every cycle one kind, and `perf_counters` counts them for the host (DEC-086).

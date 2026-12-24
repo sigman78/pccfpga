@@ -44,8 +44,6 @@ cores, lanes = (len({pair[n] for pair in found}) for n in (0, 1))
 if lanes not in (2, 4) or cores > len(CORES):
     stop(f"no plan for {cores} cores with {lanes} lanes")
 for core, (left, right) in enumerate(CORES[:cores]):
-    if core and os.environ.get("PLAN") == "free":
-        continue
     # Each lane has 4 block RAMs in a build with 4 lanes, and 8 in one with 2.
     places = [(22, left), (22, right), (46, right), (46, left)]
     if lanes == 2:

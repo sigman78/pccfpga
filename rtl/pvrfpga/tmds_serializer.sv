@@ -1,4 +1,6 @@
-// From pvrfpga, rtl/video/tmds_serializer.sv at commit 7ca849b (MIT). Unchanged.
+// From pvrfpga, rtl/video/tmds_serializer.sv at commit 7ca849b (MIT).
+// Changed: `load` is a register, because the pins are far apart. It is decided one cycle earlier, so the
+// loads come in the same cycles as before, without the first one after a reset.
 //
 // TMDS serialiser: takes three 10-bit symbols per pixel clock and hands out two
 // bits per lane on every clk_shift cycle, for a DDR output cell to send one on
@@ -41,13 +43,14 @@ module tmds_serializer (
     // fifth cycle.
     logic       aligned;
     logic [2:0] phase;  // cycles since the last load
-    wire        load = aligned ? (phase == 3'd4) : pix_edge;
+    logic       load;
 
     always_ff @(posedge clk_shift) begin
+        load <= aligned && phase == 3'd3 && !rst_shift;
         if (rst_shift) begin
             aligned <= 1'b0;
             phase   <= '0;
-        end else if (load) begin
+        end else if (aligned ? load : pix_edge) begin
             aligned <= 1'b1;
             phase   <= '0;
         end else begin

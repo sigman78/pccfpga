@@ -54,6 +54,10 @@ display shows 59.5 images per second, and faster shaders wait for it. No line of
 
 `just shader NAME --board PORT --seconds 40` repeats this.
 
+With two cores (`just bitstream --cores 2`), an image takes about half the cycles. `lattice` then draws 18.2 images per
+second, and `julia` keeps up with the display. `gradient` gains nothing, because the SDRAM limits it, and some of
+its images take 7% more cycles.
+
 In all but `gradient`, vector arithmetic fills more than 75% of the cycles (measured in simulation), so more lanes or a
 faster clock would help, and faster memory would not.
 
@@ -64,7 +68,9 @@ faster clock would help, and faster memory would not.
 
 - **`frame_sequencer`** writes the uniforms of an image, launches the kernel, waits, and hands the image to the display.
   Three framebuffers are used in turn.
-- **`memory_port`** joins the requests of host, sequencer and core. Answers come in order.
+- **`memory_port`** joins the requests of host, sequencer and cores. Answers come in order.
+- **More than one core** is possible: `just bitstream --cores 2`. They share each launch, see
+  [`docs/microarchitecture.md`](../docs/microarchitecture.md#several-cores).
 - **`sdram_port`** gives the display priority and makes two 16-bit accesses out of one.
 - **Clocks:** the core has its own, `--mhz`. Memory runs at 100 MHz and the display at 25 MHz.
 - **`rtl/pvrfpga/`** has the parts from the project pvrfpga: SDRAM controller, display output, serial port and clock
@@ -88,7 +94,7 @@ runs, and stay until the next one.
 | Kind | No instruction has one |
 | :--- | :--- |
 | `wait_math`, `wait_integer` | A warp waits for a result: of a product, an `f16` or the `SFU`, or any other that is not from memory |
-| `slots` | A warp could access memory, but 4 accesses are not finished |
+| `slots` | A warp could access memory, but 8 accesses are not finished |
 | `wait_memory` | The warps wait for what memory instructions load |
 | `write` | The lanes are held, because results of the memory unit wait for the write port of the registers |
 | `wait_branch`, `wait_fetch` | A warp waits for its next instruction, after a branch or otherwise |
@@ -113,6 +119,8 @@ memory unit served, `lines` and `writes` that it requested, and `bus_busy` cycle
   with `just measure --against FILE` for that.
 - **If warps wait for different things**, the first in this order counts: `write`, `wait_math`, `wait_integer`, `slots`,
   `wait_branch`, `wait_fetch`, `wait_memory`, `wait_barrier`. So a wait for memory only shows if no warp waits for less.
+- **Several cores** have counters each. The host writes the number of a core to register 63, and then reads those of this
+  core. Tables show the sum, as shares of the cycles of all cores. A core that has no more work counts `empty`.
 - **Not counted:** what the SDRAM itself does, and the display. They have another clock. `just bottlenecks` shows them in
   simulation.
 

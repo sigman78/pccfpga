@@ -47,31 +47,6 @@ module memory_port #(
   logic [USER_BITS-1:0] user, owner;
   logic has_room, take, stage_ready, give, is_write, is_atomic;
 
-  // A register for each user, so that no user waits within a cycle for what another one does.
-  typedef struct packed {
-    logic atomic;
-    logic write;
-    logic [22:0] word;
-    logic [31:0] data;
-    logic [3:0] strobe;
-  } request_t;
-  request_t [USERS-1:0] request;
-  logic [USERS-1:0] valid, taken, allowed;
-  for (genvar n = 0; n < USERS; n++) begin : g_user
-    pipe_reg #(
-        .WIDTH($bits(request_t)),
-        .REGISTER_READY(1'b1)
-    ) first (
-        .in_data({req_atomic[n], req_write[n], req_word[n], req_data[n], req_strobe[n]}),
-        .in_valid(req_valid[n]),
-        .in_ready(req_ready[n]),
-        .out_data(request[n]),
-        .out_valid(valid[n]),
-        .out_ready(taken[n]),
-        .*
-    );
-  end
-
   // Atomic additions, in the order of their reads: those with a sum to write come first. ----------
   localparam int unsigned ATOMIC_BITS = $clog2(ATOMICS);
   localparam int unsigned COMPARED = 10;  // bits of the address. Another word may wait in vain
@@ -85,15 +60,65 @@ module memory_port #(
   assign sum_valid = has_sum[atomic_head];
   assign sum_taken = sum_valid && stage_ready;
 
-  always_comb
-    for (int n = 0; n < USERS; n++) begin
-      allowed[n] = valid[n];
-      if (n >= CORES) begin
-        for (int k = 0; k < ATOMICS; k++)
-          if (atomic_busy[k] && atomic_low[k] == request[n].word[COMPARED-1:0]) allowed[n] = 1'b0;
-        if (request[n].atomic && atomic_busy[atomic_tail]) allowed[n] = 1'b0;
+  function automatic logic is_busy(logic [COMPARED-1:0] low);
+    is_busy = 1'b0;
+    for (int k = 0; k < ATOMICS; k++)
+      if (atomic_busy[k] && atomic_low[k] == low) is_busy = 1'b1;
+  endfunction
+
+  // A register for each user, so that no user waits within a cycle for what another one does.
+  typedef struct packed {
+    logic atomic;
+    logic write;
+    logic [22:0] word;
+    logic [31:0] data;
+    logic [3:0] strobe;
+  } request_t;
+  request_t [USERS-1:0] request;
+  logic [USERS-1:0] valid, taken, allowed, conflict;
+  // Another core can only disturb an atomic addition if there is one.
+  localparam bit CHECKED = USERS - CORES > 1;
+  for (genvar n = 0; n < USERS; n++) begin : g_user
+    request_t first_data;
+    logic first_valid, first_ready;
+    pipe_reg #(
+        .WIDTH($bits(request_t)),
+        .REGISTER_READY(1'b1)
+    ) first (
+        .in_data({req_atomic[n], req_write[n], req_word[n], req_data[n], req_strobe[n]}),
+        .in_valid(req_valid[n]),
+        .in_ready(req_ready[n]),
+        .out_data(first_data),
+        .out_valid(first_valid),
+        .out_ready(first_ready),
+        .*
+    );
+    if (CHECKED && n >= CORES) begin : g_checked
+      // A second register, so that the addresses are compared one cycle before the choice of a user.
+      assign first_ready = !valid[n] || taken[n];
+      always_ff @(posedge clk) begin
+        if (first_ready) begin
+          request[n] <= first_data;
+          valid[n]   <= first_valid;
+        end
+        conflict[n] <= first_ready ? is_busy(first_data.word[COMPARED-1:0])
+            : is_busy(request[n].word[COMPARED-1:0]);
+        if (rst) valid[n] <= 1'b0;
       end
+    end else begin : g_direct
+      assign request[n] = first_data;
+      assign valid[n] = first_valid;
+      assign first_ready = taken[n];
+      assign conflict[n] = 1'b0;
     end
+  end
+
+  // `conflict` and `atomic_full` are one cycle late, so the cores wait for one after each addition.
+  logic atomic_full, atomic_taken;
+  always_comb
+    for (int n = 0; n < USERS; n++)
+      allowed[n] = valid[n] && !(CHECKED && n >= CORES
+          && (conflict[n] || atomic_taken || request[n].atomic && atomic_full));
 
   always_ff @(posedge clk) begin
     if (take && request[user].atomic) begin
@@ -103,6 +128,8 @@ module memory_port #(
       atomic_busy[atomic_tail] <= 1'b1;
       atomic_tail <= atomic_tail + 1;
     end
+    atomic_taken <= take && request[user].atomic;
+    atomic_full  <= atomic_busy[atomic_tail];
     // One cycle later, so that the sum does not start at the answer of the memory
     answered_atomic <= give && is_atomic;
     if (give && is_atomic) atomic_answer <= atomic_answer + 1;
@@ -120,6 +147,7 @@ module memory_port #(
       atomic_busy <= '0;
       has_sum <= '0;
       answered_atomic <= 1'b0;
+      atomic_taken <= 1'b0;
       {atomic_tail, atomic_answer, atomic_head} <= '0;
     end
   end

@@ -261,6 +261,30 @@ module shader_unit
       .*
   );
 
+  // The answers of the memory come from a block RAM at the pins of the SDRAM. With several cores, the
+  // way from there gets a register in both directions.
+  logic back_valid, back_ready;
+  logic [31:0] back_data;
+  if (CORES == 1) begin : g_near
+    assign in_valid = back_valid;
+    assign in_data = back_data;
+    assign back_ready = in_ready;
+  end else begin : g_far
+    pipe_reg #(
+        .WIDTH(32),
+        .REGISTER_READY(1'b1)
+    ) answer (
+        .clk(clk_core),
+        .rst(rst_core),
+        .in_data(back_data),
+        .in_valid(back_valid),
+        .in_ready(back_ready),
+        .out_data(in_data),
+        .out_valid(in_valid),
+        .out_ready(in_ready)
+    );
+  end
+
   logic display_valid, display_ready, display_resp_valid;
   logic [23:0] display_half;
   logic [15:0] display_resp_data;
@@ -274,9 +298,9 @@ module shader_unit
       .req_word(out_word),
       .req_data(out_data),
       .req_strobe(out_strobe),
-      .resp_valid(in_valid),
-      .resp_ready(in_ready),
-      .resp_data(in_data),
+      .resp_valid(back_valid),
+      .resp_ready(back_ready),
+      .resp_data(back_data),
       .clk(clk_memory),
       .rst(rst_memory),
       .*

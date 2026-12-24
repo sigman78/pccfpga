@@ -49,7 +49,8 @@ Nothing here is decided. These are the steps with the most to gain, with what is
 
 | Step | Why |
 | :--- | :--- |
-| A second core, or 8 physical lanes | Vector arithmetic fills more than 75% of the cycles of the shaders. The unit uses 28,521 of 83,640 LUTs and 24 of 156 multipliers. Workgroups are independent, so a second core needs only a shared dispatcher and memory port |
+| Two cores by default | DEC-089: `just bitstream --cores 2` works on the board, at 75 and at 80 MHz, and takes 58,400 of 83,640 LUTs. A third core would not fit |
+| Launches that overlap | ISS-052: a core that has no more work could go on with the next launch |
 | A faster clock | ISS-045: 80 MHz by default. The placements reach it since DEC-088 |
 | Several lanes per cycle in memory | ISS-044. Matters for kernels that use `LDS` or load textures, not for the shaders so far |
 | Input from the last image | Shadertoy calls it a buffer. Framebuffers are ordinary memory, so it needs only a uniform with their address |
