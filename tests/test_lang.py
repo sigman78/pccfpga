@@ -305,6 +305,16 @@ def test_fixed_point_fma_equals_the_rounded_product_and_a_sum():
         assert both == product + c & 0xFFFFFFFF
 
 
+@pytest.mark.parametrize("name", ["fma", "fma.rnd", "fma.sat", "fma.rnd.sat"])
+def test_a_product_keeps_its_own_rounding_in_a_sum(name):
+    """`a * 1.0` is `a`, so here an FMA stands where a product may become one with the sum."""
+    s = shader(f"q16_16 a = q16_16.{name}(time, p, 0.0) * 1.0 + 3.5;"
+               " return u32.bits(a) + u32(column);", "param q16_16 p = 1234.56789;")  # fmt: skip
+    for time in (12345, 0x7FFFFFFF, 0x80000001, 0xFFFF1234):
+        at = (16, 8, 0, time)
+        assert simulate(s, *at)[0] == interpret(s, *at) == interpret(s, *at, fast=False)
+
+
 # Names, types and functions ----------------------------------------------------------------------
 
 

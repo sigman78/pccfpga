@@ -93,8 +93,14 @@ def find_varying(program: Block) -> None:
 
 
 def _is_product(v: Value) -> bool:
-    """`a * 1` is `a`, so what was written as a product may be an FMA with a sum in it."""
-    return v.op == "MUL" or v.op == "FMA" and v.args[2].op == "CONST" and not v.args[2].imm
+    """`a * 1` is `a`, so what was written as a product may be an FMA with a sum in it.
+
+    It may also be one that rounds down or clamps. Only `*` rounds half up, like the FMA of `fuse`.
+    """
+    if v.op != "FMA":
+        return v.op == "MUL"
+    exact = not v.imm or "rnd" in v.mods
+    return exact and "sat" not in v.mods and v.args[2].op == "CONST" and not v.args[2].imm
 
 
 def fuse(program: Block, graph: Graph) -> None:
