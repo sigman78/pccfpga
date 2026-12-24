@@ -1,4 +1,4 @@
-"""Advanced: the Mandelbrot set in q8.24 fixed point.
+"""Advanced: the Mandelbrot set in q24 fixed point.
 
 Every pixel repeats z = z * z + c until |z| > 2 or the limit is reached. Lanes that are done leave
 EXEC, and a warp stops as soon as none is left (ARCH-030).
@@ -23,13 +23,13 @@ RED, GREEN, BLUE = 9 * 255, 15 * 255, 17 * 255 // 2
 
 
 def view(width: int, height: int) -> tuple[int, int, int]:
-    """Center of the top left pixel and the distance between pixels, in q8.24."""
+    """Center of the top left pixel and the distance between pixels, in q24."""
     step = round(VIEW_WIDTH / width * ONE)
     left = round(CENTER[0] * ONE) - step * (width - 1) // 2
     top = round(CENTER[1] * ONE) + step * (height - 1) // 2
-    # Within 4 of the origin, z * z + c stays small enough for its squares to fit in q8.24.
+    # Within 4 of the origin, z * z + c stays small enough for its squares to fit in q24.
     if max(abs(left), abs(top), abs(top - step * (height - 1))) > 4 * ONE:
-        raise ValueError("the image is too tall for q8.24; use a height up to 2.5 times the width")
+        raise ValueError("the image is too tall for q24; use a height up to 2.5 times the width")
     return left, top, step
 
 
@@ -91,7 +91,7 @@ def draw(host: Host) -> None:
 
 
 def multiply(a: int, b: int) -> int:
-    """Product of a q8.24 number and another number, rounded half up."""
+    """Product of a q24 number and another number, rounded half up."""
     return a * b + (1 << 23) >> 24
 
 

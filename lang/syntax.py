@@ -6,13 +6,7 @@ from fractions import Fraction
 
 from lang.source import CompileError, Position, Source
 
-TYPES = ("u32", "i32", "q16_16", "q8_24", "f16")
-SUFFIXES = {name: name for name in TYPES} | {
-    "q16": "q16_16",
-    "q16.16": "q16_16",
-    "q8": "q8_24",
-    "q8.24": "q8_24",
-}
+TYPES = ("u32", "i32", "q16", "q24", "f16")  # also what a number can end with
 VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4}  # and how many f16 they have
 SMALL = ("u8", "i8", "u16", "i16")  # elements of an array only
 SPACES = ("global", "shared")
@@ -261,8 +255,8 @@ def _check_number(m: re.Match, after: str, at: Position) -> None:
             "`_` does not group digits",
             at,
         )
-    if m["suffix"] and m["suffix"] not in SUFFIXES:
-        raise CompileError(f"unknown type {m['suffix']}; use one of {', '.join(SUFFIXES)}", at)
+    if m["suffix"] and m["suffix"] not in TYPES:
+        raise CompileError(f"unknown type {m['suffix']}; use one of {', '.join(TYPES)}", at)
 
 
 def _include(token: Token) -> Include:
@@ -507,7 +501,7 @@ class Parser:
             digits, _, suffix = token.text.partition("_")
             hexadecimal = digits[:2] in ("0x", "0X")
             value = Fraction(int(digits, 16)) if hexadecimal else Fraction(digits)
-            return Number(token.at, value, SUFFIXES[suffix] if suffix else None)
+            return Number(token.at, value, suffix or None)
         if self.accept("true", "false"):
             return Truth(token.at, token.text == "true")
         if token.kind != "name" or token.text in KEYWORDS - {*TYPES, *VECTORS}:

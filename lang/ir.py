@@ -19,7 +19,7 @@ An operation has the name of its instruction. These are the others:
 - LD, ST and ATOM_ADD have the address `args[0] + args[1] + imm`, and then what they store
 - TEST     a varying bool: is this uniform u32 different from 0?
 
-The types `q16_16` and `q8_24` exist only here and in the source. They say where the point of an i32
+The types `q16` and `q24` exist only here and in the source. They say where the point of an i32
 is, and `mods` has the type of the instruction, which is i32 for both.
 """
 
@@ -32,7 +32,7 @@ from sim.core import ALU, COMPARE, F16_ALU, LOGIC, WORD, fma, pack, unpack
 from sim.isa import load
 
 INTEGERS = ("u32", "i32")
-FRACTIONS = {"u32": 0, "i32": 0, "q16_16": 16, "q8_24": 24}  # bits behind the point
+FRACTIONS = {"u32": 0, "i32": 0, "q16": 16, "q24": 24}  # bits behind the point
 FLOATING = ("CONST", "SPECIAL", "ARGUMENT")  # they belong to no block
 EFFECTS = ("ST", "ATOM_ADD", "BAR")  # these must run
 MEMORY = ("LD", *EFFECTS)  # these stay where they are, in order
@@ -130,7 +130,7 @@ def walk(block: Block) -> Iterator[Item]:
 
 def machine(type_: str) -> str:
     """The type that instructions have for it."""
-    return "i32" if type_ in ("q16_16", "q8_24") else type_
+    return "i32" if type_ in ("q16", "q24") else type_
 
 
 def compute(op: str, type_: str, mods: tuple[str, ...], imm: int | None, args: list[int]) -> int:

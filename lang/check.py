@@ -42,14 +42,13 @@ from lang.syntax import (
 from sim import f16
 from sim.core import pack
 
-SHORT = {"q16_16": "q16", "q8_24": "q8"}
 COMPARE = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
 ALU = {"+": "ADD", "-": "SUB", "&": "AND", "|": "OR", "^": "XOR", "<<": "SHL", ">>": "SHR"}
 MAX_DEPTH = 100
 MAX_ROUNDS, MAX_UNROLLED = 8, 40  # rounds and operations of a loop that is unrolled
 # Elements of arrays: the format of the memory instruction, their size as a power of 2, and the type
 # of the value.
-ELEMENTS = {type_: ("b32", 2, type_) for type_ in ("u32", "i32", "q16_16", "q8_24")} | {
+ELEMENTS = {type_: ("b32", 2, type_) for type_ in ("u32", "i32", "q16", "q24")} | {
     "f16": ("f16", 1, "f16"),
     "u16": ("u16", 1, "u32"),
     "i16": ("i16", 1, "i32"),
@@ -471,7 +470,7 @@ class Checker:
         if node.op == "!":
             return self.graph.opposite(self.condition(inner))
         if node.op == "-" and isinstance(inner, Number) and inner.type:
-            # The sign counts for the range: -128_q8 is legal and 128_q8 is not.
+            # The sign counts for the range: -128_q24 is legal and 128_q24 is not.
             self.graph.at = node.at
             return self.graph.constant(
                 inner.type, self.literal_bits(-inner.value, inner.type, node.at)
@@ -1071,7 +1070,7 @@ class Checker:
     # Built-in functions -------------------------------------------------------------------------
 
     def type_call(self, node: Call) -> Value:
-        """`i32(a)`, `u32.bits(a)`, `q8_24.mul.rnd(a, b)` and so on."""
+        """`i32(a)`, `u32.bits(a)`, `q24.mul.rnd(a, b)` and so on."""
         type_, suffixes, at = node.name, list(node.suffixes), node.at
         kind = suffixes.pop(0) if suffixes and suffixes[0] in ("bits", "mul", "fma") else None
         if suffixes not in ([], ["rnd"]):

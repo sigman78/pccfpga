@@ -15,7 +15,7 @@ The image goes to `build/<name>.png` unless `-o` is given. The exit code is 1 if
 | Name | Level | Shows |
 | :--- | :--- | :--- |
 | `gradient` | Basic | Thread and workgroup IDs, arguments in `CONST`, integer arithmetic |
-| `matmul` | Medium | A loop over `GLOB`, mixed `q8.24` and `q16.16`, three launches that share buffers |
+| `matmul` | Medium | A loop over `GLOB`, mixed `q24` and `q16`, three launches that share buffers |
 | `matmul_tuned` | Medium | The same image with a shorter loop: scalar indices, and `FMA.i32` for addresses |
 | `mandelbrot` | Advanced | A loop in which lanes finish at different times, fixed-point with 24 fraction bits, `PACK` |
 | `plasma` | Advanced | `f16`, `SFU`, `PACK.f16`, NaN handling |

@@ -3,14 +3,14 @@
 // Two of the four channels, in the bytes 0 and 2, so that one product scales both.
 u32 blend(u32 a, u32 b, u32 part) { return (a * (256 - part) + b * part) >> 8 & 0xFF00FF; }
 
-kernel void feedback(global u32 *before, global u32 *after, i32 size, q16_16 along, q16_16 across,
+kernel void feedback(global u32 *before, global u32 *after, i32 size, q16 along, q16 across,
                      u32 keep, i32 light_x, i32 light_y, u32 light) {
     // Where this pixel was in the last image
     i32 middle = size >> 1;
-    q16_16 x = q16_16(column - middle);
-    q16_16 y = q16_16(row - middle);
-    q16_16 from_x = x * along - y * across + q16_16(middle);
-    q16_16 from_y = x * across + y * along + q16_16(middle);
+    q16 x = q16(column - middle);
+    q16 y = q16(row - middle);
+    q16 from_x = x * along - y * across + q16(middle);
+    q16 from_y = x * across + y * along + q16(middle);
     i32 left = i32(from_x);
     i32 top = i32(from_y);
     u32 part_x = u32.bits(from_x) >> 8 & 255;

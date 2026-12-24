@@ -1,16 +1,16 @@
 // 1 / a with more bits than f16 has. `rcp` gives 11 bits, and one step of Newton's method about 20.
 
-// For a from 1/64 to 16384, because f16 has nothing smaller than 1/16384. The result is q8.24, so
+// For a from 1/64 to 16384, because f16 has nothing smaller than 1/16384. The result is q24, so
 // it has fewer bits if `a` is large.
-q8_24 rcp_q8(q16_16 a) {
-    q8_24 guess = q8_24(rcp(f16(a)));
-    q8_24 error = 1.0 - q8_24.mul.rnd(a, guess);
+q24 rcp_q24(q16 a) {
+    q24 guess = q24(rcp(f16(a)));
+    q24 error = 1.0 - q24.mul.rnd(a, guess);
     return guess + guess * error;
 }
 
 // For a from 1/1024 to 64.
-q16_16 rcp_q16(q8_24 a) {
-    q16_16 guess = q16_16(rcp(f16(a)));
-    q8_24 error = 1.0 - q8_24.mul.rnd(a, guess);
-    return guess + q16_16.mul.rnd(guess, error);
+q16 rcp_q16(q24 a) {
+    q16 guess = q16(rcp(f16(a)));
+    q24 error = 1.0 - q24.mul.rnd(a, guess);
+    return guess + q16.mul.rnd(guess, error);
 }

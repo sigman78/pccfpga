@@ -133,7 +133,7 @@ def run(host: Host) -> Arrays:
 
 
 def inverse(a: np.ndarray, bits: int) -> np.ndarray:
-    """1 / a, from q16.16 to q8.24 or back. `bits` are those of `a`."""
+    """1 / a, from q16 to q24 or back. `bits` are those of `a`."""
     guess = fixed.from_half(half.rcp(fixed.to_half(a, bits)), 40 - bits)
     error = (1 << Q24) - fixed.near(a * guess, Q16)
     return guess + fixed.near(guess * error, Q24)
@@ -180,7 +180,7 @@ def mix(a: np.ndarray, b: np.ndarray, part: np.ndarray) -> np.ndarray:
 
 
 def bilinear(texture: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
-    """Red, green and blue at (u, v) in q16.16."""
+    """Red, green and blue at (u, v) in q16."""
     channels = np.stack([texture >> 8 * n & 255 for n in range(3)], -1).astype(np.int64)
     x, y = u * TEXTURE - (1 << Q16 - 1), v * TEXTURE - (1 << Q16 - 1)
     (left, along), (top, across) = ((a >> Q16, a >> 8 & 255) for a in (x, y))

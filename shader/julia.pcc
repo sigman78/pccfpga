@@ -1,17 +1,17 @@
 // z = z * z + c with a c that moves on a circle. The color tells how soon |z| gets larger than 2.
 
 pixel u32 julia(f16 x, f16 y) {
-    uniform q8_24 real = q8_24(wave(0.03, 0.7885, 0.0, 0.25));
-    uniform q8_24 imaginary = q8_24(wave(0.03, 0.7885, 0.0, 0.0));
-    uniform q8_24 limit = real + 4.0;
-    uniform q8_24 step = 3.0 / height;  // of one pixel: f16 would be too coarse
-    q8_24 zx = column * step - (width - 1) / 2 * (3.0 / height);
-    q8_24 zy = row * -step + (height - 1) / 2 * (3.0 / height);
+    uniform q24 real = q24(wave(0.03, 0.7885, 0.0, 0.25));
+    uniform q24 imaginary = q24(wave(0.03, 0.7885, 0.0, 0.0));
+    uniform q24 limit = real + 4.0;
+    uniform q24 step = 3.0 / height;  // of one pixel: f16 would be too coarse
+    q24 zx = column * step - (width - 1) / 2 * (3.0 / height);
+    q24 zy = row * -step + (height - 1) / 2 * (3.0 / height);
 
     u32 count = 0;
     while (count < 32) {
-        q8_24 xx = zx * zx + real;  // `real` costs nothing here, so the limit has it as well
-        q8_24 yy = zy * zy;
+        q24 xx = zx * zx + real;  // `real` costs nothing here, so the limit has it as well
+        q24 yy = zy * zy;
         if (xx + yy > limit) break;
         zy = (zx + zx) * zy + imaginary;
         zx = xx - yy;

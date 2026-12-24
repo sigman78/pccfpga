@@ -96,7 +96,7 @@ def test_shaders_equal_their_source(path):
 
 def test_work_moves_out_of_the_loop():
     """What does not depend on x runs once per row, as scalar instructions (DEC-082)."""
-    program = shader("return u32.bits(q16_16(x + sin(y * 3.0)));").program(64, 48)
+    program = shader("return u32.bits(q16(x + sin(y * 3.0)));").program(64, 48)
     assert "SFU" in names(program) and "SFU" not in in_the_loop(program)
     assert "FMA" in in_the_loop(program)
     program.check()
@@ -129,7 +129,7 @@ def test_wide_images(width):
 
 
 def test_shader_parameters():
-    s = shader("return zoom * 2 + u32.bits(turn);", "param u32 zoom = 5; param q16_16 turn = -1.5;")
+    s = shader("return zoom * 2 + u32.bits(turn);", "param u32 zoom = 5; param q16 turn = -1.5;")
     assert s.parameters == (5, -98304 & 0xFFFFFFFF)
     assert s.names == ("zoom", "turn")
     assert set(simulate(s, 8, 8)[0]) == {10 - 98304 & 0xFFFFFFFF}
@@ -144,11 +144,8 @@ def test_shader_parameters():
         ("u32.bits(1.5_f16)", 0x3E00),
         ("u32.bits(1e-3_f16)", 0x1419),
         ("u32.bits(3.2_q16)", 209715),
-        ("u32.bits(3.2_q16.16)", 209715),
-        ("u32.bits(3.2_q16_16)", 209715),
-        ("u32.bits(0.25_q8)", 1 << 22),
-        ("u32.bits(0.25_q8.24)", 1 << 22),
-        ("u32.bits(-128_q8)", 1 << 31),
+        ("u32.bits(0.25_q24)", 1 << 22),
+        ("u32.bits(-128_q24)", 1 << 31),
         ("u32.bits(-2147483648_i32)", 1 << 31),
         ("u32.bits(-1.5_f16)", 0xBE00),
         ("0xFF00_u32", 0xFF00),
@@ -184,15 +181,15 @@ def one_constant(text: str) -> int:
     "body, message",
     [
         ("return 1.5_i32;", "1.5 is not an integer"),
-        ("return u32.bits(128_q8);", "128 does not fit in q8_24: -128 to below 128"),
+        ("return u32.bits(128_q24);", "128 does not fit in q24: -128 to below 128"),
         ("return u32.bits(70000_f16);", "too large for f16"),
-        ("return u32.bits(1e-9_q16);", "would become 0 in q16_16"),
+        ("return u32.bits(1e-9_q16);", "would become 0 in q16"),
         ("return u32.bits(1e-9_f16);", "would become 0 in f16"),
         ("return 4294967296;", "does not fit in u32"),
         ("return -1;", "does not fit in u32"),
         ("return u32.bits(1.5);", "add a suffix, such as 1.5_f16"),
-        ("return u32(i32.mul.rnd(0.5_q8, 255));", "add a suffix, such as 255_i32"),
-        ("f16 a = 1.5_q16; return 0;", "`a` must be f16 but is q16_16"),
+        ("return u32(i32.mul.rnd(0.5_q24, 255));", "add a suffix, such as 255_i32"),
+        ("f16 a = 1.5_q16; return 0;", "`a` must be f16 but is q16"),
         ("return u32(1.5f);", "a number may only end with a type"),
         ("return 1u;", "a number may only end with a type"),
         ("return 1_000;", "does not group digits"),
@@ -205,7 +202,7 @@ def test_wrong_literals(body, message):
 
 # Meaning of operators and functions --------------------------------------------------------------
 
-BOTH = "param i32 a = %d; param i32 b = %d; param f16 h = %s; param q8_24 q = %s; param u32 n = %d;"
+BOTH = "param i32 a = %d; param i32 b = %d; param f16 h = %s; param q24 q = %s; param u32 n = %d;"
 
 
 @pytest.mark.parametrize(
@@ -232,15 +229,15 @@ BOTH = "param i32 a = %d; param i32 b = %d; param f16 h = %s; param q8_24 q = %s
         ("mix(h, 1.5, 0.5)", "f16", 0xB800),
         ("fma(h, 2.0, 1.0)", "f16", 0xC400),
         ("max(h, 1.0)", "f16", 0x3C00),
-        ("q * q", "q8_24", 9 << 22),
-        ("q * b", "q8_24", 9 << 23),
+        ("q * q", "q24", 9 << 22),
+        ("q * b", "q24", 9 << 23),
         ("i32.mul.rnd(q, 255_i32)", "i32", 383),
         ("i32.mul(q, 255_i32)", "i32", 382),
         ("i32.fma.rnd(q, 255_i32, a)", "i32", 376),
-        ("q16_16.mul(q, q16_16(q))", "q16_16", 9 << 14),
-        ("floor(q)", "q8_24", 1 << 24),
-        ("fract(q)", "q8_24", 1 << 23),
-        ("-q", "q8_24", -(3 << 23)),
+        ("q16.mul(q, q16(q))", "q16", 9 << 14),
+        ("floor(q)", "q24", 1 << 24),
+        ("fract(q)", "q24", 1 << 23),
+        ("-q", "q24", -(3 << 23)),
         ("n % 8", "u32", 6),
         ("rgb8(a, 300, 7)", "u32", 0xFF07FF00),
     ],
@@ -267,7 +264,7 @@ def test_division_by_every_kind_of_constant():
 
 def test_sums_of_products_become_one_instruction():
     def count(expression: str) -> int:
-        found = values(shader(f"return u32.bits(q16_16({expression}));"))
+        found = values(shader(f"return u32.bits(q16({expression}));"))
         return sum(v.op in ("FMA", "ADD", "SUB") for v in found) - base
 
     base = 0
@@ -283,8 +280,8 @@ def test_fixed_point_fma_equals_the_rounded_product_and_a_sum():
     rng = random.Random(3)
     for _ in range(2000):
         a, b, c = (rng.randrange(1 << 32) for _ in range(3))
-        product = compute("FMA", "q8_24", ("i32", "rnd"), 24, [a, b, 0])
-        both = compute("FMA", "q8_24", ("i32", "rnd"), 24, [a, b, c])
+        product = compute("FMA", "q24", ("i32", "rnd"), 24, [a, b, 0])
+        both = compute("FMA", "q24", ("i32", "rnd"), 24, [a, b, c])
         assert both == product + c & 0xFFFFFFFF
 
 
@@ -309,8 +306,8 @@ def test_a_difference_is_one_fma_if_no_lane_has_to_negate(body, subtractions):
 @pytest.mark.parametrize("name", ["fma", "fma.rnd"])
 def test_a_product_keeps_its_own_rounding_in_a_sum(name):
     """`a * 1.0` is `a`, so here an FMA stands where a product may become one with the sum."""
-    s = shader(f"q16_16 a = q16_16.{name}(time, p, 0.0) * 1.0 + 3.5;"
-               " return u32.bits(a) + u32(column);", "param q16_16 p = 1234.56789;")  # fmt: skip
+    s = shader(f"q16 a = q16.{name}(time, p, 0.0) * 1.0 + 3.5;"
+               " return u32.bits(a) + u32(column);", "param q16 p = 1234.56789;")  # fmt: skip
     for time in (12345, 0x7FFFFFFF, 0x80000001, 0xFFFF1234):
         at = (16, 8, 0, time)
         assert simulate(s, *at)[0] == interpret(s, *at) == interpret(s, *at, fast=False)
@@ -335,9 +332,9 @@ def test_a_product_keeps_its_own_rounding_in_a_sum(name):
         ("frame = 1; return 0;", "`frame` cannot be changed"),
         ("return -frame;", "a u32 has no negative values"),
         ("return u32(row / 3);", "there is no divider"),
-        ("return u32(time * 0.5_q8);", "write q16_16.mul.rnd"),
+        ("return u32(time * 0.5_q24);", "write q16.mul.rnd"),
         ("return u32(sin(x, y));", "`sin` takes 1 value, not 2"),
-        ("return u32(phase(q16_16(x)));", "`speed` is uniform"),
+        ("return u32(phase(q16(x)));", "`speed` is uniform"),
         ("return x & 1;", "`&` needs integers"),
         ("vec3 a = 1.0; return 0;", "`a` must be vec3 but is a number; write vec3(...)"),
         ("vec3 a = vec2(x, y); return 0;", "`a` must be vec3 but is vec2"),
@@ -469,7 +466,7 @@ def image(body: str, before: str = "") -> list[int]:
         ("%s < 5 ? column > 1 : column > 8", lambda n: n > (1 if n < 5 else 8)),
     ],
 )
-@pytest.mark.parametrize("value", ["column", "f16(column)", "q16_16(column)"])
+@pytest.mark.parametrize("value", ["column", "f16(column)", "q16(column)"])
 def test_varying_conditions(condition, holds, value):
     condition = condition.replace("%s", value)
     assert image(f"return ({condition}) ? 1 : 0;") == [int(holds(n)) for n in range(16)]
@@ -575,7 +572,7 @@ def test_counted_loops(loop, rounds):
 
 
 def test_a_simple_loop_counter_counts_down_to_zero():
-    body = "f16 a = x; for (u32 i = 0; i < 60; i++) a = sin(a); return u32.bits(q16_16(a));"
+    body = "f16 a = x; for (u32 i = 0; i < 60; i++) a = sin(a); return u32.bits(q16(a));"
     program = shader(body).program(16, 8)
     assert "MAX" not in names(program)
     first = names(program).index("BRA")
@@ -632,7 +629,7 @@ def test_short_loops_are_written_out():
 
 @pytest.mark.parametrize("value, bits", [("0.5_q16", 0x8000), ("0.5_f16", 0x3800), ("1", 1)])
 def test_the_bits_of_a_variable_that_turns_out_to_be_constant(value, bits):
-    type_ = {"0.5_q16": "q16_16", "0.5_f16": "f16", "1": "i32"}[value]
+    type_ = {"0.5_q16": "q16", "0.5_f16": "f16", "1": "i32"}[value]
     body = f"{type_} a = {value}; if (false) a = {type_}(x);"
     assert image(f"{body} return u32.bits(a) ^ u32(column);")[:3] == [bits, bits ^ 1, bits ^ 2]
 
@@ -657,7 +654,7 @@ def test_values_that_swap_in_a_loop():
 
 def test_a_choice_between_constants_gets_its_type_from_its_context():
     assert image("return u32.bits(x > 0.0 ? 1.5_f16 : 2.0);") == [0x4000] * 8 + [0x3E00] * 8
-    assert image("return u32.bits(q16_16(1.0_f16 * (x > 0.0 ? 3 : -(y > 9.0 ? 1 : 2))));") == [
+    assert image("return u32.bits(q16(1.0_f16 * (x > 0.0 ? 3 : -(y > 9.0 ? 1 : 2))));") == [
         *[-2 << 16 & 0xFFFFFFFF] * 8,
         *[3 << 16] * 8,
     ]
@@ -749,7 +746,7 @@ def test_a_vector_parameter_has_a_word_for_each_element():
 def test_a_folded_factor_does_not_lose_a_part_of_the_sum():
     body = "return u32.bits(i32.fma(column, 3_i32, 100_i32) * 1_i32 + 7_i32);"
     assert image(body) == [107 + 3 * n for n in range(16)]
-    body = "return u32.bits(q16_16.fma.rnd(time, 2.0_q16, 3.0) * 1.0 + 4.0);"
+    body = "return u32.bits(q16.fma.rnd(time, 2.0_q16, 3.0) * 1.0 + 4.0);"
     assert set(image(body)) == {7 << 16}
 
 
@@ -808,7 +805,7 @@ def test_constants_are_loaded_again_if_there_are_too_few_scalar_registers():
 
 
 def test_the_listing_shows_each_line_and_what_runs_per_row():
-    text = listing(shader("f16 a = sin(y);\n return u32(column) +\n u32.bits(q16_16(a));"), 16, 8)
+    text = listing(shader("f16 a = sin(y);\n return u32(column) +\n u32.bits(q16(a));"), 16, 8)
     row, pixels = text.split("-- for 8 pixels --")
     assert "SFU.f16.sin" in row and "ADD.u32" in pixels
     assert "test.pcc:2: pixel u32 test(f16 x, f16 y) { f16 a = sin(y);" in row
@@ -887,8 +884,8 @@ class Random:
             "f16": ["x", "y"],
             "i32": ["column", "row"],
             "u32": ["frame", "p"],
-            "q16_16": ["time"],
-            "q8_24": ["q"],
+            "q16": ["time"],
+            "q24": ["q"],
         }
 
     def literal(self, type_: str) -> str:
@@ -934,7 +931,7 @@ class Random:
             forms += [f"({a} / {rng.randrange(1, 1 << 32)})", f"({a} % 16)"]
         else:
             forms += [f"(-{a})", f"abs({a})"]
-        if type_ in ("q16_16", "q8_24"):
+        if type_ in ("q16", "q24"):
             i = self.value("i32", depth - 1)
             forms += [f"({a} * {i} + {b})", f"{type_}.fma({a}, {i}, {b})", f"fract({a})"]
         return rng.choice(forms)
@@ -954,7 +951,7 @@ class Random:
         return " ^ ".join(f"u32.bits({name})" for kind in self.names.values() for name in kind)
 
 
-PARAMETERS = "param u32 p = 0x12345678; param q8_24 q = -1.625;"
+PARAMETERS = "param u32 p = 0x12345678; param q24 q = -1.625;"
 
 
 class RandomFlow(Random):

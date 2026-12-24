@@ -1,6 +1,6 @@
 // Three moving charges. The color follows the sum of 1 / distance squared.
 
-f16 charge(f16 x, f16 y, uniform q16_16 speed_x, uniform q16_16 speed_y, uniform f16 turn) {
+f16 charge(f16 x, f16 y, uniform q16 speed_x, uniform q16 speed_y, uniform f16 turn) {
     f16 across = x - wave(speed_x, 0.55, 0.0, turn + 0.25);
     f16 down = y - wave(speed_y, 0.35, 0.0, turn);
     return 1.0 / (across*across + (down*down + 0.004));  // never 1 / 0

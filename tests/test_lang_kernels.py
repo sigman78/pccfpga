@@ -106,7 +106,7 @@ def test_the_host_must_give_enough_lds():
         ("i16", np.int16, "i32"),
         ("u32", np.uint32, "u32"),
         ("i32", np.int32, "i32"),
-        ("q16_16", np.int32, "q16_16"),
+        ("q16", np.int32, "q16"),
         ("f16", np.uint16, "f16"),
     ],
 )
@@ -161,7 +161,7 @@ def test_loops_whose_limit_is_known_only_at_run_time(loop, sums):
 
 
 def test_a_factor_with_the_bits_of_1_is_not_1():
-    body = "q16_16 a = q16_16.bits(u32(i) << 16); out[i] = u32.bits(a * q16_16.bits(1_u32));"
+    body = "q16 a = q16.bits(u32(i) << 16); out[i] = u32.bits(a * q16.bits(1_u32));"
     assert output(body) == list(range(THREADS))
 
 
@@ -343,7 +343,7 @@ def test_the_listing_of_a_kernel():
 # What the compiler makes of loops and conditions -------------------------------------------------
 
 
-ONE_ARRAY = ", global q16_16 *a"
+ONE_ARRAY = ", global q16 *a"
 
 
 def names_in_the_loop(body: str) -> list[str]:
@@ -356,17 +356,17 @@ def names_in_the_loop(body: str) -> list[str]:
 @pytest.mark.parametrize(
     "value",
     [
-        "q16_16(4 * n) + q16_16(i)",
-        "a[i] - q16_16(n) * 3.0",
-        "q16_16(n * 3 + i)",
-        "q16_16(n << 5) * 2.0",
-        "q16_16.bits(n * 5 + i) * -3.0",
-        "q16_16.bits(n * 3) * -1.0 + q16_16(i)",
+        "q16(4 * n) + q16(i)",
+        "a[i] - q16(n) * 3.0",
+        "q16(n * 3 + i)",
+        "q16(n << 5) * 2.0",
+        "q16.bits(n * 5 + i) * -3.0",
+        "q16.bits(n * 3) * -1.0 + q16(i)",
     ],
 )
 def test_a_value_that_follows_the_counter_is_one_addition(value):
     data = (np.arange(THREADS) * 99_999 - 5_000).astype(np.int32)
-    body = f"q16_16 s = 0.0; for (i32 n = 0; n < 20; n++) {{ q16_16 y = {value}; s ^= y; }}"
+    body = f"q16 s = 0.0; for (i32 n = 0; n < 20; n++) {{ q16 y = {value}; s ^= y; }}"
     body = body.replace("s ^= y", "s = max(s * 0.5, y)") + " out[i] = u32.bits(s);"
     output(body, data, parameters=ONE_ARRAY)
     names = names_in_the_loop(body)
@@ -390,7 +390,7 @@ def test_a_chain_of_conditions_needs_one_instruction_for_each(op):
         if op == "||"
         else ["> -1.0", "< 2.0", "> -2.0", "<= 2.5"]
     )
-    loads = " ".join(f"q16_16 b{n} = a[i ^ {n}];" for n in range(4))  # a load in it needs a branch
+    loads = " ".join(f"q16 b{n} = a[i ^ {n}];" for n in range(4))  # a load in it needs a branch
     condition = f" {op} ".join(f"b{n} {limit}" for n, limit in enumerate(limits))
     body = f"{loads} out[i] = {condition} ? 5 : 7;"
     found = output(body, data, parameters=ONE_ARRAY)
@@ -410,7 +410,7 @@ class RandomKernel(RandomVectors):
 
     def __init__(self, seed: int):
         super().__init__(seed)
-        self.names |= {"f16": ["h", "g"], "u32": ["p"], "q16_16": ["s"]}
+        self.names |= {"f16": ["h", "g"], "u32": ["p"], "q16": ["s"]}
         self.groups = [["h", "g"], ["g", "h"]]
         self.counters: list[str] = []  # from 0 to 20, of the loops around the current place
 
@@ -451,8 +451,8 @@ class RandomKernel(RandomVectors):
         by = rng.choice(["4.0", "-3.0", "0.5", "1.75"])
         forms = [f"{type_}({whole})", f"({a} + {type_}({whole}))", f"({a} - {type_}({k}) * {by})"]
         forms.append(f"({type_}.bits({whole}) * {by} + {a})")
-        if type_ == "q8_24":
-            forms.append(f"({a} + q8_24(q16_16({whole})))")
+        if type_ == "q24":
+            forms.append(f"({a} + q24(q16({whole})))")
         return rng.choice(forms)
 
     def loop(self, depth: int, loops: int) -> str:
@@ -477,7 +477,7 @@ class RandomKernel(RandomVectors):
     def value(self, type_: str, depth: int) -> str:
         if type_ == "u32" and self.counters and self.rng.random() < 0.5:
             return self.with_counter()
-        if type_ in ("i32", "q16_16", "q8_24") and self.counters and self.rng.random() < 0.5:
+        if type_ in ("i32", "q16", "q24") and self.counters and self.rng.random() < 0.5:
             return self.moving(type_)
         if type_ == "u32" and self.rng.random() < 0.3:
             a = self.rng.choice(self.names["u32"])
@@ -508,7 +508,7 @@ class RandomKernel(RandomVectors):
 
     def body(self) -> str:
         start = "f16 h = f16(i) * 0.25 - 3.0; f16 g = f16(thread) * -0.5;"
-        start += " q8_24 q = -1.625; q16_16 s = 2.5; u32 p = 0x12345678;"
+        start += " q24 q = -1.625; q16 s = 2.5; u32 p = 0x12345678;"
         start += " for (i32 n = 0; n < 4; n++) mine[i * 4 + n] = u32(n);"
         first = " ".join(self.statement(0, 0) for _ in range(3))
         text = f"{start} {first} {self.block(3, 0, False)} out[i] = {self.everything()};"

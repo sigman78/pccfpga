@@ -121,7 +121,7 @@ def test_reciprocals():
     a[:3], b[:3] = [1 << 16, 1 << 10, 16384 << 16], [1 << 24, 1 << 14, 63 << 24]
     before = include("reciprocal")
     found = output(
-        "out[i] = u32.bits(rcp_q8(a[i]));", a, parameters=", global q16_16 *a", before=before
+        "out[i] = u32.bits(rcp_q24(a[i]));", a, parameters=", global q16 *a", before=before
     )
     guess = fixed.from_half(half.rcp(fixed.to_half(a.astype(np.int64), 16)), 24)
     wanted = guess + fixed.near(guess * ((1 << 24) - fixed.near(a * guess, 16)), 24)
@@ -129,7 +129,7 @@ def test_reciprocals():
     exact = 2.0**40 / a
     assert (np.abs(wanted - exact) <= 2 + exact * 2.0**-20).all()
     found = output(
-        "out[i] = u32.bits(rcp_q16(a[i]));", b, parameters=", global q8_24 *a", before=before
+        "out[i] = u32.bits(rcp_q16(a[i]));", b, parameters=", global q24 *a", before=before
     )
     exact = 2.0**40 / b
     assert (np.abs(np.array(found) - exact) <= 2 + exact * 2.0**-20).all()
@@ -157,7 +157,7 @@ def test_textures():
     size = 16
     image = rng.integers(0, 1 << 32, size * size, np.uint64).astype(np.uint32)
     u, v = (rng.integers(-3 << 16, 3 << 16, THREADS).astype(np.int32) for _ in range(2))
-    parameters = ", global u32 *image, global q16_16 *u, global q16_16 *v"
+    parameters = ", global u32 *image, global q16 *u, global q16 *v"
     data, before = (np.append(np.zeros(100, np.uint32), image), u, v), include("texture")
     found = output(
         "out[i] = nearest(image, 100, 16, u[i], v[i]);", *data, parameters=parameters, before=before

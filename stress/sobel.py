@@ -18,8 +18,8 @@ ABOUT = (
 SIZE, TILE = 64, 16
 SPAN = TILE + 2  # tile and border
 THREADS = 64
-WEIGHTS = [round(w * 2**24) for w in (0.299, 0.587, 0.114)]  # q8.24
-GAIN = round(0.8 * 2**16)  # q16.16
+WEIGHTS = [round(w * 2**24) for w in (0.299, 0.587, 0.114)]  # q24
+GAIN = round(0.8 * 2**16)  # q16
 
 
 def image() -> np.ndarray:

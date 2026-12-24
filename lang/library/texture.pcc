@@ -10,9 +10,9 @@ u32 mix_colors(u32 a, u32 b, u32 part) {
 
 // The color at (u, v), where 1 is the size of the image. It has `size` x `size` pixels, a power of
 // 2. The result is mixed from the four pixels around that point.
-u32 bilinear(global u32 *image, i32 first, uniform i32 size, q16_16 u, q16_16 v) {
-    q16_16 x = u * size - 0.5;
-    q16_16 y = v * size - 0.5;
+u32 bilinear(global u32 *image, i32 first, uniform i32 size, q16 u, q16 v) {
+    q16 x = u * size - 0.5;
+    q16 y = v * size - 0.5;
     i32 left = i32(x) & size - 1;
     i32 right = left + 1 & size - 1;
     i32 line = (i32(y) & size - 1) * size;
@@ -26,12 +26,12 @@ u32 bilinear(global u32 *image, i32 first, uniform i32 size, q16_16 u, q16_16 v)
 }
 
 // The pixel at (u, v), without mixing.
-u32 nearest(global u32 *image, i32 first, uniform i32 size, q16_16 u, q16_16 v) {
+u32 nearest(global u32 *image, i32 first, uniform i32 size, q16 u, q16 v) {
     return image[first + (i32(v * size) & size - 1) * size + (i32(u * size) & size - 1)];
 }
 
 // Multiplies a color by a light for each channel. 1 leaves it as it is, and white is the limit.
-u32 lit(u32 color, q16_16 red, q16_16 green, q16_16 blue) {
+u32 lit(u32 color, q16 red, q16 green, q16 blue) {
     return rgb8(i32.mul.rnd(i32(color & 255), red),
                 i32.mul.rnd(i32(color >> 8 & 255), green),
                 i32.mul.rnd(i32(color >> 16 & 255), blue));

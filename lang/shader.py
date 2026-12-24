@@ -118,7 +118,7 @@ class CompiledShader:
             "width": Fraction(width),
             "height": Fraction(height),
             "frame": g.word(Uniform.FRAME, "u32"),
-            "time": g.word(Uniform.TIME, "q16_16"),
+            "time": g.word(Uniform.TIME, "q16"),
             "buttons": g.word(Uniform.BUTTONS, "u32"),
         }
         index = FIXED

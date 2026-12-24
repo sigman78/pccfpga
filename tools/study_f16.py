@@ -113,7 +113,7 @@ def study_fma() -> None:
 
 
 def study_newton() -> None:
-    """q16.16 reciprocal of 1 to 16: f16 estimate, then one Newton step in fixed point."""
+    """q16 reciprocal of 1 to 16: f16 estimate, then one Newton step in fixed point."""
     before = after = 0.0
     for d in range(1 << 16, 1 << 20, 37):
         r = int(value(nearest(1 / value(nearest(Fraction(d, 1 << 16))))) * (1 << 16))

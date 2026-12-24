@@ -38,7 +38,7 @@ def kernels() -> dict[str, CompiledKernel]:
 
 
 def start() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Positions in q16.16, speeds in q8.24 and 1 / mass in f16. Masses are from 0.5 to 8."""
+    """Positions in q16, speeds in q24 and 1 / mass in f16. Masses are from 0.5 to 8."""
     rng = np.random.default_rng(5)
     position = rng.uniform((2, 2), (WIDTH - 2, HEIGHT - 2), (COUNT, 2))
     speed = rng.normal(0, 0.6, (COUNT, 2))

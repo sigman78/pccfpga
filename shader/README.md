@@ -34,7 +34,7 @@ def rings(t: Toy) -> Reg:
 - **Position:** `t.x()` and `t.y` are `f16`, with 0 in the middle and 1 for the height of the image. `t.column()` and
   `t.row` are integers.
 - **Time:** `t.phase(speed)` goes from 0 to 1 again and again, and `t.wave(...)` swings. `t.uniform(Uniform.TIME)` has
-  seconds in `q16.16`.
+  seconds in `q16`.
 - **Input:** `t.uniform(Uniform.BUTTONS)`, and `t.parameter(n)` for values that the host may change at any time.
 - **Color:** `t.rgb`, `t.levels` or `t.rainbow`.
 - **Everything else** is the DSL of `sim/asm.py`, with loops and branches.

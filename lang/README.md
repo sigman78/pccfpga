@@ -50,7 +50,7 @@ kernel void count(global u8 *pixels, global u32 *bins) {
   number is the same for all threads.
 - **`shared T name[N];`** is an array in `LDS` that a workgroup shares. It stands in the kernel itself, and `N` is a
   constant. It holds nothing at the start.
-- **Elements** are `u32`, `i32`, `q16_16`, `q8_24`, `f16`, and `u16`, `i16`, `u8`, `i8`. The last four are read as `u32`
+- **Elements** are `u32`, `i32`, `q16`, `q24`, `f16`, and `u16`, `i16`, `u8`, `i8`. The last four are read as `u32`
   or `i32`, and only their low bits are written.
 - **An array is no value.** It can be passed to a function, but there is no arithmetic with pointers.
 - **`atomic_add(a[i], b)`** adds to a `u32` or `i32`, and gives the old value.
@@ -74,7 +74,7 @@ host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 ```
 
 ## Types
-`u32`, `i32`, `f16`, fixed-point `q16_16` and `q8_24`, and `bool`. The hardware knows no fixed-point (DEC-095): the
+`u32`, `i32`, `f16`, fixed-point `q16` and `q24` with 16 and 24 bits behind the point, and `bool`. The hardware knows no fixed-point (DEC-095): the
 compiler turns these two into `i32` and chooses the shifts. Nothing is converted by itself: write `a != 0` for a
 condition, and `c ? 1 : 0` for a number.
 
@@ -106,8 +106,8 @@ different ways:
 ```c
 u32 count = 0;
 while (count < 32) {
-    q8_24 xx = zx * zx;
-    q8_24 yy = zy * zy;
+    q24 xx = zx * zx;
+    q24 yy = zy * zy;
     if (xx + yy > 4.0) break;        // some pixels stop here, and the others go on
     zy = (zx + zx) * zy + imaginary;
     zx = xx - yy + real;
@@ -125,9 +125,8 @@ while (count < 32) {
 ## Literals
 | Type | Suffix |
 | :--- | :--- |
-| `u32`, `i32`, `f16` | `7_u32`, `255_i32`, `1.5_f16` |
-| `q16_16` | `3.2_q16`, `3.2_q16.16` or `3.2_q16_16` |
-| `q8_24` | `0.25_q8`, `0.25_q8.24` or `0.25_q8_24` |
+| `u32`, `i32` | `7_u32`, `255_i32` |
+| `f16`, `q16`, `q24` | `1.5_f16`, `3.2_q16`, `0.25_q24` |
 
 - **Without a suffix,** a literal takes the type that is needed: `x * 1.5`. If nothing says which, it needs a suffix.
 - **Constants without a type are exact:** `1.0 / 3.0` is a third, and `7 / 2` is 3.5. They are rounded once, to the
@@ -138,10 +137,10 @@ while (count < 32) {
 #include "shapes.pcc"      // next to this file
 #include <texture.pcc>     // from the library, lang/library/
 
-q16_16 half_of(q16_16 a) { return a * 0.5; }
+q16 half_of(q16 a) { return a * 0.5; }
 
 kernel void draw(global u32 *image, global u32 *bricks) {
-    image[column] = bilinear(bricks, 0, 32, half_of(q16_16(column)), 0.25);
+    image[column] = bilinear(bricks, 0, 32, half_of(q16(column)), 0.25);
 }
 ```
 
@@ -157,7 +156,7 @@ kernel void draw(global u32 *image, global u32 *bricks) {
 
 | Library | Functions |
 | :--- | :--- |
-| [`reciprocal.pcc`](library/reciprocal.pcc) | `rcp_q8`, `rcp_q16`: 1 / a with about 20 bits, where `rcp` has 11 |
+| [`reciprocal.pcc`](library/reciprocal.pcc) | `rcp_q24`, `rcp_q16`: 1 / a with about 20 bits, where `rcp` has 11 |
 | [`texture.pcc`](library/texture.pcc) | `bilinear`, `nearest`: the color of a texture at a point. `mix_colors`, `lit`: arithmetic with `u32` colors |
 
 `tests/test_lang_include.py` must test every function of the library.
@@ -168,7 +167,7 @@ kernel void draw(global u32 *image, global u32 *bricks) {
 | `column`, `row` | `i32` | The pixel, counted from the top left |
 | `width`, `height` | exact constant | Size of the image |
 | `frame`, `buttons` | `u32` | Number of the image, and the buttons of the board |
-| `time` | `q16_16` | Seconds |
+| `time` | `q16` | Seconds |
 
 ## Operators and functions
 Operators are those of C: `+ - * / % & | ^ ~ << >>`, `== != < <= > >=`, `&& || !` and `c ? a : b`. Assignments with
@@ -180,7 +179,7 @@ Operators are those of C: `+ - * / % & | ^ ~ << >>`, `== != < <= > >=`, `&& || !
 | `floor(a)`, `fract(a)` | For `f16` and fixed-point |
 | `sin(a)`, `cos(a)`, `sqrt(a)`, `rcp(a)`, `rsq(a)` | `f16`. `rcp` is 1 / a and `rsq` is 1 / sqrt(a) |
 | `mix(a, b, t)`, `fma(a, b, c)` | `f16`: from `a` to `b`, and `a * b + c` rounded once |
-| `q8_24.mul(a, b)`, `i32.fma.rnd(a, b, c)` | Fixed-point with mixed formats. The name says the type of the result |
+| `q24.mul(a, b)`, `i32.fma.rnd(a, b, c)` | Fixed-point with mixed formats. The name says the type of the result |
 | `dot(a, b)`, `length(a)`, `normalize(a)` | For vectors. `normalize` of a vector with length 0 is NaN |
 | `rgb8(r, g, b)`, `rgba8(r, g, b, a)` | A color from `i32` between 0 and 255, or from `f16` between 0 and 1. Values outside are cut off |
 | `unpack_rgb8(word)`, `unpack_rgba8(word)` | The channels of a color as a `vec3` or `vec4` between 0 and 1 |
@@ -209,7 +208,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Where | What |
 | :--- | :--- |
 | Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
-| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter. Adds a constant in each round instead of computing something like `y + q16_16(4 * n)` again. Counts down to 0 if nothing else in the loop reads the counter |
+| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter. Adds a constant in each round instead of computing something like `y + q16(4 * n)` again. Counts down to 0 if nothing else in the loop reads the counter |
 | Sums | Forms `FMA`, also for a difference if only a uniform value or a constant has to be negated for it. For integers, any product or `x << n` will do that nothing else needs, wherever it was computed. Adds the fixed and uniform parts of an integer or fixed-point sum first |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
 | `&&`, `\|\|` | Lets each comparison run only for the lanes that it can still decide, which needs no instruction to combine them |
@@ -221,7 +220,7 @@ colors are computed once per row. This took away 29% of its cycles. Pixels that 
 other, so it pays only if neighbors mostly agree.
 
 **To repeat a pattern in fixed-point,** choose the unit so that the pattern repeats where the 32 bits wrap around. Then
-nothing has to cut positions off. `shader/lattice.pcc` does this with `q8_24` and saves 6 of 25 instructions in each
+nothing has to cut positions off. `shader/lattice.pcc` does this with `q24` and saves 6 of 25 instructions in each
 step.
 
 **The profile** is `four_lanes`, the board, unless you name another: `just compile FILE.pcc --costs ecp5_85f`, or

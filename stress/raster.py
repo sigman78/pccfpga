@@ -4,7 +4,7 @@ The first launch appends each triangle to the tiles that its bounding box touche
 runs a workgroup per tile. Depth (Z16) and triangle number share one word, so one unsigned compare
 settles both the depth test and a tie, whatever the order of the bin.
 
-Looks at: appending with ATOM_ADD, q8.24 slopes on q16.16 positions, a branch that skips shading if
+Looks at: appending with ATOM_ADD, q24 slopes on q16 positions, a branch that skips shading if
 the depth test fails in all lanes, and how many uniform values a triangle needs.
 """
 
@@ -21,7 +21,7 @@ SIZE, TILE, COUNT = 64, 16, 8
 TILES = SIZE // TILE
 BACKGROUND = 0xFF281C14
 # Triangle record in words: A, B and C of three edges, then of depth and of brightness, then color.
-# Each is A * x + B * y + C, with q8.24 slopes and a q16.16 constant. Records are 64 bytes.
+# Each is A * x + B * y + C, with q24 slopes and a q16 constant. Records are 64 bytes.
 EDGES, DEPTH, LIGHT, COLOR = 0, 9, 12, 15
 
 
@@ -103,7 +103,7 @@ def tile_kernel() -> Kernel:
     k.LD.b32.glob(left, s_counts, at, 0)
     k.FMA.u32(at, at, s_capacity, s_bins, 0)
 
-    # Pixel centers in q16.16, and offsets of the first pixel in LDS and in the image.
+    # Pixel centers in q16, and offsets of the first pixel in LDS and in the image.
     whole = k.vreg("i32")
     column, row = k.vreg("i32"), k.vreg("i32")
     x, first_y, y = (k.vreg("i32") for _ in range(3))

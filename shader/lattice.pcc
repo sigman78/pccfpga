@@ -1,35 +1,35 @@
 // Flies through an endless lattice of balls, one step at a time along each ray.
 //
-// The pattern repeats every 2 units. Positions are q8_24 with 128 for 1 unit, so they wrap around
+// The pattern repeats every 2 units. Positions are q24 with 128 for 1 unit, so they wrap around
 // exactly there, and nothing has to cut them off. The middle of a ball is at 0.
 
 pixel u32 lattice(f16 x, f16 y) {
     f16 way_x = x + wave(0.04, 0.35, 0.0, 0.0);
     f16 way_y = y + wave(0.06, 0.25, 0.0, 0.0);
     f16 inverse = rsq(way_x*way_x + (way_y*way_y + 0.8));
-    q8_24 ray_x = q8_24(way_x * inverse);
-    q8_24 ray_y = q8_24(way_y * inverse);
-    q8_24 ray_z = q8_24(0.894427191 * inverse);
+    q24 ray_x = q24(way_x * inverse);
+    q24 ray_y = q24(way_y * inverse);
+    q24 ray_z = q24(0.894427191 * inverse);
     // The camera starts between the balls and moves by half a unit per second.
-    uniform q8_24 start = -128.0;
-    uniform q8_24 start_z = q8_24.bits(u32.bits(time) << 14) + start;
+    uniform q24 start = -128.0;
+    uniform q24 start_z = q24.bits(u32.bits(time) << 14) + start;
 
-    q16_16 travelled = 0.0;  // also with 128 for 1 unit
+    q16 travelled = 0.0;  // also with 128 for 1 unit
     u32 count = 0;
     while (count < 20) {
-        f16 dx = f16(q8_24.fma.rnd(ray_x, travelled, start));
-        f16 dy = f16(q8_24.fma.rnd(ray_y, travelled, start));
-        f16 dz = f16(q8_24.fma.rnd(ray_z, travelled, start_z));
+        f16 dx = f16(q24.fma.rnd(ray_x, travelled, start));
+        f16 dy = f16(q24.fma.rnd(ray_y, travelled, start));
+        f16 dz = f16(q24.fma.rnd(ray_z, travelled, start_z));
         f16 square = dz*dz + (dy*dy + dx*dx);  // at most 3 * 128 * 128, which f16 can hold
         f16 gap = square * rsq(square) - 0.45 * 128;
         if (gap <= 0.02 * 128) break;
-        travelled += q16_16(gap);
+        travelled += q16(gap);
         count++;
     }
 
-    // Darker with the distance and with the number of steps. The same bits as q8_24 are half of the
+    // Darker with the distance and with the number of steps. The same bits as q24 are half of the
     // distance in units, so this is 1 / (distance^2 + 6), times 4.
-    f16 half_way = f16(q8_24.bits(travelled));
+    f16 half_way = f16(q24.bits(travelled));
     f16 light = rcp(half_way*half_way + 1.5) * (f16(count) * (-1.0 / 24) + 1.05);
     return rgb8(light * 1.47, light * 1.03 + 0.03, light * 0.69 + 0.09);
 }

@@ -1,6 +1,6 @@
 """NumPy model of fixed-point arithmetic, for the references of stress kernels.
 
-Values are int64 arrays that hold the words of i32, q16.16 or q8.24. The names say how to round.
+Values are int64 arrays that hold the words of i32, q16 or q24. The names say how to round.
 """
 
 import numpy as np

@@ -16,7 +16,7 @@ SEEDS = [None, 1, 2, 3]
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_gemm(seed):
-    """C = A x B with q8.24 weights and q16.16 data, one thread per element of C."""
+    """C = A x B with q24 weights and q16 data, one thread per element of C."""
     block, grid = (8, 8), (2, 2)
     rows, cols, depth = 16, 16, 12
     rng = np.random.default_rng(3)
@@ -82,7 +82,7 @@ def make_triangles(count):
     records = np.zeros((count, RECORD), np.int64)
     for record in records:
         area, slopes = 0, [0.0]
-        while abs(area) < 60 or np.abs(slopes).max() > 100:  # slopes must fit in q8.24
+        while abs(area) < 60 or np.abs(slopes).max() > 100:  # slopes must fit in q24
             x, y = rng.integers(0, SIZE, 3), rng.integers(0, SIZE, 3)
             area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
             if area == 0:

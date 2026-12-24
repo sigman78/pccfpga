@@ -99,7 +99,7 @@ def test_mandelbrot_zoom(monkeypatch):
 
 
 def test_mandelbrot_range():
-    """The tallest view still fits in q8.24, and a taller one is refused."""
+    """The tallest view still fits in q24, and a taller one is refused."""
     host = Host(8, 16)
     mandelbrot.draw(host)
     assert host.pixels() == mandelbrot.reference(8, 16)

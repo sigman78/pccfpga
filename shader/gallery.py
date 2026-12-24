@@ -71,7 +71,7 @@ JULIA_STEPS = 1 << JULIA_BITS
 
 
 def julia(t: Toy) -> Reg:
-    """z = z * z + c in q8.24, with a c that moves on a circle. Lanes leave when |z| > 2."""
+    """z = z * z + c in q24, with a c that moves on a circle. Lanes leave when |z| > 2."""
     step = round(3.0 / t.height * (1 << 24))
     with t.setup():
         real, imaginary, zy_start = (t.sreg("i32") for _ in range(3))
@@ -235,7 +235,7 @@ LATTICE_STEPS = 20
 def lattice(t: Toy) -> Reg:
     """Flies through an endless lattice of balls, one step at a time along each ray.
 
-    Positions are q16.16, so the pattern can repeat every 2 units by cutting off bits.
+    Positions are q16, so the pattern can repeat every 2 units by cutting off bits.
     """
     with t.setup():
         turn_x, turn_y = t.wave(0.04, 0.35), t.wave(0.06, 0.25)

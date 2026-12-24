@@ -1,18 +1,18 @@
 // The kernel of stress/sobel.py in the kernel language: finds edges in a 64 x 64 image. Each
 // workgroup of 16 x 4 threads does a tile of 16 x 16 pixels.
 
-q16_16 brightness(u32 color) {
-    q16_16 light = q16_16.mul(i32(color & 255), 0.299_q8);
-    light = q16_16.fma(i32(color >> 8 & 255), 0.587_q8, light);
-    return q16_16.fma(i32(color >> 16 & 255), 0.114_q8, light);
+q16 brightness(u32 color) {
+    q16 light = q16.mul(i32(color & 255), 0.299_q24);
+    light = q16.fma(i32(color >> 8 & 255), 0.587_q24, light);
+    return q16.fma(i32(color >> 16 & 255), 0.114_q24, light);
 }
 
-i32 level(q16_16 strength) {
+i32 level(q16 strength) {
     return i32.mul.rnd(strength, 0.8_q16);
 }
 
 kernel void sobel(global u32 *source, global u32 *result) {
-    shared q16_16 tile[18 * 18];  // with a border of one pixel
+    shared q16 tile[18 * 18];  // with a border of one pixel
     uniform i32 left = workgroup_x * 16;
     uniform i32 top = workgroup_y * 16;
     for (u32 n = u32(thread); n < 18 * 18; n += 64) {
@@ -26,10 +26,10 @@ kernel void sobel(global u32 *source, global u32 *result) {
 
     for (i32 line = 0; line < 16; line += 4) {  // 4 pixels for each thread
         i32 at = (thread_y + line) * 18 + thread_x;
-        q16_16 falling = tile[at + 38] - tile[at];
-        q16_16 rising = tile[at + 2] - tile[at + 36];
-        q16_16 gx = abs((tile[at + 20] - tile[at + 18]) * 2_i32 + falling + rising);
-        q16_16 gy = abs((tile[at + 37] - tile[at + 1]) * 2_i32 + falling - rising);
+        q16 falling = tile[at + 38] - tile[at];
+        q16 rising = tile[at + 2] - tile[at + 36];
+        q16 gx = abs((tile[at + 20] - tile[at + 18]) * 2_i32 + falling + rising);
+        q16 gy = abs((tile[at + 37] - tile[at + 1]) * 2_i32 + falling - rising);
         result[(top + thread_y + line) * 64 + left + thread_x]
             = rgb8(level(gx + gy), level(gx), level(gy));
     }

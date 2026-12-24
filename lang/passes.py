@@ -707,7 +707,7 @@ def follow_counters(program: Block, graph: Graph) -> None:
     """Add a constant in each round, instead of computing a value from the counter of the loop.
 
     That is possible if the value changes by the same amount in each round, such as
-    `y + q16_16(4 * n)`. All of this wraps around, so no bit differs. It must save instructions, and
+    `y + q16(4 * n)`. All of this wraps around, so no bit differs. It must save instructions, and
     what is computed only below a condition stays there.
     """
 

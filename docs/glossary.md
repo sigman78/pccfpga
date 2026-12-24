@@ -53,7 +53,7 @@ Two columns list other words for a term:
 | **Opcode** | The 7-bit `op` number of an instruction | Primary opcode | |
 | **Sub-op** | The variant chosen by the `space` field, such as `.lt` or `.glob` | | Modifier, which also covers other suffixes |
 | **Type** | How an instruction reads its operands, such as `i32` or `f16` (ISA-020) | Data type | Format, except for memory elements |
-| **Fixed-point** | An `i32` some of whose bits are a fraction. Only the kernel language has types for it: `q16_16` with 16 such bits, and `q8_24` with 24 (DEC-095) | | |
+| **Fixed-point** | An `i32` some of whose bits are a fraction. Only the kernel language has types for it: `q16` with 16 such bits, and `q24` with 24 (DEC-095) | | |
 | **Fraction bits** | How many bits of an integer are behind its point: `F` of `ITOF` and `FTOI` | | |
 | **vGPR** | Vector register: one 32-bit word per lane, `v0` to `v127` | Vector register | |
 | **sGPR** | Scalar register: one 32-bit word per warp, `s0` to `s63` | Scalar register | Uniform register |

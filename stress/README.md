@@ -24,7 +24,7 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `bitonic` | Sort of 128 keys with a payload | `CMP` and `SEL` without branches, constant `LDS` traffic |
 | `bitonic_shuffle` | Sort of 64 keys with `SHFL` | `SHFL.xor`, `MIN` and `MAX`, `CALL` and `RET` |
 | `sobel` | 3 × 3 edge filter, 64 × 64 image | Tile border in `LDS`, fixed-point `FMA` with several shifts, `PACK` |
-| `raster` | Triangle bins and 16 × 16 tiles, 64 × 64 image | Append with `ATOM_ADD`, `q8.24` × `q16.16`, Z16 in `LDS`, skipped shading |
+| `raster` | Triangle bins and 16 × 16 tiles, 64 × 64 image | Append with `ATOM_ADD`, `q24` × `q16`, Z16 in `LDS`, skipped shading |
 | `sphere_trace` | Ball on a floor, 24 × 24 image | `f16` precision, `SFU.rsq`, uneven loops, normals from quads |
 | `particles` | 256 particles with mass, pulled and pushed by 4 centers, 64 × 48 image with trails | `SFU.rsq` in nested loops, bounces that few lanes take, `ATOM_ADD` on crowded pixels |
 | `mesh` | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |

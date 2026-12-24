@@ -27,9 +27,9 @@ HOT = (0, -255, -510)  # red, green and blue start to rise at 0, 1/3 and 2/3
 
 
 def multiply_kernel(left_type: str, right_type: str) -> Kernel:
-    """C = A x B for n x n matrices, one thread per element of C, which is q16.16.
+    """C = A x B for n x n matrices, one thread per element of C, which is q16.
 
-    One factor must be q16.16 and the other q8.24.
+    One factor must be q16 and the other q24.
     """
     k = Kernel()
     a, b, c = (argument(k, index) for index in range(3))
@@ -58,7 +58,7 @@ def multiply_kernel(left_type: str, right_type: str) -> Kernel:
 
 
 def show_kernel() -> Kernel:
-    """Color a q16.16 matrix with values from 0 to 1: black, red, yellow, white."""
+    """Color a q16 matrix with values from 0 to 1: black, red, yellow, white."""
     k = Kernel()
     matrix, n = argument(k, 0), argument(k, 1, "i32")
     x, y = pixel_position(k)
@@ -77,7 +77,7 @@ def show_kernel() -> Kernel:
 
 
 def blur_weights(n: int) -> list[int]:
-    """n x n matrix in q8.24. Binomial weights around the diagonal, scaled so each row sums to 1."""
+    """n x n matrix in q24. Binomial weights around the diagonal, scaled so each row sums to 1."""
     matrix = []
     for row in range(n):
         taps = [
@@ -89,7 +89,7 @@ def blur_weights(n: int) -> list[int]:
 
 
 def picture(n: int) -> list[int]:
-    """n x n matrix in q16.16: a bright ring on a dim checkerboard."""
+    """n x n matrix in q16: a bright ring on a dim checkerboard."""
     matrix = []
     for y in range(n):
         for x in range(n):
