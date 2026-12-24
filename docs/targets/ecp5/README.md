@@ -138,6 +138,7 @@ counters.
   MHz), and with `--mhz 83.3` none does (73.4 / 77.1 / 80.4). A higher goal did not make the placements faster.
 - **Since DEC-087 and DEC-088,** all 8 placements reach every clock, for 75 MHz (core 78.0 / 80.9 / 84.9) and for 80 MHz (81.9 /
   85.2 / 87.7). The unit has 29,908 LUTs, 14,179 flip-flops and 44 EBRs, with the counters.
+  Without the counters, which is another synthesis, all 8 do as well (76.8 / 86.1 / 88.3 for 75 MHz).
 - **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the bookkeeping of the
   scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement until it got a stage of its own
