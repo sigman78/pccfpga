@@ -66,9 +66,10 @@ Fewer and less unusual features, from what the kernels of version 1 showed (DEC-
 | Change | Result |
 | :--- | :--- |
 | No fixed-point types in hardware. An integer `FMA` with any shift instead | Simpler, and new uses: thread numbers and addresses take one instruction less |
-| One `f16` in a register, not two | Simpler everywhere. The compiled `plasma` and `blobs` take 18% to 19% more cycles |
+| One `f16` in a register, not two | Simpler everywhere. The compiled `plasma` and `blobs` took 18% to 19% more cycles, until the next row |
+| Two `f16` units and `SFU` lookups in a lane, for two threads (DEC-100) | The same programs take 23% to 24% fewer cycles than in version 1. It costs 14% more LUTs |
 | `PACK` and `UNPACK` for colors in `f16`, and for 16-bit halves | Shaders by hand take 5% to 10% fewer cycles |
-| All 34 programs on the board | 1.0% fewer cycles with two cores and 1.3% with one, in the mean |
+| All 34 programs on the board | 9% fewer cycles than version 1 with one core and with two, in the mean. Without DEC-100 it was 1% |
 
 ## Next
 Nothing here is decided. These are the steps with the most to gain, with what is known about them:

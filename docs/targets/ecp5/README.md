@@ -157,7 +157,12 @@ counters.
   40 multipliers. All 8 placements reach every clock for 75 MHz (core 76.0 / 79.0 / 83.1). Version 1, placed again on the same
   day with the same 8 seeds, reached 75.2 / 79.5 / 81.1. With one core, 3 of 4 placements reach 75 MHz (72.4 / 75.7 /
   76.2), with 31,243 LUTs, 15,103 flip-flops, 44 EBRs and 20 multipliers. All figures above this point are from version 1.
-- **Each physical lane has 5 multipliers:** 4 for the integer product, and 1 for `f16`. Version 1 had 6.
+- **With two `f16` units and two `SFU` lookups in a lane (DEC-100),** the unit with two cores needs 69,283 LUTs (83%), 32,409
+  flip-flops, 101 EBRs and 48 multipliers. At least 7 of 8 placements reach every clock for 75 MHz (core 79.7 / 80.4 / 81.5). The
+  eighth had not ended after 25 minutes. Each takes 13 to 14 minutes with 8 side by side, and 6 to 7 before. With one core, only 1
+  of 4 placements reaches 75 MHz (67.2 / 70.7 / 75.4), with 35,411 LUTs, 17,099 flip-flops, 52 EBRs and 24 multipliers.
+  Of the 8,700 more LUTs with two cores, the second `f16` units take about 5,400, and the `SFU` 1,800.
+- **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement
   until it got a stage of its own (DEC-084).
@@ -166,7 +171,7 @@ counters.
   them to be kept.
 - **The output register of the EBR was not needed.** `REG_RAM_OUTREG = 1` uses flip-flops behind the block, and
   this path was never the slowest.
-- **The router sometimes does not finish.** The tools stop it after 900 s and go on with the other seeds.
+- **The router sometimes does not finish.** The tools stop a placement after 30 minutes and go on with the other seeds.
 - **The first core** (milestone M3, Stage 0 only) had 6,386 LUTs and reached 91 MHz.
 
 ## Floorplan of the shader unit
