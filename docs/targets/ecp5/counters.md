@@ -18,131 +18,135 @@ The cycles are those of the board, and the rest is from the simulation:
 - **Behind the other:** the share of the cycles of a core in which its request waits because that of
   the other core goes first.
 
+A second run on the board took up to 0.2% more or fewer cycles with one core, and up to 2.4% with
+two, because the order in which their requests meet at the SDRAM changes. So a smaller difference
+with two cores says nothing.
+
 | kernel | one core | two cores | speed | empty | SDRAM, one | SDRAM, two | rows, one | rows, two | behind the other |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| sad | 65,616 | 33,906 | 1.94 x | 1% | 8% | 19% | 2.9 | 3.2 | 1% |
-| histogram | 50,118 | 26,983 | 1.86 x | 1% | 11% | 32% | 1.6 | 2.2 | 1% |
-| bfs | 34,438 | 34,700 | 0.99 x | 32% | 26% | 29% | 6.2 | 8.2 | 2% |
-| scan | 24,064 | 12,415 | 1.94 x | 1% | 8% | 14% | 1.1 | 0.7 | 1% |
-| scan_shuffle | 6,794 | 3,687 | 1.84 x | 5% | 25% | 45% | 1.0 | 0.7 | 4% |
-| bitonic | 40,030 | 20,621 | 1.94 x | 1% | 4% | 7% | 0.9 | 1.5 | 1% |
-| bitonic_shuffle | 11,602 | 6,097 | 1.90 x | 2% | 8% | 14% | 1.1 | 0.7 | 3% |
-| sobel | 92,563 | 47,529 | 1.95 x | 1% | 21% | 39% | 1.1 | 1.1 | 1% |
-| raster | 96,708 | 53,244 | 1.82 x | 4% | 19% | 34% | 4.8 | 5.2 | 2% |
-| sphere_trace | 62,139 | 32,676 | 1.90 x | 5% | 4% | 7% | 8.1 | 8.1 | - |
-| gradient | 7,860 | 4,173 | 1.88 x | 5% | 21% | 39% | 0.8 | 0.4 | 2% |
-| matmul | 184,774 | 97,889 | 1.89 x | 1% | 19% | 37% | 2.7 | 3.0 | 1% |
-| matmul_tuned | 181,764 | 96,658 | 1.88 x | 1% | 19% | 37% | 2.7 | 3.1 | 1% |
-| mandelbrot | 86,491 | 44,640 | 1.94 x | 3% | 3% | 5% | 1.8 | 1.8 | - |
-| plasma | 13,203 | 6,827 | 1.93 x | 3% | 13% | 24% | 1.0 | 0.5 | 1% |
-| shader-gradient | 15,293 | 14,739 | 1.04 x | 6% | 80% | 93% | 2.5 | 4.5 | 19% |
-| shader-plasma | 57,467 | 32,147 | 1.79 x | 10% | 22% | 42% | 2.5 | 4.1 | 6% |
-| shader-blobs | 68,576 | 38,282 | 1.79 x | 10% | 18% | 36% | 2.5 | 4.2 | 4% |
-| shader-julia | 106,629 | 58,378 | 1.83 x | 9% | 13% | 24% | 3.9 | 4.3 | - |
-| shader-ball | 110,082 | 60,435 | 1.82 x | 9% | 12% | 22% | 2.8 | 3.3 | 1% |
-| shader-lattice | 776,837 | 417,695 | 1.86 x | 7% | 3% | 4% | 4.2 | 4.3 | - |
-| stress/histogram.pcc | 49,963 | 26,407 | 1.89 x | 1% | 11% | 32% | 1.6 | 2.2 | 1% |
-| stress/sobel.pcc | 87,783 | 45,141 | 1.94 x | 1% | 22% | 41% | 1.2 | 1.1 | 1% |
-| examples/matmul.pcc | 182,006 | 96,209 | 1.89 x | 1% | 19% | 37% | 2.7 | 2.8 | 1% |
-| shader/gradient.pcc | 15,171 | 14,595 | 1.04 x | 6% | 77% | 90% | 1.6 | 3.6 | 20% |
-| shader/plasma.pcc | 41,707 | 23,566 | 1.77 x | 10% | 29% | 54% | 1.8 | 3.1 | 4% |
-| shader/blobs.pcc | 46,935 | 26,544 | 1.77 x | 10% | 26% | 48% | 2.0 | 2.9 | 3% |
-| shader/julia.pcc | 97,746 | 53,572 | 1.82 x | 9% | 14% | 25% | 3.9 | 4.2 | - |
-| shader/ball.pcc | 92,613 | 51,015 | 1.82 x | 9% | 14% | 26% | 2.8 | 3.4 | 1% |
+| sad | 65,474 | 33,458 | 1.96 x | 1% | 8% | 19% | 2.9 | 3.2 | 1% |
+| histogram | 50,110 | 26,728 | 1.87 x | 1% | 11% | 32% | 1.6 | 2.2 | 1% |
+| bfs | 34,509 | 34,582 | 1.00 x | 32% | 26% | 29% | 6.2 | 8.2 | 2% |
+| scan | 24,059 | 12,405 | 1.94 x | 1% | 8% | 14% | 1.1 | 0.7 | 1% |
+| scan_shuffle | 6,789 | 3,623 | 1.87 x | 5% | 25% | 45% | 1.0 | 0.7 | 4% |
+| bitonic | 40,038 | 20,563 | 1.95 x | 1% | 4% | 7% | 0.9 | 1.5 | 1% |
+| bitonic_shuffle | 11,610 | 6,080 | 1.91 x | 2% | 8% | 14% | 1.1 | 0.7 | 3% |
+| sobel | 92,572 | 48,670 | 1.90 x | 1% | 21% | 39% | 1.1 | 1.1 | 1% |
+| raster | 96,714 | 53,115 | 1.82 x | 4% | 19% | 34% | 4.8 | 5.2 | 2% |
+| sphere_trace | 62,139 | 32,688 | 1.90 x | 5% | 4% | 7% | 8.1 | 8.1 | - |
+| gradient | 7,854 | 4,164 | 1.89 x | 5% | 21% | 39% | 0.8 | 0.4 | 2% |
+| matmul | 184,749 | 98,074 | 1.88 x | 1% | 19% | 37% | 2.7 | 3.0 | 1% |
+| matmul_tuned | 181,831 | 96,700 | 1.88 x | 1% | 19% | 37% | 2.7 | 3.1 | 1% |
+| mandelbrot | 86,491 | 44,643 | 1.94 x | 3% | 3% | 5% | 1.8 | 1.8 | - |
+| plasma | 13,198 | 6,841 | 1.93 x | 3% | 13% | 24% | 1.0 | 0.5 | 1% |
+| shader-gradient | 15,293 | 15,002 | 1.02 x | 6% | 80% | 93% | 2.5 | 4.5 | 19% |
+| shader-plasma | 57,462 | 32,178 | 1.79 x | 10% | 22% | 42% | 2.5 | 4.1 | 6% |
+| shader-blobs | 68,576 | 38,278 | 1.79 x | 10% | 18% | 36% | 2.5 | 4.2 | 4% |
+| shader-julia | 106,597 | 58,281 | 1.83 x | 9% | 13% | 24% | 3.9 | 4.3 | - |
+| shader-ball | 110,054 | 60,427 | 1.82 x | 9% | 12% | 22% | 2.8 | 3.3 | 1% |
+| shader-lattice | 776,837 | 417,683 | 1.86 x | 7% | 3% | 4% | 4.2 | 4.3 | - |
+| stress/histogram.pcc | 50,001 | 26,545 | 1.88 x | 1% | 11% | 32% | 1.6 | 2.2 | 1% |
+| stress/sobel.pcc | 87,859 | 44,923 | 1.96 x | 1% | 22% | 41% | 1.2 | 1.1 | 1% |
+| examples/matmul.pcc | 182,237 | 96,180 | 1.89 x | 1% | 19% | 37% | 2.7 | 2.8 | 1% |
+| shader/gradient.pcc | 15,157 | 14,614 | 1.04 x | 6% | 77% | 90% | 1.6 | 3.6 | 20% |
+| shader/plasma.pcc | 41,640 | 23,549 | 1.77 x | 10% | 29% | 54% | 1.8 | 3.1 | 4% |
+| shader/blobs.pcc | 46,944 | 26,469 | 1.77 x | 10% | 26% | 48% | 2.0 | 2.9 | 3% |
+| shader/julia.pcc | 97,746 | 53,593 | 1.82 x | 9% | 14% | 25% | 3.9 | 4.2 | - |
+| shader/ball.pcc | 60,633 | 32,863 | 1.85 x | 7% | 21% | 40% | 2.6 | 3.6 | 2% |
 | shader/lattice.pcc | 559,029 | 300,661 | 1.86 x | 7% | 3% | 5% | 4.2 | 4.4 | - |
 
 ## Compiled and by hand, on the board with one core
 | compiled | by hand | compiled | change | estimated change |
 | --- | --- | --- | --- | --- |
-| stress/histogram.pcc | 50,118 | 49,963 | -0.3% | -0.2% |
-| stress/sobel.pcc | 92,563 | 87,783 | -5.2% | -4.4% |
-| examples/matmul.pcc | 184,774 | 182,006 | -1.5% | -1.5% |
-| shader/gradient.pcc | 15,293 | 15,171 | -0.8% | -0.9% |
-| shader/plasma.pcc | 57,467 | 41,707 | -27.4% | -27.8% |
-| shader/blobs.pcc | 68,576 | 46,935 | -31.6% | -31.7% |
-| shader/julia.pcc | 106,629 | 97,746 | -8.3% | -8.3% |
-| shader/ball.pcc | 110,082 | 92,613 | -15.9% | -15.8% |
+| stress/histogram.pcc | 50,110 | 50,001 | -0.2% | -0.2% |
+| stress/sobel.pcc | 92,572 | 87,859 | -5.1% | -4.4% |
+| examples/matmul.pcc | 184,749 | 182,237 | -1.4% | -1.5% |
+| shader/gradient.pcc | 15,293 | 15,157 | -0.9% | -0.9% |
+| shader/plasma.pcc | 57,462 | 41,640 | -27.5% | -27.8% |
+| shader/blobs.pcc | 68,576 | 46,944 | -31.5% | -31.7% |
+| shader/julia.pcc | 106,597 | 97,746 | -8.3% | -8.3% |
+| shader/ball.pcc | 110,054 | 60,633 | -44.9% | -45.0% |
 | shader/lattice.pcc | 776,837 | 559,029 | -28.0% | -28.0% |
 
 ## Compiled and by hand, on the board with two cores
 | compiled | by hand | compiled | change |
 | --- | --- | --- | --- |
-| stress/histogram.pcc | 26,983 | 26,407 | -2.1% |
-| stress/sobel.pcc | 47,529 | 45,141 | -5.0% |
-| examples/matmul.pcc | 97,889 | 96,209 | -1.7% |
-| shader/gradient.pcc | 14,739 | 14,595 | -1.0% |
-| shader/plasma.pcc | 32,147 | 23,566 | -26.7% |
-| shader/blobs.pcc | 38,282 | 26,544 | -30.7% |
-| shader/julia.pcc | 58,378 | 53,572 | -8.2% |
-| shader/ball.pcc | 60,435 | 51,015 | -15.6% |
-| shader/lattice.pcc | 417,695 | 300,661 | -28.0% |
+| stress/histogram.pcc | 26,728 | 26,545 | -0.7% |
+| stress/sobel.pcc | 48,670 | 44,923 | -7.7% |
+| examples/matmul.pcc | 98,074 | 96,180 | -1.9% |
+| shader/gradient.pcc | 15,002 | 14,614 | -2.6% |
+| shader/plasma.pcc | 32,178 | 23,549 | -26.8% |
+| shader/blobs.pcc | 38,278 | 26,469 | -30.9% |
+| shader/julia.pcc | 58,281 | 53,593 | -8.0% |
+| shader/ball.pcc | 60,427 | 32,863 | -45.6% |
+| shader/lattice.pcc | 417,683 | 300,661 | -28.0% |
 
 ## What each cycle was, with one core
 | kernel | cycles | beats | integer | math | memory | control | wait math | wait integer | wait branch | wait barrier | wait slot | wait result | wait write | other |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| sad | 65,616 | 86% | 61% | 1% | 21% | 3% | - | 4% | 2% | - | 3% | 1% | 4% | - |
-| histogram | 50,118 | 13% | 5% | - | 6% | 1% | - | 5% | 10% | - | 16% | 54% | - | 1% |
-| bfs | 34,438 | 21% | 10% | - | 7% | 5% | - | 18% | 24% | - | 5% | 31% | - | 1% |
-| scan | 24,064 | 49% | 26% | 2% | 8% | 14% | - | 9% | 21% | 6% | 1% | 13% | - | 1% |
-| scan_shuffle | 6,794 | 66% | 41% | 13% | 9% | 2% | - | 5% | 1% | 2% | 3% | 16% | 6% | 2% |
-| bitonic | 40,030 | 49% | 27% | - | 19% | 3% | - | 7% | 15% | 2% | 26% | 1% | - | - |
-| bitonic_shuffle | 11,602 | 68% | 42% | 9% | 8% | 9% | - | 1% | 7% | 5% | 1% | 16% | 1% | 1% |
-| sobel | 92,563 | 73% | 38% | 19% | 13% | 3% | 3% | 7% | 2% | - | 10% | 3% | 2% | 1% |
-| raster | 96,708 | 69% | 27% | 19% | 16% | 6% | 1% | 2% | 2% | - | 17% | 6% | 3% | - |
+| sad | 65,474 | 86% | 61% | 1% | 21% | 3% | - | 4% | 2% | - | 2% | 1% | 4% | - |
+| histogram | 50,110 | 13% | 5% | - | 6% | 1% | - | 5% | 10% | - | 16% | 54% | - | 1% |
+| bfs | 34,509 | 21% | 10% | - | 7% | 5% | - | 18% | 25% | - | 5% | 31% | - | 1% |
+| scan | 24,059 | 49% | 26% | 2% | 8% | 14% | - | 9% | 21% | 6% | 1% | 13% | - | 1% |
+| scan_shuffle | 6,789 | 66% | 41% | 13% | 9% | 2% | - | 5% | 1% | 2% | 3% | 16% | 6% | 2% |
+| bitonic | 40,038 | 49% | 27% | - | 19% | 3% | - | 7% | 15% | 2% | 26% | 1% | - | - |
+| bitonic_shuffle | 11,610 | 68% | 42% | 9% | 8% | 9% | - | 1% | 7% | 5% | 1% | 16% | 1% | 1% |
+| sobel | 92,572 | 73% | 38% | 19% | 13% | 3% | 3% | 7% | 2% | - | 10% | 3% | 2% | 1% |
+| raster | 96,714 | 69% | 27% | 19% | 16% | 6% | 1% | 2% | 2% | - | 17% | 6% | 3% | - |
 | sphere_trace | 62,139 | 78% | 28% | 45% | 1% | 4% | 9% | 8% | 4% | - | - | - | - | - |
-| gradient | 7,860 | 72% | 46% | 16% | 8% | 2% | - | 1% | 2% | - | 7% | 13% | 2% | 3% |
-| matmul | 184,774 | 66% | 31% | 11% | 19% | 5% | - | 7% | 2% | - | 22% | 2% | - | - |
-| matmul_tuned | 181,764 | 52% | 16% | 12% | 19% | 5% | - | 19% | - | - | 26% | 2% | - | - |
+| gradient | 7,854 | 72% | 46% | 16% | 8% | 2% | - | 1% | 2% | - | 7% | 13% | 2% | 3% |
+| matmul | 184,749 | 66% | 31% | 11% | 19% | 5% | - | 7% | 2% | - | 22% | 2% | - | - |
+| matmul_tuned | 181,831 | 52% | 16% | 12% | 19% | 5% | - | 19% | - | - | 26% | 2% | - | - |
 | mandelbrot | 86,491 | 80% | 49% | 23% | 1% | 7% | 3% | 10% | 6% | - | 1% | 1% | - | - |
-| plasma | 13,203 | 83% | 20% | 58% | 4% | 1% | - | 2% | 1% | - | 2% | 8% | 1% | 2% |
+| plasma | 13,198 | 83% | 20% | 58% | 4% | 1% | - | 2% | 1% | - | 2% | 8% | 1% | 2% |
 | shader-gradient | 15,293 | 86% | 55% | 12% | 12% | 6% | 1% | 6% | 3% | - | - | 3% | - | 1% |
-| shader-plasma | 57,467 | 97% | 18% | 74% | 3% | 2% | - | 1% | 1% | - | - | 1% | - | - |
+| shader-plasma | 57,462 | 97% | 18% | 74% | 3% | 2% | - | 1% | 1% | - | - | 1% | - | - |
 | shader-blobs | 68,576 | 96% | 18% | 75% | 3% | 1% | 1% | 2% | - | - | - | - | - | - |
-| shader-julia | 106,629 | 92% | 43% | 41% | 2% | 7% | 3% | 2% | 2% | - | - | - | - | - |
-| shader-ball | 110,082 | 97% | 27% | 62% | 2% | 6% | 1% | 1% | 1% | - | - | - | - | - |
+| shader-julia | 106,597 | 92% | 43% | 41% | 2% | 7% | 3% | 2% | 2% | - | - | - | - | - |
+| shader-ball | 110,054 | 97% | 27% | 62% | 2% | 6% | 1% | 1% | 1% | - | - | - | - | - |
 | shader-lattice | 776,837 | 98% | 45% | 49% | - | 4% | 1% | - | - | - | - | - | - | - |
-| stress/histogram.pcc | 49,963 | 14% | 6% | - | 6% | 1% | - | 2% | 18% | - | 16% | 49% | - | - |
-| stress/sobel.pcc | 87,783 | 77% | 42% | 19% | 14% | 3% | 1% | 2% | 3% | - | 10% | 1% | 4% | - |
-| examples/matmul.pcc | 182,006 | 56% | 22% | 11% | 19% | 5% | - | - | 16% | - | 21% | 1% | - | 5% |
-| shader/gradient.pcc | 15,171 | 79% | 51% | 12% | 12% | 3% | 1% | 5% | 8% | - | 2% | 2% | 1% | 2% |
-| shader/plasma.pcc | 41,707 | 95% | 18% | 72% | 4% | 1% | 1% | - | 3% | - | - | - | - | - |
-| shader/blobs.pcc | 46,935 | 96% | 16% | 75% | 4% | 1% | - | - | 2% | - | - | - | - | - |
+| stress/histogram.pcc | 50,001 | 14% | 6% | - | 6% | 1% | - | 2% | 18% | - | 16% | 49% | - | - |
+| stress/sobel.pcc | 87,859 | 77% | 42% | 19% | 14% | 3% | 2% | 2% | 3% | - | 10% | 1% | 4% | - |
+| examples/matmul.pcc | 182,237 | 56% | 22% | 11% | 19% | 5% | - | - | 16% | - | 21% | 1% | - | 5% |
+| shader/gradient.pcc | 15,157 | 79% | 51% | 12% | 12% | 3% | 1% | 5% | 8% | - | 2% | 2% | 1% | 2% |
+| shader/plasma.pcc | 41,640 | 95% | 18% | 72% | 4% | 1% | 1% | - | 2% | - | - | - | - | - |
+| shader/blobs.pcc | 46,944 | 96% | 16% | 75% | 4% | 1% | - | - | 2% | - | - | - | - | - |
 | shader/julia.pcc | 97,746 | 93% | 43% | 41% | 2% | 7% | 2% | 2% | 2% | - | - | - | - | - |
-| shader/ball.pcc | 92,613 | 97% | 31% | 55% | 2% | 8% | - | - | 2% | - | - | - | - | - |
+| shader/ball.pcc | 60,633 | 96% | 31% | 53% | 3% | 9% | 1% | - | 2% | - | - | - | - | - |
 | shader/lattice.pcc | 559,029 | 98% | 25% | 68% | - | 5% | 1% | - | 1% | - | - | - | - | - |
 
 ## What each cycle was, with two cores
 | kernel | cycles | beats | integer | math | memory | control | wait math | wait integer | wait branch | wait barrier | wait slot | wait result | wait write | other |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| sad | 33,906 | 83% | 59% | 1% | 20% | 3% | - | 5% | 3% | - | 5% | - | 3% | 1% |
-| histogram | 26,983 | 12% | 5% | - | 6% | 1% | - | 5% | 10% | - | 19% | 52% | - | 2% |
-| bfs | 34,700 | 10% | 5% | - | 3% | 2% | - | 11% | 17% | - | 2% | 28% | - | 32% |
-| scan | 12,415 | 48% | 25% | 2% | 8% | 13% | - | 8% | 21% | 6% | 1% | 14% | - | 2% |
-| scan_shuffle | 3,687 | 61% | 38% | 12% | 9% | 2% | - | 6% | 1% | 1% | 4% | 17% | 6% | 5% |
-| bitonic | 20,621 | 48% | 27% | - | 19% | 3% | - | 7% | 14% | 2% | 27% | 1% | - | 1% |
-| bitonic_shuffle | 6,097 | 65% | 40% | 8% | 8% | 9% | - | 2% | 7% | 5% | 2% | 17% | 1% | 2% |
-| sobel | 47,529 | 71% | 37% | 18% | 13% | 2% | 3% | 9% | 2% | - | 10% | 2% | 2% | 1% |
-| raster | 53,244 | 63% | 25% | 17% | 15% | 6% | 1% | 2% | 2% | - | 19% | 6% | 2% | 5% |
-| sphere_trace | 32,676 | 74% | 27% | 43% | 1% | 4% | 8% | 8% | 4% | - | - | - | - | 5% |
-| gradient | 4,173 | 67% | 43% | 15% | 8% | 2% | - | 1% | 2% | - | 7% | 15% | 2% | 5% |
-| matmul | 97,889 | 62% | 29% | 11% | 18% | 4% | 1% | 7% | 2% | - | 25% | 2% | - | 1% |
-| matmul_tuned | 96,658 | 49% | 15% | 11% | 18% | 4% | - | 18% | - | - | 28% | 2% | - | 1% |
-| mandelbrot | 44,640 | 77% | 47% | 23% | 1% | 7% | 3% | 10% | 6% | - | 1% | 1% | - | 3% |
-| plasma | 6,827 | 81% | 20% | 56% | 4% | 1% | - | 2% | 1% | - | 3% | 9% | 1% | 3% |
-| shader-gradient | 14,739 | 44% | 29% | 6% | 6% | 3% | 12% | 29% | 4% | - | - | 4% | - | 7% |
-| shader-plasma | 32,147 | 87% | 16% | 66% | 3% | 1% | 1% | 1% | 1% | - | - | 1% | - | 10% |
-| shader-blobs | 38,282 | 86% | 16% | 67% | 2% | 1% | 1% | 1% | - | - | - | 1% | - | 10% |
-| shader-julia | 58,378 | 84% | 39% | 37% | 2% | 6% | 3% | 2% | 2% | - | - | - | - | 9% |
-| shader-ball | 60,435 | 88% | 24% | 57% | 2% | 5% | 1% | 1% | 1% | - | - | - | - | 9% |
-| shader-lattice | 417,695 | 91% | 42% | 45% | - | 4% | 1% | - | - | - | - | - | - | 7% |
-| stress/histogram.pcc | 26,407 | 13% | 6% | - | 6% | 1% | - | 2% | 17% | - | 17% | 49% | - | 1% |
-| stress/sobel.pcc | 45,141 | 75% | 41% | 19% | 13% | 2% | 3% | 3% | 4% | - | 10% | 1% | 3% | 1% |
-| examples/matmul.pcc | 96,209 | 53% | 20% | 10% | 18% | 5% | - | - | 15% | - | 24% | 1% | - | 5% |
-| shader/gradient.pcc | 14,595 | 41% | 26% | 6% | 6% | 2% | 8% | 22% | 7% | - | 10% | 5% | 1% | 7% |
-| shader/plasma.pcc | 23,566 | 84% | 16% | 63% | 4% | 1% | 1% | - | 2% | - | 1% | 1% | - | 10% |
-| shader/blobs.pcc | 26,544 | 85% | 15% | 66% | 4% | 1% | - | - | 2% | - | 1% | 1% | - | 10% |
-| shader/julia.pcc | 53,572 | 85% | 39% | 37% | 2% | 7% | 1% | 2% | 2% | - | - | - | - | 9% |
-| shader/ball.pcc | 51,015 | 88% | 28% | 50% | 2% | 8% | - | - | 2% | - | - | - | - | 9% |
+| sad | 33,458 | 84% | 60% | 1% | 20% | 3% | - | 5% | 2% | - | 4% | 1% | 3% | 1% |
+| histogram | 26,728 | 12% | 5% | - | 6% | 1% | - | 5% | 10% | - | 18% | 53% | - | 2% |
+| bfs | 34,582 | 11% | 5% | - | 3% | 2% | - | 12% | 17% | - | 2% | 27% | - | 32% |
+| scan | 12,405 | 48% | 25% | 2% | 8% | 13% | - | 8% | 21% | 6% | 1% | 14% | - | 2% |
+| scan_shuffle | 3,623 | 62% | 39% | 12% | 9% | 2% | - | 5% | 1% | 1% | 4% | 16% | 6% | 5% |
+| bitonic | 20,563 | 48% | 27% | - | 19% | 3% | - | 7% | 14% | 2% | 27% | 1% | - | 1% |
+| bitonic_shuffle | 6,080 | 65% | 40% | 8% | 8% | 9% | - | 1% | 7% | 5% | 2% | 17% | 1% | 2% |
+| sobel | 48,670 | 69% | 36% | 18% | 12% | 2% | 4% | 10% | 2% | - | 9% | 3% | 2% | 1% |
+| raster | 53,115 | 63% | 25% | 17% | 15% | 6% | 1% | 2% | 2% | - | 19% | 6% | 3% | 5% |
+| sphere_trace | 32,688 | 74% | 27% | 43% | 1% | 4% | 8% | 8% | 4% | - | - | - | - | 5% |
+| gradient | 4,164 | 68% | 43% | 15% | 8% | 2% | - | 1% | 2% | - | 7% | 15% | 2% | 5% |
+| matmul | 98,074 | 62% | 29% | 11% | 18% | 4% | 1% | 7% | 2% | - | 25% | 2% | - | 1% |
+| matmul_tuned | 96,700 | 49% | 15% | 11% | 18% | 4% | - | 18% | - | - | 28% | 2% | - | 1% |
+| mandelbrot | 44,643 | 77% | 47% | 23% | 1% | 7% | 3% | 9% | 6% | - | 1% | 1% | - | 3% |
+| plasma | 6,841 | 80% | 20% | 56% | 4% | 1% | - | 2% | 1% | - | 3% | 9% | 1% | 3% |
+| shader-gradient | 15,002 | 44% | 28% | 6% | 6% | 3% | 12% | 29% | 5% | - | - | 4% | - | 7% |
+| shader-plasma | 32,178 | 87% | 16% | 66% | 3% | 1% | 1% | 1% | 1% | - | - | 1% | - | 10% |
+| shader-blobs | 38,278 | 86% | 16% | 67% | 2% | 1% | 1% | 1% | - | - | - | 1% | - | 10% |
+| shader-julia | 58,281 | 84% | 39% | 37% | 2% | 6% | 3% | 2% | 2% | - | - | - | - | 9% |
+| shader-ball | 60,427 | 88% | 24% | 57% | 2% | 5% | 1% | 1% | 1% | - | - | - | - | 9% |
+| shader-lattice | 417,683 | 91% | 42% | 45% | - | 4% | 1% | - | - | - | - | - | - | 7% |
+| stress/histogram.pcc | 26,545 | 13% | 6% | - | 6% | 1% | - | 2% | 17% | - | 18% | 49% | - | 1% |
+| stress/sobel.pcc | 44,923 | 76% | 41% | 19% | 13% | 2% | 2% | 3% | 4% | - | 10% | 1% | 3% | 1% |
+| examples/matmul.pcc | 96,180 | 53% | 20% | 10% | 18% | 5% | - | - | 15% | - | 24% | 1% | - | 5% |
+| shader/gradient.pcc | 14,614 | 41% | 26% | 6% | 6% | 2% | 8% | 22% | 7% | - | 10% | 5% | 1% | 7% |
+| shader/plasma.pcc | 23,549 | 84% | 16% | 63% | 4% | 1% | 1% | - | 2% | - | 1% | 1% | - | 10% |
+| shader/blobs.pcc | 26,469 | 85% | 15% | 66% | 4% | 1% | - | - | 2% | - | 1% | 1% | - | 10% |
+| shader/julia.pcc | 53,593 | 85% | 39% | 37% | 2% | 7% | 1% | 2% | 2% | - | - | - | - | 9% |
+| shader/ball.pcc | 32,863 | 88% | 28% | 49% | 3% | 8% | 1% | - | 3% | - | - | - | - | 7% |
 | shader/lattice.pcc | 300,661 | 91% | 23% | 63% | - | 5% | 1% | - | 1% | - | - | - | - | 7% |
 
 ## What the oldest access did in idle cycles of the memory unit, with one core
@@ -152,8 +156,8 @@ The cycles are those of the board, and the rest is from the simulation:
 | histogram | 70% | 9% | 5% | 2% | 51% | 1% | 3% | - | - | memory 70%, atomic 51% |
 | bfs | 36% | 14% | 2% | - | 12% | 3% | 5% | - | - | memory 36%, stages 14% |
 | scan | 14% | 3% | 4% | 4% | - | 2% | 1% | - | - | branch 21% |
-| scan_shuffle | 24% | 6% | 4% | 4% | - | 2% | 3% | - | 4% | memory 24%, stages 6% |
-| bitonic | 27% | - | 18% | 7% | - | - | - | 1% | - | memory 27%, load 18% |
+| scan_shuffle | 24% | 6% | 4% | 4% | - | 2% | 3% | - | 5% | memory 24%, stages 6% |
+| bitonic | 27% | - | 18% | 8% | - | - | - | 1% | - | memory 27%, load 18% |
 | bitonic_shuffle | 18% | 3% | 12% | 2% | - | - | - | - | 1% | memory 18%, load 12% |
 | sobel | 14% | 1% | 9% | 1% | - | 1% | 1% | - | 2% | memory 14%, load 9% |
 | raster | 26% | 4% | 6% | 10% | - | - | 1% | - | 3% | memory 26%, store 10% |
@@ -172,7 +176,7 @@ The cycles are those of the board, and the rest is from the simulation:
 | stress/histogram.pcc | 65% | 8% | 4% | 2% | 47% | 1% | 2% | - | - | memory 65%, atomic 47% |
 | stress/sobel.pcc | 15% | 1% | 10% | - | - | - | - | - | 3% | memory 15%, load 10% |
 | examples/matmul.pcc | 23% | 1% | 16% | 1% | - | 3% | 1% | - | 1% | memory 23%, load 16% |
-| shader/gradient.pcc | 5% | - | - | 1% | - | - | - | 3% | 1% | branch 8% |
+| shader/gradient.pcc | 5% | 1% | - | 1% | - | - | - | 3% | 1% | branch 8% |
 | shader/plasma.pcc | 1% | - | - | - | - | - | - | - | - | the lanes |
 | shader/blobs.pcc | 1% | - | - | - | - | - | - | - | - | the lanes |
 | shader/julia.pcc | - | - | - | - | - | - | - | - | - | the lanes |
@@ -182,20 +186,20 @@ The cycles are those of the board, and the rest is from the simulation:
 ## What the oldest access did in idle cycles of the memory unit, with two cores
 | kernel | memory | stages | load | store | atomic | copy | line | queue | gap | limited by |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| sad | 8% | 1% | 3% | - | - | - | 1% | - | 3% | memory 8%, load 3% |
-| histogram | 72% | 9% | 6% | 2% | 50% | 1% | 3% | - | - | memory 72%, atomic 50% |
-| bfs | 29% | 10% | 2% | - | 10% | 2% | 5% | - | - | memory 29%, atomic 10% |
+| sad | 8% | 1% | 2% | - | - | - | 1% | - | 2% | memory 8%, gap 2% |
+| histogram | 71% | 9% | 6% | 2% | 50% | 1% | 3% | - | - | memory 71%, atomic 50% |
+| bfs | 29% | 9% | 2% | - | 10% | 2% | 5% | - | - | memory 29%, atomic 10% |
 | scan | 16% | 3% | 4% | 3% | - | 2% | 2% | 1% | - | branch 21% |
-| scan_shuffle | 26% | 6% | 3% | 2% | - | 2% | 5% | 4% | 5% | memory 26%, stages 6% |
-| bitonic | 28% | - | 17% | 7% | - | - | 1% | 3% | - | memory 28%, load 17% |
-| bitonic_shuffle | 20% | 3% | 12% | 1% | - | - | 1% | 2% | 1% | memory 20%, load 12% |
+| scan_shuffle | 26% | 6% | 3% | 4% | - | 2% | 5% | 2% | 5% | memory 26%, stages 6% |
+| bitonic | 28% | - | 17% | 7% | - | - | 1% | 2% | - | memory 28%, load 17% |
+| bitonic_shuffle | 19% | 3% | 12% | 1% | - | - | 1% | 2% | 1% | memory 19%, load 12% |
 | sobel | 14% | 1% | 9% | 1% | - | 1% | 1% | - | 2% | memory 14%, load 9% |
 | raster | 28% | 4% | 6% | 9% | - | - | 1% | 4% | 2% | memory 28%, store 9% |
 | sphere_trace | 1% | - | - | - | - | - | - | - | - | math 8% |
 | gradient | 24% | 5% | 3% | 9% | - | - | 1% | 4% | 2% | memory 24%, store 9% |
-| matmul | 28% | 1% | 13% | - | - | 4% | 3% | - | 6% | memory 28%, load 13% |
+| matmul | 27% | 1% | 13% | - | - | 4% | 3% | - | 6% | memory 27%, load 13% |
 | matmul_tuned | 31% | 1% | 21% | - | - | 4% | 5% | - | - | memory 31%, load 21% |
-| mandelbrot | 2% | 1% | - | - | - | - | - | - | - | integer 10% |
+| mandelbrot | 2% | 1% | - | - | - | - | - | - | - | integer 9% |
 | plasma | 13% | 3% | 1% | 6% | - | - | - | 2% | 1% | memory 13%, store 6% |
 | shader-gradient | 4% | 1% | - | - | - | - | - | 3% | - | integer 29% |
 | shader-plasma | 1% | - | - | - | - | - | - | - | - | the lanes |
@@ -206,145 +210,145 @@ The cycles are those of the board, and the rest is from the simulation:
 | stress/histogram.pcc | 66% | 8% | 6% | 2% | 46% | 1% | 3% | - | - | memory 66%, atomic 46% |
 | stress/sobel.pcc | 14% | 1% | 10% | - | - | - | - | - | 3% | memory 14%, load 10% |
 | examples/matmul.pcc | 26% | 1% | 17% | - | - | 4% | 3% | - | 1% | memory 26%, load 17% |
-| shader/gradient.pcc | 16% | 1% | - | 1% | - | - | - | 13% | - | integer 22% |
+| shader/gradient.pcc | 16% | 1% | - | 1% | - | - | - | 14% | - | integer 22% |
 | shader/plasma.pcc | 3% | - | - | - | - | - | - | 2% | - | the lanes |
-| shader/blobs.pcc | 2% | - | - | - | - | - | - | 2% | - | the lanes |
+| shader/blobs.pcc | 2% | - | - | - | - | - | - | 1% | - | the lanes |
 | shader/julia.pcc | 1% | - | - | - | - | - | - | - | - | the lanes |
-| shader/ball.pcc | - | - | - | - | - | - | - | - | - | the lanes |
+| shader/ball.pcc | 1% | - | - | - | - | - | - | - | - | the lanes |
 | shader/lattice.pcc | - | - | - | - | - | - | - | - | - | the lanes |
 
 ## Events, with one core
 | kernel | instructions | scalar | loads | stores | atomics | lanes | lines | writes | bus busy |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| sad | 32,800 | 9,344 | 8,544 | 480 | 0 | 40,688 | 78 | 2,064 | 107 |
+| sad | 32,800 | 9,344 | 8,544 | 480 | 0 | 40,688 | 78 | 2,064 | 129 |
 | histogram | 4,192 | 1,984 | 800 | 160 | 640 | 11,904 | 228 | 1,280 | 0 |
-| bfs | 4,540 | 1,814 | 671 | 154 | 442 | 2,369 | 383 | 1,057 | 318 |
-| scan | 9,456 | 7,104 | 576 | 432 | 0 | 5,712 | 65 | 512 | 123 |
-| scan_shuffle | 2,432 | 384 | 256 | 128 | 0 | 1,440 | 65 | 512 | 121 |
-| bitonic | 11,360 | 3,024 | 1,936 | 1,920 | 0 | 30,512 | 33 | 512 | 234 |
-| bitonic_shuffle | 4,704 | 1,536 | 288 | 224 | 0 | 3,648 | 33 | 256 | 52 |
+| bfs | 4,540 | 1,814 | 671 | 154 | 442 | 2,369 | 383 | 1,057 | 326 |
+| scan | 9,456 | 7,104 | 576 | 432 | 0 | 5,712 | 65 | 512 | 122 |
+| scan_shuffle | 2,432 | 384 | 256 | 128 | 0 | 1,440 | 65 | 512 | 115 |
+| bitonic | 11,360 | 3,024 | 1,936 | 1,920 | 0 | 30,512 | 33 | 512 | 233 |
+| bitonic_shuffle | 4,704 | 1,536 | 288 | 224 | 0 | 3,648 | 33 | 256 | 63 |
 | sobel | 36,720 | 6,688 | 5,008 | 1,168 | 0 | 47,488 | 933 | 4,096 | 0 |
-| raster | 44,500 | 22,675 | 9,214 | 2,591 | 9 | 36,331 | 39 | 8,294 | 2,310 |
-| sphere_trace | 25,774 | 4,930 | 144 | 144 | 0 | 1,296 | 1 | 1,152 | 19 |
-| gradient | 3,200 | 768 | 384 | 128 | 0 | 1,408 | 1 | 1,024 | 239 |
-| matmul | 66,048 | 19,200 | 17,792 | 384 | 0 | 136,448 | 1,947 | 3,072 | 394 |
-| matmul_tuned | 57,088 | 28,416 | 17,792 | 384 | 0 | 136,448 | 1,955 | 3,072 | 503 |
-| mandelbrot | 38,126 | 10,212 | 512 | 128 | 0 | 1,536 | 1 | 1,024 | 21 |
-| plasma | 6,144 | 1,408 | 256 | 128 | 0 | 1,280 | 1 | 1,024 | 254 |
+| raster | 44,500 | 22,675 | 9,214 | 2,591 | 9 | 36,331 | 39 | 8,294 | 2,169 |
+| sphere_trace | 25,774 | 4,930 | 144 | 144 | 0 | 1,296 | 1 | 1,152 | 22 |
+| gradient | 3,200 | 768 | 384 | 128 | 0 | 1,408 | 1 | 1,024 | 224 |
+| matmul | 66,048 | 19,200 | 17,792 | 384 | 0 | 136,448 | 1,947 | 3,072 | 389 |
+| matmul_tuned | 57,088 | 28,416 | 17,792 | 384 | 0 | 136,448 | 1,955 | 3,072 | 507 |
+| mandelbrot | 38,126 | 10,212 | 512 | 128 | 0 | 1,536 | 1 | 1,024 | 19 |
+| plasma | 6,144 | 1,408 | 256 | 128 | 0 | 1,280 | 1 | 1,024 | 224 |
 | shader-gradient | 8,640 | 4,176 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 4,945 |
-| shader-plasma | 30,600 | 6,264 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 2,050 |
-| shader-blobs | 36,792 | 9,000 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 992 |
-| shader-julia | 56,400 | 15,522 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 266 |
-| shader-ball | 57,297 | 13,032 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 564 |
-| shader-lattice | 385,178 | 50,891 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 153 |
+| shader-plasma | 30,600 | 6,264 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 2,097 |
+| shader-blobs | 36,792 | 9,000 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 974 |
+| shader-julia | 56,400 | 15,522 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 244 |
+| shader-ball | 57,297 | 13,032 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 581 |
+| shader-lattice | 385,178 | 50,891 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 154 |
 | stress/histogram.pcc | 4,800 | 2,720 | 800 | 160 | 640 | 11,904 | 228 | 1,280 | 0 |
 | stress/sobel.pcc | 37,120 | 6,944 | 5,008 | 1,168 | 0 | 47,488 | 933 | 4,096 | 0 |
-| examples/matmul.pcc | 66,432 | 38,656 | 17,920 | 384 | 0 | 136,576 | 1,931 | 3,072 | 296 |
-| shader/gradient.pcc | 7,416 | 2,880 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 4,486 |
-| shader/plasma.pcc | 22,032 | 5,328 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 2,481 |
-| shader/blobs.pcc | 26,064 | 8,064 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 1,637 |
-| shader/julia.pcc | 52,378 | 14,586 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 435 |
-| shader/ball.pcc | 50,853 | 14,544 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 646 |
-| shader/lattice.pcc | 285,353 | 49,955 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 154 |
+| examples/matmul.pcc | 66,432 | 38,656 | 17,920 | 384 | 0 | 136,576 | 1,931 | 3,072 | 294 |
+| shader/gradient.pcc | 7,416 | 2,880 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 4,473 |
+| shader/plasma.pcc | 22,032 | 5,328 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 2,562 |
+| shader/blobs.pcc | 26,064 | 8,064 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 1,653 |
+| shader/julia.pcc | 52,378 | 14,586 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 411 |
+| shader/ball.pcc | 35,655 | 14,822 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 759 |
+| shader/lattice.pcc | 285,353 | 49,955 | 144 | 864 | 0 | 7,056 | 1 | 6,912 | 155 |
 
 ## Events, with two cores
 | kernel | instructions | scalar | loads | stores | atomics | lanes | lines | writes | bus busy |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| sad | 32,800 | 9,344 | 8,544 | 480 | 0 | 40,688 | 155 | 2,064 | 1,776 |
-| histogram | 4,192 | 1,984 | 800 | 160 | 640 | 11,904 | 164 | 256 | 441 |
-| bfs | 4,460 | 1,782 | 663 | 154 | 434 | 2,369 | 268 | 238 | 3,691 |
-| scan | 9,456 | 7,104 | 576 | 432 | 0 | 5,712 | 66 | 512 | 667 |
-| scan_shuffle | 2,432 | 384 | 256 | 128 | 0 | 1,440 | 66 | 512 | 675 |
-| bitonic | 11,360 | 3,024 | 1,936 | 1,920 | 0 | 30,512 | 34 | 512 | 1,233 |
-| bitonic_shuffle | 4,704 | 1,536 | 288 | 224 | 0 | 3,648 | 34 | 256 | 591 |
-| sobel | 36,720 | 6,688 | 5,008 | 1,168 | 0 | 47,488 | 902 | 4,096 | 2,450 |
-| raster | 44,500 | 22,675 | 9,214 | 2,591 | 9 | 36,331 | 56 | 8,243 | 8,012 |
-| sphere_trace | 25,774 | 4,930 | 144 | 144 | 0 | 1,296 | 2 | 1,152 | 90 |
-| gradient | 3,200 | 768 | 384 | 128 | 0 | 1,408 | 2 | 1,024 | 544 |
-| matmul | 66,048 | 19,200 | 17,792 | 384 | 0 | 136,448 | 2,076 | 3,072 | 5,075 |
-| matmul_tuned | 57,088 | 28,416 | 17,792 | 384 | 0 | 136,448 | 2,086 | 3,072 | 4,702 |
-| mandelbrot | 38,126 | 10,212 | 512 | 128 | 0 | 1,536 | 2 | 1,024 | 49 |
-| plasma | 6,144 | 1,408 | 256 | 128 | 0 | 1,280 | 2 | 1,024 | 554 |
-| shader-gradient | 8,640 | 4,176 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 17,893 |
-| shader-plasma | 30,600 | 6,264 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 10,208 |
-| shader-blobs | 36,792 | 9,000 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 10,427 |
-| shader-julia | 56,400 | 15,522 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 1,571 |
-| shader-ball | 57,297 | 13,032 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 2,266 |
-| shader-lattice | 385,178 | 50,891 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 280 |
-| stress/histogram.pcc | 4,800 | 2,720 | 800 | 160 | 640 | 11,904 | 164 | 256 | 438 |
-| stress/sobel.pcc | 37,120 | 6,944 | 5,008 | 1,168 | 0 | 47,488 | 898 | 4,096 | 2,721 |
-| examples/matmul.pcc | 66,432 | 38,656 | 17,920 | 384 | 0 | 136,576 | 2,062 | 3,072 | 1,928 |
-| shader/gradient.pcc | 7,416 | 2,880 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 17,097 |
-| shader/plasma.pcc | 22,032 | 5,328 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 4,668 |
-| shader/blobs.pcc | 26,064 | 8,064 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 6,616 |
-| shader/julia.pcc | 52,378 | 14,586 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 898 |
-| shader/ball.pcc | 50,853 | 14,544 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 2,959 |
-| shader/lattice.pcc | 285,353 | 49,955 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 258 |
+| sad | 32,800 | 9,344 | 8,544 | 480 | 0 | 40,688 | 155 | 2,064 | 1,466 |
+| histogram | 4,192 | 1,984 | 800 | 160 | 640 | 11,904 | 164 | 256 | 447 |
+| bfs | 4,560 | 1,822 | 673 | 154 | 444 | 2,369 | 268 | 238 | 3,792 |
+| scan | 9,456 | 7,104 | 576 | 432 | 0 | 5,712 | 66 | 512 | 651 |
+| scan_shuffle | 2,432 | 384 | 256 | 128 | 0 | 1,440 | 66 | 512 | 402 |
+| bitonic | 11,360 | 3,024 | 1,936 | 1,920 | 0 | 30,512 | 34 | 512 | 1,052 |
+| bitonic_shuffle | 4,704 | 1,536 | 288 | 224 | 0 | 3,648 | 34 | 256 | 569 |
+| sobel | 36,720 | 6,688 | 5,008 | 1,168 | 0 | 47,488 | 898 | 4,096 | 5,760 |
+| raster | 44,500 | 22,675 | 9,214 | 2,591 | 9 | 36,331 | 56 | 8,243 | 7,389 |
+| sphere_trace | 25,774 | 4,930 | 144 | 144 | 0 | 1,296 | 2 | 1,152 | 108 |
+| gradient | 3,200 | 768 | 384 | 128 | 0 | 1,408 | 2 | 1,024 | 546 |
+| matmul | 66,048 | 19,200 | 17,792 | 384 | 0 | 136,448 | 2,078 | 3,072 | 4,502 |
+| matmul_tuned | 57,088 | 28,416 | 17,792 | 384 | 0 | 136,448 | 2,086 | 3,072 | 4,205 |
+| mandelbrot | 38,126 | 10,212 | 512 | 128 | 0 | 1,536 | 2 | 1,024 | 47 |
+| plasma | 6,144 | 1,408 | 256 | 128 | 0 | 1,280 | 2 | 1,024 | 542 |
+| shader-gradient | 8,640 | 4,176 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 18,352 |
+| shader-plasma | 30,600 | 6,264 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 11,153 |
+| shader-blobs | 36,792 | 9,000 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 10,856 |
+| shader-julia | 56,400 | 15,522 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 1,342 |
+| shader-ball | 57,297 | 13,032 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 2,416 |
+| shader-lattice | 385,178 | 50,891 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 170 |
+| stress/histogram.pcc | 4,800 | 2,720 | 800 | 160 | 640 | 11,904 | 164 | 256 | 489 |
+| stress/sobel.pcc | 37,120 | 6,944 | 5,008 | 1,168 | 0 | 47,488 | 898 | 4,096 | 2,226 |
+| examples/matmul.pcc | 66,432 | 38,656 | 17,920 | 384 | 0 | 136,576 | 2,062 | 3,072 | 1,920 |
+| shader/gradient.pcc | 7,416 | 2,880 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 17,122 |
+| shader/plasma.pcc | 22,032 | 5,328 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 5,037 |
+| shader/blobs.pcc | 26,064 | 8,064 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 6,166 |
+| shader/julia.pcc | 52,378 | 14,586 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 882 |
+| shader/ball.pcc | 35,655 | 14,822 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 3,742 |
+| shader/lattice.pcc | 285,353 | 49,955 | 144 | 864 | 0 | 7,056 | 2 | 6,912 | 255 |
 
 ## Board and simulation, with one core
 | kernel | board | simulation | difference | largest difference of a share |
 | --- | --- | --- | --- | --- |
-| sad | 65,616 | 65,387 | +0.4% | wait slot +0.2 points |
-| histogram | 50,118 | 49,859 | +0.5% | wait result -0.2 points |
-| bfs | 34,438 | 34,332 | +0.3% | wait branch -0.3 points |
-| scan | 24,064 | 24,047 | +0.1% | wait result +0.1 points |
-| scan_shuffle | 6,794 | 6,782 | +0.2% | wait result +0.2 points |
-| bitonic | 40,030 | 40,018 | +0.0% | wait result +0.0 points |
-| bitonic_shuffle | 11,602 | 11,577 | +0.2% | wait integer +0.1 points |
-| sobel | 92,563 | 92,242 | +0.3% | wait integer +0.2 points |
-| raster | 96,708 | 96,673 | +0.0% | wait slot -0.1 points |
+| sad | 65,474 | 65,387 | +0.1% | wait write +0.2 points |
+| histogram | 50,110 | 49,859 | +0.5% | wait result -0.2 points |
+| bfs | 34,509 | 34,332 | +0.5% | wait branch -0.2 points |
+| scan | 24,059 | 24,047 | +0.0% | wait result +0.0 points |
+| scan_shuffle | 6,789 | 6,782 | +0.1% | wait result +0.1 points |
+| bitonic | 40,038 | 40,018 | +0.0% | wait result +0.0 points |
+| bitonic_shuffle | 11,610 | 11,577 | +0.3% | integer -0.1 points |
+| sobel | 92,572 | 92,242 | +0.4% | wait integer +0.2 points |
+| raster | 96,714 | 96,673 | +0.0% | wait result +0.0 points |
 | sphere_trace | 62,139 | 62,138 | +0.0% | wait slot +0.0 points |
-| gradient | 7,860 | 7,853 | +0.1% | wait result +0.1 points |
-| matmul | 184,774 | 183,597 | +0.6% | wait slot +0.5 points |
-| matmul_tuned | 181,764 | 180,518 | +0.7% | wait slot +0.5 points |
+| gradient | 7,854 | 7,853 | +0.0% | wait slot +0.0 points |
+| matmul | 184,749 | 183,597 | +0.6% | wait slot +0.5 points |
+| matmul_tuned | 181,831 | 180,518 | +0.7% | wait slot +0.5 points |
 | mandelbrot | 86,491 | 86,490 | +0.0% | wait slot +0.0 points |
-| plasma | 13,203 | 13,200 | +0.0% | wait slot +0.0 points |
-| shader-gradient | 15,293 | 15,303 | -0.1% | wait integer +0.2 points |
-| shader-plasma | 57,467 | 57,451 | +0.0% | math -0.0 points |
+| plasma | 13,198 | 13,200 | -0.0% | wait result -0.0 points |
+| shader-gradient | 15,293 | 15,303 | -0.1% | wait branch +0.1 points |
+| shader-plasma | 57,462 | 57,451 | +0.0% | wait result +0.0 points |
 | shader-blobs | 68,576 | 68,607 | -0.0% | math +0.0 points |
-| shader-julia | 106,629 | 106,596 | +0.0% | wait math +0.0 points |
-| shader-ball | 110,082 | 110,053 | +0.0% | wait branch +0.0 points |
+| shader-julia | 106,597 | 106,596 | +0.0% | wait result +0.0 points |
+| shader-ball | 110,054 | 110,053 | +0.0% | wait result +0.0 points |
 | shader-lattice | 776,837 | 776,836 | +0.0% | wait result +0.0 points |
-| stress/histogram.pcc | 49,963 | 49,756 | +0.4% | wait integer -0.5 points |
-| stress/sobel.pcc | 87,783 | 87,721 | +0.1% | wait write -0.1 points |
-| examples/matmul.pcc | 182,006 | 180,754 | +0.7% | wait slot +0.5 points |
-| shader/gradient.pcc | 15,171 | 15,185 | -0.1% | other -0.1 points |
-| shader/plasma.pcc | 41,707 | 41,661 | +0.1% | wait result +0.1 points |
-| shader/blobs.pcc | 46,935 | 47,053 | -0.3% | math +0.2 points |
+| stress/histogram.pcc | 50,001 | 49,756 | +0.5% | wait integer -0.5 points |
+| stress/sobel.pcc | 87,859 | 87,721 | +0.2% | wait write -0.3 points |
+| examples/matmul.pcc | 182,237 | 180,754 | +0.8% | wait slot +0.6 points |
+| shader/gradient.pcc | 15,157 | 15,185 | -0.2% | integer +0.1 points |
+| shader/plasma.pcc | 41,640 | 41,661 | -0.1% | wait math -0.1 points |
+| shader/blobs.pcc | 46,944 | 47,053 | -0.2% | math +0.2 points |
 | shader/julia.pcc | 97,746 | 97,746 | +0.0% | integer +0.0 points |
-| shader/ball.pcc | 92,613 | 92,610 | +0.0% | wait branch +0.0 points |
+| shader/ball.pcc | 60,633 | 60,671 | -0.1% | wait math -0.0 points |
 | shader/lattice.pcc | 559,029 | 559,028 | +0.0% | wait result +0.0 points |
 
 ## Board and simulation, with two cores
 | kernel | board | simulation | difference | largest difference of a share |
 | --- | --- | --- | --- | --- |
-| sad | 33,906 | 33,842 | +0.2% | wait slot +0.2 points |
-| histogram | 26,983 | 26,235 | +2.9% | wait slot +1.4 points |
-| bfs | 34,700 | 34,334 | +1.1% | wait branch +0.4 points |
-| scan | 12,415 | 12,416 | -0.0% | other -0.1 points |
-| scan_shuffle | 3,687 | 3,673 | +0.4% | other -0.3 points |
-| bitonic | 20,621 | 20,624 | -0.0% | wait integer +0.1 points |
-| bitonic_shuffle | 6,097 | 6,099 | -0.0% | wait integer +0.2 points |
-| sobel | 47,529 | 47,363 | +0.4% | wait integer +0.3 points |
-| raster | 53,244 | 53,082 | +0.3% | wait slot +0.3 points |
-| sphere_trace | 32,676 | 32,675 | +0.0% | other +0.0 points |
-| gradient | 4,173 | 4,164 | +0.2% | other +0.2 points |
-| matmul | 97,889 | 97,098 | +0.8% | wait slot +0.8 points |
-| matmul_tuned | 96,658 | 95,940 | +0.7% | wait slot +0.5 points |
-| mandelbrot | 44,640 | 44,639 | +0.0% | wait slot +0.0 points |
-| plasma | 6,827 | 6,826 | +0.0% | other +0.0 points |
-| shader-gradient | 14,739 | 14,845 | -0.7% | wait branch -0.3 points |
-| shader-plasma | 32,147 | 32,148 | -0.0% | wait result -0.1 points |
-| shader-blobs | 38,282 | 38,294 | -0.0% | other -0.1 points |
-| shader-julia | 58,378 | 58,376 | +0.0% | other +0.1 points |
-| shader-ball | 60,435 | 60,398 | +0.1% | other +0.1 points |
-| shader-lattice | 417,695 | 417,683 | +0.0% | other +0.0 points |
-| stress/histogram.pcc | 26,407 | 26,202 | +0.8% | wait result +0.5 points |
-| stress/sobel.pcc | 45,141 | 44,733 | +0.9% | wait integer +0.5 points |
-| examples/matmul.pcc | 96,209 | 95,287 | +1.0% | wait slot +0.8 points |
-| shader/gradient.pcc | 14,595 | 14,614 | -0.1% | wait slot -0.1 points |
-| shader/plasma.pcc | 23,566 | 23,626 | -0.3% | wait result -0.2 points |
-| shader/blobs.pcc | 26,544 | 26,491 | +0.2% | math -0.1 points |
-| shader/julia.pcc | 53,572 | 53,523 | +0.1% | wait integer +0.0 points |
-| shader/ball.pcc | 51,015 | 51,085 | -0.1% | wait branch -0.1 points |
+| sad | 33,458 | 33,842 | -1.1% | integer +0.7 points |
+| histogram | 26,728 | 26,235 | +1.9% | wait slot +0.6 points |
+| bfs | 34,582 | 34,334 | +0.7% | wait branch +0.7 points |
+| scan | 12,405 | 12,416 | -0.1% | other -0.1 points |
+| scan_shuffle | 3,623 | 3,673 | -1.4% | wait result -0.8 points |
+| bitonic | 20,563 | 20,624 | -0.3% | wait result -0.4 points |
+| bitonic_shuffle | 6,080 | 6,099 | -0.3% | wait result -0.2 points |
+| sobel | 48,670 | 47,363 | +2.8% | wait integer +1.5 points |
+| raster | 53,115 | 53,082 | +0.1% | other +0.1 points |
+| sphere_trace | 32,688 | 32,675 | +0.0% | other +0.0 points |
+| gradient | 4,164 | 4,164 | +0.0% | wait result -0.1 points |
+| matmul | 98,074 | 97,098 | +1.0% | wait slot +0.7 points |
+| matmul_tuned | 96,700 | 95,940 | +0.8% | wait slot +0.5 points |
+| mandelbrot | 44,643 | 44,639 | +0.0% | other +0.0 points |
+| plasma | 6,841 | 6,826 | +0.2% | wait result +0.2 points |
+| shader-gradient | 15,002 | 14,845 | +1.1% | wait result +0.4 points |
+| shader-plasma | 32,178 | 32,148 | +0.1% | wait integer +0.1 points |
+| shader-blobs | 38,278 | 38,294 | -0.0% | other -0.1 points |
+| shader-julia | 58,281 | 58,376 | -0.2% | wait math -0.1 points |
+| shader-ball | 60,427 | 60,398 | +0.0% | wait branch +0.0 points |
+| shader-lattice | 417,683 | 417,683 | +0.0% | integer +0.0 points |
+| stress/histogram.pcc | 26,545 | 26,202 | +1.3% | wait slot +0.6 points |
+| stress/sobel.pcc | 44,923 | 44,733 | +0.4% | wait math +0.2 points |
+| examples/matmul.pcc | 96,180 | 95,287 | +0.9% | wait slot +0.7 points |
+| shader/gradient.pcc | 14,614 | 14,614 | +0.0% | other +0.1 points |
+| shader/plasma.pcc | 23,549 | 23,626 | -0.3% | math +0.2 points |
+| shader/blobs.pcc | 26,469 | 26,491 | -0.1% | wait slot -0.2 points |
+| shader/julia.pcc | 53,593 | 53,523 | +0.1% | other +0.1 points |
+| shader/ball.pcc | 32,863 | 32,742 | +0.4% | other +0.2 points |
 | shader/lattice.pcc | 300,661 | 300,698 | -0.0% | wait branch -0.0 points |

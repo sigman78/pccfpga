@@ -51,17 +51,17 @@ pixels. The display shows 59.5 images per second, and faster shaders wait for it
 | Shader | Images per second, two cores | Cycles per image | Fastest possible, at the slowest image | Images per second, one core | Cycles per image | Shows |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
 | `gradient` | 59.5 | 183,000 to 198,000 | 379 | 59.5 | 187,000 to 198,000 | Integers only. A quarter of the time goes into memory |
-| compiled | 59.5 | 165,000 to 176,000 | 426 | 59.6 | 162,000 to 173,000 | |
+| compiled | 59.6 | 164,000 to 177,000 | 423 | 59.5 | 162,000 to 170,000 | |
 | `plasma` | 59.5 | 307,000 to 311,000 | 241 | 59.6 | 609,000 to 612,000 | Sines and a square root |
-| compiled | 59.6 | 212,000 to 216,000 | 347 | 59.6 | 422,000 to 432,000 | |
+| compiled | 59.5 | 212,000 to 218,000 | 345 | 59.5 | 422,000 to 429,000 | |
 | `blobs` | 59.5 | 353,000 to 358,000 | 210 | 59.5 | 701,000 to 707,000 | Reciprocals |
-| compiled | 59.5 | 230,000 to 235,000 | 320 | 59.6 | 455,000 to 456,000 | |
+| compiled | 59.5 | 230,000 to 233,000 | 322 | 59.6 | 455,000 to 456,000 | |
 | `ball` | 59.5 | 540,000 to 572,000 | 131 | 59.5 | 1,070,000 to 1,139,000 | A reflecting ball with shadow, solved exactly |
-| compiled | 59.5 | 456,000 to 482,000 | 156 | 59.5 | 906,000 to 960,000 | |
+| compiled | 59.6 | 289,000 to 314,000 | 239 | 59.5 | 555,000 to 607,000 | |
 | `julia` | 59.5 | 503,000 to 957,000 | 78 | 55.4 | 1,001,000 to 1,913,000 | A fractal in `q8.24`, up to 32 rounds, that lanes leave at different times. Its cost changes with its shape |
-| compiled | 59.6 | 465,000 to 877,000 | 86 | 56.5 | 925,000 to 1,745,000 | |
+| compiled | 59.5 | 465,000 to 876,000 | 86 | 56.5 | 925,000 to 1,746,000 | |
 | `lattice` | 18.1 | 3,918,000 to 4,394,000 | 17 | 9.1 | 7,804,000 to 8,765,000 | A ray that takes up to 20 steps, through endless balls |
-| compiled | 25.2 | 2,819,000 to 3,154,000 | 24 | 12.6 | 5,615,000 to 6,289,000 | |
+| compiled | 25.2 | 2,819,000 to 3,153,000 | 24 | 12.6 | 5,615,000 to 6,289,000 | |
 
 `just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --cores 1 --load` puts one core on the
 board. The cycles of an animated shader depend on the part of the animation that was seen.

@@ -167,7 +167,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | `7 / 2` | Is 3.5, because constants are exact. `floor(7 / 2)` is 3 |
 | `a / b` | `f16`, rounded twice, or `u32` by a constant. There is no divider for anything else |
 | `a % b` | Only `u32` by a power of 2 |
-| `a * b + c` | May be rounded once, as one `FMA`. `fma` always is |
+| `a * b + c`, `a * b - c`, `c - a * b` | May be rounded once, as one `FMA`. `fma` always is |
 | `a + 0.0`, `a - 0.0`, `a * 1.0` | Are `a`, with no instruction. For `f16`, C would turn -0.0 into 0.0 in the first one, and the instruction would turn denormals into 0 and change the bits of a NaN |
 | Fixed-point `a * b` | Rounds half up. `T.mul` rounds down without `.rnd` |
 | `a << b` | Uses the low 5 bits of `b` |
@@ -179,7 +179,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
 | Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else in the loop reads the counter |
 | Pixels | Draws 16 pixels in each round instead of 8, if the shader has no branches and the width is a multiple of 16. Each step in `f16` is then one `f16x2` instruction for both blocks |
-| Sums | Forms `FMA`. Adds the fixed and uniform parts of an integer or fixed-point sum first |
+| Sums | Forms `FMA`, also for a difference if only a uniform value or a constant has to be negated for it. Adds the fixed and uniform parts of an integer or fixed-point sum first |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
 | Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |
 | `f16` | Does two equal operations with one `f16x2` instruction, if they do not need each other. Two values may share a register |
@@ -189,6 +189,11 @@ number needs one instruction more, to have that number twice. Constants cost not
 
 **To stay without branches,** write `c ? a : b`, `min`, `max` and `clamp` instead of `if`. One `if` or loop
 that stays in the program makes the whole shader draw 8 pixels at a time.
+
+**To give common pixels a short way,** return early for them, or for the others. In `shader/ball.pcc`, most rays miss the
+ball. If they went on together with the reflected ones, everything after that would be varying. On their own, their
+colors are computed once per row. This took away 29% of its cycles. Pixels that go different ways run one after the
+other, so it pays only if neighbors mostly agree.
 
 **To repeat a pattern in fixed-point,** choose the unit so that the pattern repeats where the 32 bits wrap around. Then
 nothing has to cut positions off. `shader/lattice.pcc` does this with `q8_24` and saves 6 of 25 instructions in each
@@ -210,22 +215,22 @@ board gave the right results for all of these programs, and at 320 × 240 pixels
 
 | Program | By hand, one core | Compiled | Change | Estimated change (SIM-014) | By hand, two cores | Compiled | Change |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `gradient` | 15,293 | 15,171 | -0.8% | -0.9% | 14,739 | 14,595 | -1.0% |
-| `plasma` | 57,467 | 41,707 | -27.4% | -27.8% | 32,147 | 23,566 | -26.7% |
-| `blobs` | 68,576 | 46,935 | -31.6% | -31.7% | 38,282 | 26,544 | -30.7% |
-| `julia` | 106,629 | 97,746 | -8.3% | -8.3% | 58,378 | 53,572 | -8.2% |
-| `ball` | 110,082 | 92,613 | -15.9% | -15.8% | 60,435 | 51,015 | -15.6% |
-| `lattice` | 776,837 | 559,029 | -28.0% | -28.0% | 417,695 | 300,661 | -28.0% |
-| `matmul` | 184,774 | 182,006 | -1.5% | -1.5% | 97,889 | 96,209 | -1.7% |
-| `histogram` | 50,118 | 49,963 | -0.3% | -0.2% | 26,983 | 26,407 | -2.1% |
-| `sobel` | 92,563 | 87,783 | -5.2% | -4.4% | 47,529 | 45,141 | -5.0% |
+| `gradient` | 15,293 | 15,157 | -0.9% | -0.9% | 15,002 | 14,614 | -2.6% |
+| `plasma` | 57,462 | 41,640 | -27.5% | -27.8% | 32,178 | 23,549 | -26.8% |
+| `blobs` | 68,576 | 46,944 | -31.5% | -31.7% | 38,278 | 26,469 | -30.9% |
+| `julia` | 106,597 | 97,746 | -8.3% | -8.3% | 58,281 | 53,593 | -8.0% |
+| `ball` | 110,054 | 60,633 | -44.9% | -45.0% | 60,427 | 32,863 | -45.6% |
+| `lattice` | 776,837 | 559,029 | -28.0% | -28.0% | 417,683 | 300,661 | -28.0% |
+| `matmul` | 184,749 | 182,237 | -1.4% | -1.5% | 98,074 | 96,180 | -1.9% |
+| `histogram` | 50,110 | 50,001 | -0.2% | -0.2% | 26,728 | 26,545 | -0.7% |
+| `sobel` | 92,572 | 87,859 | -5.1% | -4.4% | 48,670 | 44,923 | -7.7% |
 
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
 - **Kernels that use memory gain little.** `histogram` waits for `ATOM_ADD` in half of all cycles, and `matmul` for memory
   in 29%. No order of instructions changes that.
-- **`julia` and `lattice` also use better math** than their versions by hand, which could do the same.
+- **`julia`, `ball` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 
 `ball` rounds in other places than its version by hand, and `lattice` measures positions in other units. At 64 × 48
-pixels, at most 80 of 3072 in `ball` and 10 in `lattice` differ by more than 4 of 255. The other four are equal on every
+pixels, at most 40 of 3072 in `ball` and 10 in `lattice` differ by more than 4 of 255. The other four are equal on every
 bit.

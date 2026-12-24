@@ -422,6 +422,10 @@ The cycles are those of the board, and the rest is from the simulation:
 - **Behind the other:** the share of the cycles of a core in which its request waits because that of
   the other core goes first.
 
+A second run on the board took up to 0.2% more or fewer cycles with one core, and up to 2.4% with
+two, because the order in which their requests meet at the SDRAM changes. So a smaller difference
+with two cores says nothing.
+
 """
 RUNS = ("board-1", "board-2", "unit-1", "unit-2")  # by the number of cores
 Runs = dict[str, dict[str, Measured]]

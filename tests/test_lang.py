@@ -67,7 +67,7 @@ def in_the_loop(program: Program) -> list[str]:
 # `ball` by hand rounds in other places, and `lattice` by hand measures positions in other units.
 # These are the pixels of 3072 that may differ by more than 4 of 255. In `ball` they are at the
 # edges of the squares in the mirror, and in both shaders others differ a little.
-EDGES = {"ball": 80, "lattice": 10}
+EDGES = {"ball": 40, "lattice": 10}
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
@@ -303,6 +303,34 @@ def test_fixed_point_fma_equals_the_rounded_product_and_a_sum():
         product = compute("FMA", "q8_24", ("q8_24", "rnd"), 24, [a, b, 0])
         both = compute("FMA", "q8_24", ("q8_24", "rnd"), 24, [a, b, c])
         assert both == product + c & 0xFFFFFFFF
+
+
+@pytest.mark.parametrize(
+    "body, subtractions",
+    [
+        ("f16 a = x * column_ - y;", 0),  # -y is computed once per row
+        ("f16 a = column_ - x * y;", 0),  # and so is this one
+        ("f16 a = column_ - x * (2.0 * (x + column_));", 0),  # -2.0 takes the place of 2.0
+        ("f16 a = x * column_ - max(x, y);", 1),  # here every lane would have to negate
+        ("f16 a = column_ - x * column_;", 1),
+    ],
+)
+def test_a_difference_is_one_fma_if_no_lane_has_to_negate(body, subtractions):
+    s = shader(f"f16 column_ = f16(column); {body} return u32.bits(a);")
+    program = s.program(24, 8)
+    assert in_the_loop(program).count("SUB") == subtractions
+    program.check(STAGE)
+    assert simulate(s, 24, 8, 0, 0)[0] == interpret(s, 24, 8, fast=False)
+
+
+@pytest.mark.parametrize("name", ["fma", "fma.rnd", "fma.sat", "fma.rnd.sat"])
+def test_a_product_keeps_its_own_rounding_in_a_sum(name):
+    """`a * 1.0` is `a`, so here an FMA stands where a product may become one with the sum."""
+    s = shader(f"q16_16 a = q16_16.{name}(time, p, 0.0) * 1.0 + 3.5;"
+               " return u32.bits(a) + u32(column);", "param q16_16 p = 1234.56789;")  # fmt: skip
+    for time in (12345, 0x7FFFFFFF, 0x80000001, 0xFFFF1234):
+        at = (16, 8, 0, time)
+        assert simulate(s, *at)[0] == interpret(s, *at) == interpret(s, *at, fast=False)
 
 
 # Names, types and functions ----------------------------------------------------------------------
@@ -948,6 +976,7 @@ class Random:
         one = {"i32": "1_i32", "u32": "1"}.get(type_, "1.0")
         factor = rng.choice([one, self.typed(type_)])
         forms += [f"({a} * {factor} + {c})", f"({c} + {b} - {self.typed(type_)})"]
+        forms += [f"({a} * {b} - {c})", f"({c} - {a} * {rng.choice([b, f'({factor} * {b})'])})"]
         if type_ != "u32":
             fused = f"{'' if type_ == 'f16' else type_ + '.'}fma({a}, {b}, {c})"
             forms += [fused, f"({fused} * {one} {rng.choice('+-')} {b})"]
@@ -1133,7 +1162,9 @@ class RandomPairs(RandomFlow):
         form = rng.choice(
             [
                 "{a} + {b}", "{a} - {b}", "{a} * {b} + {c}", "{a} * {k} + {b}", "max({a}, {b})",
-                "min({a}, {k})", "{b} - {a} * {k}", "({test} ? {a} : {b})", "cos({a})", "{bits}",
+                "min({a}, {k})", "{b} - {a} * {k}",
+                "{a} * {b} - {c}", "{c} - {a} * ({k} * {b})",
+                "({test} ? {a} : {b})", "cos({a})", "{bits}",
                 "f16(i32({a}))", "{a} * {b}", "f16.bits(u32.bits({a}))",
             ]
         )  # fmt: skip
