@@ -25,14 +25,14 @@ Shares of all cycles of a launch.
 | Kernel | Cycles | Beats | Arithmetic | Branch | Fetch | Barrier | Other | `SLOTS` | Result | `hold` | Display | Estimate |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 65,387 | 86% | 4% | - | 2% | - | - | 3% | 1% | 4% | +3% | -1% |
-| histogram-1 | 48,310 | 12% | 3% | 49% | 4% | - | - | 18% | 13% | - | +7% | -1% |
+| histogram-1 | 48,310 | 12% | 3% | - | 10% | - | - | 18% | 57% | - | +7% | -1% |
 | histogram-2 | 1,549 | 33% | 18% | - | 1% | - | 9% | 10% | 26% | 3% | +0% | +0% |
 | bfs-1 | 1,646 | 13% | 20% | 9% | 5% | - | 3% | 10% | 41% | - | -1% | -1% |
 | bfs-2 | 10,661 | 11% | 24% | 11% | 6% | - | - | 2% | 47% | - | +4% | -0% |
 | bfs-3 | 11,834 | 29% | 31% | 8% | 4% | - | - | 8% | 19% | - | +9% | -0% |
 | bfs-4 | 6,446 | 32% | 26% | 7% | 4% | - | 1% | 7% | 24% | - | +8% | -1% |
 | bfs-5 | 3,745 | 11% | 26% | 13% | 3% | - | 1% | 4% | 41% | - | +9% | -0% |
-| scan | 24,047 | 49% | 14% | 8% | 11% | 4% | 1% | 1% | 12% | - | +3% | -0% |
+| scan | 24,047 | 49% | 14% | 6% | 12% | 4% | 1% | 1% | 13% | - | +3% | -0% |
 | scan_shuffle | 6,782 | 66% | 5% | - | 1% | 1% | 3% | 3% | 16% | 6% | +1% | -0% |
 | bitonic | 40,018 | 49% | 8% | 3% | 12% | 1% | - | 26% | 1% | - | -0% | -0% |
 | bitonic_shuffle | 11,577 | 68% | 1% | - | 8% | 4% | 1% | 1% | 16% | 1% | +0% | +0% |
@@ -47,11 +47,11 @@ Shares of all cycles of a launch.
 | matmul_tuned-3 | 8,200 | 64% | 7% | - | 2% | - | 4% | 4% | 15% | 5% | +8% | -0% |
 | mandelbrot | 86,490 | 80% | 13% | 2% | 3% | - | - | 1% | 1% | - | +0% | +0% |
 | plasma | 13,200 | 83% | 2% | - | - | - | 3% | 2% | 8% | 1% | +1% | +0% |
-| shader-gradient | 15,303 | 86% | 7% | 2% | 2% | - | 2% | - | 2% | - | +13% | -1% |
+| shader-gradient | 15,303 | 86% | 7% | - | 3% | - | 2% | - | 3% | - | +13% | -1% |
 | shader-plasma | 57,451 | 97% | 1% | - | - | - | - | - | 1% | - | +5% | +0% |
 | shader-blobs | 68,607 | 96% | 2% | - | - | - | - | - | - | - | +3% | -0% |
-| shader-julia | 106,596 | 92% | 6% | 1% | 1% | - | - | - | - | - | +1% | +0% |
-| shader-ball | 110,053 | 97% | 2% | - | - | - | - | - | - | - | +1% | +0% |
+| shader-julia | 106,596 | 92% | 6% | - | 1% | - | - | - | - | - | +1% | +0% |
+| shader-ball | 110,053 | 97% | 2% | - | 1% | - | - | - | - | - | +1% | +0% |
 | shader-lattice | 776,836 | 98% | 1% | - | - | - | - | - | - | - | +0% | +0% |
 
 ## What the memory unit does meanwhile
@@ -69,14 +69,14 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 | Kernel | Memory | Lanes | Gap | Stages | Atomic | Copy | Line | Store | Line and store with display |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 8% | 3% | 3% | 1% | - | - | - | - | 3% |
-| histogram-1 | 31% | 7% | - | 3% | 17% | - | 4% | - | 8% |
+| histogram-1 | 75% | 7% | - | 10% | 54% | - | 4% | - | 8% |
 | histogram-2 | 39% | 17% | 2% | 7% | - | 5% | 8% | - | 8% |
 | bfs-1 | 51% | 3% | - | 25% | 12% | 1% | 10% | - | 10% |
 | bfs-2 | 48% | 2% | - | 25% | 14% | - | 7% | - | 7% |
 | bfs-3 | 27% | 2% | - | 7% | 12% | 1% | 5% | - | 5% |
 | bfs-4 | 30% | 3% | - | 5% | 11% | 2% | 9% | - | 9% |
 | bfs-5 | 45% | 2% | - | 25% | 11% | - | 7% | - | 7% |
-| scan | 13% | 7% | - | 2% | - | 2% | 1% | - | 4% |
+| scan | 14% | 8% | - | 3% | - | 2% | 1% | - | 4% |
 | scan_shuffle | 24% | 8% | 4% | 6% | - | 1% | 4% | 1% | 7% |
 | bitonic | 27% | 25% | - | - | - | - | - | 1% | 1% |
 | bitonic_shuffle | 18% | 14% | 1% | 2% | - | - | - | - | 1% |
@@ -91,9 +91,9 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 | matmul_tuned-3 | 23% | 7% | 4% | 5% | - | 4% | 3% | - | 10% |
 | mandelbrot | 2% | 1% | - | 1% | - | - | - | - | - |
 | plasma | 11% | 7% | 1% | 2% | - | - | - | 1% | 2% |
-| shader-gradient | 2% | 1% | - | 1% | - | - | - | - | - |
-| shader-plasma | 1% | - | - | - | - | - | - | - | - |
-| shader-blobs | - | - | - | - | - | - | - | - | - |
+| shader-gradient | 3% | 1% | - | 1% | - | - | - | 1% | 11% |
+| shader-plasma | 1% | - | - | - | - | - | - | - | 2% |
+| shader-blobs | - | - | - | - | - | - | - | - | 1% |
 | shader-julia | - | - | - | - | - | - | - | - | - |
 | shader-ball | - | - | - | - | - | - | - | - | - |
 | shader-lattice | - | - | - | - | - | - | - | - | - |
@@ -148,7 +148,7 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | Kernel | Instructions |
 | :--- | :--- |
 | sad | 103: `SHR.u32 s14, s14, c_one` 1% |
-| histogram-1 | 20: `BRA.nz s5, -6` 49%<br>15: `LD.u8.glob v2, [s2 + v0 + 0]` 11%<br>29: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 5% |
+| histogram-1 | 17: `ATOM_ADD.u32.lds sr_zero, [v2 + sr_zero + 0], c_one` 45%<br>15: `LD.u8.glob v2, [s2 + v0 + 0]` 16%<br>29: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 5% |
 | histogram-2 | 7: `MIN.u32 v2, v2, s2` 18%<br>5: `LD.b32.glob v2, [s0 + v1 + 0]` 17%<br>8: `ST.u8.glob [s1 + v0 + 0], v2` 12% |
 | bfs-1 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 16%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 10%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 9% |
 | bfs-2 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 19%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 16%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 12% |
@@ -170,7 +170,7 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | matmul_tuned-3 | 9: `LD.b32.glob v2, [s0 + v5 + 0]` 11%<br>22: `ST.b32.glob [s6 + v10 + 0], v3` 6%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 4% |
 | mandelbrot | 21: `SAVEXEC s8, p1, 7` 2%<br>18: `FMA.q8_24.rnd v7, v5, v5, sr_zero, 24` 2%<br>17: `FMA.q8_24.rnd v6, v4, v4, sr_zero, 24` 2% |
 | plasma | 46: `ST.b32.glob [s9 + v14 + 0], v12` 8%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 3%<br>1: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 1% |
-| shader-gradient | 26: `OR.u32 v2, v2, s5` 2%<br>30: `BRA.nz s12, -8` 2%<br>23: `ADD.i32 v3, s12, v1` 1% |
+| shader-gradient | 31: `EXIT` 2%<br>26: `OR.u32 v2, v2, s5` 2%<br>23: `ADD.i32 v3, s12, v1` 1% |
 | shader-plasma | - |
 | shader-blobs | - |
 | shader-julia | - |

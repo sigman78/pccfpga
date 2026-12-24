@@ -22,6 +22,7 @@ from sim.isa import load
 from sim.target import DEFAULT_TARGET
 from tools import measure, usage
 from tools.page import markdown_table, open_page, write_page
+from tools.trace.clock import STATE_OF, STATES
 from tools.trace.cost import CostAnalysis, load_costs
 from tools.trace.listing import GROUP_OF, GROUPS
 from tools.trace.memory import PATTERNS, Group, address_map
@@ -33,16 +34,6 @@ from tools.usage import EXAMPLE_SIZE, Usage
 COLUMNS = 300
 OUTPUT = Path("build") / "bench.html"
 GROUP_NAMES = [name for name, *_ in GROUPS]
-# What a resident warp does at any time, and the causes in the cost model that count as each.
-STATES = {
-    "issuing": (),
-    "memory": ("memory", "lds", "const", "slots", "write"),
-    "math": ("alu", "multiply", "f16", "sfu"),
-    "barrier": ("barrier",),
-    "control": ("branch", "exec", "fetch", "launch"),
-    "queued": (),
-}
-STATE_OF = {cause: state for state, causes in STATES.items() for cause in causes}
 
 
 class Occupancy:

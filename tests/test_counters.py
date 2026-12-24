@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,10 @@ from sim.asm import parse as assemble
 from sim.core import KernelDescriptor
 from tb import cosim, shader_sim, unit_run
 from tools import bench, measure, rtl_trace
+from tools.trace import clock
 from tools.trace.reader import Trace
+from tools.trace.report import report_data, summary
+from tools.trace.times import Times
 
 RTL = Path(__file__).resolve().parent.parent / "rtl"
 
@@ -259,3 +263,52 @@ def test_bench_shows_measurements(tmp_path):
     assert bench.main(["--kernels", "scan_shuffle", "--measure", "-o", str(path)]) == 0
     text = path.with_suffix(".md").read_text(encoding="utf-8")
     assert "## Measured" in text and "limited by" in text
+
+
+@needs_tools
+@pytest.mark.parametrize("name", ["scan_shuffle", "histogram", "shader/plasma.pcc"])
+def test_the_time_line_of_a_trace(name, tmp_path):
+    """It must agree with the counters, with `just trace times` and with the estimate."""
+    shader_sim.build(*unit_run.UNIT)
+    recorded = rtl_trace.record(name, rtl_trace.Setup(), tmp_path)[0]
+    trace = Trace(recorded.path)
+    real = clock.measured(trace)
+    profile, _, guess = clock.estimate_of(trace)
+    assert real.cycles == recorded.cycles
+    assert guess.cycles == rtl_trace.estimate(trace, profile)
+    beats = sum(recorded.counts.kinds[kind] for kind in BEATS)
+    assert real.states()["issuing"] == guess.states()["issuing"] == beats
+    times = Times(trace.program)
+    for step in trace:
+        times.add(step)
+    whole = sum(life.end - life.start for life in real.lives)
+    assert whole == sum(real.states().values())
+    assert whole == pytest.approx(times.warp_cycles, rel=0.02)  # that ends at the last write
+    for found in (real, guess):
+        assert max(life.row for life in found.lives) < 8
+        spans = [span for life in found.lives for span in life.spans]
+        assert len(spans) == recorded.counts.events["instructions"]
+        assert all(span.beats > 0 for span in spans)
+        assert all(wait.cycles > 0 for span in spans for wait in span.waits)
+        # Only one instruction has a beat at any time
+        work = []
+        for life in found.lives:
+            time = life.start
+            for span in life.spans:
+                time += span.cycles
+                work.append((time - span.beats, time))
+        work.sort()
+        assert all(a[1] <= b[0] for a, b in pairwise(work))
+    # The model knows why its warps wait, and the reasons found for the RTL must be about the same
+    shares = [
+        {s: n / sum(c.values()) for s, n in c.items()} for c in (real.states(), guess.states())
+    ]
+    for state in clock.STATES:
+        assert shares[0].get(state, 0) == pytest.approx(shares[1].get(state, 0), abs=0.08), state
+    page = report_data(trace)["clock"]
+    assert [run["cycles"] for run in page["runs"]] == [real.cycles, guess.cycles]
+    assert page["end"] == max(real.cycles, guess.cycles)
+    assert len(page["accesses"]) == sum(
+        recorded.counts.events[kind] for kind in ("loads", "stores", "atomics")
+    )
+    assert "measured on the RTL | estimate" in summary(report_data(trace))

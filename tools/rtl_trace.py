@@ -1,7 +1,10 @@
 """Run kernels on the RTL, and save traces that say when each instruction ran (SIM-013, DEC-085).
 
 just rtl-trace mandelbrot           save build/trace/mandelbrot-rtl-1.jsonl
+just rtl-trace shader-ball          one small image of a shader
+just rtl-trace shader/ball.pcc      the same shader in the kernel language: shader-ball-pcc-rtl-1
 just trace times mandelbrot-rtl     where its instructions waited
+just trace report mandelbrot-rtl    the same as a page, with a time line of the warps
 
 They run on the whole shader unit with its SDRAM: 4 lanes at 75 MHz. With --display, the display
 reads an image at the same time. With --latency, the core runs alone, and its memory answers after
@@ -21,11 +24,15 @@ from unittest import mock
 
 import examples.host
 import stress.host
+from lang.kernel import CompiledKernel
+from lang.shader import CompiledShader
 from shader.counters import Counts, limit
+from shader.gallery import SHADERS
 from sim.core import TRACES, KernelDescriptor, run_traced
 from sim.memory import Memory
 from sim.sanitizers import Counters
 from tb import cosim, shader_sim, unit_run
+from tools.measure import ALL, COMPILED, ROOT, STAGE, shader_launch
 from tools.study_instructions import CORES, TARGET
 from tools.trace.cost import CostAnalysis, load_costs
 from tools.trace.reader import Trace
@@ -114,7 +121,7 @@ def on_the_core(
             stage=options["stage"],
             latency=(setup.latency, setup.latency),
             depth=2 * setup.latency + 32,  # the core sends at most 32 requests without an answer
-            timeout=100_000,
+            timeout=1_000_000,
             parameters=CORES[setup.lanes][0],
             times=True,
         )
@@ -124,7 +131,8 @@ def on_the_core(
 
 
 def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
-    """Run all launches of a kernel."""
+    """Run all launches of a kernel or shader. `name` is one of ALL or COMPILED."""
+    file, name = (ROOT / name if name in COMPILED else None), COMPILED.get(name, name)
     found = []
     folder.mkdir(parents=True, exist_ok=True)
 
@@ -144,17 +152,24 @@ def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
         path.write_text(f"{json.dumps(header)}\n{rest}", encoding="utf-8", newline="\n")
         return counters
 
-    path = folder / f"{name}-rtl"
+    path = folder / f"{name}{'-pcc' if file else ''}-rtl"
+    if name.startswith("shader-"):
+        shader = CompiledShader.load(file) if file else SHADERS[name.removeprefix("shader-")]
+        launch = path.with_name(f"{path.name}-1.jsonl")
+        on_rtl(launch, *shader_launch(shader), stage=STAGE, target=TARGET)
+        return found
+    instead = CompiledKernel.load_all(file) if file else ()
     with (
         mock.patch.object(stress.host, "run_traced", on_rtl),
         mock.patch.object(examples.host, "run_traced", on_rtl),
     ):
         if name in stress.KERNELS:
             module = MODULES[name]
-            module.run(stress.host.Host(module.STAGE, TARGET, trace=path, about=module.ABOUT))
+            options = {"trace": path, "about": module.ABOUT, "instead": instead}
+            module.run(stress.host.Host(module.STAGE, TARGET, **options))
         else:
-            host = examples.host.Host(*EXAMPLE_SIZE, TARGET, trace=path, about=MODULES[name].ABOUT)
-            examples.EXAMPLES[name].draw(host)
+            options = {"trace": path, "about": MODULES[name].ABOUT, "instead": instead}
+            examples.EXAMPLES[name].draw(examples.host.Host(*EXAMPLE_SIZE, TARGET, **options))
     return found
 
 
@@ -182,13 +197,14 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("kernels", nargs="*", metavar="KERNEL", help=", ".join(KERNELS))
+    parser.add_argument("kernels", nargs="*", metavar="NAME", help=", ".join([*ALL, *COMPILED]))
     parser.add_argument("--display", action="store_true", help="the display shows an image")
     parser.add_argument("--latency", type=int, help="run the core alone with this memory")
     parser.add_argument("--lanes", type=int, choices=CORES, help="of the core alone. Default: 4")
     args = parser.parse_args(argv)
-    if unknown := set(args.kernels) - set(KERNELS):
-        parser.error(f"no kernel named {', '.join(sorted(unknown))}")
+    names = [Path(name).as_posix().removeprefix("./") for name in args.kernels]
+    if unknown := set(names) - set(ALL) - set(COMPILED):
+        parser.error(f"no kernel or shader named {', '.join(sorted(unknown))}")
     if args.latency is None and args.lanes:
         parser.error("--lanes needs --latency, because the shader unit always has 4")
     if args.latency is not None and args.display:
@@ -197,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     setup.build()
     print(f"{'cycles':>9} {'estimate':>9} {'error':>6}  {'limited by':24}  trace")
     with ProcessPoolExecutor(12) as pool:
-        for task in [pool.submit(rows, name, setup) for name in args.kernels or KERNELS]:
+        for task in [pool.submit(rows, name, setup) for name in names or KERNELS]:
             for path, cycles, estimated, why in task.result():
                 error = estimated / cycles - 1
                 print(f"{cycles:9,} {estimated:9,} {error:+6.0%}  {why:24}  {path}")

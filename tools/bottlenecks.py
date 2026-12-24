@@ -13,7 +13,7 @@ import argparse
 import sys
 import tempfile
 from bisect import bisect_right
-from collections import Counter, defaultdict
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,16 +26,15 @@ from tb import cosim, unit_run
 from tools.measure import ALL, SHADER_SIZE, shader_launch
 from tools.rtl_trace import Setup, estimate, on_the_unit, record
 from tools.study_instructions import CORES, ROOT, TARGET
+from tools.trace.clock import JUMPS, MEMORY, Step, is_kept_out, is_plain_jump, link_warps
 from tools.trace.cost import CostModel, load_costs
-from tools.trace.reader import Program, Trace, WarpKey, warp_key
+from tools.trace.reader import Program, Trace
 from tools.usage import EXAMPLE_SIZE
 
 PAGE = ROOT / "docs" / "targets" / "ecp5" / "bottlenecks.md"
 PROFILE = CORES[unit_run.LANES][1]  # of spec/costs.yaml
 DARK, LIT = Setup(), Setup(display=True)
 ENTRIES = DARK.entries
-MEMORY = ("LD", "ST", "ATOM_ADD")
-JUMPS = ("BRA", "CALL", "RET", "SAVEXEC", "SETEXEC")
 # Why no instruction started. The first group has nothing to do with memory.
 OTHER = ("arithmetic", "branch", "fetch", "barrier", "start", "issue", "end")
 WAITS = ("slots", "result", "hold", "scoreboard")  # for something in the memory unit
@@ -74,40 +73,12 @@ class Launch:
         return sum(found) / self.cycles
 
 
-@dataclass
-class Step:
-    """An instruction that ran, and what it had to wait for."""
-
-    pc: int
-    at: dict[str, int]
-    before: "Step | None"  # in the same warp
-    replaced: "Step | None"  # the one whose entry in the scoreboard it takes
-    source: "Step | None"  # the last one that gave it something
-
-
 def link(
     records: list[dict], program: Program, model: CostModel, entries: int = ENTRIES
 ) -> list[Step]:
-    """Connects the instructions of each warp."""
-    warps: dict[WarpKey, list[dict]] = defaultdict(list)
-    for step in records:
-        warps[warp_key(step)].append(step)
-    steps = []
-    for found in warps.values():
-        own: list[Step] = []
-        writers: dict[str, Step] = {}
-        for step in sorted(found, key=lambda r: r["issue_seq_id"]):
-            use, name = model.use(step["pc"]), program.instr(step["pc"]).name
-            if name in ("BAR", "EXIT"):  # they wait for everything before them
-                sources = own[-entries:]
-            else:
-                sources = [writers[r] for r in (*use.reads, *use.writes) if r in writers]
-            source = max(sources, key=lambda s: s.at["done"], default=None)
-            replaced = own[-entries] if len(own) >= entries else None
-            own.append(Step(step["pc"], step["cycles"], own[-1] if own else None, replaced, source))
-            writers |= dict.fromkeys(use.writes, own[-1])
-        steps += own
-    return sorted(steps, key=lambda s: s.at["first"])
+    """All instructions, by their first beat."""
+    warps = link_warps(records, program, model, entries).values()
+    return sorted((step for steps in warps for step in steps), key=lambda s: s.at["first"])
 
 
 def blame_memory(states: cosim.States) -> cosim.States:
@@ -155,7 +126,8 @@ def explain(
                 return "start", "", step.pc
             if names[before.pc] == "BAR":
                 return "barrier", "", before.pc
-            if names[before.pc] in JUMPS and not is_plain_jump(program, before.pc):
+            jumps = names[before.pc] in JUMPS and not is_plain_jump(program, before.pc)
+            if jumps and not is_kept_out(step):
                 return "branch", "", before.pc
             if step.replaced and cycle <= step.replaced.at["done"]:
                 old = step.replaced.pc
@@ -191,12 +163,6 @@ def explain(
         launch.beats[step.pc] += step.at["last"] - step.at["first"] + 1
         free = step.at["last"] + 1
     launch.idle["end", "", steps[-1].pc] += launch.cycles - free
-
-
-def is_plain_jump(program: Program, pc: int) -> bool:
-    """Decode follows it, so the warp does not wait."""
-    instr = program.instr(pc)
-    return instr.name == "CALL" or (instr.name == "BRA" and not program.is_conditional(pc))
 
 
 def count_stores(records: list[dict]) -> Counter[str]:

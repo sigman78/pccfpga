@@ -80,7 +80,7 @@ sim *args:
 measure *args:
     @uv run python -m tools.measure {{args}}
 
-# Run kernels on the RTL and save traces with real times: just rtl-trace sobel. Without arguments: all
+# Run kernels or shaders on the RTL and save traces with real times: just rtl-trace shader-ball. Alone: all kernels
 [no-exit-message]
 rtl-trace *args:
     @uv run python -m tools.rtl_trace {{args}}

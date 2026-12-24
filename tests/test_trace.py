@@ -717,6 +717,7 @@ def test_report(tmp_path, divergent, capsys):
     assert data["lanes"] == [0, 0, 0, 0, 4, 0, 0, 0, 12]
     assert data["causes"] == [[6, "SAVEXEC s1, p1", 16]]
     assert (data["warpCount"], data["pathCount"], len(data["warps"])) == (4, 2, 4)
+    assert data["clock"] is None  # the simulator has no times
     assert [row["group"] for row in data["code"]] == (
         "move math move math move lanes lanes flow math math flow lanes flow flow".split()
     )

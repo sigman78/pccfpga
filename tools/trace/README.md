@@ -2,7 +2,7 @@
 
 Tools that analyze what a kernel did, from the trace that the simulator writes (SIM-007). They count
 instructions, because the simulator has no timing (SIM-009). Only `cost` estimates cycles, from assumed costs, and
-`times` shows real ones, from a trace of the RTL.
+`times` and the time line in `report` show real ones, from a trace of the RTL.
 
 ```text
 just example mandelbrot --report    draw, record and open the report
@@ -47,6 +47,8 @@ just trace show --writes v5 --type q16_16       the same bits, read as another t
 just trace cost raster-2 --set memory=100       the same launch with slower memory
 just rtl-trace sobel                            the same kernel on the RTL, with real times
 just trace times sobel-rtl --top 10             the 10 instructions that cost the most cycles there
+just rtl-trace shader-ball                      a shader. shader/ball.pcc is the compiled one
+just trace report shader-ball-rtl --open        what each warp did in each cycle of it
 just trace memory --space glob --pattern scalar --pattern uniform
                                                 loads of one value for a whole warp
 ```
@@ -86,6 +88,22 @@ programs is in the same cycle (`tests/test_replay.py`).
 - **Your own idea:** try it with `--set`, as in `just trace cost sad --set slots=16`, or add a profile to
   `spec/costs.yaml`. For the changes in `docs/targets/ecp5/limits.md`, the model says the same as the changed RTL
   within 1 point in the mean and 6 at most. It cannot say what a change costs in LUTs or in MHz.
+
+## The time line in cycles
+For a trace of `just rtl-trace`, the report begins with a time line. It has one core, and shows what the RTL did
+(measured) next to what `cost` estimates from the same trace.
+
+- **Lanes:** the kind of instruction that has a beat, for the RTL and the estimate.
+- **Warps:** a row for each resident one, for the RTL or the estimate. A pixel shows the shares of all its cycles.
+  Closer, the rows show single instructions with their pc, and hovering says what a warp waited for.
+- **Waits** belong to the instruction that follows. They begin after the last beat of the one before. The trace has
+  no reasons, so `tools/trace/clock.py` finds them from the program: the result that came last, the branch or barrier
+  before, the instruction that kept a place in the scoreboard, or one of the 8 places in the memory unit.
+- **Ready, but another warp runs** also has the cycles in which the core stops to write a memory result, because the
+  trace does not tell them apart. In the estimate, those are waits for memory.
+- **Rows** need not match the warp slots of the hardware, and one warp can have another row in the estimate.
+- A warp begins when its first instruction is in the scoreboard, so the start of a workgroup is an empty piece before.
+- The time line ends after 60,000 instructions, because the page would be too large. The table covers the whole launch.
 
 ## Memory accesses
 | Pattern | Addresses of the active lanes |

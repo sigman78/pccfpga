@@ -36,6 +36,16 @@
 .tip { fill: var(--muted); }
 .arrow.on { stroke: var(--ink); stroke-width: 2; opacity: 1; }
 .tip.on { fill: var(--ink); }
+.name { font-size: 12px; margin-top: 12px; }
+.name + canvas { margin-top: 2px; }
+.views { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.views button { text-decoration: none; border: 1px solid var(--axis); border-radius: 6px;
+  padding: 4px 10px; }
+.views button[aria-pressed="true"] { background: var(--ink); color: var(--surface);
+  border-color: var(--ink); }
+.views span { color: var(--muted); margin-left: 8px; }
+#clock-section canvas { cursor: crosshair; touch-action: pan-y; }
+#clock-states { width: auto; }
 </style>
 </head>
 <body>
@@ -43,6 +53,23 @@
   <header><h1 id="title"></h1><p id="about" hidden></p><p id="subtitle"></p></header>
   <section class="fault" id="fault" hidden><h2>The run did not complete</h2><p></p></section>
   <div class="tiles" id="tiles"></div>
+  <section id="clock-section" hidden>
+    <h2>Warps over real time</h2>
+    <p id="clock-note"></p>
+    <div class="views" id="clock-views"></div>
+    <p class="name" id="clock-lanes-name">Lanes on the RTL, by kind of instruction. Empty: no instruction had a beat.</p>
+    <canvas id="clock-lanes" tabindex="0" role="img" aria-label="Work of the lanes on the RTL over cycles"></canvas>
+    <p class="name" id="clock-guess-name"></p>
+    <canvas id="clock-guess" tabindex="0" role="img" aria-label="Estimated work of the lanes over cycles"></canvas>
+    <p class="name" id="clock-warps-name"></p>
+    <canvas id="clock-warps" tabindex="0" role="img" aria-label="State of each resident warp over cycles"></canvas>
+    <p class="name">Memory instructions on their way on the RTL, up to 8: from the last beat to the last write</p>
+    <canvas id="clock-memory" tabindex="0" role="img" aria-label="Memory instructions on their way over cycles"></canvas>
+    <div class="ends"><span id="clock-from"></span><span id="clock-to"></span></div>
+    <div class="legend" id="clock-legend"></div>
+    <div class="legend" id="clock-groups"></div>
+    <div class="scroll"><table id="clock-states"></table></div>
+  </section>
   <section>
     <h2>Warps over the run</h2>
     <p id="timeline-note"></p>
@@ -102,7 +129,7 @@ $("about").hidden = !D.about;
 const k = D.kernel;
 $("subtitle").textContent = [D.target, D.seed === null ? "round-robin scheduling" : "seed " + D.seed,
   k && `${k.grid_dim.join(" x ")} workgroups of ${k.block_dim.join(" x ")} threads`,
-  "counts are instructions, not cycles"].filter(Boolean).join(" · ");
+  "counts are instructions, not cycles" + (D.clock ? ", but for the time line" : "")].filter(Boolean).join(" · ");
 if (D.end !== "exit") {
   $("fault").hidden = false;
   $("fault").querySelector("p").textContent = D.outcome;
@@ -159,6 +186,251 @@ function drawRamp() {
   };
   for (let n = 1; n <= 8; n++) add(css("--r" + n), n * D.warpSize / 8 + (n === 8 ? " lanes" : ""));
   add(css("--axis"), "scalar only");
+}
+
+// Time line in cycles
+const C = D.clock;
+const STATE = {
+  issuing: ["--ink", "runs"],
+  memory: ["--load", "waits for memory"],
+  math: ["--math", "waits for another result"],
+  barrier: ["--flow", "waits at a barrier"],
+  control: ["--lanes", "waits for its next instruction"],
+  queued: ["--grid", "ready, but another warp runs"],
+};
+// `why`, for the tooltip. {} is the instruction that was late.
+const WHY = {
+  memory: "for what {} loads", lds: "for {}", const: "for what {} loads", alu: "for the result of {}",
+  multiply: "for the result of {}", f16: "for the result of {}", sfu: "for the result of {}",
+  entry: "for a place in the scoreboard, taken by {}", slots: "for a place in the memory unit, taken by {}",
+  write: "for a gap to write a memory result", barrier: "at the barrier {}", branch: "for the branch {}",
+  exec: "for the new EXEC of {}", fetch: "for its next instruction", launch: "for the start",
+  queued: "for its turn",
+};
+let drawClock = () => {};
+if (C) {
+  $("clock-section").hidden = false;
+  const WARP = 22, SPACE = 2, issuing = C.states.indexOf("issuing"), limit = C.end;
+  const groupNames = D.groups.map(g => g[0]);
+  const groupOf = D.code.map(r => groupNames.indexOf(r.group));
+  const named = pc => `${pc}: ${D.code[pc] ? D.code[pc].text : "?"}`;
+  // Pieces of a row, in order: first cycle, last one + 1, state, pc, why, the pc that was late
+  const runs = C.runs.map(run => {
+    const rows = [...Array(run.rows)].map(() => []);
+    for (const [name, row, start, ...rest] of run.warps) {
+      let time = start;
+      for (let n = 0; n < rest.length;) {
+        const pc = rest[n], beats = rest[n + 1], waits = rest[n + 2];
+        n += 3;
+        for (let w = 0; w < waits; w++, n += 4) {
+          rows[row].push([time, time + rest[n + 3], rest[n], pc, rest[n + 1], rest[n + 2], name]);
+          time += rest[n + 3];
+        }
+        rows[row].push([time, time + beats, issuing, pc, -1, -1, name]);
+        time += beats;
+      }
+    }
+    rows.forEach(row => row.sort((a, b) => a[0] - b[0]));
+    const work = rows.flat().filter(p => p[2] === issuing).sort((a, b) => a[0] - b[0]);
+    return { ...run, rows, work };
+  });
+  let shown = 0, from = 0, to = limit, drag = null, dragged = false;
+  // The first piece that ends after a cycle
+  const find = (pieces, cycle) => {
+    let low = 0, high = pieces.length;
+    while (low < high) {
+      const middle = low + high >> 1;
+      if (pieces[middle][1] > cycle) high = middle; else low = middle + 1;
+    }
+    return low;
+  };
+  const time = cycle => {
+    const us = cycle / C.mhz;
+    return `cycle ${count(Math.round(cycle))} (${us < 100 ? us.toFixed(2) : us.toFixed(0)} µs)`;
+  };
+  // Pixels show the shares of all that happens in them.
+  function paint(c, pieces, colors, kind, top, height, width) {
+    const each = (to - from) / width, sums = new Float32Array(width * colors.length);
+    for (let n = find(pieces, from); n < pieces.length && pieces[n][0] < to; n++) {
+      const a = Math.max(0, (pieces[n][0] - from) / each), b = Math.min(width, (pieces[n][1] - from) / each);
+      const k = kind(pieces[n]);
+      for (let x = Math.floor(a); x < b; x++)
+        sums[x * colors.length + k] += Math.min(b, x + 1) - Math.max(a, x);
+    }
+    for (let k = 0, before; k < colors.length; k++) {
+      c.fillStyle = colors[k];
+      for (let x = 0; x < width; x++) {
+        const share = sums[x * colors.length + k];
+        if (share < .004) continue;
+        before = 0;
+        for (let other = 0; other < k; other++) before += sums[x * colors.length + other];
+        // From the bottom, so that empty cycles stay at the top
+        c.fillRect(x, top + height * (1 - before - share), 1, height * share);
+      }
+    }
+  }
+  function strip(id, run) {
+    const [c, width] = fit($(id), 44);
+    paint(c, run.work, groupNames.map(g => css("--" + g)), p => groupOf[p[3]], 0, 43, Math.floor(width));
+    c.fillStyle = css("--axis");
+    c.fillRect(0, 43, width, 1);
+  }
+  function drawMemory() {
+    const [c, width] = fit($("clock-memory"), 34), each = (to - from) / width;
+    const columns = new Float32Array(Math.ceil(width) + 1);
+    for (const [, start, end] of C.accesses) {
+      if (end <= from || start >= to) continue;
+      const a = Math.max(0, (start - from) / each), b = Math.min(width, (end - from) / each);
+      for (let x = Math.floor(a); x < b; x++) columns[x] += Math.min(b, x + 1) - Math.max(a, x);
+    }
+    c.fillStyle = css("--load");
+    columns.forEach((n, x) => c.fillRect(x, 33 - 4 * n, 1, 4 * n));
+    c.fillStyle = css("--axis");
+    c.fillRect(0, 33, width, 1);
+  }
+  drawClock = () => {
+    const run = runs[shown], [c, width] = fit($("clock-warps"), run.rows.length * (WARP + SPACE));
+    const colors = C.states.map(s => css(STATE[s][0])), scale = width / (to - from);
+    run.rows.forEach((pieces, row) => {
+      const top = row * (WARP + SPACE);
+      paint(c, pieces, colors, p => p[2], top, WARP, Math.floor(width));
+      if (scale < 9) return;
+      c.font = "11px system-ui, sans-serif";
+      c.textBaseline = "middle";
+      c.textAlign = "center";
+      c.fillStyle = css("--surface");
+      for (let n = find(pieces, from); n < pieces.length && pieces[n][0] < to; n++) {
+        const [a, b, state, pc] = pieces[n];
+        if (state === issuing && (b - a) * scale > 6 + 7 * String(pc).length)
+          c.fillText(pc, ((a + b) / 2 - from) * scale, top + WARP / 2);
+      }
+    });
+    if (drag) {
+      c.strokeStyle = css("--hot");
+      c.lineWidth = 2;
+      c.strokeRect(Math.min(...drag), 1, Math.abs(drag[1] - drag[0]), run.rows.length * (WARP + SPACE) - 4);
+    }
+    strip("clock-lanes", runs[0]);
+    strip("clock-guess", runs[1]);
+    drawMemory();
+    $("clock-from").textContent = time(from);
+    $("clock-to").textContent = time(to);
+    $("clock-warps-name").textContent = "Resident warps, one row each, " + (shown ? "in the estimate" : "on the RTL") +
+      (scale < 9 ? "" : ". Numbers are the pc of instructions");
+  };
+  function view(a, b) {
+    const size = Math.min(limit, Math.max(20, b - a));
+    from = Math.max(0, Math.min(limit - size, a));
+    to = from + size;
+    drawClock();
+  }
+  const zoom = (factor, at = (from + to) / 2) => view(at - (at - from) * factor, at + (to - at) * factor);
+  const move = part => view(from + part * (to - from), to + part * (to - from));
+  const cycleAt = x => from + x * (to - from) / $("clock-warps").clientWidth;
+  function describe(piece, cycle) {
+    const [a, b, state, pc, why, late, name] = piece;
+    const reason = why < 0 ? null : (WHY[C.why[why]] || C.why[why]).replace("{}", late < 0 ? "another one" : named(late));
+    return [D.warpNames[name] + ", " + time(cycle), named(pc),
+      reason ? `waits ${count(b - a)} cycles ${reason}` : `runs for ${count(b - a)} cycle${b - a === 1 ? "" : "s"}, from ${count(a)}`];
+  }
+  const pieceAt = (pieces, cycle) => {
+    const piece = pieces[find(pieces, cycle)];
+    return piece && piece[0] <= cycle ? piece : null;
+  };
+  const steps = () => [Math.max(1, $("clock-warps").clientWidth / (to - from)), WARP + SPACE];
+  const canvases = {
+    "clock-warps": (x, y) => {
+      const row = runs[shown].rows[Math.floor(y / (WARP + SPACE))], cycle = Math.floor(cycleAt(x));
+      const piece = row && pieceAt(row, cycle);
+      return piece ? describe(piece, cycle) : row ? ["No warp", time(cycle)] : null;
+    },
+    "clock-lanes": x => work(0, x), "clock-guess": x => work(1, x),
+    "clock-memory": x => {
+      const cycle = cycleAt(x), found = C.accesses.filter(a => a[1] < cycle && a[2] >= cycle);
+      return [`${found.length} on their way, ${time(cycle)}`, ...found.map(a => named(a[0]))];
+    },
+  };
+  function work(run, x) {
+    const cycle = Math.floor(cycleAt(x)), piece = pieceAt(runs[run].work, cycle);
+    return piece ? describe(piece, cycle) : ["No instruction", time(cycle)];
+  }
+  for (const [id, at] of Object.entries(canvases)) {
+    const canvas = $(id);
+    explore(canvas, steps, at, (x, y) => {
+      if (id !== "clock-warps" || dragged) return;
+      const row = runs[shown].rows[Math.floor(y / (WARP + SPACE))];
+      const piece = row && pieceAt(row, Math.floor(cycleAt(x)));
+      if (piece) chooseWarp(piece[6]);
+    });
+    canvas.addEventListener("pointerdown", e => {
+      if (e.button || e.pointerType === "touch") return;
+      drag = [e.offsetX, e.offsetX];
+      dragged = false;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", e => {
+      if (!drag) return;
+      drag[1] = Math.max(0, Math.min(canvas.clientWidth, e.offsetX));
+      drawClock();
+    });
+    canvas.addEventListener("pointerup", () => {
+      if (!drag) return;
+      const [a, b] = [Math.min(...drag), Math.max(...drag)].map(cycleAt);
+      dragged = Math.abs(drag[1] - drag[0]) > 4;
+      drag = null;
+      if (dragged) view(a, b); else drawClock();
+    });
+    canvas.addEventListener("pointercancel", () => { drag = null; drawClock(); });
+    canvas.addEventListener("dblclick", () => view(0, limit));
+    canvas.addEventListener("wheel", e => {
+      if (!e.ctrlKey && !e.metaKey) return;  // the page scrolls
+      e.preventDefault();
+      zoom(e.deltaY > 0 ? 1.25 : .8, cycleAt(e.offsetX));
+    }, { passive: false });
+    canvas.addEventListener("keydown", e => {
+      const act = { "+": () => zoom(.5), "=": () => zoom(.5), "-": () => zoom(2), "0": () => view(0, limit),
+        PageUp: () => move(-.5), PageDown: () => move(.5) }[e.key];
+      if (!act) return;
+      e.preventDefault();
+      act();
+    });
+  }
+  const choices = ["On the RTL", "Estimate"].map((text, n) => {
+    const b = make("button", text);
+    b.addEventListener("click", () => { shown = n; press(); drawClock(); });
+    return b;
+  });
+  const press = () => choices.forEach((b, n) => b.setAttribute("aria-pressed", n === shown));
+  press();
+  $("clock-views").append(...choices, make("span", "Zoom"), ...[
+    ["−", "Zoom out", () => zoom(2)], ["+", "Zoom in", () => zoom(.5)], ["←", "Earlier", () => move(-.5)],
+    ["→", "Later", () => move(.5)], ["All", "The whole launch", () => view(0, limit)],
+  ].map(([text, label, act]) => {
+    const b = make("button", text);
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    b.addEventListener("click", act);
+    return b;
+  }));
+  const [real, guess] = C.runs, error = guess.cycles / real.cycles - 1;
+  $("clock-note").textContent = `Measured on the RTL in simulation, one core with ${C.setup.phys_lanes} physical lanes, memory: ` +
+    `${C.setup.memory}. The launch took ${count(real.cycles)} cycles, or ${(real.cycles / C.mhz).toFixed(0)} µs at ${C.mhz} MHz. ` +
+    `The estimate from the trace alone is for ${C.profile}: ${count(guess.cycles)} cycles (${error < 0 ? "−" : "+"}${percent(Math.abs(error))}). ` +
+    "Drag over the time line to zoom in, and double-click for the whole launch. Ctrl and the wheel zoom as well. " +
+    "Click a warp to see it lane by lane below." +
+    (limit < Math.max(real.cycles, guess.cycles) ? ` This page ends at ${time(limit)}, because it would be too large.` : "");
+  $("clock-guess-name").textContent = `Lanes in the estimate for ${C.profile}`;
+  const entries = (id, items) => $(id).replaceChildren(...items.map(([color, text]) => {
+    const item = make("span"), swatch = make("i");
+    swatch.style.background = `var(${color})`;
+    item.append(swatch, text);
+    return item;
+  }));
+  entries("clock-legend", C.states.map(s => STATE[s]));
+  entries("clock-groups", D.groups.map(([name]) => ["--" + name, "lanes: " + name]));
+  const totals = C.runs.map(run => run.states.reduce((a, b) => a + b, 0) || 1);
+  table("clock-states", ["time of all warps", "on the RTL", "estimate"], C.states.map((s, n) => [STATE[s][1],
+    ...C.runs.map((run, r) => meter(run.states[n] / totals[r], percent(run.states[n] / totals[r])))]), [0]);
 }
 
 // Histogram
@@ -390,7 +662,7 @@ for (const [name, text] of D.groups) {
   $("groups").append(item);
 }
 
-function draw() { drawTimeline(); drawRamp(); drawWarp(); drawArrows(); }
+function draw() { drawClock(); drawTimeline(); drawRamp(); drawWarp(); drawArrows(); }
 if (D.warps.length) chooseWarp(0);
 draw();
 addEventListener("resize", draw);
