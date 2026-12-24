@@ -320,6 +320,28 @@ def test_a_finished_load_is_not_starved(target, tmp_path):
     assert load < len(lines) / 3
 
 
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize(
+    ("access", "waits"),
+    [
+        ("ST.b32.glob [s2 + v7 + 0], v7", False),
+        ("ATOM_ADD.u32.glob sr_zero, [s2 + v7 + 0], c_one", False),
+        ("ATOM_ADD.u32.glob v6, [s2 + v7 + 0], c_one", True),
+    ],
+)
+def test_only_a_register_needs_the_write_port(target, access, waits, tmp_path):
+    """DEC-087: an access without a destination finishes while the pipeline writes in each cycle."""
+    busy = "\n".join(f"ADD.u32 v{n % 6}, sr_lane_id, s0" for n in range(30))
+    source = f"MOVI s2, {BASE}\nMOVI s0, 1\nSHL.u32 v7, sr_tid_x, c_two\n{access}\n{busy}\nEXIT"
+    run_source(source, tmp_path, target=target, block=(64, 1), vgprs=8, times=True)
+    lines = (tmp_path / "rtl.jsonl").read_text(encoding="utf-8").splitlines()
+    records = [record for record in map(json.loads, lines) if "cycles" in record]
+    ends = [record["cycles"]["write"] for record in records if record.get("mem_ops")]
+    others = {record["cycles"]["write"] for record in records if not record.get("mem_ops")}
+    assert len(ends) == 8
+    assert any(end in others for end in ends) is not waits
+
+
 INCREMENT = f"""
     MOVI s0, {BASE}
     SHL.u32 v0, sr_tid_x, c_two

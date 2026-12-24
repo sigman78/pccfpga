@@ -8,7 +8,7 @@
 module core_probe #(
     parameter int unsigned WARPS = 8,
     parameter int unsigned ENTRIES = 4,
-    parameter int unsigned SLOTS = 4,
+    parameter int unsigned SLOTS = 8,
     localparam int unsigned WARP_BITS = $clog2(WARPS),
     localparam int unsigned ENTRY_BITS = $clog2(ENTRIES),
     localparam int unsigned SLOT_BITS = $clog2(SLOTS),
@@ -40,13 +40,14 @@ module core_probe #(
     input logic result,
     input logic [SLOT_BITS-1:0] result_slot,
     // The last write of an instruction
-    input logic write,
-    input logic [ID_BITS-1:0] write_id,
-    input logic [31:0] bid_x,
-    input logic [31:0] bid_y,
-    input logic [2:0] warp_id,
-    input logic [31:0] seq,
-    input logic [31:0] pc
+    // or its end, if it accessed memory and writes nothing. Both can be there at once.
+    input logic [1:0] write,
+    input logic [1:0][ID_BITS-1:0] write_id,
+    input logic [1:0][31:0] bid_x,
+    input logic [1:0][31:0] bid_y,
+    input logic [1:0][2:0] warp_id,
+    input logic [1:0][31:0] seq,
+    input logic [1:0][31:0] pc
 );
   // Cycles since the launch, or -1. tb/cosim.py has the same list.
   typedef struct {
@@ -91,14 +92,14 @@ module core_probe #(
       if (line) times[access_id[line_slot]].line <= now;
       if (result) times[access_id[result_slot]].result <= now;
       for (int d = 0; d < 2; d++) if (done[d]) times[done_id[d]].done <= now;
-      if (write && !rst) begin
-        $fwrite(file, "%0d %0d %0d %0d %0d", bid_x, bid_y, warp_id, seq, pc);
-        $fwrite(file, " %0d %0d %0d", times[write_id].enter, times[write_id].ready, times[write_id].issue);
-        $fwrite(file, " %0d %0d", times[write_id].first, times[write_id].last);
-        $fwrite(file, " %0d %0d", times[write_id].lane, times[write_id].request);
-        $fwrite(file, " %0d %0d", times[write_id].line, times[write_id].result);
+      for (int n = 0; n < 2; n++) if (write[n] && !rst) begin
+        $fwrite(file, "%0d %0d %0d %0d %0d", bid_x[n], bid_y[n], warp_id[n], seq[n], pc[n]);
+        $fwrite(file, " %0d %0d %0d", times[write_id[n]].enter, times[write_id[n]].ready, times[write_id[n]].issue);
+        $fwrite(file, " %0d %0d", times[write_id[n]].first, times[write_id[n]].last);
+        $fwrite(file, " %0d %0d", times[write_id[n]].lane, times[write_id[n]].request);
+        $fwrite(file, " %0d %0d", times[write_id[n]].line, times[write_id[n]].result);
         // `done` of a memory instruction is in the cycle of its last write.
-        $fdisplay(file, " %0d %0d", done[1] && done_id[1] == write_id ? now : times[write_id].done, now);
+        $fdisplay(file, " %0d %0d", done[1] && done_id[1] == write_id[n] ? now : times[write_id[n]].done, now);
       end
     end
 endmodule
@@ -121,8 +122,12 @@ bind gpu_core core_probe #(
     .beat_last,
     .beat_id({beat.warp, beat.entry}),
     .done,
-    .done_id({write.warp, write.entry, x[STAGES-2].warp, x[STAGES-2].entry}),
+    .done_id({finished.warp, finished.entry, x[STAGES-2].warp, x[STAGES-2].entry}),
     .access_id({
+      accesses[7].warp, accesses[7].entry,
+      accesses[6].warp, accesses[6].entry,
+      accesses[5].warp, accesses[5].entry,
+      accesses[4].warp, accesses[4].entry,
       accesses[3].warp, accesses[3].entry,
       accesses[2].warp, accesses[2].entry,
       accesses[1].warp, accesses[1].entry,
@@ -136,11 +141,11 @@ bind gpu_core core_probe #(
     .line_slot(memory.entry.step.slot),
     .result(memory.aligned_valid && memory.aligned.last),
     .result_slot(memory.aligned.slot),
-    .write(write_valid && write.last),
-    .write_id({write.warp, write.entry}),
-    .bid_x(positions[write.warp].bid_x),
-    .bid_y(positions[write.warp].bid_y),
-    .warp_id(positions[write.warp].warp_id),
-    .seq(write.seq),
-    .pc(32'(write.pc))
+    .write({silent_valid, write_valid && write.last}),
+    .write_id({finished.warp, finished.entry, write.warp, write.entry}),
+    .bid_x({positions[finished.warp].bid_x, positions[write.warp].bid_x}),
+    .bid_y({positions[finished.warp].bid_y, positions[write.warp].bid_y}),
+    .warp_id({positions[finished.warp].warp_id, positions[write.warp].warp_id}),
+    .seq({finished.seq, write.seq}),
+    .pc({32'(finished.pc), 32'(write.pc)})
 );

@@ -30,8 +30,8 @@ module stub_core
     output logic fault_valid,
     output fault_t fault,
     output events_t events,
-    output logic commit_valid,
-    output commit_t commit
+    output logic [1:0] commit_valid,
+    output commit_t [1:0] commit
 );
   localparam int unsigned BUS_BYTES = T.mem_bus_width / 8;
   localparam int unsigned OFFSET_BITS = $clog2(BUS_BYTES);
@@ -40,6 +40,7 @@ module stub_core
 
   logic [63:0] imem[T.imem_depth];
   state_e state;
+  commit_t current;
   int file, gap, writes, flip_write;
   logic [2:0] lane;
 
@@ -54,13 +55,13 @@ module stub_core
   logic [3:0] bytes;
 
   always_comb begin
-    is_store = commit.instr.op != OP_LD;
+    is_store = current.instr.op != OP_LD;
     // ST and ATOM_ADD have the same code for LDS as LD.
-    on_bus = commit.mem_lanes != 0 && commit.instr.space != LD_LDS;
-    addr = commit.mem_addr[lane];
+    on_bus = current.mem_lanes != 0 && current.instr.space != LD_LDS;
+    addr = current.mem_addr[lane];
     shift = {addr[OFFSET_BITS-1:0], 3'd0};
     element = 32'(mem_resp_data >> shift);
-    case (commit.instr.type_code)
+    case (current.instr.type_code)
       MEM_U8: {bytes, element} = {4'b0001, 32'(element[7:0])};
       MEM_I8: {bytes, element} = {4'b0001, 32'(signed'(element[7:0]))};
       MEM_U16: {bytes, element} = {4'b0011, 32'(element[15:0])};
@@ -72,16 +73,17 @@ module stub_core
   assign launch_ready = state == IDLE;
   assign fault_valid = 1'b0;
   assign fault = '0;
-  assign mem_req_valid = state == REQUEST && commit.mem_lanes[lane];
+  assign mem_req_valid = state == REQUEST && current.mem_lanes[lane];
   assign mem_req_write = is_store;
   assign mem_req_addr = {addr[31:OFFSET_BITS], OFFSET_BITS'(0)};
-  assign mem_req_data = T.mem_bus_width'(commit.mem_data[lane] ^ 32'(writes == flip_write)) << shift;
+  assign mem_req_data = T.mem_bus_width'(current.mem_data[lane] ^ 32'(writes == flip_write)) << shift;
   assign mem_req_strobe = BUS_BYTES'(bytes) << addr[OFFSET_BITS-1:0];
   assign mem_resp_ready = state == RESPONSE;
   assign events = '0;
-  assign commit_valid = state == COMMIT;
+  assign commit_valid = {1'b0, state == COMMIT};
+  assign commit = {commit_t'('0), current};
 
-  // Reads one line into `commit`. Returns 0 at the end of the file.
+  // Reads one line into `current`. Returns 0 at the end of the file.
   function automatic logic read_line();
     commit_t c;
     int idle;
@@ -93,7 +95,7 @@ module stub_core
     found += $fscanf(file, "%h %h %h", c.mem_lanes, c.mem_addr, c.mem_data);
     if (found != 22) return 1'b0;
     c.instr = imem[c.pc[$clog2(T.imem_depth)-1:0]];
-    commit <= c;
+    current <= c;
     gap <= idle;
     return 1'b1;
   endfunction
@@ -126,8 +128,8 @@ module stub_core
       RESPONSE:
       if (mem_resp_valid) begin
         if (!is_store) begin
-          commit.mem_data[lane] <= element;
-          if (commit.rd_en) commit.rd_data[lane] <= element;
+          current.mem_data[lane] <= element;
+          if (current.rd_en) current.rd_data[lane] <= element;
         end
         lane  <= lane + 1;
         state <= lane == 7 ? COMMIT : REQUEST;

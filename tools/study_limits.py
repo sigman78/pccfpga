@@ -36,12 +36,12 @@ class Variant:
         return Setup(display=self.display, relaxed=self.limits)
 
 
-SLOTS, STORES, LINES = ("slots", 8), ("stores", 1), ("lines", 1)
+SLOTS, GAPS, LINES = ("slots", 16), ("gaps", 1), ("lines", 1)
 ATOMIC, COPY, ENTRIES = ("atomic", 1), ("copy", 1), ("entries", 8)
 FASTER = ("memory", 2)
 SINGLE = [
-    Variant("Slots 8", "8 memory instructions at a time instead of 4 (`SLOTS`)", (SLOTS,)),
-    Variant("Slots 16", "16 of them", (("slots", 16),)),
+    Variant("Slots 4", "4 memory instructions at a time instead of 8 (`SLOTS`)", (("slots", 4),)),
+    Variant("Slots 16", "16 of them", (SLOTS,)),
     Variant(
         "Lines",
         "all lanes that use the same line pass the memory unit in one cycle, and a store sends one "
@@ -51,7 +51,7 @@ SINGLE = [
     Variant(
         "Atomic", "an `ATOM_ADD` takes one cycle for each lane after its line is there", (ATOMIC,)
     ),
-    Variant("Stores", "a store is done without waiting for the write port", (STORES,)),
+    Variant("Gaps", "a store waits for the write port, although it writes no register", (GAPS,)),
     Variant("Entries 8", "8 instructions of each warp in the scoreboard instead of 4", (ENTRIES,)),
     Variant(
         "Copy", "a line is copied into the cache in one cycle, when all of it is there", (COPY,)
@@ -60,19 +60,19 @@ SINGLE = [
     Variant("1 later", "results of the pipeline come one cycle **later**", (("later", 1),)),
     Variant("2 later", "they come 2 cycles later", (("later", 2),)),
 ]
+BEFORE = (("slots", 4), GAPS)  # the core before DEC-087
 PAIRS = [
-    Variant("Slots 8, stores", "", (SLOTS, STORES)),
-    Variant("Slots 8, lines", "", (SLOTS, LINES)),
-    Variant("Slots 8, lines, stores", "", (SLOTS, LINES, STORES)),
-    Variant("All but the SDRAM", "", (SLOTS, LINES, STORES, ATOMIC, COPY, ENTRIES)),
+    Variant("Slots 4, gaps", "", BEFORE),
+    Variant("Slots 16, lines", "", (SLOTS, LINES)),
+    Variant("Lines, atomic", "", (LINES, ATOMIC)),
+    Variant("All but the SDRAM", "", (SLOTS, LINES, ATOMIC, COPY, ENTRIES)),
 ]
 SHOWN = [
     Variant(name, "", limits, display=True)
     for name, limits in (
-        ("Slots 8", (SLOTS,)),
+        ("Slots 4, gaps", BEFORE),
+        ("Slots 16", (SLOTS,)),
         ("Lines", (LINES,)),
-        ("Stores", (STORES,)),
-        ("Slots 8, stores", (SLOTS, STORES)),
         ("SDRAM", (FASTER,)),
     )
 ]
@@ -95,8 +95,9 @@ no limit is changed, the copy takes exactly as many cycles as the unit. A change
 also come from another order of the warps, and up to 5% in `matmul`, whose warps share their lines.
 Means are geometric.
 
-*Slots*, *entries* and *stores* could be built much like this. *Lines*, *atomic* and *copy* use
-memories with as many ports as they like, so they are upper bounds.
+*Slots 4* and *gaps* are how the core was before DEC-087. *Slots* and *entries* could be built much
+like this. *Lines*, *atomic* and *copy* use memories with as many ports as they like, so they are
+upper bounds.
 
 """
 

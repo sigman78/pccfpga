@@ -46,11 +46,11 @@ latency:  # cycles after the last beat until the result can be used
 core:  # limits and times of the core and of the memory behind it
   fetch: 6        # cycles from one instruction of a warp to its next, at least
   entries: 4      # instructions of a warp that have been fetched and are not finished
-  slots: 4        # memory instructions that have been issued and are not finished
+  slots: 8        # memory instructions that have been issued and are not finished
   atomic: 7       # cycles for each lane of an ATOM_ADD
   whole_lines: 0  # 1: lanes that use the same line are served in one cycle, except for ATOM_ADD
   hold: 8         # cycles that a memory result waits for a gap, before the pipeline stops for it
-  store_waits: 1  # 0: a store is done without such a gap
+  store_waits: 0  # 1: a store waits for such a gap, too, although it writes no register
   # The SDRAM has 16 bits and runs at 100 MHz: 2 of its clocks are 1.5 cycles, and refreshes add 2%.
   transfer: 1.53  # cycles of the bus for each word of `MEM_BUS_WIDTH`
   # To close a row and open another takes 6 clocks, or 4.5 cycles. The model has whole ones.

@@ -21,7 +21,7 @@ board does, so a miss takes about one cycle more there.
   loaded with a line do not count.
 - **Limit:** what holds the 8 warps back. These are rules of thumb for the numbers below. Only a run
   with that limit relaxed can prove it (step 5 of ISS-046).
-  - *4 at a time*: `SLOTS`. The time for each is about a quarter of the latency.
+  - *8 at a time*: `SLOTS`. The time for each is about an eighth of the latency.
   - *Memory unit*: it copies one word or serves one lane per cycle, for at least 85% of the time.
   - *Atomic*: one addition at a time.
   - *SDRAM*: it is idle for less than 10% of the time.
@@ -29,33 +29,33 @@ board does, so a miss takes about one cycle more there.
 
 | Access | Latency | with display | max | Each | with display | MB/s | Limit |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| `LD.glob` scalar, hit | 22 | 22 | 22 | 5.5 | 5.5 | 55 | 4 at a time |
-| `LD.glob` 1 lane, hit | 23 | 23 | 23 | 6.0 | 6.0 | 50 | 4 at a time |
-| `LD.glob` 2 lanes, hit | 24 | 24 | 24 | 6.3 | 6.3 | 96 | 4 at a time |
-| `LD.glob` 4 lanes, hit | 26 | 26 | 26 | 6.8 | 6.8 | 176 | 4 at a time |
+| `LD.glob` scalar, hit | 22 | 22 | 22 | 2.8 | 2.8 | 109 | 8 at a time |
+| `LD.glob` 1 lane, hit | 23 | 23 | 23 | 3.0 | 3.0 | 98 | 8 at a time |
+| `LD.glob` 2 lanes, hit | 24 | 24 | 24 | 3.2 | 3.2 | 187 | 8 at a time |
+| `LD.glob` 4 lanes, hit | 26 | 26 | 26 | 4.0 | 4.0 | 300 | Memory unit |
 | `LD.glob` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| `LD.glob` scalar, miss | 51 | 51 | 559 | 14.1 | 15.6 | 21 | SDRAM |
-| `LD.glob` 8 lanes, miss, same line | 59 | 59 | 550 | 17.2 | 19.1 | 140 | Memory unit |
-| `LD.glob` 8 lanes, miss, same line, each access in another row | 64 | 64 | 568 | 18.0 | 20.0 | 133 | Memory unit |
-| `LD.glob` 8 lanes, miss, 8 lines | 137 | 137 | 644 | 100.2 | 111.7 | 24 | SDRAM |
-| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 173 | 173 | 677 | 133.2 | 149.2 | 18 | SDRAM |
+| `LD.glob` scalar, miss | 51 | 51 | 559 | 14.5 | 16.1 | 21 | SDRAM |
+| `LD.glob` 8 lanes, miss, same line | 59 | 59 | 542 | 16.2 | 18.1 | 148 | Memory unit |
+| `LD.glob` 8 lanes, miss, same line, each access in another row | 64 | 64 | 547 | 16.6 | 18.7 | 144 | Memory unit |
+| `LD.glob` 8 lanes, miss, 8 lines | 137 | 137 | 644 | 101.2 | 112.9 | 24 | SDRAM |
+| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 173 | 173 | 676 | 133.2 | 149.2 | 18 | SDRAM |
 | `LD.const` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| `LD.const` 8 lanes, miss, same line | 59 | 59 | 545 | 17.2 | 19.1 | 140 | Memory unit |
-| `LD.lds` scalar | 22 | 22 | 22 | 5.5 | 5.5 | 55 | 4 at a time |
+| `LD.const` 8 lanes, miss, same line | 59 | 59 | 563 | 16.2 | 18.1 | 148 | Memory unit |
+| `LD.lds` scalar | 22 | 22 | 22 | 2.8 | 2.8 | 109 | 8 at a time |
 | `LD.lds` 8 lanes | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| `ST.glob` 1 lane | 22 | 22 | 22 | 6.1 | 6.2 | 49 | 4 at a time |
-| `ST.glob` 8 lanes, same line | 29 | 29 | 353 | 13.8 | 15.1 | 174 | SDRAM |
+| `ST.glob` 1 lane | 22 | 22 | 22 | 3.4 | 4.2 | 87 | Several |
+| `ST.glob` 8 lanes, same line | 29 | 29 | 353 | 13.7 | 15.1 | 175 | SDRAM |
 | `ST.glob` 8 lanes, same line, each access in another row | 29 | 29 | 298 | 17.5 | 19.5 | 137 | SDRAM |
 | `ST.glob` 8 lanes, each lane in another row | 29 | 29 | 184 | 55.0 | 61.4 | 44 | SDRAM |
 | `ST.glob.u8` 8 lanes, 8 bytes | 29 | 29 | 344 | 8.0 | 9.0 | 75 | Memory unit |
 | `ST.lds` 8 lanes | 29 | 29 | 29 | 8.0 | 8.0 | 300 | Memory unit |
 | `ATOM_ADD.glob` 8 lanes, hit | 72 | 72 | 142 | 56.0 | 59.1 | 43 | Atomic |
-| `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 605 | 87.9 | 97.7 | 27 | Atomic |
+| `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 605 | 88.1 | 97.8 | 27 | Atomic |
 | `ATOM_ADD.lds` 8 lanes | 72 | 72 | 72 | 56.0 | 56.0 | 43 | Atomic |
-| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 568 | 16.2 | 18.2 | 148 | Several |
+| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 567 | 16.2 | 18.2 | 148 | SDRAM |
 
 One warp that loads a line at a time gets the answer to a request after
-18 to 32 cycles, 20 on average. With the display: 18 to 512 cycles, 28 on average.
+18 to 36 cycles, 20 on average. With the display: 18 to 504 cycles, 28 on average.
 
 ## What is full
 The same runs with 8 warps and without the display.
@@ -70,30 +70,30 @@ The same runs with 8 warps and without the display.
 
 | Access | `SLOTS` | `WAITING` | `QUEUE` | `FILLS` | `REQUESTS` | crossing | copying | lanes | moves | rows | idle |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `LD.glob` scalar, hit | 82% | 0% | 0% | 0% | 0% | 0% | 1% | 18% | 1% | 0% | 98% |
-| `LD.glob` 1 lane, hit | 83% | 0% | 0% | 0% | 0% | 0% | 1% | 17% | 1% | 0% | 98% |
-| `LD.glob` 2 lanes, hit | 84% | 0% | 0% | 0% | 0% | 0% | 0% | 32% | 1% | 0% | 98% |
-| `LD.glob` 4 lanes, hit | 85% | 0% | 0% | 0% | 0% | 0% | 0% | 58% | 1% | 0% | 98% |
+| `LD.glob` scalar, hit | 64% | 0% | 0% | 1% | 0% | 0% | 1% | 35% | 2% | 0% | 97% |
+| `LD.glob` 1 lane, hit | 66% | 0% | 0% | 1% | 0% | 0% | 1% | 32% | 1% | 0% | 98% |
+| `LD.glob` 2 lanes, hit | 67% | 0% | 0% | 1% | 0% | 0% | 1% | 61% | 1% | 0% | 98% |
+| `LD.glob` 4 lanes, hit | 75% | 1% | 0% | 0% | 0% | 0% | 1% | 99% | 1% | 0% | 98% |
 | `LD.glob` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 98% |
-| `LD.glob` scalar, miss | 93% | 0% | 0% | 1% | 0% | 0% | 57% | 7% | 85% | 10% | 5% |
-| `LD.glob` 8 lanes, miss, same line | 94% | 2% | 29% | 0% | 0% | 0% | 47% | 47% | 69% | 8% | 22% |
-| `LD.glob` 8 lanes, miss, same line, each access in another row | 94% | 3% | 37% | 0% | 0% | 0% | 44% | 44% | 66% | 25% | 8% |
-| `LD.glob` 8 lanes, miss, 8 lines | 99% | 92% | 0% | 92% | 0% | 16% | 64% | 8% | 96% | 3% | 0% |
-| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 99% | 94% | 0% | 94% | 0% | 52% | 48% | 6% | 72% | 27% | 0% |
+| `LD.glob` scalar, miss | 93% | 0% | 0% | 93% | 0% | 34% | 56% | 7% | 83% | 15% | 1% |
+| `LD.glob` 8 lanes, miss, same line | 93% | 51% | 51% | 0% | 0% | 0% | 49% | 49% | 73% | 13% | 12% |
+| `LD.glob` 8 lanes, miss, same line, each access in another row | 94% | 52% | 52% | 0% | 0% | 0% | 48% | 48% | 71% | 26% | 1% |
+| `LD.glob` 8 lanes, miss, 8 lines | 99% | 92% | 0% | 92% | 0% | 17% | 63% | 8% | 95% | 4% | 0% |
+| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 76% | 94% | 0% | 94% | 0% | 52% | 48% | 6% | 72% | 27% | 0% |
 | `LD.const` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 98% |
-| `LD.const` 8 lanes, miss, same line | 94% | 2% | 28% | 0% | 0% | 0% | 47% | 47% | 70% | 7% | 22% |
-| `LD.lds` scalar | 82% | 0% | 0% | 0% | 0% | 0% | 0% | 19% | 0% | 0% | 99% |
+| `LD.const` 8 lanes, miss, same line | 93% | 51% | 51% | 0% | 0% | 0% | 49% | 49% | 73% | 13% | 12% |
+| `LD.lds` scalar | 63% | 0% | 0% | 0% | 0% | 0% | 0% | 37% | 0% | 0% | 99% |
 | `LD.lds` 8 lanes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 0% | 0% | 99% |
-| `ST.glob` 1 lane | 81% | 0% | 0% | 0% | 0% | 0% | 0% | 16% | 24% | 5% | 70% |
-| `ST.glob` 8 lanes, same line | 93% | 42% | 0% | 0% | 42% | 42% | 0% | 58% | 86% | 11% | 1% |
+| `ST.glob` 1 lane | 56% | 0% | 0% | 0% | 0% | 0% | 0% | 32% | 42% | 4% | 53% |
+| `ST.glob` 8 lanes, same line | 92% | 41% | 0% | 0% | 42% | 42% | 0% | 58% | 87% | 11% | 1% |
 | `ST.glob` 8 lanes, same line, each access in another row | 94% | 54% | 0% | 0% | 54% | 54% | 0% | 46% | 68% | 30% | 1% |
-| `ST.glob` 8 lanes, each lane in another row | 98% | 85% | 0% | 0% | 85% | 86% | 0% | 15% | 22% | 77% | 0% |
-| `ST.glob.u8` 8 lanes, 8 bytes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 74% | 5% | 21% |
+| `ST.glob` 8 lanes, each lane in another row | 42% | 85% | 0% | 0% | 85% | 86% | 0% | 15% | 22% | 77% | 0% |
+| `ST.glob.u8` 8 lanes, 8 bytes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 74% | 2% | 23% |
 | `ST.lds` 8 lanes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 0% | 0% | 99% |
 | `ATOM_ADD.glob` 8 lanes, hit | 98% | 86% | 0% | 0% | 0% | 0% | 0% | 14% | 21% | 0% | 77% |
-| `ATOM_ADD.glob` 8 lanes, miss, same line | 99% | 91% | 0% | 0% | 0% | 0% | 9% | 9% | 27% | 2% | 69% |
+| `ATOM_ADD.glob` 8 lanes, miss, same line | 98% | 91% | 0% | 0% | 0% | 0% | 9% | 9% | 27% | 2% | 69% |
 | `ATOM_ADD.lds` 8 lanes | 98% | 86% | 0% | 0% | 0% | 0% | 0% | 14% | 0% | 0% | 99% |
-| Copy: `LD.glob` and `ST.glob` of a line | 94% | 21% | 32% | 0% | 0% | 8% | 25% | 50% | 74% | 12% | 13% |
+| Copy: `LD.glob` and `ST.glob` of a line | 93% | 50% | 41% | 0% | 0% | 5% | 25% | 50% | 74% | 16% | 9% |
 
 ## The core alone
 The memory behind the core takes one request in every cycle, and answers each after a fixed time of
@@ -102,12 +102,12 @@ wait for memory are left out.
 
 | Access | Latency, 1 | Latency, 10 | Latency, 26 | Latency, 50 | Latency, 100 | Each, 1 | Each, 10 | Each, 26 | Each, 50 | Each, 100 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `LD.glob` scalar, miss | 31 | 40 | 56 | 80 | 130 | 9.5 | 10.1 | 14.0 | 19.9 | 32.3 |
-| `LD.glob` 8 lanes, miss, same line | 39 | 48 | 64 | 88 | 138 | 16.0 | 16.0 | 17.5 | 25.2 | 43.9 |
+| `LD.glob` scalar, miss | 31 | 40 | 56 | 80 | 130 | 9.0 | 9.0 | 9.0 | 15.0 | 27.4 |
+| `LD.glob` 8 lanes, miss, same line | 39 | 48 | 64 | 88 | 138 | 16.0 | 16.0 | 16.0 | 23.4 | 40.1 |
 | `LD.glob` 8 lanes, miss, 8 lines | 95 | 104 | 120 | 168 | 268 | 72.0 | 72.0 | 72.0 | 120.0 | 220.0 |
-| `LD.const` 8 lanes, miss, same line | 39 | 48 | 64 | 88 | 138 | 16.0 | 16.0 | 17.5 | 25.2 | 43.9 |
-| `ST.glob` 1 lane | 22 | 22 | 22 | 22 | 22 | 6.1 | 6.1 | 6.1 | 6.1 | 6.1 |
+| `LD.const` 8 lanes, miss, same line | 39 | 48 | 64 | 88 | 138 | 16.0 | 16.0 | 16.0 | 23.4 | 40.1 |
+| `ST.glob` 1 lane | 22 | 22 | 22 | 22 | 22 | 3.4 | 3.4 | 3.4 | 3.4 | 3.4 |
 | `ST.glob` 8 lanes, same line | 29 | 29 | 29 | 29 | 29 | 8.0 | 8.0 | 8.0 | 12.8 | 25.3 |
 | `ST.glob.u8` 8 lanes, 8 bytes | 29 | 29 | 29 | 29 | 29 | 8.0 | 8.0 | 8.0 | 12.8 | 25.3 |
 | `ATOM_ADD.glob` 8 lanes, miss, same line | 81 | 90 | 106 | 130 | 180 | 65.0 | 74.0 | 90.0 | 114.0 | 164.0 |
-| Copy: `LD.glob` and `ST.glob` of a line | 34 | 38.5 | 46.5 | 58.5 | 83.5 | 12.1 | 12.6 | 14.4 | 20.1 | 36.4 |
+| Copy: `LD.glob` and `ST.glob` of a line | 34 | 38.5 | 46.5 | 58.5 | 83.5 | 12.1 | 12.1 | 13.3 | 19.5 | 35.5 |

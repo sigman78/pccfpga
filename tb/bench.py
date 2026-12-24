@@ -34,6 +34,11 @@ class Bench:
         self.cycles = 0  # since the last launch
         self.commit_signals = {name: getattr(dut, f"commit_{name}") for name in COMMIT_FIELDS}
 
+    def part(self, name: str, value: int, number: int) -> int:
+        """The field of one of the two instructions that can commit in a cycle."""
+        width = len(self.commit_signals[name]) // 2
+        return value >> number * width & (1 << width) - 1
+
     async def cycle(self) -> bool:
         """Run one clock cycle. Returns whether `launch_ready` was high at its edge."""
         dut, dram = self.dut, self.dram
@@ -55,10 +60,16 @@ class Bench:
             taken = bool(dut.mem_resp_ready.value)
         self.quiet += 1
         self.cycles += 1
-        if dut.commit_valid.value:
+        if valid := int(dut.commit_valid.value):
             self.quiet = 0
             values = {name: int(signal.value) for name, signal in self.commit_signals.items()}
-            self.lockstep.commit(Commit(**values))
+            for n in range(2):
+                if valid >> n & 1:
+                    self.lockstep.commit(
+                        Commit(
+                            **{name: self.part(name, value, n) for name, value in values.items()}
+                        )
+                    )
         ready = bool(dut.launch_ready.value)
         dram.clock(request, taken)
 

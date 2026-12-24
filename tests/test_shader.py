@@ -383,7 +383,7 @@ def test_bottlenecks_of_known_cases(name, blocks):
     shader_sim.build(*unit_run.UNIT)
     launch = bottlenecks.run_program("case", words, kernel, memory)
     waits = launch.share(*bottlenecks.WAITS)
-    assert launch.share("slots") > 0.8 * waits > 0.4
+    assert launch.share("slots") > 0.8 * waits > 0.3
     assert sum(launch.share(block) for block in blocks) > 0.7 * waits
 
 

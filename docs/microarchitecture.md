@@ -22,7 +22,9 @@ a thick line is a queue with its size, and a dotted line is a signal back.
 - **A result** can be used 10 cycles after the last beat, whatever computed it. The scoreboard learns of it at x5, early
   enough for the next reader to find it in the register.
 - **A branch**, or an instruction that writes `EXEC`, stops fetch for its warp until x1.
-- **Memory results** have no write port of their own. They wait for a cycle in which no other instruction writes.
+- **Memory results** have no write port of their own. They wait for a cycle in which no other instruction writes, and
+  after 8 cycles they stop the pipeline to get one. A store, or an `ATOM_ADD` without a destination, writes nothing
+  and does not wait (DEC-087).
 
 ## Memory path
 `rtl/lsu.sv`, then `rtl/shader/memory_port.sv` and `rtl/shader/sdram_port.sv`.
@@ -40,7 +42,7 @@ Each of these can hold back the parts before it. The names are those in the RTL.
 | :--- | :--- | ---: |
 | Warp slots | `MAX_WARPS` | 8 |
 | Scoreboard, for each warp | `ENTRIES` | 4 instructions |
-| Memory instructions that are not finished, of all warps | `SLOTS` | 4 |
+| Memory instructions that are not finished, of all warps | `SLOTS` | 8 |
 | Lanes between check and tag | `WAITING` | 8 |
 | Lanes that wait for data | `QUEUE` | 16 |
 | Lines on their way | `FILLS` | 4 |

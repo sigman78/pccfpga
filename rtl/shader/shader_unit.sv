@@ -64,8 +64,9 @@ module shader_unit
   /* verilator lint_off UNUSEDSIGNAL */
   logic [11:0] imem_addr;
   logic [31:0] core_addr;  // memory repeats after 32 MB
-  logic mem_resp_ready, commit_valid;
-  commit_t commit;
+  logic mem_resp_ready;
+  logic [1:0] commit_valid;
+  commit_t [1:0] commit;
   /* verilator lint_on UNUSEDSIGNAL */
 
   // After a reset in the middle of a launch, the core waits for the answers it no longer wants.

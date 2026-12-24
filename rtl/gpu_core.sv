@@ -47,8 +47,9 @@ module gpu_core
     output logic fault_valid,  // until the next reset (ISS-043)
     output fault_t fault,
     output events_t events,  // for performance counters
-    output logic commit_valid,
-    output commit_t commit
+    // Two instructions can finish in one cycle: 1 is one that accessed memory and writes no register.
+    output logic [1:0] commit_valid,
+    output commit_t [1:0] commit
 );
   localparam int unsigned LANES = T.phys_lanes;
   localparam int unsigned BEATS = WARP_SIZE / LANES;
@@ -62,7 +63,7 @@ module gpu_core
   localparam int unsigned SGPR_BITS = $clog2(32'(SGPR_LAST) - 32'(SGPR_FIRST) + 1);
 
   localparam int unsigned STAGES = 7;  // x1 to x7
-  localparam int unsigned SLOTS = 4;  // memory instructions that are issued and not finished
+  localparam int unsigned SLOTS = 8;  // memory instructions that are issued and not finished
   localparam int unsigned SLOT_BITS = $clog2(SLOTS);
 
   if (T.reg_ram_outreg != 1 || T.vgpr_read_ports != 2 || T.fma_mode != FMA_MODE_PIPE
@@ -206,6 +207,7 @@ module gpu_core
   op_t [STAGES:1] x;  // stage registers, further below
   /* verilator lint_off UNUSEDSIGNAL */
   op_t written, write;  // `written` is `write` in the next cycle
+  op_t finished;  // what leaves the memory unit
   /* verilator lint_on UNUSEDSIGNAL */
 
   scoreboard #(
@@ -222,8 +224,8 @@ module gpu_core
       .add_legal(legal),
       .add_entry(decode_entry),
       .issue_warp(choice),
-      .done_warp({write.warp, x[STAGES-2].warp}),
-      .done_entry({write.entry, x[STAGES-2].entry}),
+      .done_warp({finished.warp, x[STAGES-2].warp}),
+      .done_entry({finished.entry, x[STAGES-2].entry}),
       .*
   );
 
@@ -615,7 +617,7 @@ module gpu_core
   // Memory --------------------------------------------------------------------------------------
   //
   // Finished beats are written when the pipeline leaves a gap. If none comes for 8 cycles, `hold`
-  // makes one.
+  // makes one. A store, or an atomic addition without a destination, writes nothing and needs no gap.
 
   op_t accesses[SLOTS];
   /* verilator lint_off UNUSEDSIGNAL */
@@ -623,7 +625,7 @@ module gpu_core
   /* verilator lint_on UNUSEDSIGNAL */
   logic [SLOT_BITS-1:0] push_slot, lsu_slot, lsu_fault_slot;
   logic [SLOT_BITS:0] issued, next_issued;  // memory instructions that are not finished
-  logic lsu_valid, lsu_take, lsu_last, x2_push;
+  logic lsu_valid, lsu_take, lsu_write, lsu_last, x2_push;
   logic [2:0] lsu_beat;
   logic [3:0] lsu_age;
   logic [WARP_SIZE-1:0] lsu_lanes;
@@ -639,7 +641,8 @@ module gpu_core
   assign next_issued = issued + (SLOT_BITS + 1)'(issue && is_memory[choice])
       - (SLOT_BITS + 1)'(done[1]);
   assign hold = lsu_age[3];
-  assign lsu_take = lsu_valid && !x_valid[STAGES];
+  assign lsu_write = lsu_valid && access.decoded.writes_rd && !x_valid[STAGES];
+  assign lsu_take = lsu_write || lsu_valid && !access.decoded.writes_rd;
   assign lds_slot = x2.warp;
   assign push_access = '{
       store: x2.decoded.is_store,
@@ -730,7 +733,7 @@ module gpu_core
 
   always_comb begin
     written = x[STAGES];
-    if (lsu_take) begin
+    if (lsu_write) begin
       written = access;
       written.beat = lsu_beat;
       written.last = lsu_last;
@@ -739,10 +742,11 @@ module gpu_core
 
   always_ff @(posedge clk) begin
     write <= written;
+    finished <= access;
     done[1] <= lsu_take && lsu_last && !rst;  // one cycle late, because `lsu_last` is
-    write_valid <= (lsu_take || x_valid[STAGES]) && !rst;
-    write_lanes <= of_beat(lsu_take ? lsu_lanes : x[STAGES].lanes, written.beat);
-    write_data <= lsu_take ? lsu_data : result;
+    write_valid <= (lsu_write || x_valid[STAGES]) && !rst;
+    write_lanes <= of_beat(lsu_write ? lsu_lanes : x[STAGES].lanes, written.beat);
+    write_data <= lsu_write ? lsu_data : result;
     write_preds <= pred_result;
   end
 
@@ -775,33 +779,40 @@ module gpu_core
   // Commit port ---------------------------------------------------------------------------------
   //
   // Assembled over the beats, and removed by synthesis if nobody reads it. The beats of an access can
-  // lie between those of another instruction, so each kind has its own record.
+  // lie between those of another instruction, so each kind has its own record. An access that writes
+  // no register finishes beside them.
 
   commit_t [1:0] partial;
-  commit_t record;
-  logic write_is_access;
+  commit_t record, silent;
+  logic write_is_access, silent_valid;
   logic [WARP_SIZE-1:0] access_lanes;
   logic [WARP_SIZE-1:0][31:0] access_addr, access_data;
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic commit_t header(op_t op, position_t position);
+    /* verilator lint_on UNUSEDSIGNAL */
+    header = '0;
+    header.bid_x = position.bid_x;
+    header.bid_y = position.bid_y;
+    header.warp_id = position.warp_id;
+    header.seq = op.seq;
+    header.pc = 32'(op.pc);
+    header.instr = op.instr;
+    header.exec_mask = op.exec;
+    header.clock = op.clock;
+    header.rd_en = op.decoded.writes_rd;
+    header.rd_id = op.instr.rd;
+    header.rd_halves = op.decoded.halves;
+    header.pd_en = op.decoded.writes_pd;
+    header.pd_id = op.instr.rd[2:0];
+    header.exec_en = op.instr.op inside {OP_SAVEXEC, OP_SETEXEC};
+    header.exec_data = op.exec_next;
+  endfunction
 
   always_comb begin
     record = partial[write_is_access];
     if (write.beat == '0) begin
-      record = '0;
-      record.bid_x = positions[write.warp].bid_x;
-      record.bid_y = positions[write.warp].bid_y;
-      record.warp_id = positions[write.warp].warp_id;
-      record.seq = write.seq;
-      record.pc = 32'(write.pc);
-      record.instr = write.instr;
-      record.exec_mask = write.exec;
-      record.clock = write.clock;
-      record.rd_en = write.decoded.writes_rd;
-      record.rd_id = write.instr.rd;
-      record.rd_halves = write.decoded.halves;
-      record.pd_en = write.decoded.writes_pd;
-      record.pd_id = write.instr.rd[2:0];
-      record.exec_en = write.instr.op inside {OP_SAVEXEC, OP_SETEXEC};
-      record.exec_data = write.exec_next;
+      record = header(write, positions[write.warp]);
     end
     for (int n = 0; n < LANES; n++)
       if (write_lanes[n]) begin
@@ -819,15 +830,20 @@ module gpu_core
       record.mem_addr = access_addr;
       record.mem_data = access_data;
     end
+    silent = header(finished, positions[finished.warp]);
+    silent.mem_lanes = access_lanes;
+    silent.mem_addr = access_addr;
+    silent.mem_data = access_data;
   end
 
   always_ff @(posedge clk) begin
-    write_is_access <= lsu_take;
+    write_is_access <= lsu_write;
+    silent_valid <= lsu_take && !lsu_write && !rst;
     access_lanes <= lsu_lanes;
     access_addr <= lsu_all_addr;
     access_data <= lsu_all_data;
     if (write_valid) partial[write_is_access] <= record;
-    commit <= record;
-    commit_valid <= write_valid && write.last && !rst;
+    commit <= {silent, record};
+    commit_valid <= {silent_valid, write_valid && write.last} & {2{!rst}};
   end
 endmodule

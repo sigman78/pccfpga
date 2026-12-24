@@ -73,7 +73,7 @@ programs is in the same cycle (`tests/test_replay.py`).
 - **Fetch:** a warp gets an instruction every 6 cycles at best, has at most 4 of them on their way, and fetches
   nothing behind a branch until that is decided.
 - **Choice:** the warps take turns. The next instruction of a warp waits for the registers and predicates that
-  it uses, and an access also for one of the 4 places in the memory unit.
+  it uses, and an access also for one of the 8 places in the memory unit.
 - **Beats** are how long an instruction keeps the pipeline busy. A third register can add some.
 - **Memory unit:** it serves one lane after the other, in the order of the instructions. A miss requests its
   line word by word and copies it, and an `ATOM_ADD` holds up everything behind it. A result waits for a gap in
@@ -83,7 +83,7 @@ programs is in the same cycle (`tests/test_replay.py`).
   on), `fetch`, `branch`, `slots` (no place in the memory unit), `write` (the pipeline stopped for a memory
   result) or `launch` (the start and the end). Latency that other warps hide does not appear.
 - **Not modeled:** the display, which makes kernels up to 13% slower, and single refreshes of the SDRAM.
-- **Your own idea:** try it with `--set`, as in `just trace cost sad --set slots=8`, or add a profile to
+- **Your own idea:** try it with `--set`, as in `just trace cost sad --set slots=16`, or add a profile to
   `spec/costs.yaml`. For the changes in `docs/targets/ecp5/limits.md`, the model says the same as the changed RTL
   within 1 point in the mean and 6 at most. It cannot say what a change costs in LUTs or in MHz.
 

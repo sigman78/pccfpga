@@ -166,9 +166,11 @@ module event_unit
       waiting_1[w] <= seen.resident[w];
       if (was_issued && seen.load_warp == WARP_BITS'(w)) reason_1[w] <= FOR_NOTHING;
       if (!seen.has_next[w] && last[w] == AFTER_EXIT) waiting_1[w] <= 1'b0;
+      // Before the branch: if the entry for the next instruction still belongs to an access, the
+      // warp waits for that, whatever the branch does.
+      else if (seen.waits_memory[w]) reason_1[w] <= FOR_MEMORY;
       else if (!seen.has_next[w] && last[w] == AFTER_BRANCH) reason_1[w] <= FOR_BRANCH;
       else if (!seen.has_next[w] && last[w] == AFTER_BARRIER) reason_1[w] <= FOR_BARRIER;
-      else if (seen.waits_memory[w]) reason_1[w] <= FOR_MEMORY;
       else if (seen.waits_math[w]) reason_1[w] <= FOR_MATH;
       else if (seen.waits_other[w]) reason_1[w] <= FOR_INTEGER;
       else if (!seen.has_next[w]) reason_1[w] <= FOR_FETCH;

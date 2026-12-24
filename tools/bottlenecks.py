@@ -321,7 +321,7 @@ Shares of all cycles of a launch.
 - **Arithmetic, branch, fetch, barrier:** what was missing is the result of an instruction that
   does not access memory, the next `pc`, the next instruction, or other warps. *Other* is mostly the
   start and the end.
-- **`SLOTS`:** the instruction accesses memory, and 4 others are not finished.
+- **`SLOTS`:** the instruction accesses memory, and 8 others are not finished.
 - **Result:** it needs what a memory instruction loads.
 - **`hold`:** the memory unit has waited 8 cycles for a gap to write, and so no instruction starts.
 - **Display:** how much longer the launch takes while the display shows an image. It reads a line of

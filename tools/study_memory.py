@@ -289,7 +289,7 @@ board does, so a miss takes about one cycle more there.
   loaded with a line do not count.
 - **Limit:** what holds the 8 warps back. These are rules of thumb for the numbers below. Only a run
   with that limit relaxed can prove it (step 5 of ISS-046).
-  - *4 at a time*: `SLOTS`. The time for each is about a quarter of the latency.
+  - *8 at a time*: `SLOTS`. The time for each is about an eighth of the latency.
   - *Memory unit*: it copies one word or serves one lane per cycle, for at least 85% of the time.
   - *Atomic*: one addition at a time.
   - *SDRAM*: it is idle for less than 10% of the time.
@@ -334,8 +334,8 @@ def limit(dark: tuple[Run, Run]) -> str:
         return "Memory unit"
     if many.sdram["idle"] < 0.1 * many.sdram["all"]:
         return "SDRAM"
-    if many.each < 1.12 * median(one.latencies) / 4:
-        return "4 at a time"
+    if many.each < 1.12 * median(one.latencies) / 8:
+        return "8 at a time"
     return "Several"
 
 

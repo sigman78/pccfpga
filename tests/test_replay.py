@@ -110,18 +110,18 @@ def test_estimates_of_all_kernels():
 
 LATER = {n: dict.fromkeys(("alu", "multiply", "f16", "sfu"), 10 + n) for n in (1, 2)}
 RELAXED = {
-    "Slots 8": {"slots": 8},
+    "Slots 4": {"slots": 4},
     "Slots 16": {"slots": 16},
     "Lines": {"whole_lines": 1},
     "Atomic": {"atomic": 1},
-    "Stores": {"store_waits": 0},
+    "Gaps": {"store_waits": 1},
     "Entries 8": {"entries": 8},
     "SDRAM": {"transfer": 0.77, "row": 2.5, "memory": 42},
     "1 later": LATER[1],
     "2 later": LATER[2],
-    "Slots 8, stores": {"slots": 8, "store_waits": 0},
-    "Slots 8, lines": {"slots": 8, "whole_lines": 1},
-    "Slots 8, lines, stores": {"slots": 8, "whole_lines": 1, "store_waits": 0},
+    "Slots 4, gaps": {"slots": 4, "store_waits": 1},
+    "Slots 16, lines": {"slots": 16, "whole_lines": 1},
+    "Lines, atomic": {"whole_lines": 1, "atomic": 1},
 }
 
 
@@ -172,6 +172,7 @@ def test_accesses_with_the_sdram():
     with ProcessPoolExecutor(4) as pool:
         found = list(pool.map(cycles_of_each, range(len(study_memory.CASES))))
     for case, cycles in zip(study_memory.CASES, found, strict=True):
-        # Rows are the least exact: all lanes in another row are 3.5% too slow, or 5.1% too fast
-        bound = 0.06 if "each lane in another row" in case.name else 0.025
-        assert cycles == pytest.approx(float(measured[case.name]["Each"]), rel=bound), case.name
+        # If the SDRAM has no pause at all, the model is up to 7% off
+        waits = "miss" in case.name or case.name.startswith("`ST.glob` 8 lanes")
+        each = float(measured[case.name]["Each"])  # rounded
+        assert cycles == pytest.approx(each, rel=0.08 if waits else 0.01, abs=0.11), case.name

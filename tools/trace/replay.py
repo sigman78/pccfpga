@@ -254,7 +254,7 @@ class Replay:
         core = costs.core
         self.entries, self.slots = int(core["entries"]), int(core["slots"])
         self.interval, self.patience = int(core["fetch"]), int(core["hold"])
-        self.store_waits = core["store_waits"]
+        self.store_waits = int(core["store_waits"])
         self.memory = MemoryUnit(costs)
         self.pending = deque(groups)
         self.groups, self.resident = 0, resident
@@ -396,7 +396,7 @@ class Replay:
             written = self.memory.access(step, end)
             if self.memory.bus.free != free:
                 bus = (int(max(free, end)), int(self.memory.bus.free))
-            writes = use.result_beats if step.op != "ST" or self.store_waits else 0
+            writes = use.result_beats or self.store_waits
             self.accesses.append(_Access(written, writes, warp, choice.number))
         else:
             warp.done[choice.number] = end + self.latency[use.result]

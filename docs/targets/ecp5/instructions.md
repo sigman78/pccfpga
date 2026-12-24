@@ -25,10 +25,10 @@ missing, because nothing follows it.
 | `BRA` (`z`, `nz`), `RET`, `SETEXEC` | control | 1 | - | 13 | 1.5 |
 | `SAVEXEC` | control | 1 | 12 | 13 | 1.5 |
 | `BAR` | control | 1 | - | 14 | 2.4 |
-| `LD` | scalar | 1 | 22 | 6 | 5.3 |
-| `ATOM_ADD` | scalar | 1 | 22 | 6 | 7.5 |
-| `LD` | vector | 4 / 2 | 32 / 30 | 6 | 8.7 / 8 |
+| `LD` | scalar | 1 | 22 | 6 | 2.5 |
+| `ATOM_ADD` | scalar | 1 | 22 | 6 | 7 |
+| `LD` | vector | 4 / 2 | 32 / 30 | 6 | 8 |
 | `ST` | vector | 4 / 2 | - | 6 | 8 |
 | `ATOM_ADD` | vector | 4 / 2 | 74 / 72 | 6 | 56 |
-| `ST` | vector, 3 vGPRs | 6 / 3 | - | 6 | 8.5 / 8 |
+| `ST` | vector, 3 vGPRs | 6 / 3 | - | 6 | 8 |
 | `ATOM_ADD` | vector, 3 vGPRs | 6 / 3 | 74 / 72 | 6 | 56 |

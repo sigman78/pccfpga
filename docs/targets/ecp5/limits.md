@@ -10,100 +10,101 @@ no limit is changed, the copy takes exactly as many cycles as the unit. A change
 also come from another order of the warps, and up to 5% in `matmul`, whose warps share their lines.
 Means are geometric.
 
-*Slots*, *entries* and *stores* could be built much like this. *Lines*, *atomic* and *copy* use
-memories with as many ports as they like, so they are upper bounds.
+*Slots 4* and *gaps* are how the core was before DEC-087. *Slots* and *entries* could be built much
+like this. *Lines*, *atomic* and *copy* use memories with as many ports as they like, so they are
+upper bounds.
 
 ## One limit at a time
-- **Slots 8:** 8 memory instructions at a time instead of 4 (`SLOTS`).
+- **Slots 4:** 4 memory instructions at a time instead of 8 (`SLOTS`).
 - **Slots 16:** 16 of them.
 - **Lines:** all lanes that use the same line pass the memory unit in one cycle, and a store sends
   one request for each word.
 - **Atomic:** an `ATOM_ADD` takes one cycle for each lane after its line is there.
-- **Stores:** a store is done without waiting for the write port.
+- **Gaps:** a store waits for the write port, although it writes no register.
 - **Entries 8:** 8 instructions of each warp in the scoreboard instead of 4.
 - **Copy:** a line is copied into the cache in one cycle, when all of it is there.
 - **SDRAM:** the SDRAM and its clock are twice as fast.
 - **1 later:** results of the pipeline come one cycle **later**.
 - **2 later:** they come 2 cycles later.
 
-| Program | Cycles | Slots 8 | Slots 16 | Lines | Atomic | Stores | Entries 8 | Copy | SDRAM | 1 later | 2 later |
+| Program | Cycles | Slots 4 | Slots 16 | Lines | Atomic | Gaps | Entries 8 | Copy | SDRAM | 1 later | 2 later |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sad | 84,846 | -24% | -24% | -12% | - | +1% | - | - | - | -1% | -2% |
-| histogram | 50,729 | -2% | -2% | -3% | -56% | - | - | - | -4% | - | - |
-| bfs | 35,384 | -3% | -4% | -1% | -5% | - | -2% | - | -8% | +1% | +2% |
-| scan | 24,416 | -1% | -2% | -5% | - | - | -2% | - | -1% | +1% | +2% |
-| scan_shuffle | 7,039 | -1% | -3% | -4% | - | -2% | - | - | - | +1% | +3% |
-| bitonic | 41,460 | -3% | -4% | -14% | - | - | - | - | -1% | - | +3% |
-| bitonic_shuffle | 11,891 | -2% | -3% | -7% | - | -1% | -1% | +1% | +1% | +1% | +1% |
-| sobel | 96,143 | -2% | -4% | -8% | - | -1% | -5% | -1% | -2% | +2% | +1% |
-| raster | 110,118 | -11% | -15% | -2% | - | - | - | - | - | +2% | +2% |
-| sphere_trace | 61,930 | - | - | - | - | - | -1% | - | - | +3% | +6% |
-| gradient | 8,253 | -5% | -9% | - | - | - | - | - | - | +2% | +3% |
-| matmul | 210,469 | -13% | -14% | -13% | - | - | - | - | -7% | - | - |
-| matmul_tuned | 203,057 | -11% | -12% | -18% | - | - | - | - | -7% | - | - |
-| mandelbrot | 86,631 | - | -1% | - | - | -1% | - | - | - | +4% | +6% |
-| plasma | 13,213 | - | -2% | - | - | - | - | - | - | +1% | - |
-| shader-gradient | 16,258 | -3% | -3% | +3% | - | -7% | - | - | - | - | +1% |
-| shader-plasma | 58,963 | -1% | -1% | +1% | - | -3% | - | - | - | -1% | - |
-| shader-blobs | 70,411 | - | - | -1% | - | -3% | +1% | - | - | - | +2% |
-| shader-julia | 110,475 | - | - | - | - | -3% | - | - | - | - | +1% |
-| shader-ball | 112,092 | - | - | - | - | -2% | - | - | - | - | +1% |
-| **Mean of the stress kernels** | | -5% | -6% | -6% | -8% | -1% | -1% | - | -2% | +1% | +2% |
-| **Mean of the examples** | | -6% | -8% | -7% | - | - | - | - | -3% | +1% | +2% |
-| **Mean of the shaders** | | -1% | -1% | - | - | -4% | - | - | - | - | +1% |
+| sad | 65,387 | +31% | -1% | - | - | -1% | -2% | - | -3% | -1% | -1% |
+| histogram | 49,859 | +2% | - | -9% | -59% | - | +1% | - | -4% | - | - |
+| bfs | 34,332 | +3% | -1% | - | -5% | - | -1% | - | -8% | +1% | +3% |
+| scan | 24,047 | +1% | -1% | -8% | - | - | -2% | - | - | - | +2% |
+| scan_shuffle | 6,782 | +1% | -2% | -3% | - | +3% | - | -2% | -2% | - | +1% |
+| bitonic | 40,018 | +3% | - | -36% | - | - | -3% | - | -1% | - | +1% |
+| bitonic_shuffle | 11,577 | +1% | -1% | -14% | - | +1% | -1% | - | -1% | - | - |
+| sobel | 92,242 | +3% | -1% | -14% | - | +3% | -4% | -1% | -2% | +1% | +2% |
+| raster | 96,673 | +13% | -4% | -6% | - | +1% | +2% | - | -1% | +1% | +1% |
+| sphere_trace | 62,138 | - | - | - | - | - | - | - | - | +3% | +5% |
+| gradient | 7,853 | +5% | -4% | -1% | - | - | - | - | - | - | +1% |
+| matmul | 183,597 | +15% | -1% | +4% | - | - | - | - | -7% | - | - |
+| matmul_tuned | 180,518 | +12% | -1% | -11% | - | - | - | - | -7% | - | - |
+| mandelbrot | 86,490 | - | -1% | - | - | - | - | - | - | +4% | +6% |
+| plasma | 13,200 | - | -2% | -1% | - | - | - | - | - | +1% | +1% |
+| shader-gradient | 15,303 | -1% | - | -1% | - | +3% | - | - | -6% | - | +1% |
+| shader-plasma | 57,286 | - | - | - | - | +2% | +1% | - | - | +1% | +1% |
+| shader-blobs | 68,607 | -1% | - | - | - | +3% | +1% | - | - | +1% | +1% |
+| shader-julia | 106,596 | - | - | - | - | +4% | - | - | - | +1% | +2% |
+| shader-ball | 110,053 | - | - | +1% | - | +2% | +1% | - | - | - | +1% |
+| **Mean of the stress kernels** | | +6% | -1% | -10% | -9% | +1% | -1% | - | -2% | - | +1% |
+| **Mean of the examples** | | +6% | -2% | -2% | - | - | - | - | -3% | +1% | +2% |
+| **Mean of the shaders** | | -1% | - | - | - | +3% | +1% | - | -1% | +1% | +1% |
 
 ## Several at once
-| Program | Cycles | Slots 8, stores | Slots 8, lines | Slots 8, lines, stores | All but the SDRAM |
+| Program | Cycles | Slots 4, gaps | Slots 16, lines | Lines, atomic | All but the SDRAM |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| sad | 84,846 | -23% | -22% | -23% | -23% |
-| histogram | 50,729 | -2% | -11% | -11% | -67% |
-| bfs | 35,384 | -3% | -3% | -3% | -9% |
-| scan | 24,416 | -2% | -9% | -9% | -11% |
-| scan_shuffle | 7,039 | -4% | -5% | -7% | -7% |
-| bitonic | 41,460 | -3% | -37% | -38% | -38% |
-| bitonic_shuffle | 11,891 | -3% | -14% | -17% | -17% |
-| sobel | 96,143 | -4% | -16% | -18% | -19% |
-| raster | 110,118 | -12% | -17% | -18% | -17% |
-| sphere_trace | 61,930 | - | - | - | - |
-| gradient | 8,253 | -5% | -6% | -6% | -6% |
-| matmul | 210,469 | -13% | -9% | -9% | -9% |
-| matmul_tuned | 203,057 | -11% | -21% | -21% | -21% |
-| mandelbrot | 86,631 | - | - | - | - |
-| plasma | 13,213 | - | -1% | -1% | -1% |
-| shader-gradient | 16,258 | -6% | +1% | -6% | -7% |
-| shader-plasma | 58,963 | -3% | -1% | -2% | -2% |
-| shader-blobs | 70,411 | -3% | -1% | -2% | -2% |
-| shader-julia | 110,475 | -4% | - | -4% | -3% |
-| shader-ball | 112,092 | -2% | - | -1% | -1% |
-| **Mean of the stress kernels** | | -6% | -14% | -15% | -24% |
-| **Mean of the examples** | | -6% | -8% | -8% | -8% |
-| **Mean of the shaders** | | -3% | - | -3% | -3% |
+| sad | 65,387 | +30% | +2% | - | +1% |
+| histogram | 49,859 | +2% | -9% | -67% | -67% |
+| bfs | 34,332 | +3% | -1% | -5% | -8% |
+| scan | 24,047 | +2% | -9% | -8% | -10% |
+| scan_shuffle | 6,782 | +4% | -5% | -3% | -6% |
+| bitonic | 40,018 | +4% | -43% | -36% | -43% |
+| bitonic_shuffle | 11,577 | +3% | -15% | -14% | -16% |
+| sobel | 92,242 | +4% | -15% | -14% | -17% |
+| raster | 96,673 | +14% | -11% | -6% | -9% |
+| sphere_trace | 62,138 | - | - | - | -1% |
+| gradient | 7,853 | +5% | -6% | -1% | -6% |
+| matmul | 183,597 | +15% | -1% | +4% | -1% |
+| matmul_tuned | 180,518 | +12% | -16% | -11% | -16% |
+| mandelbrot | 86,490 | - | -1% | - | -1% |
+| plasma | 13,200 | - | -3% | -1% | -3% |
+| shader-gradient | 15,303 | +6% | -1% | -1% | -1% |
+| shader-plasma | 57,286 | +3% | - | - | +1% |
+| shader-blobs | 68,607 | +3% | - | - | +1% |
+| shader-julia | 106,596 | +4% | - | - | - |
+| shader-ball | 110,053 | +2% | +1% | +1% | +1% |
+| **Mean of the stress kernels** | | +6% | -12% | -19% | -21% |
+| **Mean of the examples** | | +6% | -5% | -2% | -5% |
+| **Mean of the shaders** | | +3% | - | - | - |
 
 ## While the display shows an image
 Compared with the real unit, also with an image.
 
-| Program | Cycles | Slots 8 | Lines | Stores | Slots 8, stores | SDRAM |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| sad | 87,722 | -23% | -12% | - | -23% | -3% |
-| histogram | 53,912 | -1% | -3% | - | -1% | -9% |
-| bfs | 37,873 | -3% | - | - | -3% | -12% |
-| scan | 24,953 | -1% | -5% | -1% | -1% | -2% |
-| scan_shuffle | 7,537 | -1% | -9% | -8% | -9% | -4% |
-| bitonic | 41,937 | -5% | -13% | - | -5% | -2% |
-| bitonic_shuffle | 12,332 | -5% | -10% | -5% | -6% | -3% |
-| sobel | 102,399 | -2% | -10% | -2% | -6% | -7% |
-| raster | 112,062 | -10% | -1% | - | -12% | -1% |
-| sphere_trace | 61,930 | - | - | - | - | - |
-| gradient | 8,544 | -1% | - | - | -1% | -1% |
-| matmul | 231,196 | -13% | -13% | - | -13% | -12% |
-| matmul_tuned | 223,521 | -11% | -18% | - | -11% | -12% |
-| mandelbrot | 86,629 | - | - | - | - | - |
-| plasma | 13,349 | - | - | - | - | -1% |
-| shader-gradient | 17,616 | - | +1% | -3% | -2% | -6% |
-| shader-plasma | 60,478 | - | - | -3% | -2% | -2% |
-| shader-blobs | 72,035 | - | -1% | -3% | -2% | -2% |
-| shader-julia | 111,333 | - | - | -4% | -4% | - |
-| shader-ball | 112,374 | +1% | +1% | -2% | -1% | - |
-| **Mean of the stress kernels** | | -5% | -7% | -2% | -7% | -4% |
-| **Mean of the examples** | | -5% | -7% | - | -5% | -5% |
-| **Mean of the shaders** | | - | - | -3% | -2% | -2% |
+| Program | Cycles | Slots 4, gaps | Slots 16 | Lines | SDRAM |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| sad | 67,168 | +31% | - | +4% | -4% |
+| histogram | 53,121 | +1% | +1% | -10% | -9% |
+| bfs | 36,614 | +3% | -1% | - | -12% |
+| scan | 24,695 | +1% | - | -8% | -3% |
+| scan_shuffle | 6,880 | +10% | -1% | -2% | -3% |
+| bitonic | 40,016 | +5% | - | -36% | -1% |
+| bitonic_shuffle | 11,585 | +6% | -1% | -13% | +1% |
+| sobel | 96,261 | +6% | - | -11% | -5% |
+| raster | 98,306 | +14% | -3% | -4% | -2% |
+| sphere_trace | 62,138 | - | - | - | - |
+| gradient | 8,494 | +1% | -6% | -1% | -6% |
+| matmul | 201,981 | +14% | -1% | +4% | -12% |
+| matmul_tuned | 198,177 | +13% | -1% | -10% | -12% |
+| mandelbrot | 86,573 | - | - | - | - |
+| plasma | 13,336 | - | -1% | -1% | -1% |
+| shader-gradient | 17,275 | +2% | - | - | -14% |
+| shader-plasma | 59,260 | +2% | - | -1% | -3% |
+| shader-blobs | 70,523 | +2% | - | -1% | -2% |
+| shader-julia | 107,166 | +4% | - | - | - |
+| shader-ball | 110,775 | +1% | - | - | -1% |
+| **Mean of the stress kernels** | | +7% | -1% | -9% | -4% |
+| **Mean of the examples** | | +5% | -2% | -2% | -6% |
+| **Mean of the shaders** | | +2% | - | - | -4% |

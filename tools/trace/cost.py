@@ -135,7 +135,7 @@ class Use:
     is_memory: bool
     is_last: bool  # it waits for everything before it in its warp
     result: str  # the latency of its result, also if `unit` says how long a branch takes
-    result_beats: int  # that it takes to write what was loaded
+    result_beats: int  # that it takes to write what was loaded. 0: it has no destination
 
 
 class CostModel:
@@ -195,7 +195,7 @@ class CostModel:
             is_memory,
             i.name in ("BAR", "EXIT"),
             "alu" if unit in ("branch", "exec", "barrier") else unit,
-            beats if wide else 1,
+            beats if wide else int(any(r[1:].isdigit() for r in writes)),
         )
 
     def _unit(self, i: Instr) -> str:

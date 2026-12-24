@@ -38,18 +38,19 @@ module tb_top;
   logic [31:0] fault_pc, fault_bid_x, fault_bid_y;
   logic [2:0] fault_cause, fault_warp_id;
 
-  logic commit_valid;
-  logic [31:0] commit_bid_x, commit_bid_y, commit_seq, commit_pc, commit_clock;
-  logic [2:0] commit_warp_id;
-  logic [63:0] commit_instr;
-  logic [WARP_SIZE-1:0] commit_exec_mask;
-  logic commit_rd_en, commit_pd_en, commit_exec_en;
-  logic [7:0] commit_rd_id;
-  logic [1:0] commit_rd_halves;
-  logic [2:0] commit_pd_id;
-  logic [WARP_SIZE-1:0] commit_rd_lanes, commit_pd_lanes, commit_mem_lanes;
-  logic [WARP_SIZE-1:0] commit_pd_data, commit_exec_data;
-  logic [WARP_SIZE-1:0][31:0] commit_rd_data, commit_mem_addr, commit_mem_data;
+  // Each of the two that can finish in one cycle
+  logic [1:0] commit_valid;
+  logic [1:0][31:0] commit_bid_x, commit_bid_y, commit_seq, commit_pc, commit_clock;
+  logic [1:0][2:0] commit_warp_id;
+  logic [1:0][63:0] commit_instr;
+  logic [1:0][WARP_SIZE-1:0] commit_exec_mask;
+  logic [1:0] commit_rd_en, commit_pd_en, commit_exec_en;
+  logic [1:0][7:0] commit_rd_id;
+  logic [1:0][1:0] commit_rd_halves;
+  logic [1:0][2:0] commit_pd_id;
+  logic [1:0][WARP_SIZE-1:0] commit_rd_lanes, commit_pd_lanes, commit_mem_lanes;
+  logic [1:0][WARP_SIZE-1:0] commit_pd_data, commit_exec_data;
+  logic [1:0][WARP_SIZE-1:0][31:0] commit_rd_data, commit_mem_addr, commit_mem_data;
   /* verilator public_off */
 
   kernel_t kernel;
@@ -72,32 +73,34 @@ module tb_top;
   assign fault_bid_x = fault.bid_x;
   assign fault_bid_y = fault.bid_y;
 
-  commit_t commit;
+  commit_t [1:0] commit;
   /* verilator lint_off UNUSEDSIGNAL */
   events_t events;  // only the shader unit counts them
   /* verilator lint_on UNUSEDSIGNAL */
-  assign commit_bid_x = commit.bid_x;
-  assign commit_bid_y = commit.bid_y;
-  assign commit_warp_id = commit.warp_id;
-  assign commit_seq = commit.seq;
-  assign commit_pc = commit.pc;
-  assign commit_instr = commit.instr;
-  assign commit_exec_mask = commit.exec_mask;
-  assign commit_clock = commit.clock;
-  assign commit_rd_en = commit.rd_en;
-  assign commit_rd_id = commit.rd_id;
-  assign commit_rd_lanes = commit.rd_lanes;
-  assign commit_rd_halves = commit.rd_halves;
-  assign commit_rd_data = commit.rd_data;
-  assign commit_pd_en = commit.pd_en;
-  assign commit_pd_id = commit.pd_id;
-  assign commit_pd_lanes = commit.pd_lanes;
-  assign commit_pd_data = commit.pd_data;
-  assign commit_exec_en = commit.exec_en;
-  assign commit_exec_data = commit.exec_data;
-  assign commit_mem_lanes = commit.mem_lanes;
-  assign commit_mem_addr = commit.mem_addr;
-  assign commit_mem_data = commit.mem_data;
+  for (genvar n = 0; n < 2; n++) begin : g_commit
+    assign commit_bid_x[n] = commit[n].bid_x;
+    assign commit_bid_y[n] = commit[n].bid_y;
+    assign commit_warp_id[n] = commit[n].warp_id;
+    assign commit_seq[n] = commit[n].seq;
+    assign commit_pc[n] = commit[n].pc;
+    assign commit_instr[n] = commit[n].instr;
+    assign commit_exec_mask[n] = commit[n].exec_mask;
+    assign commit_clock[n] = commit[n].clock;
+    assign commit_rd_en[n] = commit[n].rd_en;
+    assign commit_rd_id[n] = commit[n].rd_id;
+    assign commit_rd_lanes[n] = commit[n].rd_lanes;
+    assign commit_rd_halves[n] = commit[n].rd_halves;
+    assign commit_rd_data[n] = commit[n].rd_data;
+    assign commit_pd_en[n] = commit[n].pd_en;
+    assign commit_pd_id[n] = commit[n].pd_id;
+    assign commit_pd_lanes[n] = commit[n].pd_lanes;
+    assign commit_pd_data[n] = commit[n].pd_data;
+    assign commit_exec_en[n] = commit[n].exec_en;
+    assign commit_exec_data[n] = commit[n].exec_data;
+    assign commit_mem_lanes[n] = commit[n].mem_lanes;
+    assign commit_mem_addr[n] = commit[n].mem_addr;
+    assign commit_mem_data[n] = commit[n].mem_data;
+  end
 
   `CORE #(.T(T) `PARAMETERS) core (.*);
 endmodule

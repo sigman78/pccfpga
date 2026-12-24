@@ -15,7 +15,7 @@ Shares of all cycles of a launch.
 - **Arithmetic, branch, fetch, barrier:** what was missing is the result of an instruction that
   does not access memory, the next `pc`, the next instruction, or other warps. *Other* is mostly the
   start and the end.
-- **`SLOTS`:** the instruction accesses memory, and 4 others are not finished.
+- **`SLOTS`:** the instruction accesses memory, and 8 others are not finished.
 - **Result:** it needs what a memory instruction loads.
 - **`hold`:** the memory unit has waited 8 cycles for a gap to write, and so no instruction starts.
 - **Display:** how much longer the launch takes while the display shows an image. It reads a line of
@@ -24,35 +24,35 @@ Shares of all cycles of a launch.
 
 | Kernel | Cycles | Beats | Arithmetic | Branch | Fetch | Barrier | Other | `SLOTS` | Result | `hold` | Display | Estimate |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sad | 84,846 | 66% | 21% | - | 1% | - | - | 9% | - | 1% | +3% | +1% |
-| histogram-1 | 49,106 | 12% | 7% | 2% | 1% | - | - | 76% | 3% | - | +6% | -1% |
-| histogram-2 | 1,623 | 32% | 2% | - | 1% | - | 8% | 50% | 7% | 1% | +0% | -0% |
-| bfs-1 | 1,724 | 12% | 19% | 8% | 5% | - | 3% | 15% | 38% | - | +0% | -0% |
-| bfs-2 | 10,755 | 11% | 23% | 11% | 6% | - | - | 2% | 46% | - | +4% | -0% |
-| bfs-3 | 12,369 | 28% | 25% | 7% | 4% | - | - | 27% | 9% | - | +8% | -1% |
-| bfs-4 | 6,695 | 31% | 21% | 5% | 3% | - | 1% | 34% | 5% | - | +13% | -0% |
-| bfs-5 | 3,841 | 11% | 25% | 13% | 3% | - | 1% | 7% | 40% | - | +6% | -1% |
-| scan | 24,416 | 48% | 14% | 7% | 11% | 4% | 1% | 11% | 4% | - | +2% | -0% |
-| scan_shuffle | 7,039 | 64% | 6% | - | 1% | 1% | 3% | 14% | 6% | 6% | +7% | +0% |
-| bitonic | 41,460 | 48% | 7% | 2% | 9% | 1% | - | 31% | - | 1% | +1% | -0% |
-| bitonic_shuffle | 11,891 | 66% | 2% | - | 6% | 4% | 1% | 12% | 6% | 2% | +4% | +0% |
-| sobel | 96,143 | 70% | 10% | 1% | 1% | - | - | 12% | 1% | 4% | +7% | +0% |
-| raster-1 | 2,233 | 13% | 38% | 4% | 5% | - | 2% | 6% | 32% | - | +0% | -0% |
-| raster-2 | 107,885 | 61% | 4% | - | 2% | - | - | 27% | 2% | 3% | +2% | +1% |
-| sphere_trace | 61,930 | 78% | 17% | 1% | 2% | - | - | 1% | 1% | - | +0% | +0% |
-| gradient | 8,253 | 68% | 2% | - | 1% | - | 4% | 18% | 5% | 2% | +4% | +0% |
-| matmul-1 | 101,138 | 57% | 8% | - | 5% | - | - | 29% | 1% | - | +10% | -1% |
-| matmul-3 | 8,154 | 64% | 7% | - | 1% | - | 4% | 12% | 7% | 4% | +8% | +2% |
-| matmul_tuned-1 | 97,428 | 46% | 16% | - | 1% | - | - | 37% | - | - | +10% | -1% |
-| matmul_tuned-3 | 8,154 | 64% | 7% | - | 1% | - | 4% | 12% | 7% | 4% | +8% | +2% |
-| mandelbrot | 86,631 | 79% | 12% | 2% | 3% | - | - | 2% | 1% | - | -0% | +0% |
-| plasma | 13,213 | 83% | 1% | - | - | - | 3% | 7% | 4% | 2% | +1% | +0% |
-| shader-gradient | 16,258 | 81% | 3% | 1% | 1% | - | 1% | 1% | - | 12% | +8% | +0% |
-| shader-plasma | 58,963 | 95% | 1% | - | - | - | - | - | - | 3% | +3% | +0% |
-| shader-blobs | 70,411 | 94% | 2% | - | - | - | - | - | - | 3% | +2% | +0% |
-| shader-julia | 110,475 | 89% | 5% | 1% | 1% | - | - | - | - | 4% | +1% | +0% |
-| shader-ball | 112,092 | 95% | 2% | - | - | - | - | - | - | 2% | +0% | +0% |
-| shader-lattice | 778,871 | 98% | 1% | - | - | - | - | - | - | - | +0% | +0% |
+| sad | 65,387 | 86% | 4% | - | 2% | - | - | 3% | 1% | 4% | +3% | -1% |
+| histogram-1 | 48,310 | 12% | 3% | 49% | 4% | - | - | 18% | 13% | - | +7% | -1% |
+| histogram-2 | 1,549 | 33% | 18% | - | 1% | - | 9% | 10% | 26% | 3% | +0% | +0% |
+| bfs-1 | 1,646 | 13% | 20% | 9% | 5% | - | 3% | 10% | 41% | - | -1% | -1% |
+| bfs-2 | 10,661 | 11% | 24% | 11% | 6% | - | - | 2% | 47% | - | +4% | -0% |
+| bfs-3 | 11,834 | 29% | 31% | 8% | 4% | - | - | 8% | 19% | - | +9% | -0% |
+| bfs-4 | 6,446 | 32% | 26% | 7% | 4% | - | 1% | 7% | 24% | - | +8% | -1% |
+| bfs-5 | 3,745 | 11% | 26% | 13% | 3% | - | 1% | 4% | 41% | - | +9% | -0% |
+| scan | 24,047 | 49% | 14% | 8% | 11% | 4% | 1% | 1% | 12% | - | +3% | -0% |
+| scan_shuffle | 6,782 | 66% | 5% | - | 1% | 1% | 3% | 3% | 16% | 6% | +1% | -0% |
+| bitonic | 40,018 | 49% | 8% | 3% | 12% | 1% | - | 26% | 1% | - | -0% | -0% |
+| bitonic_shuffle | 11,577 | 68% | 1% | - | 8% | 4% | 1% | 1% | 16% | 1% | +0% | +0% |
+| sobel | 92,242 | 73% | 8% | 1% | 2% | - | - | 11% | 3% | 2% | +4% | -1% |
+| raster-1 | 2,211 | 13% | 38% | 4% | 6% | - | 2% | - | 37% | - | +0% | +0% |
+| raster-2 | 94,462 | 70% | 2% | - | 1% | - | - | 18% | 5% | 3% | +2% | -0% |
+| sphere_trace | 62,138 | 78% | 18% | 1% | 2% | - | - | - | 1% | - | +0% | +0% |
+| gradient | 7,853 | 72% | 1% | - | 1% | - | 4% | 7% | 13% | 2% | +8% | +0% |
+| matmul-1 | 87,583 | 66% | 5% | - | 3% | - | - | 23% | 1% | - | +10% | -2% |
+| matmul-3 | 8,200 | 64% | 7% | - | 2% | - | 4% | 4% | 15% | 5% | +8% | -0% |
+| matmul_tuned-1 | 86,083 | 52% | 18% | - | - | - | - | 28% | 2% | - | +10% | -2% |
+| matmul_tuned-3 | 8,200 | 64% | 7% | - | 2% | - | 4% | 4% | 15% | 5% | +8% | -0% |
+| mandelbrot | 86,490 | 80% | 13% | 2% | 3% | - | - | 1% | 1% | - | +0% | +0% |
+| plasma | 13,200 | 83% | 2% | - | - | - | 3% | 2% | 8% | 1% | +1% | +0% |
+| shader-gradient | 15,303 | 86% | 7% | 2% | 2% | - | 2% | - | 2% | - | +13% | -1% |
+| shader-plasma | 57,286 | 97% | 1% | - | - | - | - | - | 1% | - | +3% | -0% |
+| shader-blobs | 68,607 | 96% | 2% | - | - | - | - | - | - | - | +3% | -0% |
+| shader-julia | 106,596 | 92% | 6% | 1% | 1% | - | - | - | - | - | +1% | +0% |
+| shader-ball | 110,053 | 97% | 2% | - | - | - | - | - | - | - | +1% | +0% |
+| shader-lattice | 776,836 | 98% | 1% | - | - | - | - | - | - | - | +0% | +0% |
 
 ## What the memory unit does meanwhile
 The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
@@ -68,34 +68,34 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 
 | Kernel | Memory | Lanes | Gap | Stages | Atomic | Copy | Line | Store | Line and store with display |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sad | 10% | 5% | 1% | 4% | - | - | - | - | 3% |
-| histogram-1 | 79% | 9% | - | 10% | 52% | - | 7% | - | 10% |
-| histogram-2 | 57% | 21% | 3% | 12% | - | 9% | 12% | - | 11% |
-| bfs-1 | 53% | 3% | - | 29% | 11% | - | 9% | - | 9% |
-| bfs-2 | 49% | 2% | - | 26% | 13% | - | 8% | - | 11% |
-| bfs-3 | 36% | 2% | - | 10% | 16% | 1% | 6% | - | 6% |
-| bfs-4 | 39% | 4% | 1% | 8% | 13% | 2% | 11% | - | 10% |
-| bfs-5 | 47% | 2% | - | 27% | 11% | - | 7% | - | 7% |
-| scan | 15% | 8% | 1% | 4% | - | 2% | 1% | - | 4% |
-| scan_shuffle | 26% | 6% | 5% | 9% | - | 1% | 4% | 1% | 11% |
-| bitonic | 32% | 29% | - | 2% | - | - | - | 1% | 2% |
-| bitonic_shuffle | 20% | 12% | 2% | 5% | - | - | - | - | 4% |
-| sobel | 18% | 11% | 3% | 2% | - | - | 1% | - | 6% |
-| raster-1 | 38% | 2% | - | 17% | 16% | - | 3% | - | 3% |
-| raster-2 | 32% | 15% | 3% | 13% | - | - | 1% | - | 3% |
-| sphere_trace | 2% | - | - | 1% | - | - | - | - | - |
-| gradient | 25% | 9% | 2% | 13% | - | - | - | 1% | 5% |
-| matmul-1 | 29% | 19% | 3% | 2% | - | 1% | 4% | - | 13% |
-| matmul-3 | 23% | 7% | 3% | 10% | - | 2% | 1% | - | 8% |
-| matmul_tuned-1 | 37% | 25% | - | 2% | - | 2% | 8% | - | 17% |
-| matmul_tuned-3 | 23% | 7% | 3% | 10% | - | 2% | 1% | - | 8% |
-| mandelbrot | 3% | 1% | - | 2% | - | - | - | - | - |
-| plasma | 13% | 5% | 2% | 6% | - | - | - | - | 2% |
-| shader-gradient | 14% | 1% | 10% | 2% | - | - | - | - | 9% |
-| shader-plasma | 4% | - | 3% | 1% | - | - | - | - | 1% |
-| shader-blobs | 4% | - | 3% | 1% | - | - | - | - | - |
-| shader-julia | 4% | - | 3% | 1% | - | - | - | - | - |
-| shader-ball | 3% | - | 2% | 1% | - | - | - | - | - |
+| sad | 8% | 3% | 3% | 1% | - | - | - | - | 3% |
+| histogram-1 | 31% | 7% | - | 3% | 17% | - | 4% | - | 8% |
+| histogram-2 | 39% | 17% | 2% | 7% | - | 5% | 8% | - | 8% |
+| bfs-1 | 51% | 3% | - | 25% | 12% | 1% | 10% | - | 10% |
+| bfs-2 | 48% | 2% | - | 25% | 14% | - | 7% | - | 7% |
+| bfs-3 | 27% | 2% | - | 7% | 12% | 1% | 5% | - | 5% |
+| bfs-4 | 30% | 3% | - | 5% | 11% | 2% | 9% | - | 9% |
+| bfs-5 | 45% | 2% | - | 25% | 11% | - | 7% | - | 7% |
+| scan | 13% | 7% | - | 2% | - | 2% | 1% | - | 4% |
+| scan_shuffle | 24% | 8% | 4% | 6% | - | 1% | 4% | 1% | 7% |
+| bitonic | 27% | 25% | - | - | - | - | - | 1% | 1% |
+| bitonic_shuffle | 18% | 14% | 1% | 2% | - | - | - | - | 1% |
+| sobel | 16% | 11% | 2% | 1% | - | - | 1% | - | 5% |
+| raster-1 | 37% | 2% | - | 16% | 16% | - | 3% | - | 3% |
+| raster-2 | 26% | 17% | 3% | 5% | - | - | 1% | 1% | 3% |
+| sphere_trace | 1% | - | - | - | - | - | - | - | - |
+| gradient | 22% | 13% | 2% | 5% | - | - | - | 1% | 10% |
+| matmul-1 | 25% | 15% | 6% | 1% | - | 1% | 2% | - | 11% |
+| matmul-3 | 23% | 7% | 4% | 5% | - | 4% | 3% | - | 10% |
+| matmul_tuned-1 | 29% | 23% | - | 1% | - | 2% | 4% | - | 13% |
+| matmul_tuned-3 | 23% | 7% | 4% | 5% | - | 4% | 3% | - | 10% |
+| mandelbrot | 2% | 1% | - | 1% | - | - | - | - | - |
+| plasma | 11% | 7% | 1% | 2% | - | - | - | 1% | 2% |
+| shader-gradient | 2% | 1% | - | 1% | - | - | - | - | - |
+| shader-plasma | 1% | - | - | - | - | - | - | - | - |
+| shader-blobs | - | - | - | - | - | - | - | - | - |
+| shader-julia | - | - | - | - | - | - | - | - | - |
+| shader-ball | - | - | - | - | - | - | - | - | - |
 | shader-lattice | - | - | - | - | - | - | - | - | - |
 
 ## What the SDRAM does
@@ -111,33 +111,33 @@ Shares of the time of a launch, while the display is dark:
 
 | Kernel | Data | Row | Turn | Refresh | Idle | Display | Stores | Merged |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sad | 5% | 1% | - | 1% | 93% | 10% | 4,128 | 100% |
+| sad | 6% | 1% | - | 1% | 92% | 10% | 4,128 | 100% |
 | histogram-1 | 8% | - | - | 1% | 90% | 10% | 0 | - |
-| histogram-2 | 36% | 2% | - | 1% | 60% | - | 256 | 50% |
-| bfs-1 | 9% | 3% | - | 1% | 87% | - | 20 | 100% |
-| bfs-2 | 9% | 5% | - | 1% | 84% | 9% | 212 | 100% |
-| bfs-3 | 23% | 9% | - | 1% | 67% | 11% | 240 | 100% |
-| bfs-4 | 30% | 7% | - | 1% | 62% | 13% | 4 | 100% |
+| histogram-2 | 38% | 2% | - | 1% | 58% | - | 256 | 50% |
+| bfs-1 | 9% | 4% | - | 1% | 86% | - | 20 | 100% |
+| bfs-2 | 9% | 6% | - | 1% | 84% | 9% | 212 | 100% |
+| bfs-3 | 24% | 9% | - | 1% | 66% | 11% | 240 | 100% |
+| bfs-4 | 31% | 7% | - | 1% | 61% | 7% | 4 | 100% |
 | bfs-5 | 7% | 2% | - | 1% | 90% | 12% | 0 | - |
 | scan | 6% | - | - | 1% | 92% | 10% | 1,024 | 100% |
-| scan_shuffle | 22% | 1% | - | 1% | 76% | 13% | 1,024 | 100% |
+| scan_shuffle | 22% | 1% | - | 1% | 75% | 7% | 1,024 | 100% |
 | bitonic | 3% | - | - | 1% | 96% | 10% | 1,024 | 100% |
-| bitonic_shuffle | 6% | - | - | 1% | 92% | 12% | 512 | 100% |
-| sobel | 18% | 1% | - | 1% | 80% | 10% | 8,192 | 100% |
-| raster-1 | 9% | 5% | - | 1% | 85% | 3% | 102 | 100% |
-| raster-2 | 12% | 4% | - | 1% | 83% | 10% | 16,384 | 100% |
+| bitonic_shuffle | 7% | - | - | 1% | 92% | 8% | 512 | 100% |
+| sobel | 19% | 1% | - | 1% | 79% | 10% | 8,192 | 100% |
+| raster-1 | 9% | 5% | - | 1% | 85% | 2% | 102 | 100% |
+| raster-2 | 13% | 4% | - | 1% | 81% | 10% | 16,384 | 100% |
 | sphere_trace | 2% | 1% | - | 1% | 96% | 10% | 1,728 | 100% |
-| gradient | 19% | - | - | 1% | 80% | 11% | 2,048 | 100% |
-| matmul-1 | 12% | 2% | - | 1% | 85% | 10% | 2,048 | 100% |
+| gradient | 19% | 1% | - | 1% | 79% | 11% | 2,048 | 100% |
+| matmul-1 | 14% | 2% | - | 1% | 83% | 10% | 2,048 | 100% |
 | matmul-3 | 38% | 3% | - | 1% | 58% | 11% | 2,048 | 100% |
-| matmul_tuned-1 | 13% | 2% | - | 1% | 84% | 10% | 2,048 | 100% |
+| matmul_tuned-1 | 14% | 2% | - | 1% | 82% | 10% | 2,048 | 100% |
 | matmul_tuned-3 | 38% | 3% | - | 1% | 58% | 11% | 2,048 | 100% |
 | mandelbrot | 2% | - | - | 1% | 97% | 10% | 2,048 | 100% |
 | plasma | 12% | - | - | 1% | 87% | 11% | 2,048 | 100% |
-| shader-gradient | 64% | 10% | - | 1% | 25% | 11% | 13,824 | 100% |
-| shader-plasma | 18% | 3% | - | 1% | 79% | 10% | 13,824 | 100% |
+| shader-gradient | 68% | 11% | - | 1% | 20% | 11% | 13,824 | 100% |
+| shader-plasma | 18% | 3% | - | 1% | 78% | 10% | 13,824 | 100% |
 | shader-blobs | 15% | 2% | - | 1% | 82% | 10% | 13,824 | 100% |
-| shader-julia | 9% | 2% | - | 1% | 87% | 10% | 13,824 | 100% |
+| shader-julia | 10% | 2% | - | 1% | 87% | 10% | 13,824 | 100% |
 | shader-ball | 9% | 1% | - | 1% | 88% | 10% | 13,824 | 100% |
 | shader-lattice | 1% | - | - | 1% | 97% | 10% | 13,824 | 100% |
 
@@ -147,32 +147,32 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 
 | Kernel | Instructions |
 | :--- | :--- |
-| sad | 46: `MAX.i32 v5, v5, v6` 2%<br>70: `MAX.i32 v5, v5, v6` 2%<br>58: `MAX.i32 v5, v5, v6` 1% |
-| histogram-1 | 17: `ATOM_ADD.u32.lds sr_zero, [v2 + sr_zero + 0], c_one` 43%<br>15: `LD.u8.glob v2, [s2 + v0 + 0]` 13%<br>19: `SUB.u32 s5, s5, c_one` 7% |
-| histogram-2 | 5: `LD.b32.glob v2, [s0 + v1 + 0]` 30%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 14%<br>8: `ST.u8.glob [s1 + v0 + 0], v2` 12% |
-| bfs-1 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 14%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 10%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 8% |
-| bfs-2 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 18%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 16%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 12% |
-| bfs-3 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 17%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 12%<br>31: `SETEXEC s11` 7% |
-| bfs-4 | 22: `LD.b32.glob v4, [s1 + v2 + 0]` 15%<br>24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 14%<br>26: `SAVEXEC s11, p3, 4` 6% |
-| bfs-5 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 22%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 15%<br>21: `SAVEXEC s10, p2, 12` 7% |
-| scan | 24: `BRA.nz s5, -14` 7%<br>7: `LD.b32.glob v3, [s0 + v0 + 0]` 4%<br>45: `BRA.nz s4, -16` 4% |
-| scan_shuffle | 5: `LD.b32.glob v1, [s0 + v0 + 0]` 8%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 6%<br>36: `ST.b32.glob [s1 + v0 + 0], v2` 4% |
-| bitonic | 31: `LD.b32.lds v1, [v7 + sr_zero + 0]` 8%<br>46: `BRA.nz s8, -23` 7%<br>32: `LD.b32.lds v2, [v8 + sr_zero + 0]` 6% |
-| bitonic_shuffle | 65: `LD.b32.lds v4, [v5 + sr_zero + 0]` 14%<br>64: `BAR` 5%<br>48: `ST.b32.glob [s1 + v0 + 0], v3` 2% |
-| sobel | 31: `LD.b32.glob v7, [s0 + v8 + 0]` 2%<br>39: `ST.b32.lds [v2 + sr_zero + 0], v9` 2%<br>57: `LD.b32.lds v12, [v10 + s18 + 152]` 2% |
-| raster-1 | 21: `ATOM_ADD.u32.glob v7, [s1 + v8 + 0], c_one` 24%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 6%<br>17: `SAVEXEC s5, p1, 13` 5% |
-| raster-2 | 47: `LD.b32.glob s23, [s0 + s13 + 32]` 1%<br>34: `LD.b32.glob s12, [s8 + sr_zero + 0]` 1%<br>51: `LD.b32.glob s26, [s0 + s13 + 44]` 1% |
-| sphere_trace | 48: `PACK.u32.h16 v11, v14, v14` 2%<br>60: `SAVEXEC s13, p3, 3` 2%<br>62: `SUB.u32 s14, s14, c_one` 1% |
-| gradient | 0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 9%<br>23: `ST.b32.glob [s4 + v7 + 0], v5` 8%<br>1: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 7% |
-| matmul-1 | 21: `LD.b32.glob v9, [s1 + v5 + 0]` 16%<br>20: `LD.b32.glob v8, [s0 + v3 + 0]` 11%<br>25: `SUB.i32 s5, s5, c_one` 8% |
-| matmul-3 | 0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 9%<br>22: `ST.b32.glob [s6 + v10 + 0], v3` 7%<br>9: `LD.b32.glob v2, [s0 + v5 + 0]` 6% |
-| matmul_tuned-1 | 17: `LD.b32.glob v5, [v2 + s8 + 0]` 18%<br>18: `LD.b32.glob v6, [v3 + s9 + 0]` 16%<br>20: `ADD.i32 s8, s8, c_four` 16% |
-| matmul_tuned-3 | 0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 9%<br>22: `ST.b32.glob [s6 + v10 + 0], v3` 7%<br>9: `LD.b32.glob v2, [s0 + v5 + 0]` 6% |
-| mandelbrot | 21: `SAVEXEC s8, p1, 7` 2%<br>22: `ADD.q8_24 v4, v4, v4` 2%<br>24: `SUB.q8_24 v4, v6, v7` 2% |
-| plasma | 46: `ST.b32.glob [s9 + v14 + 0], v12` 7%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 5%<br>1: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 1% |
-| shader-gradient | 27: `ST.b32.glob [s0 + v0 + 0], v2` 12%<br>4: `LD.b32.const s3, [sr_zero + sr_zero + 0]` 2% |
-| shader-plasma | 77: `ST.b32.glob [s0 + v0 + 0], v7` 3% |
-| shader-blobs | 121: `ST.b32.glob [s0 + v0 + 0], v6` 3% |
-| shader-julia | 74: `ST.b32.glob [s0 + v0 + 0], v10` 4% |
-| shader-ball | 161: `ST.b32.glob [s0 + v0 + 0], v18` 2% |
+| sad | 103: `SHR.u32 s14, s14, c_one` 1% |
+| histogram-1 | 20: `BRA.nz s5, -6` 49%<br>15: `LD.u8.glob v2, [s2 + v0 + 0]` 11%<br>29: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 5% |
+| histogram-2 | 7: `MIN.u32 v2, v2, s2` 18%<br>5: `LD.b32.glob v2, [s0 + v1 + 0]` 17%<br>8: `ST.u8.glob [s1 + v0 + 0], v2` 12% |
+| bfs-1 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 16%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 10%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 9% |
+| bfs-2 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 19%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 16%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 12% |
+| bfs-3 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 13%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 9%<br>31: `SETEXEC s11` 7% |
+| bfs-4 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 12%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 11%<br>31: `SETEXEC s11` 7% |
+| bfs-5 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 23%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 15%<br>21: `SAVEXEC s10, p2, 12` 7% |
+| scan | 24: `BRA.nz s5, -14` 7%<br>45: `BRA.nz s4, -16` 5%<br>7: `LD.b32.glob v3, [s0 + v0 + 0]` 4% |
+| scan_shuffle | 5: `LD.b32.glob v1, [s0 + v0 + 0]` 9%<br>36: `ST.b32.glob [s1 + v0 + 0], v2` 5%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 3% |
+| bitonic | 46: `BRA.nz s8, -23` 10%<br>31: `LD.b32.lds v1, [v7 + sr_zero + 0]` 7%<br>32: `LD.b32.lds v2, [v8 + sr_zero + 0]` 7% |
+| bitonic_shuffle | 65: `LD.b32.lds v4, [v5 + sr_zero + 0]` 14%<br>64: `BAR` 6%<br>48: `ST.b32.glob [s1 + v0 + 0], v3` 2% |
+| sobel | 31: `LD.b32.glob v7, [s0 + v8 + 0]` 3%<br>61: `LD.b32.lds v13, [v10 + s18 + 144]` 2%<br>57: `LD.b32.lds v12, [v10 + s18 + 152]` 2% |
+| raster-1 | 21: `ATOM_ADD.u32.glob v7, [s1 + v8 + 0], c_one` 25%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 6%<br>17: `SAVEXEC s5, p1, 13` 5% |
+| raster-2 | 108: `LD.b32.lds v16, [v6 + sr_zero + 1792]` 1%<br>106: `LD.b32.lds v16, [v6 + sr_zero + 768]` 1%<br>109: `ST.b32.glob [s5 + v7 + 3072], v16` 1% |
+| sphere_trace | 48: `PACK.u32.h16 v11, v14, v14` 2%<br>62: `SUB.u32 s14, s14, c_one` 2%<br>60: `SAVEXEC s13, p3, 3` 2% |
+| gradient | 23: `ST.b32.glob [s4 + v7 + 0], v5` 13%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 5%<br>1: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 3% |
+| matmul-1 | 21: `LD.b32.glob v9, [s1 + v5 + 0]` 13%<br>20: `LD.b32.glob v8, [s0 + v3 + 0]` 10%<br>25: `SUB.i32 s5, s5, c_one` 5% |
+| matmul-3 | 9: `LD.b32.glob v2, [s0 + v5 + 0]` 11%<br>22: `ST.b32.glob [s6 + v10 + 0], v3` 6%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 4% |
+| matmul_tuned-1 | 20: `ADD.i32 s8, s8, c_four` 18%<br>17: `LD.b32.glob v5, [v2 + s8 + 0]` 15%<br>18: `LD.b32.glob v6, [v3 + s9 + 0]` 13% |
+| matmul_tuned-3 | 9: `LD.b32.glob v2, [s0 + v5 + 0]` 11%<br>22: `ST.b32.glob [s6 + v10 + 0], v3` 6%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 4% |
+| mandelbrot | 21: `SAVEXEC s8, p1, 7` 2%<br>18: `FMA.q8_24.rnd v7, v5, v5, sr_zero, 24` 2%<br>17: `FMA.q8_24.rnd v6, v4, v4, sr_zero, 24` 2% |
+| plasma | 46: `ST.b32.glob [s9 + v14 + 0], v12` 8%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 3%<br>1: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 1% |
+| shader-gradient | 26: `OR.u32 v2, v2, s5` 2%<br>30: `BRA.nz s12, -8` 2%<br>23: `ADD.i32 v3, s12, v1` 1% |
+| shader-plasma | - |
+| shader-blobs | - |
+| shader-julia | - |
+| shader-ball | - |
 | shader-lattice | - |

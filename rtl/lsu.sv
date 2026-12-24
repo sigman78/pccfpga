@@ -18,7 +18,7 @@ module lsu
   import isa_pkg::*, core_pkg::*, target_pkg::*;
 #(
     parameter target_t T = DEFAULT_TARGET,
-    parameter int unsigned SLOTS = 4,
+    parameter int unsigned SLOTS = 8,
     localparam int unsigned LANES = T.phys_lanes,
     localparam int unsigned SLOT_BITS = $clog2(SLOTS),
     localparam int unsigned BUS_WIDTH = T.mem_bus_width
