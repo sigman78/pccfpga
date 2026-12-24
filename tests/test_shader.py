@@ -212,6 +212,19 @@ def test_the_unit_recovers_from_a_fault(tmp_path):
     assert result.images[0] == simulate(SHADERS["gradient"], 320, 240, 9)[0]
 
 
+def test_plasma_has_no_block_in_the_middle():
+    """Squares below 2**-14 count as 0, which once gave 4 x 4 pixels in the middle one color."""
+    width, height = 320, 240
+    pixels, _ = simulate(SHADERS["plasma"], width, height)
+
+    def jump(at: int, other: int) -> int:
+        shifts = (0, 8, 16)
+        return max(abs((pixels[at] >> n & 255) - (pixels[other] >> n & 255)) for n in shifts)
+
+    middle = [y * width + x for y in range(112, 128) for x in range(152, 168)]
+    assert max(jump(at, at + step) for at in middle for step in (1, width)) <= 30
+
+
 TWO = 2  # cores
 
 

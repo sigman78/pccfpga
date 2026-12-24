@@ -210,17 +210,24 @@ class Toy(Kernel):
         self.ADD.i32(x, self._position, lanes)
         return x
 
-    def x(self) -> Reg:
-        """x of the pixel, f16, in the unit of `y`: 0 in the middle, larger to the right."""
+    def x(self, scale: float = 1) -> Reg:
+        """x of the pixel, f16, in the unit of `y`: 0 in the middle, larger to the right.
+
+        `scale` multiplies it, at no cost.
+        """
         column, x = self.column(), self.vreg("f16")
         self.CVT.f16.i32(x, column)
-        middle = self.number(-(self.width - 1) / 2 / self.height)
-        self.FMA.f16(x, x, self.number(1 / self.height), middle)
+        middle = self.number(-scale * (self.width - 1) / 2 / self.height)
+        self.FMA.f16(x, x, self.number(scale / self.height), middle)
         self.free(column)
         return x
 
     def length(self, square: Reg) -> Reg:
-        """The square root of an f16. At 0 the product is NaN, and MAX makes it 0 (ISA-072)."""
+        """The square root of an f16. At 0 the product is NaN, and MAX makes it 0 (ISA-072).
+
+        A `square` below 2**-14 counts as 0 (ISA-071). The pixels in the middle have less than that,
+        so take the squares of larger coordinates: `x(scale=8)`.
+        """
         root = self.vreg("f16")
         self.SFU.f16.rsq(root, square)
         self.FMA.f16(root, square, root, C.sr_zero)

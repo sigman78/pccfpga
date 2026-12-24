@@ -45,7 +45,7 @@ upper bounds.
 | mandelbrot | 86,490 | - | -1% | - | - | - | - | - | - | +4% | +6% |
 | plasma | 13,200 | - | -2% | -1% | - | - | - | - | - | +1% | +1% |
 | shader-gradient | 15,303 | -1% | - | -1% | - | +3% | - | - | -6% | - | +1% |
-| shader-plasma | 57,286 | - | - | - | - | +2% | +1% | - | - | +1% | +1% |
+| shader-plasma | 57,451 | - | - | - | - | +2% | +1% | - | - | +1% | +1% |
 | shader-blobs | 68,607 | -1% | - | - | - | +3% | +1% | - | - | +1% | +1% |
 | shader-julia | 106,596 | - | - | - | - | +4% | - | - | - | +1% | +2% |
 | shader-ball | 110,053 | - | - | +1% | - | +2% | +1% | - | - | - | +1% |
@@ -72,7 +72,7 @@ upper bounds.
 | mandelbrot | 86,490 | - | -1% | - | -1% |
 | plasma | 13,200 | - | -3% | -1% | -3% |
 | shader-gradient | 15,303 | +6% | -1% | -1% | -1% |
-| shader-plasma | 57,286 | +3% | - | - | +1% |
+| shader-plasma | 57,451 | +2% | - | - | +1% |
 | shader-blobs | 68,607 | +3% | - | - | +1% |
 | shader-julia | 106,596 | +4% | - | - | - |
 | shader-ball | 110,053 | +2% | +1% | +1% | +1% |
@@ -101,7 +101,7 @@ Compared with the real unit, also with an image.
 | mandelbrot | 86,573 | - | - | - | - |
 | plasma | 13,336 | - | -1% | -1% | -1% |
 | shader-gradient | 17,275 | +2% | - | - | -14% |
-| shader-plasma | 59,260 | +2% | - | -1% | -3% |
+| shader-plasma | 60,360 | - | - | -1% | -4% |
 | shader-blobs | 70,523 | +2% | - | -1% | -2% |
 | shader-julia | 107,166 | +4% | - | - | - |
 | shader-ball | 110,775 | +1% | - | - | -1% |

@@ -24,19 +24,21 @@ def gradient(t: Toy) -> Reg:
 
 def plasma(t: Toy) -> Reg:
     """Three moving waves are added: along x, along y and around the middle."""
+    scale = 8  # or the squares in the middle would count as 0
     with t.setup():
         along_y = t.sreg("f16")
         t.FMA.f16(along_y, t.y, t.number(1.25), t.phase(0.11))
         t.SFU.f16.sin(along_y, along_y)
         y_square = t.sreg("f16")
-        t.FMA.f16(y_square, t.y, t.y, C.sr_zero)
-    x, square = t.x(), t.vreg("f16")
+        t.FMA.f16(y_square, t.y, t.number(scale), C.sr_zero)
+        t.FMA.f16(y_square, y_square, y_square, C.sr_zero)
+    x, square = t.x(scale), t.vreg("f16")
     t.FMA.f16(square, x, x, y_square)
     distance = t.length(square)
     wave, angle = t.vreg("f16"), t.vreg("f16")
-    t.FMA.f16(angle, x, t.number(1.5), t.phase(0.17))
+    t.FMA.f16(angle, x, t.number(1.5 / scale), t.phase(0.17))
     t.SFU.f16.sin(wave, angle)
-    t.FMA.f16(angle, distance, t.number(-3.0), t.phase(0.31))
+    t.FMA.f16(angle, distance, t.number(-3.0 / scale), t.phase(0.31))
     t.SFU.f16.sin(angle, angle)
     t.ADD.f16(wave, wave, along_y)
     t.ADD.f16(wave, wave, angle)
