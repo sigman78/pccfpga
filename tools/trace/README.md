@@ -65,21 +65,27 @@ just trace memory --space glob --pattern scalar --pattern uniform
 - Lane 0 is on the left in text, and at the top in the report.
 
 ## Estimated cycles
-`cost` replays the trace on a simple core with the costs in `spec/costs.yaml` (SIM-014). Those of `ecp5_85f`
-are measured on the RTL (DEC-077). Small loops without memory come out within about 10% of the RTL, or 20% with
-`BRA`. Use estimates to compare kernels, targets and ideas, not as a speed.
+`cost` replays the trace on a model of the core (`tools/trace/replay.py`) with the costs in `spec/costs.yaml`
+(SIM-014). The model follows the stages of the RTL. Every launch of the 15 kernels and 6 shaders comes out
+within 2% of the RTL with its SDRAM, and with a memory that always takes the same time, each beat of the test
+programs is in the same cycle (`tests/test_replay.py`).
 
-- **The model:** one pipeline takes one instruction at a time, from the warp that is ready first. A warp waits
-  for the registers, predicates and `EXEC` that its next instruction reads. Workgroups launch as space becomes
-  free, as in SIM-010.
-- **Beats** are how long an instruction keeps the pipeline busy. Bank conflicts, several lines, shared
-  multipliers and a third vGPR add beats.
-- **Waits** are cycles in which no warp could issue. They are charged to the instruction whose result was
-  late. Latency that other warps hide does not appear.
-- **Not modeled:** instruction fetch, the time to launch a workgroup, and loads that hit a line which is still
-  on its way. The memory unit of the RTL serves one lane per cycle, and the model does not know that
-  (ISS-044). A second pipeline can be tried only as `scalar_pipe`, which is its best case.
-- **Your own idea:** add a profile to `spec/costs.yaml`. It may change costs and target parameters.
+- **Fetch:** a warp gets an instruction every 6 cycles at best, has at most 4 of them on their way, and fetches
+  nothing behind a branch until that is decided.
+- **Choice:** the warps take turns. The next instruction of a warp waits for the registers and predicates that
+  it uses, and an access also for one of the 4 places in the memory unit.
+- **Beats** are how long an instruction keeps the pipeline busy. A third register can add some.
+- **Memory unit:** it serves one lane after the other, in the order of the instructions. A miss requests its
+  line word by word and copies it, and an `ATOM_ADD` holds up everything behind it. A result waits for a gap in
+  the pipeline, and stops the pipeline after 8 cycles without one.
+- **SDRAM:** one word at a time, more for another row, and a queue that can be full.
+- **Waits** are cycles in which no warp could issue. Each belongs to one cause: a result (`alu`, `memory` and so
+  on), `fetch`, `branch`, `slots` (no place in the memory unit), `write` (the pipeline stopped for a memory
+  result) or `launch` (the start and the end). Latency that other warps hide does not appear.
+- **Not modeled:** the display, which makes kernels up to 13% slower, and single refreshes of the SDRAM.
+- **Your own idea:** try it with `--set`, as in `just trace cost sad --set slots=8`, or add a profile to
+  `spec/costs.yaml`. For the changes in `docs/targets/ecp5/limits.md`, the model says the same as the changed RTL
+  within 1 point in the mean and 6 at most. It cannot say what a change costs in LUTs or in MHz.
 
 ## Memory accesses
 | Pattern | Addresses of the active lanes |

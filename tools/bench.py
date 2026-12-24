@@ -6,7 +6,7 @@ just bench --profile four_lanes with other costs or hardware
 just bench --measure            also run them on the RTL, and show what limits them there
 just bench --board PORT         the same on the board
 
-Times and occupancy are estimates from the assumed costs in spec/costs.yaml (SIM-014). Next to the
+Times and occupancy are estimates from the costs in spec/costs.yaml (SIM-014). Next to the
 page, a .md file has the main results as tables, and a .json file has all data.
 """
 
@@ -22,11 +22,12 @@ from sim.isa import load
 from sim.target import DEFAULT_TARGET
 from tools import measure, usage
 from tools.page import markdown_table, open_page, write_page
-from tools.trace.cost import CostAnalysis, Issue, load_costs
+from tools.trace.cost import CostAnalysis, load_costs
 from tools.trace.listing import GROUP_OF, GROUPS
 from tools.trace.memory import PATTERNS, Group, address_map
 from tools.trace.profile import Profile
 from tools.trace.reader import Program, Trace, warp_name
+from tools.trace.replay import Issue
 from tools.usage import EXAMPLE_SIZE, Usage
 
 COLUMNS = 300
@@ -35,10 +36,10 @@ GROUP_NAMES = [name for name, *_ in GROUPS]
 # What a resident warp does at any time, and the causes in the cost model that count as each.
 STATES = {
     "issuing": (),
-    "memory": ("memory", "lds", "const"),
+    "memory": ("memory", "lds", "const", "slots", "write"),
     "math": ("alu", "multiply", "f16", "sfu"),
     "barrier": ("barrier",),
-    "control": ("branch", "exec"),
+    "control": ("branch", "exec", "fetch", "launch"),
     "queued": (),
 }
 STATE_OF = {cause: state for state, causes in STATES.items() for cause in causes}
@@ -274,7 +275,7 @@ def summary(data: dict) -> str:
     parts = [
         "# Kernel bench\n",
         f"{len(names)} kernels. Cycles and times are estimates for the cost profile "
-        f"{data['profile']} at {data['mhz']} MHz. The costs are guesses (spec/costs.yaml).",
+        f"{data['profile']} at {data['mhz']} MHz (spec/costs.yaml).",
         f"{data['sizes']}\n"
         "Shares are fractions of 1. The JSON file with the same name has all data.\n",
         "## What the kernels do\n",
@@ -294,7 +295,8 @@ def summary(data: dict) -> str:
         *(measured_text(data["measured"]) if data["measured"] else []),
         "## What resident warps do\n",
         "Share of the time of all resident warps. queued: ready, but another warp issues. "
-        "memory, math, barrier, control: what the warp waits for.\n",
+        "memory, math, barrier, control: what the warp waits for. control: its next "
+        "instruction.\n",
         markdown_table(["kernel", *data["states"]], waits),
         "## Most expensive instructions\n",
         markdown_table(["kernel", "pc", "time", "instruction"], spent),

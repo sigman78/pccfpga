@@ -18,8 +18,14 @@ from tools.trace.reader import Trace
 
 # The arithmetic in these tests uses these numbers, whatever spec/costs.yaml says.
 OCCUPANCY = {"scalar": 1, "third_vgpr": 1, "iterations": 4}
-LATENCY = {"alu": 2, "multiply": 5, "f16": 4, "sfu": 6, "lds": 3, "const": 3, "l1_hit": 4}
-LATENCY |= {"memory": 30, "branch": 3, "exec": 2, "barrier": 2}
+LATENCY = {"alu": 10, "multiply": 10, "f16": 10, "sfu": 10, "lds": 22, "const": 22, "l1_hit": 22}
+LATENCY |= {"memory": 51, "branch": 12, "exec": 12, "barrier": 13}
+CORE = {"fetch": 6, "entries": 4, "slots": 4, "atomic": 7, "whole_lines": 0, "hold": 8}
+CORE |= {"store_waits": 1, "transfer": 1.5, "row": 5, "queue": 36}
+# A launch numbers its threads, 8 at least, and the first beat comes 13 cycles later. It ends 11
+# cycles after the last beat.
+END = 11
+START = 8 + 13 + END
 
 
 def fixed(name="ecp5_85f"):
@@ -30,6 +36,7 @@ def fixed(name="ecp5_85f"):
         target=load_targets()[name],
         occupancy=OCCUPANCY,
         latency=LATENCY,
+        core=CORE,
     )
 
 
@@ -46,64 +53,67 @@ def estimate(tmp_path, source, profile="ecp5_85f", costs=None, **options):
 @pytest.mark.parametrize(
     ("source", "block", "cycles", "waits"),
     [
-        # MOVI 0-1, its result after 2 more, ADD 3-4, EXIT 4-5
-        ("MOVI s0, 1\nADD.u32 s1, s0, c_one\nEXIT", (8, 1), 5, {"alu": 2}),
-        # MOVI 0-4, ADD 6-10, EXIT 10-11
-        ("MOVI v0, 1\nADD.u32 v1, v0, c_one\nEXIT", (8, 1), 11, {"alu": 2}),
-        # A second warp fills the gap: 4 vector instructions of 4 beats, and 2 EXIT
-        ("MOVI v0, 1\nADD.u32 v1, v0, c_one\nEXIT", (16, 1), 18, {}),
-        # The two do not depend on each other
-        ("MOVI v0, 1\nMOVI v1, 2\nEXIT", (8, 1), 9, {}),
-        # MOVI overwrites v0 without reading it, and so does not wait: 3 of 4 beats and EXIT
-        ("MOVI v0, 1\nMOVI v0, 2\nMOVI v0, 3\nEXIT", (8, 1), 13, {}),
-        # LD 3-4 is done at 42. MOVI 4-5 is faster, but its result waits its turn: ADD 42-43
+        # MOVI 21-22, its result after 10 more, ADD 32-33. EXIT waits for all before it: 43-44
+        ("MOVI s0, 1\nADD.u32 s1, s0, c_one\nEXIT", (8, 1), 55, {"alu": 20}),
+        # MOVI 21-25, ADD 35-39, EXIT 49-50
+        ("MOVI v0, 1\nADD.u32 v1, v0, c_one\nEXIT", (8, 1), 61, {"alu": 20}),
+        # A second warp fills the gaps: MOVI 29-33 and 33-37, ADD 43-47 and 47-51, EXIT 57 and 61
+        ("MOVI v0, 1\nADD.u32 v1, v0, c_one\nEXIT", (16, 1), 73, {"alu": 15, "launch": 8}),
+        # The two do not depend on each other, but the second is fetched 6 cycles after the first
+        ("MOVI v0, 1\nMOVI v1, 2\nEXIT", (8, 1), 53, {"fetch": 2, "alu": 10}),
+        # MOVI does not read v0, but the writes must stay in order: 21-25, 35-39, 49-53, EXIT 63-64
+        ("MOVI v0, 1\nMOVI v0, 2\nMOVI v0, 3\nEXIT", (8, 1), 75, {"alu": 30}),
+        # LD 32-33. The cache is empty from 132 on, and so the line is requested then. A row opens
+        # in 5 cycles, 8 words take 12, and 18 later the last one can be copied. The result comes 10
+        # after that: MOVI 177-178, ADD 188-189, EXIT 199-200
         (
             f"MOVI s0, {BASE}\nLD.b32.glob s1, [s0 + sr_zero + 0]\nMOVI s1, 1\n"
             "ADD.u32 s2, s1, c_one\nEXIT",
             (8, 1),
-            44,
-            {"alu": 2, "memory": 37},
+            211,
+            {"alu": 30, "memory": 144},
         ),
-        # BRA 0-1, then 3 cycles
-        ("BRA .on\n.on:\nEXIT", (8, 1), 5, {"branch": 3}),
-        # CMP 0-4, SAVEXEC 6-7, NOP after 2 more 9-10, SETEXEC 10-11, EXIT 13-14
+        # A jump does not stop the warp: BRA 21-22. Only EXIT waits until it is finished: 32-33
+        ("BRA .on\n.on:\nEXIT", (8, 1), 44, {"alu": 10}),
+        # CMP 21-25, SAVEXEC 35-36, NOP after 12 more 48-49, SETEXEC 54-55, EXIT 67-68
         (
             "CMP.u32.lt p1, sr_lane_id, c_four\nSAVEXEC s0, p1\nNOP\nSETEXEC s0\nEXIT",
             (8, 1),
-            14,
-            {"alu": 2, "exec": 4},
+            79,
+            {"alu": 10, "exec": 24, "fetch": 5},
         ),
-        # Warp 0 waits: BAR 0-1, BAR 1-2, both go on at 4, EXIT 4-5 and 5-6
-        ("BAR\nEXIT", (16, 1), 6, {"barrier": 2}),
-        # LD 3-4. The line takes 30 cycles and 8 transfers of 4 bytes, so ADD 42-43. The next load
-        # hits: LD 43-44, ADD 48-49, EXIT 49-50
+        # Warp 0 waits: BAR 29-30, BAR 30-31, both go on at 44, EXIT 44-45 and 45-46
+        ("BAR\nEXIT", (16, 1), 57, {"barrier": 13, "launch": 8}),
+        # As above: LD 32-33, ADD 177-178. The next load hits: LD 188-189, ADD 211-212, EXIT 222-223
         (
-            f"MOVI s0, {BASE}\nNOP\nNOP\nLD.b32.glob s1, [s0 + sr_zero + 0]\n"
+            f"MOVI s0, {BASE}\nLD.b32.glob s1, [s0 + sr_zero + 0]\n"
             "ADD.u32 s1, s1, c_one\nLD.b32.glob s1, [s0 + sr_zero + 4]\n"
             "ADD.u32 s1, s1, c_one\nEXIT",
             (8, 1),
-            50,
-            {"memory": 42},
+            234,
+            {"alu": 30, "memory": 166},
         ),
     ],
 )
 def test_estimated_cycles(tmp_path, source, block, cycles, waits):
     result = estimate(tmp_path, source, block=block)
+    waits = Counter(waits) + Counter(launch=START)
     assert (result.cycles, dict(result.waits)) == (cycles, waits)
     assert result.busy + result.waits.total() == cycles
     assert result.busy == result.beats_at.total()
-    assert result.waits == Counter(waits) and result.waits_at.total() == sum(waits.values())
+    assert result.waits_at.total() == waits.total() - END  # the end belongs to no instruction
 
 
 def test_a_full_core_delays_the_next_workgroup(tmp_path):
-    """SIM-010: 20 one-warp workgroups, of which 8 fit."""
-    source = "BRA .a\n.a:\nBRA .b\n.b:\nEXIT"
-    assert estimate(tmp_path, source, grid=(8, 1)).waits == Counter()
-    alone = estimate(tmp_path, source, grid=(20, 1), costs=fixed("ecp5_85f"))
-    assert alone.busy == 60
-    one_slot = fixed()
-    one_slot = replace(one_slot, target=replace(one_slot.target, max_warps=1))
-    assert estimate(tmp_path, source, grid=(20, 1), costs=one_slot).waits == {"branch": 120}
+    """SIM-010: 20 workgroups of one warp and one instruction."""
+    many = estimate(tmp_path, "EXIT", grid=(20, 1))
+    one_slot = replace(fixed(), target=replace(fixed().target, max_warps=1))
+    alone = estimate(tmp_path, "EXIT", grid=(20, 1), costs=one_slot)
+    assert many.busy == alone.busy == 20
+    # A workgroup starts 22 cycles after the one before: 10 until its beat, 1 for that, 10 until the
+    # warp has ended, and 1 to see that there is room.
+    assert alone.cycles == 1 + 19 * 22 + START
+    assert many.cycles < alone.cycles / 3
 
 
 @pytest.mark.parametrize(
@@ -114,7 +124,9 @@ def test_a_full_core_delays_the_next_workgroup(tmp_path):
         ("FMA.i32 v0, v1, v2, s0, 0", {"ecp5_85f": 4, "one_fma_unit": 8, "small": 32}),
         ("FMA.i32 v0, v1, v2, v3, 0", {"ecp5_85f": 5, "one_fma_unit": 9, "small": 33}),
         ("FMA.i32 v0, v1, v2, v2, 0", {"ecp5_85f": 4}),
-        ("FMA.i32 s0, s1, s2, s3, 0", {"ecp5_85f": 1, "small": 4}),
+        ("FMA.i32 v0, v1, v1, v2, 0", {"ecp5_85f": 5}),  # v1 is read through both ports
+        ("FMA.i32 v0, v1, s1, v2, 0", {"ecp5_85f": 4}),  # sGPRs have ports of their own
+        ("FMA.i32 s0, s1, s2, s3, 0", {"ecp5_85f": 2, "small": 5}),
         ("SFU.f16.rcp v0, v1", {"ecp5_85f": 4, "reference": 2}),
         ("SFU.f16.rcp s0, s1", {"ecp5_85f": 1, "reference": 1}),
         ("ST.b32.glob [v0 + v1 + 0], v2", {"ecp5_85f": 5}),
@@ -131,13 +143,33 @@ def test_occupancy(small, one_fma_unit, text, beats):
         assert CostModel(Program(words, costs.target), costs).use(0).beats == expected, name
 
 
-def test_conflicts_and_lines_take_beats(tmp_path):
-    """SIM-006: all lanes in one bank need 8 beats, and lanes 32 bytes apart need 8 lines."""
-    source = f"MOVI s0, {BASE}\nMOVI s1, 5\nSHL.u32 v0, sr_lane_id, s1\nMOVI s2, 4\n"
-    lines = source + "ST.b32.glob [s0 + v0 + 0], c_one\nEXIT"
-    assert estimate(tmp_path, lines).beats_at[4] == 8
-    banks = "SHL.u32 v0, sr_lane_id, c_four\nST.b32.lds [v0 + sr_zero + 0], c_one\nEXIT"
-    assert estimate(tmp_path, banks, lds=256).beats_at[1] == 8
+@pytest.mark.parametrize(
+    ("access", "changes", "cycles"),
+    [
+        ("LD.b32.lds v2, [v0 + sr_zero + 0]", {}, 22 + 7 + 3),  # 7 more lanes, and 4 writes
+        ("LD.b32.lds v2, [v0 + sr_zero + 0]", {"whole_lines": 1}, 22 + 3),
+        ("LD.b32.lds v2, [v1 + sr_zero + 0]", {"whole_lines": 1}, 22 + 7 + 3),  # 8 lines
+        ("ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one", {}, 22 + 7 * 7 + 3),
+        ("ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one", {"atomic": 2}, 22 + 7 * 2 + 3),
+    ],
+)
+def test_lanes_are_served_one_after_the_other(tmp_path, access, changes, cycles):
+    """The beats of an access do not depend on its addresses, but its latency does (ISS-044)."""
+    before = [
+        "MOVI s0, 5",
+        "SHL.u32 v0, sr_lane_id, c_two",
+        "SHL.u32 v1, sr_lane_id, s0",
+        "ST.b32.lds [v0 + sr_zero + 0], c_one",
+        "ST.b32.lds [v1 + sr_zero + 0], c_one",
+        *["NOP"] * 30,  # until the launch has emptied the caches, and the stores are done
+    ]
+    source = "\n".join([*before, access, "ADD.u32 v3, v2, c_one", "EXIT"])
+    costs = fixed()
+    for name, value in changes.items():
+        costs = costs.change(name, value)
+    result = estimate(tmp_path, source, lds=256, costs=costs)
+    assert result.beats_at[len(before)] == 4
+    assert result.waits_at[len(before)] == cycles
 
 
 def test_profiles():
@@ -165,6 +197,8 @@ def test_profiles():
         (lambda s: s["profiles"]["ecp5_85f"].update(alu=-1), "whole numbers"),
         (lambda s: s["profiles"]["four_lanes"]["parameters"].update(LDS_BANKS=2), "LDS_BANKS"),
         (lambda s: s["latency"].pop("alu"), "missing or unknown costs"),
+        (lambda s: s["core"].pop("slots"), "missing or unknown costs"),
+        (lambda s: s["profiles"]["ecp5_85f"].update(slots=0), "slots is too small"),
         (lambda s: s["classes"]["alu"].remove("ADD"), "every instruction once"),
         (lambda s: s["classes"].update(magic=["ADD"]), "every instruction once"),
         (lambda s: s["classes"].update(magic=[s["classes"]["alu"].pop()]), "no latency"),

@@ -1,8 +1,8 @@
 # Costs of instructions, for estimates by tools/trace only (SIM-014).
 #
 # Those of ecp5_85f are measured on the RTL (DEC-077): `python -m tools.study_instructions` repeats
-# that and compares. `memory` is measured with the SDRAM of the ULX3S and a core at 75 MHz. The simulator never
-# reads this file. The costs are not in isa.yaml, because they describe an implementation and not the
+# that and compares. `memory` and the bus are those of the ULX3S with its SDRAM and a core at 75 MHz
+# (docs/targets/ecp5/memory.md). The display is not in the model. The simulator never reads this file. The costs are not in isa.yaml, because they describe an implementation and not the
 # ISA: they differ between targets, and changing them does not change any program.
 
 # A profile with the name of a target describes that target. The others are made up, to try out an
@@ -12,7 +12,7 @@
 profiles:
   ecp5_85f: {mhz: 75}
   # The same pipeline. The same DRAM takes more cycles of a faster clock. The clock is a guess.
-  reference: {mhz: 150, memory: 96, third_vgpr: 1}
+  reference: {mhz: 150, memory: 80, transfer: 3.06, row: 10, third_vgpr: 1}
   slow_scalar:  # scalar instructions wait for all beats of a warp, as vector ones do
     {target: ecp5_85f, mhz: 75, scalar: 4}
   scalar_pipe:  # a second pipeline for scalar instructions, at its best: they never delay the other
@@ -24,7 +24,7 @@ profiles:
 
 occupancy:  # beats that an instruction keeps the pipeline busy
   scalar: 1       # scalar and control instructions; vector ones take WARP_SIZE / PHYS_LANES
-  third_vgpr: 2   # extra, to fetch a third vGPR through two read ports (TGT-004)
+  third_vgpr: 2   # extra, if rs1, rs2 and rs3 need three read ports (TGT-004). 1 for scalar ones
   iterations: 4   # beats per multiplication with FMA_MODE = ITER4
 
 latency:  # cycles after the last beat until the result can be used
@@ -33,13 +33,25 @@ latency:  # cycles after the last beat until the result can be used
   multiply: 10    # MUL, MULHI and fixed-point FMA
   f16: 10         # f16 and f16x2 arithmetic, and CVT to or from f16
   sfu: 10
-  lds: 22         # for one lane. The memory unit serves one lane per cycle, which is not modeled
+  lds: 22         # for one lane. Each further lane takes a cycle more, for all accesses
   const: 22       # hit in the CONST cache
   l1_hit: 22
-  memory: 48      # GLOB access that misses, before its lines are transferred
+  memory: 51      # scalar load that misses, with nothing else on the bus
   branch: 12      # until the next instruction of a warp can issue after a branch
   exec: 12        # the same after a write to EXEC without a branch
   barrier: 13     # after the last warp has arrived
+
+core:  # limits and times of the core and of the memory behind it
+  fetch: 6        # cycles from one instruction of a warp to its next, at least
+  entries: 4      # instructions of a warp that have been fetched and are not finished
+  slots: 4        # memory instructions that have been issued and are not finished
+  atomic: 7       # cycles for each lane of an ATOM_ADD
+  whole_lines: 0  # 1: lanes that use the same line are served in one cycle, except for ATOM_ADD
+  hold: 8         # cycles that a memory result waits for a gap, before the pipeline stops for it
+  store_waits: 1  # 0: a store is done without such a gap
+  transfer: 1.53  # cycles of the bus for each word of `MEM_BUS_WIDTH`, with refreshes
+  row: 5          # more, for another row of the SDRAM, or for a store behind a load
+  queue: 36       # requests that can wait for the bus
 
 # The latency that applies to each instruction. Three rules come first: accesses use `lds`, `const`,
 # `l1_hit` or `memory`; arithmetic with f16 or f16x2 uses `f16`; and SAVEXEC or SETEXEC with a target

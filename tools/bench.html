@@ -139,8 +139,8 @@ tr.mean td { font-weight: 600; }
   </section>
   <section id="costs-section">
     <h2>Assumed costs</h2>
-    <p>All of them are guesses from spec/costs.yaml. Instruction fetch is not modeled, a second pipeline
-      only at its best, and a run ends with its last instruction, even if stores are still on their way.</p>
+    <p>The profiles without hardware are guesses (spec/costs.yaml). They change the core that exists, and a
+      second pipeline can be tried only at its best. The display is not in the model.</p>
     <div class="scroll"><table id="costs"></table></div>
   </section>
 </main>
@@ -158,15 +158,16 @@ const time = cycles => {
 };
 const STATE = {
   issuing: ["--ink", "issuing"],
-  memory: ["--load", "waits for a memory result"],
+  memory: ["--load", "waits for the memory unit"],
   math: ["--math", "waits for another result"],
   barrier: ["--flow", "waits at a barrier"],
-  control: ["--lanes", "waits for a branch or EXEC"],
+  control: ["--lanes", "waits for its next instruction"],
   queued: ["--grid", "ready, but another warp issues"],
 };
 const CAUSE = { memory: "GLOB access", lds: "LDS access", const: "CONST access", alu: "simple integer result",
   multiply: "multiplication", f16: "f16 result", sfu: "SFU result", barrier: "barrier",
-  branch: "branch", exec: "write to EXEC" };
+  branch: "branch", exec: "write to EXEC", fetch: "instruction fetch", launch: "start and end",
+  slots: "place in the memory unit", write: "gap to write a memory result" };
 
 function legend(id, items) {
   $(id).replaceChildren(...items.map(([color, text, title]) => {
