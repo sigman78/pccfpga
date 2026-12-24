@@ -57,7 +57,7 @@ No parameter changes the arithmetic. Every physical lane has a multiplier for `u
 <!-- gen:params_external -->
 | Parameter | Values | Simulator | Description |
 | :--- | :--- | :--- | :--- |
-| `L1_MODE` | `BYPASS`, `DM_2KB`, `DM_4KB` | — | Direct-mapped L1 data cache. `DM_*`: this size for `GLOB` and again for `CONST`. `BYPASS`: 2 KB for `CONST`, and loads from `GLOB` always miss |
+| `L1_MODE` | `BYPASS`, `DM_2KB`, `DM_4KB`, `SA_4KB` | — | L1 data cache. `DM_*`: direct-mapped, this size for `GLOB` and again for `CONST`. `SA_4KB`: 4 KB in two ways for `GLOB`, and 2 KB direct-mapped for `CONST` (DEC-105). `BYPASS`: 2 KB for `CONST`, and loads from `GLOB` always miss |
 | `MEM_BUS_WIDTH` | `32`, `64`, `128` | — | External AXI/Wishbone memory bus width in bits (matches the board's memory controller) |
 | `COALESCE_LINE_BYTES` | `16`, `32`, `64` | Counters | Line size of the L1 cache, and of the coalescing ratio (SIM-006). The LSU does not merge lanes in `GLOB` (ISS-044) |
 <!-- /gen -->
@@ -92,7 +92,7 @@ The parameters describe more than `rtl/` can build today:
 | `IMEM_DEPTH` | `1024` (8 KB, 4 EBRs) | `1024` (8 KB, 2 BRAMs) |
 | `LDS_BYTES` | `16384` (16 KB, 8 EBRs) | `16384` (16 KB, 4 BRAMs) |
 | `LDS_BANKS` | `4` | `8` |
-| `L1_MODE` | `DM_2KB` | `DM_4KB` |
+| `L1_MODE` | `SA_4KB` | `DM_4KB` |
 | `MEM_BUS_WIDTH` | `32` | `64` |
 | `COALESCE_LINE_BYTES` | `32` | `64` |
 | Target $F_{max}$ (MHz) | 60–90 | 120–180 |

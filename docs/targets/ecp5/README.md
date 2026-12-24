@@ -41,12 +41,13 @@ Blocks that Yosys used, with one write and one read port **[M]**:
 | Memory | EBRs | Used for in `ecp5_85f` |
 | :--- | ---: | :--- |
 | `512x32`, 4 byte enables | 1 | One copy of the sGPRs |
-| `1024x32`, 4 byte enables | 2 | The cache, with its halves for `GLOB` and `CONST`, and each of the 4 banks of `LDS` |
+| `1024x32`, 4 byte enables | 2 | Each of the 4 banks of `LDS` |
+| `2048x32`, 4 byte enables | 4 | The cache: 2 ways of 2 KB for `GLOB`, and 2 KB for `CONST` (DEC-105). A quarter is unused |
 | `1024x32`, 4 byte enables | 2 | One copy of the vGPRs of one physical lane, for the even or the odd beats (2 lanes of the warp x 512) |
 | `1024x64` | 4 | Instruction memory |
 
-Together: 16 for vGPRs (2 physical lanes, 2 copies, even and odd beats), 2 for sGPRs, 8 for `LDS`, 2 for
-the cache and 4 for instructions. The tables of the `SFU` take the other 8 of the 40, 4 for each physical lane (DEC-100).
+Together: 16 for vGPRs (2 physical lanes, 2 copies, even and odd beats), 2 for sGPRs, 8 for `LDS`, 4 for
+the cache and 4 for instructions. The tables of the `SFU` take the other 8 of the 42, 4 for each physical lane (DEC-100).
 
 ### Write block RAM like this
 ```systemverilog
@@ -167,6 +168,8 @@ counters.
   (68.1 / 73.2 / 76.7), with 35,918 LUTs, 17,134 flip-flops, 52 EBRs and 24 multipliers.
 - **Without it (DEC-104, the default),** two cores need 69,150 LUTs (83%) and 32,409 flip-flops, and 7 of 8 placements reach
   every clock (73.8 / 78.9 / 80.5).
+- **With two ways in the cache for `GLOB` (DEC-105),** two cores need 69,937 LUTs (84%), 32,501 flip-flops, 105 EBRs and 48
+  multipliers. All 8 placements reach every clock (76.9 / 79.2 / 83.5). The tag comparison is not among the slowest paths.
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement

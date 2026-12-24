@@ -8,7 +8,8 @@ package target_pkg;
   typedef enum logic [1:0] {
     L1_MODE_BYPASS = 2'd0,
     L1_MODE_DM_2KB = 2'd1,
-    L1_MODE_DM_4KB = 2'd2
+    L1_MODE_DM_4KB = 2'd2,
+    L1_MODE_SA_4KB = 2'd3
   } l1_mode_e;
 
   // One hardware build. docs/fpga_target_profiles.md explains the parameters.
@@ -33,7 +34,7 @@ package target_pkg;
     imem_depth: 1024,
     lds_bytes: 16384,
     lds_banks: 4,
-    l1_mode: L1_MODE_DM_2KB,
+    l1_mode: L1_MODE_SA_4KB,
     mem_bus_width: 32,
     coalesce_line_bytes: 32
   };

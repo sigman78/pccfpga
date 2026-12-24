@@ -122,8 +122,7 @@ For a trace of `just rtl-trace`, the report begins with a time line. It has one 
 
 - **Read-only** is the share of loads whose bytes the launch never writes. If such a load is scalar or
   uniform, `CONST` could hold its data.
-- **Hits** come from a direct-mapped L1 of the target (`L1_MODE`), in the order of the trace, as DEC-078
-  describes it.
+- **Hits** come from the L1 of the target (`L1_MODE`), in the order of the trace, as DEC-078 and DEC-105 describe it.
 - **Refetched** lines are those that their place in the cache had lost just before, to a line that now has to be
   fetched again as well. If many are, the cache thrashes. The last table says which instructions replace each other's
   lines. The hardware counts the same (DEC-101), also with two cores, where the warps come in another order than in a

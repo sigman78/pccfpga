@@ -267,6 +267,14 @@ def test_direct_mapped_cache():
     assert not any(LineCache(0, 32).load(0) for _ in range(3))  # BYPASS
 
 
+def test_cache_with_two_ways():
+    cache = LineCache(4096, 32, 2)  # 64 sets
+    assert [cache.load(n) for n in (0, 64, 0, 64, 1)] == [False, False, True, True, False]
+    # The next line takes the way that was filled first, although line 0 was used after line 64.
+    assert cache.load(0) and not cache.load(128) and cache.load(64)
+    assert cache.refetched == 0 and not cache.load(0) and cache.refetched == 1
+
+
 MEMORY = f"""
     MOVI s0, {BASE}
     SHL.u32 v0, sr_tid_x, c_two
@@ -325,14 +333,14 @@ def test_memory_command(accesses, capsys):
 
 def test_lines_that_take_turns(tmp_path, capsys):
     path = tmp_path / "x.jsonl"
-    loads = [f"LD.b32.glob s1, [s0 + sr_zero + {at}]" for at in (0, 2048, 0, 2048, 32)]
-    record_run(path, "\n".join([f"MOVI s0, {BASE}", *loads, "EXIT"]), size=4096)
+    loads = [f"LD.b32.glob s1, [s0 + sr_zero + {at}]" for at in (0, 2048, 4096, 0, 2048, 32)]
+    record_run(path, "\n".join([f"MOVI s0, {BASE}", *loads, "EXIT"]), size=8192)
     trace = Trace(path)
     analysis = MemoryAnalysis(trace.program)
     for record in trace:
         analysis.add(record)
-    assert [a.refetched for a in analysis.accesses] == [0, 0, 1, 1, 0]
-    assert analysis.turns == {(3, 2): 1, (4, 3): 1}
+    assert [a.refetched for a in analysis.accesses] == [0, 0, 0, 1, 1, 0]
+    assert analysis.turns == {(4, 3): 1, (5, 4): 1}
     assert main(["memory", str(path)]) == 0
     assert "Lines that were fetched again" in capsys.readouterr().out
 

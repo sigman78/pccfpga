@@ -16,7 +16,7 @@ parameters:
   - {name: LDS_BYTES, group: memory, values: [8192, 16384], used_by: sim, desc: "`LDS` capacity per core, in bytes"}
   - {name: LDS_BANKS, group: memory, values: [2, 4, 8], used_by: counters, desc: "Number of 32-bit LDS banks (`bank = (addr >> 2) % LDS_BANKS`). Lanes of a beat that use different banks are served in one cycle (DEC-093). Also for the bank conflict counter (SIM-006)"}
 
-  - {name: L1_MODE, group: external, values: [BYPASS, DM_2KB, DM_4KB], used_by: rtl, desc: "Direct-mapped L1 data cache. `DM_*`: this size for `GLOB` and again for `CONST`. `BYPASS`: 2 KB for `CONST`, and loads from `GLOB` always miss"}
+  - {name: L1_MODE, group: external, values: [BYPASS, DM_2KB, DM_4KB, SA_4KB], used_by: rtl, desc: "L1 data cache. `DM_*`: direct-mapped, this size for `GLOB` and again for `CONST`. `SA_4KB`: 4 KB in two ways for `GLOB`, and 2 KB direct-mapped for `CONST` (DEC-105). `BYPASS`: 2 KB for `CONST`, and loads from `GLOB` always miss"}
   - {name: MEM_BUS_WIDTH, group: external, values: [32, 64, 128], used_by: rtl, desc: "External AXI/Wishbone memory bus width in bits (matches the board's memory controller)"}
   - {name: COALESCE_LINE_BYTES, group: external, values: [16, 32, 64], used_by: counters, desc: "Line size of the L1 cache, and of the coalescing ratio (SIM-006). The LSU does not merge lanes in `GLOB` (ISS-044)"}
 
@@ -26,7 +26,7 @@ profiles:
   - name: ecp5_85f
     device: "ECP5-85F"
     fmax_mhz: [60, 90]
-    values: {WARP_SIZE: 8, PHYS_LANES: 2, MAX_WARPS: 8, VGPR_POOL_PER_LANE: 512, IMEM_DEPTH: 1024, LDS_BYTES: 16384, LDS_BANKS: 4, L1_MODE: DM_2KB, MEM_BUS_WIDTH: 32, COALESCE_LINE_BYTES: 32}
+    values: {WARP_SIZE: 8, PHYS_LANES: 2, MAX_WARPS: 8, VGPR_POOL_PER_LANE: 512, IMEM_DEPTH: 1024, LDS_BYTES: 16384, LDS_BANKS: 4, L1_MODE: SA_4KB, MEM_BUS_WIDTH: 32, COALESCE_LINE_BYTES: 32}
     notes: {PHYS_LANES: 4 beats/warp, VGPR_POOL_PER_LANE: 8 × 64 or 4 × 128, IMEM_DEPTH: "8 KB, 4 EBRs", LDS_BYTES: "16 KB, 8 EBRs"}
   - name: reference
     device: "Artix-7 / US+ (Reference)"

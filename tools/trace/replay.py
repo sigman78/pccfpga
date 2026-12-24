@@ -15,7 +15,7 @@ from heapq import heappop, heappush
 from math import ceil
 from typing import TYPE_CHECKING, NamedTuple
 
-from tools.trace.memory import L1_BYTES, LineCache
+from tools.trace.memory import caches
 from tools.trace.reader import WarpKey
 
 if TYPE_CHECKING:
@@ -115,11 +115,7 @@ class MemoryUnit:
         self.bus = Bus(costs)
         self.line_bytes = target.coalesce_line_bytes
         self.beat, self.banks = target.phys_lanes, target.lds_banks
-        size = L1_BYTES[target.l1_mode]
-        self.caches = {
-            "glob": LineCache(size, self.line_bytes),
-            "const": LineCache(max(size, 2048), self.line_bytes),
-        }
+        self.caches = dict(zip(("glob", "const"), caches(target), strict=True))
         self.atomic, self.whole_lines = int(core["atomic"]), core["whole_lines"]
         self.lds_sum = int(core["lds_sum"])
         self.summed = -1  # when the last ATOM_ADD in LDS has written its sum

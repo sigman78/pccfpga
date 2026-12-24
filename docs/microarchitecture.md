@@ -40,6 +40,9 @@ picture shows one of the two cores.
   8 cycles.
 - **`LDS`** has `LDS_BANKS` banks (DEC-093). Lanes of a beat pass in one cycle if they need different banks, or load the
   same word. So a vector access takes 2 cycles with 4 physical lanes, and up to 8 if its lanes need the same bank.
+- **The cache** has two ways of 2 KB for `GLOB` and one for `CONST`, with lines of 32 bytes (DEC-105). So two lines that
+  are a multiple of 2 KB apart can both stay in `GLOB`, and a third one replaces the line that came first. The tags are
+  compared before the access enters the queue, and the way goes with it. So only one way is read.
 - **A store to `GLOB`** sends a request for each active lane. Stores are not merged.
 - **An `ATOM_ADD` to `GLOB`** does so, too, because `memory_port` adds. A unit with one core adds in its cache: it loads
   the line, and then sends the sum. Until then, no lane behind it goes on.

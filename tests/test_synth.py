@@ -16,7 +16,7 @@ def test_memories_and_multipliers(tmp_path):
     synth.synthesize(tmp_path, {})
     log = (tmp_path / "yosys.log").read_text(encoding="utf-8")
     cells = {name: int(n) for n, name in re.findall(r"^ +(\d+) +([A-Z]\w+)$", log, re.MULTILINE)}
-    assert cells["DP16KD"] == 40
+    assert cells["DP16KD"] == 42
     assert cells["MULT18X18D"] == 12
     assert cells["TRELLIS_DPR16X4"] < 650  # short queues and tables only
     netlist = json.loads((tmp_path / "netlist.json").read_text(encoding="utf-8"))

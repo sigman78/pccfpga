@@ -11,7 +11,8 @@
 //   compare is the line in the cache?              results of up to SLOTS instructions
 //   act     request a line, or post a store
 //
-// GLOB and CONST share one direct-mapped cache, with one half for each. A store writes through and
+// GLOB and CONST share one cache, with one half for each. CONST is direct-mapped, and GLOB may have two
+// ways. A store writes through and
 // updates a line that is there, but does not fetch one. A load that misses requests its line at once
 // and waits in the queue, so later loads can request theirs. Because memory answers in order, the
 // order of all accesses is the order of the instructions.
@@ -82,6 +83,7 @@ module lsu
   localparam int unsigned LINE_REQUESTS = LINE_BYTES / (BUS_WIDTH / 8);
   localparam int unsigned HALF_BYTES = T.l1_mode == L1_MODE_DM_4KB ? 4096 : 2048;
   localparam int unsigned HALF_BITS = $clog2(HALF_BYTES);
+  localparam int unsigned WAYS = T.l1_mode == L1_MODE_SA_4KB ? 2 : 1;  // of the half for GLOB
   localparam int unsigned SETS = 2 * HALF_BYTES / LINE_BYTES;  // of both halves
   localparam int unsigned SET_BITS = $clog2(SETS);
   localparam int unsigned TAG_BITS = 32 - HALF_BITS;
@@ -335,6 +337,7 @@ module lsu
   fault_e cause, tag_cause, compare_cause, act_cause;
   logic [3:0] tag_strobe, compare_strobe, act_strobe;
   logic hit, act_hit;
+  logic hit_way, fill_way, act_way;  // which way has the line, gets it if it is missing, and either
 
   function automatic logic [2:0] size_of(mem_type_e element);
     return element inside {MEM_U8, MEM_I8} ? 3'd1 : element inside {MEM_U16, MEM_I16, MEM_F16} ? 3'd2 : 3'd4;
@@ -404,6 +407,7 @@ module lsu
       act_cause <= compare_cause;
       act_valid <= compare_valid;
       act_hit <= hit;
+      act_way <= hit ? hit_way : fill_way;
     end
     if (rst) begin
       wait_head <= '0;
@@ -429,7 +433,8 @@ module lsu
     return {space == LD_CONST, line};
   endfunction
 
-  assign hit = found == {1'b1, compare.addr[31:HALF_BITS]}
+  logic hit_first;
+  assign hit_first = found == {1'b1, compare.addr[31:HALF_BITS]}
       && !(T.l1_mode == L1_MODE_BYPASS && compare.access.space == LD_GLOB);
 
   assign act_set = set_of(act.access.space, act.addr[HALF_BITS-1:LINE_BITS]);
@@ -437,13 +442,44 @@ module lsu
   always_ff @(posedge clk) begin
     // `act` requests a line for 4 cycles or more, so it is still there one cycle after `allocate`.
     allocated <= allocate && !rst;
-    if (flushing || allocated)
+    if (flushing || allocated && !act_way)
       tags[flushing?SET_BITS'(flushed) : act_set] <= {!flushing, act.addr[31:HALF_BITS]};
     if (advance) found <= tags[set_of(tag.access.space, tag.addr[HALF_BITS-1:LINE_BITS])];
-    else if (allocated && act_set == set_of(compare.access.space, compare.addr[HALF_BITS-1:LINE_BITS]))
+    else if (allocated && !act_way && act_set == set_of(compare.access.space, compare.addr[HALF_BITS-1:LINE_BITS]))
       found <= {1'b1, act.addr[31:HALF_BITS]};  // the access behind it saw the old tag
     if (flushing) flushed <= flushed + 1;
     if (flush || rst) flushed <= '0;
+  end
+
+  // The second way of GLOB. A miss fills the way that its set has not filled last. This is as good as
+  // the way that was not used last, and hits have nothing to write (DEC-105).
+  logic [TAG_BITS:0] found_second;
+  if (WAYS == 2) begin : g_ways
+    typedef logic [HALF_BITS-1:LINE_BITS] line_t;
+    (* ram_style = "distributed" *) logic [TAG_BITS:0] tags_second[SETS/2];
+    (* ram_style = "distributed" *) logic fill_ways[SETS/2];
+    logic hit_second;
+    line_t act_line, compare_line;
+    assign act_line = act.addr[HALF_BITS-1:LINE_BITS];
+    assign compare_line = compare.addr[HALF_BITS-1:LINE_BITS];
+    always_ff @(posedge clk) begin
+      if (flushing || allocated && act_way)
+        tags_second[flushing?line_t'(flushed) : act_line] <= {!flushing, act.addr[31:HALF_BITS]};
+      if (allocated && act.access.space == LD_GLOB) fill_ways[act_line] <= !act_way;
+      if (advance) found_second <= tags_second[tag.addr[HALF_BITS-1:LINE_BITS]];
+      else if (allocated && act_way && act_line == compare_line)
+        found_second <= {1'b1, act.addr[31:HALF_BITS]};
+    end
+    assign hit_second = found_second == {1'b1, compare.addr[31:HALF_BITS]}
+        && compare.access.space == LD_GLOB;
+    assign hit = hit_first || hit_second;
+    assign hit_way = hit_second;
+    assign fill_way = compare.access.space == LD_GLOB && fill_ways[compare_line];
+  end else begin : g_direct
+    assign found_second = '0;
+    assign hit = hit_first;
+    assign hit_way = 1'b0;
+    assign fill_way = 1'b0;
   end
 
   // For the counters only: the line that each set has lost last. If a miss fetches just that one, two
@@ -454,7 +490,7 @@ module lsu
   logic refetched;
   assign victim_set = flushing ? SET_BITS'(flushed) : act_set;
   always_ff @(posedge clk) begin
-    if (advance) replaced <= found;
+    if (advance) replaced <= fill_way ? found_second : found;
     if (flushing || allocated) victims[victim_set] <= flushing ? '0 : replaced;
     refetched <= allocated && victims[victim_set] == {1'b1, act.addr[31:HALF_BITS]};
   end
@@ -606,6 +642,7 @@ module lsu
     logic miss;
     logic remote;
     logic present;  // the line is in the cache, or will be
+    logic way;  // there
   } entry_t;
 
   entry_t queue[QUEUE];
@@ -626,7 +663,8 @@ module lsu
           in_lds: act.access.space == LD_LDS,
           miss: miss,
           remote: remote,
-          present: is_cached && (act_hit || miss)
+          present: is_cached && (act_hit || miss),
+          way: act_way
       };
       queue_tail <= queue_tail + 1;
     end
@@ -659,7 +697,8 @@ module lsu
   phase_e phase;
   logic [$clog2(LINE_WORDS)-1:0] copied;
   logic copying, reading, line_ready, fetching;  // the old value that memory sends
-  logic [HALF_BITS-2:0] cache_word, cache_write_word;  // one more bit than a half needs
+  // One more bit than a half needs, and one for the way
+  logic [HALF_BITS-3+WAYS:0] cache_word, cache_write_word;
   logic [LDS_BITS-3:0] lds_word;
   logic [3:0] cache_we;
   logic lds_store;
@@ -700,7 +739,7 @@ module lsu
   assign line_done = line_ready && (copying && copied == '1 || fetching);
   assign reading = entry_valid && !held
       && (phase == COPIED || phase == NEW && !entry.miss && (!entry.remote || line_ready));
-  assign cache_word = {entry.step.access.space == LD_CONST, entry.step.addr[HALF_BITS-1:2]};
+  assign cache_word = (HALF_BITS - 2 + WAYS)'({entry.way, entry.step.access.space == LD_CONST, entry.step.addr[HALF_BITS-1:2]});
   assign lds_word = entry.step.addr[LDS_BITS-1:2];
 
   if (BUS_WIDTH == 32) begin : g_fill_narrow
@@ -745,7 +784,7 @@ module lsu
       : '{write: 1'b1, atomic: 1'b0, word: act.addr[31:2], data: act.data, strobe: act_strobe};
 
   ram_1r1w #(
-      .DEPTH(2 * HALF_BYTES / 4)
+      .DEPTH(WAYS * 2 * HALF_BYTES / 4)
   ) cache (
       .we(cache_we),
       .waddr(cache_write_word),

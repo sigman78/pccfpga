@@ -10,7 +10,13 @@ from dataclasses import dataclass, field
 from sim.target import Target
 from tools.trace.reader import Program, WarpKey, warp_key
 
-L1_BYTES = {"BYPASS": 0, "DM_2KB": 2048, "DM_4KB": 4096}
+# Bytes for GLOB, and its ways, and bytes for CONST
+L1_SHAPE = {
+    "BYPASS": (0, 1, 2048),
+    "DM_2KB": (2048, 1, 2048),
+    "DM_4KB": (4096, 1, 4096),
+    "SA_4KB": (4096, 2, 2048),
+}
 # Loads in the first two groups fetch one value for a whole warp.
 PATTERNS = ("scalar", "uniform", "one lane", "consecutive", "strided", "scattered")
 
@@ -32,15 +38,17 @@ def pattern(addresses: dict[int | None, int], size: int) -> str:
 
 
 class LineCache:
-    """A direct-mapped cache of lines. With no capacity, nothing hits.
+    """A cache of lines. With no capacity, nothing hits.
 
+    A miss takes the way that its set has filled the longest ago, or the only one.
     `refetched` counts the misses that fetch the line which their set has lost last, as the counter
     of the hardware does (DEC-101).
     """
 
-    def __init__(self, capacity: int, line_bytes: int):
-        self.sets = capacity // line_bytes
-        self._line: dict[int, int] = {}
+    def __init__(self, capacity: int, line_bytes: int, ways: int = 1):
+        self.sets = capacity // line_bytes // ways
+        self._lines: dict[int, tuple[int | None, ...]] = {}  # of each set, the oldest one first
+        self._empty = (None,) * ways
         self._lost: dict[int, int | None] = {}
         self.refetched = 0
 
@@ -49,12 +57,19 @@ class LineCache:
         if not self.sets:
             return False
         place = line % self.sets
-        before = self._line.get(place)
-        if before == line:
+        before = self._lines.get(place, self._empty)
+        if line in before:
             return True
         self.refetched += self._lost.get(place) == line
-        self._lost[place], self._line[place] = before, line
+        self._lost[place], self._lines[place] = before[0], (*before[1:], line)
         return False
+
+
+def caches(target: Target) -> tuple[LineCache, LineCache]:
+    """Those for GLOB and for CONST."""
+    glob, ways, const = L1_SHAPE[target.l1_mode]
+    line = target.coalesce_line_bytes
+    return LineCache(glob, line, ways), LineCache(const, line)
 
 
 @dataclass
@@ -116,8 +131,7 @@ class MemoryAnalysis:
         self.turns: Counter[tuple[int, int]] = Counter()
         self._fetched_by: dict[tuple[str, int], int] = {}  # the pc for each set
         self.records = 0
-        size, line = L1_BYTES[self.target.l1_mode], self.target.coalesce_line_bytes
-        self._l1, self._const = LineCache(size, line), LineCache(max(size, 2048), line)
+        self._l1, self._const = caches(self.target)
 
     def add(self, record: dict) -> Access | None:
         """Take a trace record. Returns None if it does not touch GLOB or CONST."""

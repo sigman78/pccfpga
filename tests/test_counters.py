@@ -155,18 +155,20 @@ def test_a_trace_has_the_counters(tmp_path):
 
 
 @needs_tools
-@pytest.mark.parametrize(("step", "refetched"), [(2048, 14), (32, 0), (0, 0)])
-def test_lines_that_take_turns_in_a_set(step, refetched, tmp_path):
-    """16 loads: from two lines of one set in turns, of two sets, or from one line."""
-    loads = [f"LD.b32.glob s4, [sr_zero + sr_zero + {n % 2 * step}]" for n in range(16)]
+@pytest.mark.parametrize(
+    ("lines", "step", "fetched", "refetched"),
+    [(3, 2048, 15, 12), (2, 2048, 2, 0), (3, 32, 3, 0), (1, 0, 1, 0)],
+)
+def test_lines_that_take_turns_in_a_set(lines, step, fetched, refetched, tmp_path):
+    """15 loads: of three lines in turns, which is one more than a set can hold, and of fewer."""
+    loads = [f"LD.b32.glob s4, [sr_zero + sr_zero + {n % lines * step}]" for n in range(15)]
     words = assemble("\n".join([*loads, "EXIT"])).words()
     steps = [("write", *write) for write in load_kernel(words, KernelDescriptor((8, 1), 1))]
     result = shader_sim.run([*steps, ("launch",), ("counts",)], tmp_path)
     assert not result.error, result.error
     events = result.counts[0].events
-    assert events["loads"] == 16
-    assert events["lines"] == (16 if refetched else 2 if step else 1)
-    assert events["refetched"] == refetched
+    assert events["loads"] == 15
+    assert events["lines"] == fetched and events["refetched"] == refetched
 
 
 @needs_tools

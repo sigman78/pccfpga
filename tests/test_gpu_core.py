@@ -936,6 +936,50 @@ def test_lds_limits_the_resident_workgroups(tmp_path):
     assert memory.read(BASE, 256) == b"".join(n.to_bytes(4, "little") * 8 for n in range(8))
 
 
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("timing", [{}, SLOW], ids=["fast", "slow"])
+@pytest.mark.parametrize("seed", range(4))
+def test_lines_replace_each_other(seed, timing, target, tmp_path):
+    """Loads, stores and atomic additions in more lines than two sets of the cache can hold.
+
+    `s0` to `s3` are 2 KB apart. So are the lanes with `v2`, and with `v1` they are neighbors.
+    """
+    rng = random.Random(seed)
+    source = [f"MOVI s{n}, {BASE + 2048 * n}" for n in range(4)]
+    source += ["SHL.u32 v1, sr_lane_id, c_two", "MOVI s4, 9", "SHL.u32 v2, v1, s4"]
+    source += [f"ADD.u32 v{n}, v1, v2" for n in range(3, 8)]
+    for _ in range(200):
+        rd, value = rng.randint(3, 7), rng.randint(3, 7)
+        address = f"[s{rng.randrange(4)} + v{1 + (rng.random() < 0.1)} + {rng.choice((0, 32, 64))}]"
+        scalar = f"[s{rng.randrange(4)} + sr_zero + {rng.choice((0, 4, 32, 60))}]"
+        # A line comes, and the next access stores in another one of its set, which has to stay.
+        came, other = rng.sample(range(4), 2)
+        at = rng.choice((0, 32))
+        same = f"[s{other} + v1 + {at}]"
+        source += [f"LD.b32.glob s5, [s{came} + sr_zero + {at}]"]
+        source += [f"ST.b32.glob {same}, v{value}", f"LD.b32.glob v{rd}, {same}"]
+        source.append(
+            rng.choice(
+                (
+                    f"LD.b32.glob v{rd}, {address}",
+                    f"LD.b32.glob s{rng.randint(5, 7)}, {scalar}",
+                    f"LD.b32.glob s5, [s8 + sr_zero + {rng.choice((0, 2048))}]",  # constants
+                    f"LD.b32.const s6, [sr_zero + sr_zero + {rng.choice((0, 2048))}]",
+                    f"ST.b32.glob {address}, v{value}",
+                    f"ATOM_ADD.u32.glob v{rd}, {address}, v{value}",
+                )
+            )
+        )
+    memory = Memory(size=32768)
+    data = bytes(rng.randrange(256) for _ in range(22 * 1024))
+    memory.write(memory.alloc(len(data)), data)
+    constants = memory.alloc(4096)
+    memory.write(constants, data[:4096])
+    kernel = KernelDescriptor((8, 1), 8, const_base=constants, const_size=4096)
+    words = parse("\n".join([f"MOVI s8, {constants}", *source, "EXIT"])).words()
+    run_rtl(words, kernel, memory, tmp_path, target=target, seed=seed, **timing)
+
+
 def test_constants_are_fresh_in_every_launch(tmp_path):
     """ARCH-046: each launch reads what the one before has written elsewhere, through one cache."""
     source = f"""
