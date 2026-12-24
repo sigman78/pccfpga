@@ -96,6 +96,8 @@ How much faster two cores are, and how much they disturb each other at the SDRAM
   they belong to that wait.
 - **A warp behind a branch can wait for memory.** If all its entries in the scoreboard are in use and the oldest is an
   access, that access counts and not the branch. Before DEC-088 it was the branch.
+- **A second memory of tags finds refetched lines** (DEC-101). It has the tag that each set lost last. A miss that asks for
+  just that one is a line that takes turns with another. Nothing but the counter reads it.
 - **Only 6 bits of each counter are in flip-flops.** They are added to 32-bit totals in one block RAM, one counter in each
   cycle. 34 whole counters in flip-flops took 2,700 LUTs instead of 1,400.
 - **Their cost in clock is in `docs/targets/ecp5/README.md`**, and what they say about real kernels on the board in

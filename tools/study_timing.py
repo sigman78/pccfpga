@@ -1,4 +1,4 @@
-"""Measurements behind docs/proposals/ISS-037-timing.md. Writes them to `build/timing.json` too.
+"""Measurements of loops, behind DEC-077. Writes them to `build/timing.json` too.
 
 Usage: python -m tools.study_timing
 

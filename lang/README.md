@@ -3,8 +3,7 @@
 A small language with a syntax like C, for pixel shaders on the shader unit and for general kernels (DEC-087). The
 compiler picks instructions and registers, and finds out what has to run only once for 8 threads.
 
-**Status:** both work in the simulator, in simulation of the RTL and on the board. The plan is
-`docs/proposals/ISS-050-kernel-language.md`.
+**Status:** both work in the simulator, in simulation of the RTL and on the board.
 
 ```c
 // A colorful pattern of three moving waves: along x, along y and around the middle.

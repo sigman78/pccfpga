@@ -1,9 +1,9 @@
 # Proposal: Registers for the position in the grid
 
 Issue: ISS-035
-Status: future. Not planned yet, and nothing here is applied. It came from point 6 of `ISS-034-design-review.md`, which describes the measurements.
+Status: future. Not planned yet, and nothing here is applied. The measurements are from 15 small kernels, before there was RTL (ISS-034).
 
-`sr_gid_x` and `sr_gid_y` (IDs 203 and 204, varying, Stage 0) hold `bid * bdim + tid`, wrapping at 32 bits. For a kernel that draws pixels, this is the pixel position.
+`sr_gid_x` and `sr_gid_y` (IDs 203 and 204, varying) hold `bid * bdim + tid`, wrapping at 32 bits. For a kernel that draws pixels, this is the pixel position.
 
 ```text
 today                                        with this proposal

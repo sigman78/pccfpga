@@ -1,6 +1,6 @@
 # Architecture Specification
 
-Rev: 0.11
+Rev: 0.13
 Last changed: 2026.12.24
 
 IDs follow `docs/conventions.md`.
@@ -49,7 +49,7 @@ $$\text{phys\_addr} = \text{warp\_base}[\text{warp\_id}] + \text{v\_idx}$$
 Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must fault in simulation. The counts of all resident warps must fit in `VGPR_POOL_PER_LANE`. (DEC-010)
 
 ### 3.4 Divergence & Reconvergence
-**ARCH-030** v1 omits a hardware IPDOM stack. Structured `if/else` divergence is managed explicitly by saving and restoring `EXEC` in `sGPR`s:
+**ARCH-030** There is no hardware IPDOM stack. Structured `if/else` divergence is managed explicitly by saving and restoring `EXEC` in `sGPR`s:
 1. `SAVEXEC s_save, p_cond, .else`: Saves current `EXEC` into `s_save`, then sets `EXEC = EXEC & p_cond`. Skips the `then` block if `EXEC` is now 0.
 2. `.else: SETEXEC.xor s_save, .end`: Flips to the inactive lanes *within* `s_save`. Skips the `else` block if `EXEC` is now 0.
 3. `.end: SETEXEC s_save`: Restores original `EXEC` at reconvergence.
@@ -109,6 +109,7 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 ---
 
 ## Changelog
+- **0.13** (2026.12.24): Wording only, for version 2 of the ISA.
 - **0.12** (2026.12.24): Applied DEC-093: `LDS` has banks. In a store with a wrong address, any other lane may have stored already, not only those before the wrong one.
 - **0.11** (2026.12.24): Corrected to match the RTL, without a change to what programs see: scalar instructions use lane 0, `LDS` has no banks (ISS-044), `GLOB` accesses are cached but not coalesced (DEC-078), and the block RAMs of the `sGPR`s and the instruction memory.
 - **0.10** (2026.12.23): Applied DEC-079: added ARCH-052, and said who checks the launch limits.

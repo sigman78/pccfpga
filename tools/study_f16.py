@@ -1,4 +1,4 @@
-"""Exhaustive measurements behind docs/proposals/ISS-032-stage-3.md.
+"""Exhaustive measurements of `f16` and the `SFU`, behind DEC-058 to DEC-061.
 
 Usage: python -m tools.study_f16
 

@@ -81,8 +81,8 @@ the case with scattered atomics.
 
 ## Findings on `ecp5_85f`
 These are from version 1 of the ISA, and led to parts of version 2 (`docs/proposals/ISS-054-isa-v2.md`).
-Shares are shares of the steps of that kernel, not of time. No instruction below has been added.
-`docs/proposals/ISS-038-isa-usage.md` weighs the candidates, with `just usage` as its source.
+Shares are shares of the steps of that kernel, not of time. No instruction below has been added. `just usage` shows what the
+kernels use today.
 
 **Costs of the ISA**
 - **No absolute value.** `sad` needs `SUB`, `SUB` and `MAX` per pixel. An `ABS` would save 12% of its steps,

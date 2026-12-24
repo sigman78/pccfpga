@@ -7,15 +7,15 @@ flowchart TB
   end
   subgraph issue["Issue"]
     direction LR
-    enter["enter<br/>scoreboard, 4<br/>entries per warp"] --> choose["choose<br/>a ready warp,<br/>round robin"] --> load["load<br/>from its<br/>buffer"] --> beat["beat<br/>scalar 1, vector 2,<br/>third vGPR +1"]
+    enter["enter<br/>scoreboard, 4<br/>entries per warp"] --> choose["choose<br/>a ready warp,<br/>round robin"] --> load["load<br/>from its<br/>buffer"] --> beat["beat<br/>scalar 1, vector 2,<br/>vector f16 and SFU 1,<br/>third vGPR +1"]
   end
   subgraph operands["Operands"]
     direction LR
-    read1["read1<br/>vGPRs and sGPRs,<br/>2 read ports"] --> read2["read2<br/>predicates,<br/>choose the source"]
+    read1["read1<br/>vGPRs of 2 beats,<br/>and sGPRs,<br/>2 read ports"] --> read2["read2<br/>predicates,<br/>choose the source"]
   end
   subgraph execute["Execute: 7 stages, the same for all arithmetic"]
     direction LR
-    x1["x1<br/>integer, branch,<br/>address"] --> x2["x2<br/>memory<br/>leaves here"] --> x35["x3 to x5<br/>rest of multiply,<br/>f16, SFU, SHFL"] --> x6["x6<br/>round,<br/>saturate"] --> x7["x7<br/>choose the<br/>result"]
+    x1["x1<br/>integer, branch,<br/>address"] --> x2["x2<br/>memory<br/>leaves here"] --> x35["x3 to x5<br/>rest of multiply,<br/>2 f16 and 2 SFU<br/>in each lane, SHFL"] --> x6["x6<br/>round,<br/>saturate"] --> x7["x7<br/>choose the<br/>result"]
   end
   memory["lsu<br/>8 memory instructions of all warps together"]
   write["write<br/>registers and predicates; commit, for the test bench"]

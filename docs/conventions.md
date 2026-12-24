@@ -18,7 +18,8 @@ Every requirement, decision and issue has a permanent ID, so code, tests and com
 3. A retired requirement stays in place, marked "Withdrawn" with the decision that withdrew it.
 4. An issue is closed by a decision. Move it to the Closed table in `docs/issues.md` and name the `DEC`,
    or the revision that completed it if it was a task.
-5. A decision is not edited after it is applied. A new decision supersedes it, and both say so.
+5. A decision is not edited after it is applied. A new decision supersedes it, and both say so. The proposal of a
+   closed issue is removed, unless something in it is still open or of use (DEC-103).
 6. A spec change raises the revision and adds a changelog line that names its decisions.
 7. Tests name the requirement, decision or issue they check in a docstring or test ID.
 8. Names follow `docs/glossary.md`. A new term is added there before it is used.

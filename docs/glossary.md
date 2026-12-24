@@ -75,6 +75,7 @@ Two columns list other words for a term:
 | **`CONST`** | Read-only view of part of global memory, for arguments and tables. It does not change during a launch (ARCH-046) | Constant memory | Uniform buffer, push constants |
 | **Argument** | A word that the host passes to a kernel through `CONST` | Kernel argument | Parameter, which means a target parameter |
 | **Line** | A block of `COALESCE_LINE_BYTES`, the unit of `GLOB` transfers | Coalescing line | Burst, except on the memory bus |
+| **Refetched line** | A line that its place in the cache had lost just before, to a line that takes turns with it (DEC-101). With many of them, the cache **thrashes** | | |
 | **Coalescing** | Merging the lanes' accesses to the same line into one | Merging | |
 | **Bank** | One of the `LDS_BANKS` memories that are used in parallel (DEC-093) | | |
 | **Bank conflict** | Two lanes need one bank in the same beat (SIM-006) | Bank collision | |
@@ -140,5 +141,5 @@ Two columns list other words for a term:
 | Term | Meaning |
 | :--- | :--- |
 | **Requirement**, **decision**, **issue** | Tracked items with an ID (`docs/conventions.md`) |
-| **Proposal** | A draft in `docs/proposals/` that answers an issue. Its status is `future`, `working draft`, `approved` or `decided` |
+| **Proposal** | A draft in `docs/proposals/` that answers an issue. Its first lines say its status |
 | **Spec** | One of the four requirement documents, or a file in `spec/` |

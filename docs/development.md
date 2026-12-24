@@ -52,9 +52,8 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `docs/decisions.md`, `docs/issues.md` | Decision register (`DEC`) and open questions (`ISS`) |
 | `docs/glossary.md` | The terms of the project, and words to avoid |
 | `docs/conventions.md` | Rules for IDs and names |
-| `docs/rtl_bring_up_handoff.md` | Plan for the RTL, in milestones |
 | `docs/targets/` | Reference for each FPGA family: resources, block RAM, multipliers, sources |
-| `docs/proposals/` | Drafts for a decision, named after their `ISS`; each states its status |
+| `docs/proposals/` | Drafts for a decision, named after their `ISS`; each states its status. Those of closed issues are removed (DEC-103) |
 | `sim/isa.py`, `sim/disasm.py` | Encode, decode, disassemble |
 | `sim/asm.py`, `sim/typecheck.py` | Python DSL, text assembler, `.hex` export, static types |
 | `sim/core.py`, `sim/memory.py`, `sim/sanitizers.py` | Interpreter, memory, checks, counters, trace |

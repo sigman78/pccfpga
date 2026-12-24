@@ -1,8 +1,10 @@
 # Proposal: Version 2 of the ISA
 
 Issue: ISS-054
-Status: built and measured on the branch `v2`, as DEC-094 to DEC-099. Not merged. The user asked for the direction on 2026-12-24. The
-details were chosen without asking, and those marked **(open to change)** are the most open to discussion.
+Status: done, as DEC-094 to DEC-099. The user asked for the direction on 2026-12-24. The details were chosen without asking, and those
+marked **(open to change)** are the most open to discussion. This stays as a comparison with version 1. It says what each step
+gave **before DEC-100**, which came last: with two `f16` units in a lane, all 34 programs take 9% fewer cycles than in version 1, and
+the compiled `plasma` and `blobs` 23% to 24% fewer. Names of types are those of that time: `q16_16` and `q8_24` are now `q16` and `q24` (DEC-102).
 
 **Goal:** fewer and less unusual features. What no kernel needs goes away, in the ISA, the simulator, the RTL, the
 compiler, the kernels and the docs. What works stays and gets better.

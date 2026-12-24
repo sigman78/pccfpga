@@ -1,6 +1,6 @@
 # Target Hardware Profiles & Configurable Parameters
 
-Rev: 0.7
+Rev: 0.8
 Last changed: 2026.12.24
 
 IDs follow `docs/conventions.md`. The tables are generated from `spec/targets.yaml`.

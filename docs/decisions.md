@@ -1,8 +1,11 @@
 # Decision Register
 
-The source of DEC-001 to DEC-026 is the review of the Rev 0.1 drafts, answered on 2026-12-22 in
-`docs/open-questions-answr.md`. The Source column gives the item number used there. Later decisions
-name the issue they close.
+The source of DEC-001 to DEC-026 is the review of the Rev 0.1 drafts, answered on 2026-12-22. The Source column gives
+the item number used there. Later decisions name the issue they close.
+
+A decision may name a file that is gone, because decisions are not edited (`docs/conventions.md`). The answers of that
+review (`docs/open-questions-answr.md`), the plan for the RTL (`docs/rtl_bring_up_handoff.md`) and the proposals of closed
+issues were removed when version 2 of the ISA was done (DEC-103). Commit `be9d625` still has them.
 
 DEC-077 to DEC-082 were made while working towards a goal that the user set on 2026-12-23, without asking about
 each one. The user can still change them.
@@ -115,3 +118,4 @@ DEC-100 was proposed to the user with estimates, and then built at their request
 | **DEC-100** | ISS-054, user, 2026-12-24 | A physical lane has two `f16` units and two lookups in the `SFU` tables, for two threads of the warp. So `ADD.f16`, `SUB.f16`, `FMA.f16` and `SFU` take half the beats if they are vector instructions. This gives back the speed that DEC-096 took from `f16`, without pairs: neither the ISA nor a program sees it. The vGPRs of even and odd beats are in different memories, so the registers of two beats are read and written in one cycle, with as many block RAMs as before. The other instructions keep their beats, also `MIN`, `MAX`, `CMP` and the conversions of `f16`. | `rtl/gpu_core.sv`, `rtl/execute_lane.sv`, `spec/costs.yaml` (`f16_threads`), TGT-004, `docs/targets/ecp5/` |
 | **DEC-101** | User, 2026-12-24 | The hardware counts `refetched` lines: those that their set of the cache had lost last. For that, each set remembers the tag that it lost. A count of all replaced lines would say little, because it is 80% to 98% of the lines in every kernel that loads much. The tools for traces show the same number, and which instructions replace each other's lines. The set of a line stays its lowest address bits: with higher bits mixed in, `adpcm` took 35% fewer cycles on two cores but 47% more on one, and `spmv` and `matmul` lost 6% to 10%. | `rtl/lsu.sv`, `rtl/shader/perf_counters.sv`, `shader/counters.py`, `tools/trace/memory.py`, SIM-006 |
 | **DEC-102** | User, 2026-12-24 | The fixed-point types of the kernel language are `q16` and `q24`, by the bits behind the point. They were `q16_16` and `q8_24`, with `q16` and `q8` as short forms of literals, and `q8` named the bits before the point. A plain `i32` would not do: the types say which shift a product needs. There is one name for each type now, also in literals. | `lang/`, all `.pcc` files |
+| **DEC-103** | User, 2026-12-24 | A proposal is removed when its issue is closed and the specs, this register and the guides have what it led to. Git keeps it. So `docs/` describes what is there and what is open, and not how it came to be. The proposal of ISS-054 stays, because it compares version 1 with version 2. | `docs/conventions.md`, `docs/proposals/` |

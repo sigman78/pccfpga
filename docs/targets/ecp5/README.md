@@ -158,8 +158,8 @@ counters.
   day with the same 8 seeds, reached 75.2 / 79.5 / 81.1. With one core, 3 of 4 placements reach 75 MHz (72.4 / 75.7 /
   76.2), with 31,243 LUTs, 15,103 flip-flops, 44 EBRs and 20 multipliers. All figures above this point are from version 1.
 - **With two `f16` units and two `SFU` lookups in a lane (DEC-100),** the unit with two cores needs 69,283 LUTs (83%), 32,409
-  flip-flops, 101 EBRs and 48 multipliers. At least 7 of 8 placements reach every clock for 75 MHz (core 79.7 / 80.4 / 81.5). The
-  eighth had not ended after 25 minutes. Each takes 13 to 14 minutes with 8 side by side, and 6 to 7 before. With one core, only 1
+  flip-flops, 101 EBRs and 48 multipliers. Of 8 placements, 7 reach every clock for 75 MHz (core 79.7 / 80.4 / 81.5), and the
+  router did not finish the eighth in 45 minutes. Each takes 13 to 14 minutes with 8 side by side, and 6 to 7 before. With one core, only 1
   of 4 placements reaches 75 MHz (67.2 / 70.7 / 75.4), with 35,411 LUTs, 17,099 flip-flops, 52 EBRs and 24 multipliers.
   Of the 8,700 more LUTs with two cores, the second `f16` units take about 5,400, and the `SFU` 1,800.
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
@@ -194,6 +194,17 @@ memory at 100 MHz. MHz are those of the worst, the middle and the best seed.
   and 55 rows from the SDRAM logic that fills it. Those paths had 1.2 ns of logic and 9 ns of wire.
 - **Moving only these RAMs costs the core its margin**, because other logic takes their old place.
 - **More is not better.** The placer needs freedom for the rest. The position of the lanes matters little.
+
+With two cores and two `f16` units in a lane (DEC-100), other plans were tried again on one netlist, with 4 seeds each **[M]**:
+
+| Plan | Seeds that reach every clock | Core | Minutes for each |
+| :--- | ---: | ---: | ---: |
+| **As it is:** the vGPRs of each lane next to its multipliers | 7 of 8 | 79.7 / 80.4 / 81.5 | 13 to 14 |
+| The tables of the `SFU` between the vGPRs of their lane, which stand further apart | 4 of 4 | 79.4 / 81.1 / 81.3 | 11 to 14 |
+| The core at the left moved 9 columns further left | 3 of 4 | 74.9 / 79.2 / 80.3 | 11 to 13 |
+| The tables of the `SFU` outside of the vGPRs | 3 of 3, one stopped | 77.9 / 79.0 / 80.0 | 14 to 17 |
+
+None is better by more than chance, so the plan stays.
 
 ## Clocks
 | PLL limit **[D]** | From | To |
