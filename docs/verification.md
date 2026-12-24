@@ -1,6 +1,6 @@
 # Simulator & Verification Specification
 
-Rev: 0.15
+Rev: 0.16
 Last changed: 2026.12.23
 
 IDs follow `docs/conventions.md`.

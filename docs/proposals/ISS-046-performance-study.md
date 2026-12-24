@@ -107,17 +107,19 @@ result of every kernel checked. This is the ranked list, by what we get for the 
 errors are in the last column of `docs/targets/ecp5/bottlenecks.md`.
 
 - **Every launch is within 2%** of the RTL, 31 of 31. The goal was 10%. The shaders are within 0.1%.
-- **Nothing was fitted to these kernels.** The times come from the RTL and from steps 2 and 3. With a memory that always
-  takes the same time, each beat of 8 test programs is in the same cycle as in the RTL, for 2 and 4 lanes and for 1, 3
+- **Nothing was fitted to these kernels.** The times come from the RTL, the clocks of the SDRAM and steps 2 and 3. With a
+  memory that always takes the same time, each beat of 8 test programs is in the same cycle as in the RTL, for 2 and 4 lanes and for 1, 3
   and 8 warps.
 - **It predicts changes of the core.** For 12 changes from step 5 and 20 programs, it differs from the changed RTL by
   0.5 points in the mean. The largest differences are with *lines*: 6 points for `matmul` and 4 for `gradient`.
 - **What was missing,** the largest first: one lane at a time in the memory unit and its 4 `SLOTS`, the lines and their
-  copies, `hold`, and fetching. The old model also missed beats: `rs3` needs an extra one if `rs1` and `rs2` are the same
-  vGPR, and for a scalar instruction with three sGPRs. That was 5% of the `lattice` shader.
-- **Why a cycle was idle** is less exact than how many were: a kind may differ from the counters by up to 9 points of all
-  cycles (`matmul`), because the two have different rules for a warp that waited for several things.
-- **What is left** is the SDRAM: its refreshes are spread evenly over all words, and the display is not in the model.
+  copies, `hold`, and fetching. The old model also missed beats: `rs3` needs an extra one if `rs1` and `rs2` are the
+  same vGPR, and for a scalar instruction with three sGPRs. That was 5% of the `lattice` shader.
+- **Why a cycle was idle** is less exact than how many were: a kind may differ from the counters by up to 9 points of
+  all cycles (`matmul`), because the two have different rules for a warp that waited for several things.
+- **What is left** is the SDRAM. 22 of the 24 kinds of accesses in `docs/targets/ecp5/memory.md` are within 2.5%, but if
+  every lane needs another row, loads are 3.5% too slow and stores 5% too fast. The display is not in the model.
+- `tests/test_replay.py` checks these numbers against the pages of the study.
 
 ## 4. Plan
 Each step gives a result of its own, so we can stop after any of them.
