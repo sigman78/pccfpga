@@ -35,11 +35,11 @@ board does, so a miss takes about one cycle more there.
 | `LD.glob` 2 lanes, hit | 24 | 24 | 24 | 3.2 | 3.2 | 187 | 8 at a time |
 | `LD.glob` 4 lanes, hit | 26 | 26 | 26 | 4.0 | 4.0 | 300 | Memory unit |
 | `LD.glob` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| `LD.glob` scalar, miss | 51 | 51 | 559 | 14.5 | 16.1 | 21 | SDRAM |
-| `LD.glob` 8 lanes, miss, same line | 59 | 59 | 542 | 16.2 | 18.1 | 148 | Memory unit |
-| `LD.glob` 8 lanes, miss, same line, each access in another row | 64 | 64 | 547 | 16.6 | 18.7 | 144 | Memory unit |
-| `LD.glob` 8 lanes, miss, 8 lines | 137 | 137 | 644 | 101.2 | 112.9 | 24 | SDRAM |
-| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 173 | 173 | 676 | 133.2 | 149.2 | 18 | SDRAM |
+| `LD.glob` scalar, miss | 51 | 51 | 551 | 14.5 | 16.1 | 21 | SDRAM |
+| `LD.glob` 8 lanes, miss, same line | 59 | 59 | 530 | 16.2 | 18.1 | 148 | Memory unit |
+| `LD.glob` 8 lanes, miss, same line, each access in another row | 64 | 64 | 546 | 16.6 | 18.7 | 144 | Memory unit |
+| `LD.glob` 8 lanes, miss, 8 lines | 137 | 137 | 654 | 101.2 | 112.9 | 24 | SDRAM |
+| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 173 | 173 | 677 | 133.2 | 149.2 | 18 | SDRAM |
 | `LD.const` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
 | `LD.const` 8 lanes, miss, same line | 59 | 59 | 563 | 16.2 | 18.1 | 148 | Memory unit |
 | `LD.lds` scalar | 22 | 22 | 22 | 2.8 | 2.8 | 109 | 8 at a time |
@@ -50,13 +50,13 @@ board does, so a miss takes about one cycle more there.
 | `ST.glob` 8 lanes, each lane in another row | 29 | 29 | 184 | 55.0 | 61.4 | 44 | SDRAM |
 | `ST.glob.u8` 8 lanes, 8 bytes | 29 | 29 | 344 | 8.0 | 9.0 | 75 | Memory unit |
 | `ST.lds` 8 lanes | 23 | 23 | 23 | 3.0 | 3.0 | 800 | 8 at a time |
-| `ATOM_ADD.glob` 8 lanes, hit | 72 | 72 | 142 | 56.0 | 59.1 | 43 | Atomic |
-| `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 605 | 88.1 | 97.8 | 27 | Atomic |
+| `ATOM_ADD.glob` 8 lanes, hit | 72 | 72 | 144 | 56.0 | 59.1 | 43 | Atomic |
+| `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 599 | 88.1 | 97.8 | 27 | Atomic |
 | `ATOM_ADD.lds` 8 lanes | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 560 | 16.2 | 18.2 | 148 | SDRAM |
+| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 567 | 16.2 | 18.2 | 148 | SDRAM |
 
 One warp that loads a line at a time gets the answer to a request after
-18 to 36 cycles, 20 on average. With the display: 18 to 504 cycles, 28 on average.
+18 to 36 cycles, 20 on average. With the display: 18 to 492 cycles, 27 on average.
 
 ## What is full
 The same runs with 8 warps and without the display.

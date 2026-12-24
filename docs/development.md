@@ -12,8 +12,8 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
   (ISA-020, ISA-082).
 - **vGPRs are windowed:** `warp_base + v_idx`, with `v_idx < vgpr_count` enforced (ARCH-023).
 - **Divergence uses explicit `EXEC` masks** saved in sGPRs. There is no hardware stack (ARCH-030).
-- **Fixed-point `FMA` encodes one shift `S`,** not source formats (ISA-060).
-- **Every instruction has a stage from 0 to 3,** and tools reject anything above `--stage N` (ISA-005).
+- **The hardware knows no fixed-point formats.** An integer `FMA` has one shift `S` from 0 to 32 (ISA-060, DEC-095).
+- **A register holds one `f16`,** in its low half (ISA-070, DEC-096).
 - **The simulator has no timing** (SIM-009). Only the `LDS` bank conflict counter knows about beats
   (DEC-051).
 
@@ -43,7 +43,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 ## Where things are
 | Path | Content |
 | :--- | :--- |
-| `spec/isa.yaml` | Only source for opcodes, bitfields, legal modifiers, stages and static types |
+| `spec/isa.yaml` | Only source for opcodes, bitfields, legal modifiers and static types |
 | `spec/targets.yaml` | Only source for target parameters and profiles |
 | `spec/costs.yaml` | Costs per profile, for estimates by the trace tools and for the order of instructions in `lang/`. Measured for `ecp5_85f` |
 | `docs/architecture.md`, `docs/isa.md`, `docs/verification.md` | Specs (`ARCH`, `ISA`, `SIM` requirements) |
@@ -64,7 +64,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `rtl/core_pkg.sv` | Kernel descriptor, commit port and events of the core, written by hand |
 | `rtl/gpu_core.sv` | The core: pipeline, fetch, register files and commit port. Its first comment lists the stages |
 | `rtl/dispatcher.sv`, `rtl/scoreboard.sv`, `rtl/round_robin.sv` | Which warp runs where and when: launches, dependencies and choice |
-| `rtl/execute_lane.sv`, `rtl/multiply_add.sv`, `rtl/f16_fma.sv`, `rtl/sfu.sv`, `rtl/shuffle.sv` | Arithmetic: everything in one lane, its two multiply-add units, and the parts that all lanes share. `tools/gen_sv_pkg.py` generates `sfu_pkg.sv` |
+| `rtl/execute_lane.sv`, `rtl/multiply_add.sv`, `rtl/f16_fma.sv`, `rtl/f16_to_byte.sv`, `rtl/sfu.sv`, `rtl/shuffle.sv` | Arithmetic: everything in one lane, its two multiply-add units, `f16` channels of a color, and the parts that all lanes share. `tools/gen_sv_pkg.py` generates `sfu_pkg.sv` |
 | `rtl/lsu.sv` | All memory accesses, with the cache and `LDS` |
 | `rtl/decode_unit.sv`, `rtl/ram_1r1w.sv` | Decoder and block RAM |
 | `rtl/event_unit.sv` | Says what the core does in each cycle, for the performance counters |
@@ -80,7 +80,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tb/memory_probe.sv`, `tb/sdram_probe.sv` | The same for what holds back the memory unit, and for what the SDRAM of the shader unit does |
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
-| `lang/` | The kernel language and its compiler (DEC-087). `lang/README.md` describes the language. Steps: `syntax.py` (parser), `include.py` (other files), `check.py` (types, inlining), `ir.py` (the tree of values and its interpreter), `passes.py` (uniform values, addresses, `FMA`, work out of loops), `pairs.py` (two `f16` in one instruction), `machine.py` (`EXEC` and virtual registers), `schedule.py` (order of instructions), `registers.py` (their numbers), `emit.py` (instructions). `shader.py` and `kernel.py` are the ways in, and `build.py` has what they share. `listing.py` prints them next to the source. `prelude.pcc` has the built-in functions written in the language, and `library/` those that a file can include |
+| `lang/` | The kernel language and its compiler (DEC-087). `lang/README.md` describes the language. Steps: `syntax.py` (parser), `include.py` (other files), `check.py` (types, inlining), `ir.py` (the tree of values and its interpreter), `passes.py` (uniform values, addresses, `FMA`, work out of loops), `machine.py` (`EXEC` and virtual registers), `schedule.py` (order of instructions), `registers.py` (their numbers), `emit.py` (instructions). `shader.py` and `kernel.py` are the ways in, and `build.py` has what they share. `listing.py` prints them next to the source. `prelude.pcc` has the built-in functions written in the language, and `library/` those that a file can include |
 | `examples/` | Kernels that draw into a framebuffer, with plain Python references |
 | `stress/` | Stress kernels with NumPy references, and what they revealed about the ISA |
 | `tools/trace/` | Trace analysis: profile, costs, memory, warps, show, state, diff, HTML report |
@@ -89,7 +89,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tools/page.py`, `tools/page.css`, `tools/page.js` | Shared parts of the HTML pages, and their counterparts |
 | `tools/toolchain.py` | Installs and runs the hardware tools |
 | `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and measurements on the RTL: instructions (`study_instructions.py`), memory accesses (`study_memory.py`), loops (`study_timing.py`) and whole kernels (`rtl_trace.py`, `measure.py`, `bottlenecks.py`, `study_limits.py`) |
-| `tests/` | Tests, including the proof kernels of each stage |
+| `tests/` | Tests, including the proof kernels (`test_kernels_*.py`) |
 
 `build/` holds generated files and `.tools/` the hardware tools. Neither is in git.
 

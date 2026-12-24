@@ -233,6 +233,26 @@ def test_a_load_does_not_move_in_front_of_a_store():
     assert found == [max(2 * i + 1, 3) + max(4 * i + 5, 7) for i in range(THREADS)]
 
 
+def test_colors_and_halves():
+    """Packing is exact for all bytes, and an alpha may be computed (ISA-063, ISA-064)."""
+    words = np.arange(64, dtype=np.uint32) * 0x04010203 + 0x80FF0001
+    body = "out[i] = {};"
+    data = ", global u32 *data"
+    same = "vec4 c = unpack_rgba8(data[i]); " + body.format("rgba8(c.r, c.g, c.b, c.a)")
+    assert output(same, words, parameters=data) == words.tolist()
+    opaque = "vec3 c = unpack_rgb8(data[i]); " + body.format("rgb8(c.r, c.g, c.b)")
+    assert output(opaque, words, parameters=data) == (words | 0xFF000000).tolist()
+    whole = body.format("rgba8(i * 8 - 100, 300, -1, 128)")
+    reds = np.clip(np.arange(64) * 8 - 100, 0, 255)
+    assert output(whole) == (reds + 0x8000FF00).tolist()
+
+    floats = np.linspace(-9, 9, 128).astype(np.float16)
+    pairs = np.frombuffer(floats.tobytes(), np.uint32)
+    turned = "vec2 v = unpack_f16(data[i]); " + body.format("pack_f16(v.y, v.x)")
+    expected = (pairs >> 16) | (pairs << np.uint32(16))
+    assert output(turned, pairs, parameters=data) == expected.tolist()
+
+
 def test_atomics_and_barriers():
     body = """
         shared u32 count[2];

@@ -74,12 +74,13 @@ host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 ```
 
 ## Types
-`u32`, `i32`, `f16`, fixed-point `q16_16` and `q8_24`, and `bool`. Nothing is converted by itself: write `a != 0` for a
+`u32`, `i32`, `f16`, fixed-point `q16_16` and `q8_24`, and `bool`. The hardware knows no fixed-point (DEC-095): the
+compiler turns these two into `i32` and chooses the shifts. Nothing is converted by itself: write `a != 0` for a
 condition, and `c ? 1 : 0` for a number.
 
 | Write | For |
 | :--- | :--- |
-| `i32(a)`, `i32.rnd(a)`, `i32.sat(a)`, `i32.rnd.sat(a)` | A conversion that rounds down or half up, and wraps or clamps |
+| `i32(a)`, `i32.rnd(a)` | A conversion that rounds down or half up. From `f16`, it clamps to the limits of the type. Between the others, it wraps |
 | `u32.bits(a)` | The same bits as another type |
 | `uniform f16 a = ...;` | A promise that `a` is the same for 8 neighboring pixels. The compiler checks it. Without `uniform`, it finds out by itself |
 
@@ -181,7 +182,9 @@ Operators are those of C: `+ - * / % & | ^ ~ << >>`, `== != < <= > >=`, `&& || !
 | `mix(a, b, t)`, `fma(a, b, c)` | `f16`: from `a` to `b`, and `a * b + c` rounded once |
 | `q8_24.mul(a, b)`, `i32.fma.rnd(a, b, c)` | Fixed-point with mixed formats. The name says the type of the result |
 | `dot(a, b)`, `length(a)`, `normalize(a)` | For vectors. `normalize` of a vector with length 0 is NaN |
-| `rgb8(r, g, b)` | A color from three `i32`, cut off at 0 and 255 |
+| `rgb8(r, g, b)`, `rgba8(r, g, b, a)` | A color from `i32` between 0 and 255, or from `f16` between 0 and 1. Values outside are cut off |
+| `unpack_rgb8(word)`, `unpack_rgba8(word)` | The channels of a color as a `vec3` or `vec4` between 0 and 1 |
+| `pack_f16(a, b)`, `unpack_f16(word)` | Two `f16` in one word of memory, and back as a `vec2` |
 | `phase(speed)`, `wave(speed, size, middle, turn)` | Values that change with the time |
 | `rgb(color)`, `levels(r, g, b)` | A color from a `vec3` between 0 and 1, or from three `f16` between 0 and 255 |
 | `rainbow(a)`, `palette(a, r, g, b)` | A color that goes around with `a` |
@@ -207,18 +210,10 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | :--- | :--- |
 | Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
 | Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter. Adds a constant in each round instead of computing something like `y + q16_16(4 * n)` again. Counts down to 0 if nothing else in the loop reads the counter |
-| Pixels | Draws 16 pixels in each round instead of 8, if the shader has no branches and the width is a multiple of 16. Each step in `f16` is then one `f16x2` instruction for both blocks |
 | Sums | Forms `FMA`, also for a difference if only a uniform value or a constant has to be negated for it. For integers, any product or `x << n` will do that nothing else needs, wherever it was computed. Adds the fixed and uniform parts of an integer or fixed-point sum first |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
 | `&&`, `\|\|` | Lets each comparison run only for the lanes that it can still decide, which needs no instruction to combine them |
 | Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |
-| `f16` | Does two equal operations with one `f16x2` instruction, if they do not need each other. Two values may share a register |
-
-**To help with `f16` pairs,** write the same steps for each value, as vectors do. Multiplying both by the same varying
-number needs one instruction more, to have that number twice. Constants cost nothing.
-
-**To stay without branches,** write `c ? a : b`, `min`, `max` and `clamp` instead of `if`. One `if` or loop
-that stays in the program makes the whole shader draw 8 pixels at a time.
 
 **To give common pixels a short way,** return early for them, or for the others. In `shader/ball.pcc`, most rays miss the
 ball. If they went on together with the reflected ones, everything after that would be varying. On their own, their
@@ -245,23 +240,23 @@ board gave the right results for all of these programs, and at 320 × 240 pixels
 
 | Program | By hand, one core | Compiled | Change | Estimated change (SIM-014) | By hand, two cores | Compiled | Change |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `gradient` (simulation) | 15,303 | 15,345 | +0.3% | +0.5% | 14,845 | 14,720 | -0.8% |
-| `plasma` | 57,452 | 41,680 | -27.5% | -27.8% | 32,127 | 23,526 | -26.8% |
-| `blobs` | 68,576 | 46,976 | -31.5% | -31.7% | 38,296 | 26,261 | -31.4% |
-| `julia` | 106,597 | 97,747 | -8.3% | -8.3% | 58,400 | 53,549 | -8.3% |
-| `ball` | 110,082 | 60,735 | -44.8% | -45.0% | 60,371 | 32,751 | -45.8% |
-| `lattice` | 776,837 | 559,013 | -28.0% | -28.0% | 417,684 | 300,665 | -28.0% |
-| `matmul` | 184,839 | 182,247 | -1.4% | -1.5% | 98,117 | 96,395 | -1.8% |
-| `histogram` | 24,713 | 24,596 | -0.5% | -0.4% | 14,213 | 14,066 | -1.0% |
-| `sobel` | 92,533 | 87,883 | -5.0% | -4.4% | 47,517 | 44,850 | -5.6% |
-| `raster` (simulation) | 96,673 | 96,116 | -0.6% | -0.6% | 53,082 | 51,967 | -2.1% |
+| `gradient` | 15,122 | 15,011 | -0.7% | -0.7% | 14,563 | 14,618 | +0.4% |
+| `plasma` | 51,915 | 49,807 | -4.1% | -4.1% | 29,064 | 27,751 | -4.5% |
+| `blobs` | 62,537 | 55,903 | -10.6% | -10.6% | 34,937 | 31,242 | -10.6% |
+| `julia` | 98,977 | 94,107 | -4.9% | -4.9% | 54,090 | 51,601 | -4.6% |
+| `ball` | 104,193 | 59,937 | -42.5% | -42.5% | 57,216 | 32,771 | -42.7% |
+| `lattice` | 771,292 | 554,802 | -28.1% | -28.0% | 415,282 | 298,541 | -28.1% |
+| `matmul` | 180,950 | 180,894 | 0.0% | -0.1% | 96,217 | 95,628 | -0.6% |
+| `histogram` | 23,182 | 23,102 | -0.3% | -0.1% | 14,801 | 14,751 | -0.3% |
+| `sobel` | 77,325 | 75,087 | -2.9% | -3.3% | 39,898 | 38,931 | -2.4% |
+| `raster` | 91,402 | 91,287 | -0.1% | +0.2% | 50,742 | 50,260 | -0.9% |
 
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
-- **Kernels that use memory gain little.** `histogram` waits for memory in 53% of all cycles, mostly for `ATOM_ADD`, and
-  `matmul` in 23%. No order of instructions changes that.
-- **`raster` is as fast as by hand.** Its loop over the rows of a triangle has nearly the same instructions.
-- **`gradient` and `raster` are from simulation,** because the compiler has changed their code since the last run on the
-  board. In that run, one core differed from the simulation by 0.2% at most, and two by 1% for these programs.
+- **Kernels that use memory gain little.** `histogram` and `matmul` wait for memory most of the time that they wait, and no
+  order of instructions changes that.
+- **Version 1 of the ISA was better for the compiled `plasma` and `blobs`.** There, one instruction could compute two `f16`,
+  and only the compiler used that much. They took 27.5% and 31.5% fewer cycles than by hand, and now 4.1% and 10.6%
+  (DEC-096). The versions by hand got faster at the same time.
 - **`julia`, `ball` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 

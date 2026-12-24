@@ -43,7 +43,7 @@ cannot be analyzed.
 just trace show --fault --tail 8                the last steps of the warp that faulted
 just trace show -w 0/0/1 --writes v5            history of one register
 just trace show --addr 0x1040                   every access to one byte
-just trace show --writes v5 --type q16_16       the same bits, read as another type
+just trace show --writes v5 --type i32          the same bits, read as another type
 just trace cost raster-2 --set memory=100       the same launch with slower memory
 just rtl-trace sobel                            the same kernel on the RTL, with real times
 just trace times sobel-rtl --top 10             the 10 instructions that cost the most cycles there

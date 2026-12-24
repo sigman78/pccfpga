@@ -1,24 +1,25 @@
 # Roadmap
 
-Each stage adds instructions to `spec/isa.yaml`, then the simulator, then kernels that prove it.
+Version 1 of the ISA was built in stages: each added instructions to `spec/isa.yaml`, then the simulator, then kernels
+that prove it. Version 2 has no stages any more (DEC-098).
 
 | Stage | Instructions | Proof kernels | State |
 | :---: | :--- | :--- | :--- |
-| 0 | Integer ALU, `LD`/`ST` in `GLOB`, `BRA`, `EXIT` | Vector add, strided fill, 2D gradient (`tests/test_stage0.py`) | **Done** |
-| 1 | Predicates, `EXEC` control, calls, `LDS`/`CONST`, `ATOM_ADD`, `BAR` | Divergent `if/else`, parallel reduction in `LDS`, tile binner (`tests/test_stage1.py`), all passing under random warp scheduling | **Done** |
-| 2 | Fixed-point `FMA`, `MULHI`, `CVT`, `PACK`/`UNPACK` | `FMA` corner cases, GEMM, 64 × 64 compute rasterizer (`tests/test_stage2.py`, `tests/test_core_fma.py`) | **Done** |
-| 3 | `f16`, `f16x2`, `SFU`, `SHFL` | Lit sphere, `f16x2` matrix multiply, warp sums and quad derivatives (`tests/test_stage3.py`, `tests/test_core_f16.py`) | **Done** |
+| 0 | Integer ALU, `LD`/`ST` in `GLOB`, `BRA`, `EXIT` | Vector add, strided fill, 2D gradient (`tests/test_kernels_basic.py`) | **Done** |
+| 1 | Predicates, `EXEC` control, calls, `LDS`/`CONST`, `ATOM_ADD`, `BAR` | Divergent `if/else`, parallel reduction in `LDS`, tile binner (`tests/test_kernels_groups.py`), all passing under random warp scheduling | **Done** |
+| 2 | Fixed-point `FMA`, `MULHI`, `CVT`, `PACK`/`UNPACK` | `FMA` corner cases, GEMM, 64 × 64 compute rasterizer (`tests/test_kernels_fixed.py`, `tests/test_core_fma.py`) | **Done** |
+| 3 | `f16`, `f16x2`, `SFU`, `SHFL` | Lit sphere, `f16x2` matrix multiply, warp sums and quad derivatives (`tests/test_kernels_f16.py`, `tests/test_core_f16.py`) | **Done** |
 
 ## Example kernels: done
 Requested by the user on 2026-12-22. `examples/README.md` describes them, and `tests/test_examples.py`
 checks them on every target.
 
-| Level | Example | Stage |
-| :--- | :--- | :---: |
-| Basic | `gradient` | 1 |
-| Medium | `matmul`, a blur made of two matrix products, and `matmul_tuned` | 2 |
-| Advanced | `mandelbrot` in `q8.24` | 2 |
-| Advanced | `plasma` in `f16` | 3 |
+| Level | Example |
+| :--- | :--- |
+| Basic | `gradient` |
+| Medium | `matmul`, a blur made of two matrix products, and `matmul_tuned` |
+| Advanced | `mandelbrot` in `q8.24` |
+| Advanced | `plasma` in `f16` |
 
 ## Trace tools: done
 Requested by the user on 2026-12-22. `tools/trace/README.md` describes them: profile, warp and divergence
@@ -26,7 +27,7 @@ analysis, register history and state, comparison of two runs, and an HTML report
 become the comparison between RTL and simulator. SIM-013 defines the file format.
 
 ## RTL: done
-The plan was `docs/rtl_bring_up_handoff.md`, in milestones M0 to M5. The ISA is final for it (DEC-071). Each
+The plan was `docs/rtl_bring_up_handoff.md`, in milestones M0 to M5, for version 1 of the ISA (DEC-071). Each
 milestone is checked against the simulator (SIM-007, SIM-009).
 
 | Milestone | Content | State |
@@ -57,6 +58,17 @@ A language with a syntax like C, and its compiler (DEC-087). `lang/README.md` de
 | L5 | General kernels with buffers, `LDS`, atomics and barriers | **Done**: `matmul`, `histogram`, `sobel` and `raster` give the results of their references, also on the board |
 | L6 | Two `f16` in one instruction, regrouped sums, order of instructions | **Done**: on the board, five of the six shaders take 8.3% to 44.8% fewer cycles than by hand (`julia`, `ball` and `lattice` partly because of better math), `matmul` 1.4% and `sobel` 5.0% fewer, and `histogram` as many. In simulation, `gradient` takes 0.3% more, and `raster` 0.6% fewer |
 | L7 | `#include`, a library, larger programs | **Done**: `mesh` (textured triangles), `particles` and `spectral` (light in glass) equal their references, also on the board |
+
+## Version 2 of the ISA: done on the branch `v2`
+Fewer and less unusual features, from what the kernels of version 1 showed (DEC-094 to DEC-099).
+`docs/proposals/ISS-054-isa-v2.md` has the reasons, the progress and the measurements.
+
+| Change | Result |
+| :--- | :--- |
+| No fixed-point types in hardware. An integer `FMA` with any shift instead | Simpler, and new uses: thread numbers and addresses take one instruction less |
+| One `f16` in a register, not two | Simpler everywhere. The compiled `plasma` and `blobs` take 18% to 19% more cycles |
+| `PACK` and `UNPACK` for colors in `f16`, and for 16-bit halves | Shaders by hand take 5% to 10% fewer cycles |
+| All 34 programs on the board | 1.0% fewer cycles with two cores and 1.3% with one, in the mean |
 
 ## Next
 Nothing here is decided. These are the steps with the most to gain, with what is known about them:

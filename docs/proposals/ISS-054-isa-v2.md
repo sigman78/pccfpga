@@ -1,7 +1,7 @@
 # Proposal: Version 2 of the ISA
 
 Issue: ISS-054
-Status: being built on the branch `v2`, as DEC-094 to DEC-099. The user asked for the direction on 2026-12-24. The
+Status: built and measured on the branch `v2`, as DEC-094 to DEC-099. Not merged. The user asked for the direction on 2026-12-24. The
 details were chosen without asking, and those marked **(open to change)** are the most open to discussion.
 
 **Goal:** fewer and less unusual features. What no kernel needs goes away, in the ISA, the simulator, the RTL, the
@@ -104,7 +104,44 @@ Cycles are estimates for one core (`just trace cost`), compared with version 1.
 | 1. ISA, assembler, simulator | **Done** | All 32 shifts of `FMA`, all `f16` values as bytes and integers, and all codes of each field are tested against exact arithmetic |
 | 2. Kernels by hand | **Done** | All 15 examples and stress kernels equal their references |
 | 3. Compiler and its programs | **Done** | All 34 programs together take 0.1% less than version 1 in the mean. `plasma.pcc` takes 20% more and `blobs.pcc` 19% more. `shader-plasma`, `shader-blobs`, `shader-julia` and `shader-ball` take 5% to 9% less |
-| 4. RTL, checked against the simulator | | |
-| 5. Size and clock | | |
-| 6. Board | | |
-| 7. Reports and docs | | |
+| 3b. Using the new ISA | **Done** | `MUL` and `ADD` became one integer `FMA`, in kernels by hand and in the compiler. Another 0.9% less in the mean, and no program takes longer |
+| 4. RTL, checked against the simulator | **Done** | 263 tests of the core, with every shift of `FMA`, all `f16` numbers as bytes and random programs. The studies of `limits`, `memory`, `instructions` and `bottlenecks` ran again |
+| 5. Size and clock | **Done** | Two cores need 3.7% fewer LUTs and 17% fewer multipliers. The clock is the same. See below |
+| 6. Board | **Done**, one question open | All 34 programs give the right results with one and with two cores, and four images at 320 × 240 equal the simulator's. One of about 35 loads of the unit with one core was bad (ISS-055) |
+| 7. Reports and docs | **Done** | The results of version 1 stay in `docs/targets/ecp5/baseline/v1/` for comparison |
+
+## 5. Version 1 against version 2
+**Size and clock** of the shader unit with two cores at 75 MHz, 8 placements each, built on the same day:
+
+| | Version 1 | Version 2 | Change |
+| :--- | ---: | ---: | ---: |
+| LUTs | 62,899 | 60,580 | -3.7% |
+| Flip-flops | 28,645 | 28,417 | -0.8% |
+| Block RAMs | 85 | 85 | 0 |
+| `18x18` multipliers | 48 | 40 | -17% |
+| Placements that reach every clock | 8 of 8 | 8 of 8 | |
+| Clock of the core, worst / middle / best | 75.2 / 79.5 / 81.1 MHz | 76.0 / 79.0 / 83.1 MHz | by chance |
+
+**Cycles on the board,** as the geometric mean of the ratios of all 34 programs. All single results are in
+`docs/targets/ecp5/counters.md`, and those of version 1 in `baseline/v1/`:
+
+| | One core | Two cores |
+| :--- | ---: | ---: |
+| All 34 programs | -1.3% | -1.0% |
+| Without the compiled `plasma` and `blobs` | -2.5% | -2.1% |
+| `plasma.pcc`, `blobs.pcc` | +19.4%, +19.0% | +18.1%, +18.3% |
+| Shaders by hand: `plasma`, `blobs`, `julia`, `ball` | -9.6%, -8.8%, -7.1%, -5.3% | -9.6%, -8.7%, -7.4%, -5.3% |
+| `gradient`, the example | -9.8% | -9.7% |
+| `sphere_trace`, which used pairs by hand | +2.2% | +2.0% |
+
+- **Dropping `f16x2` is the only step that costs speed.** Only programs that did nearly all their work on pairs notice it.
+  Both compiled shaders still draw more than 250 images per second, and are faster than their versions by hand.
+- **The compiled `gradient` is about 10% slower at 320 × 240,** which the small images above do not show: 181,000 to 197,000
+  cycles after 165,000 to 177,000. The compiler drew 16 pixels in each round for the sake of pairs, and that also
+  halved the work of the loop. It could do so again without pairs, if a shader ever needs it.
+- **It saved less hardware than hoped, because `PACK.f16` took the room.** In the netlists, the `f16` units of all 8 lanes
+  went from about 9,700 to 6,000 LUTs. The 3 units per lane that turn a channel into a byte take about 3,500, which is 6% of
+  everything. They make shaders by hand 5% to 10% faster. Making them smaller is the first place to look for more room.
+- **The gain is in simplicity:** the simulator, checker, traces and compiler have no register halves any more, and the
+  compiler lost a whole pass and its 16-pixel mode.
+- **`histogram` with two cores** differs by several percent from run to run, so its +4.6% there says nothing.

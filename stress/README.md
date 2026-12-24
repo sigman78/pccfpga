@@ -1,6 +1,6 @@
 # Stress Kernels
 
-Small versions of real workloads that look for weak points of the ISA before there is RTL. The problem
+Small versions of real workloads that look for weak points of the ISA. The problem
 sizes are small, but the structure of each kernel is the usual one: its instruction mix, memory accesses
 and divergence are realistic.
 
@@ -14,21 +14,21 @@ just stress all --target reference
 
 Every output is compared with a NumPy reference. The exit code is 1 if one differs.
 
-| Name | Stage | Workload | Looks at |
-| :--- | :---: | :--- | :--- |
-| `sad` | 1 | Block motion search, 32 × 32 frame | Byte loads at every alignment, absolute differences, a minimum over a workgroup |
-| `histogram` | 1 | 256 saturating bins, 64 × 64 image | `ATOM_ADD` in `LDS` and `GLOB`, crowded banks |
-| `bfs` | 1 | Breadth-first search, 128 nodes | Loads through a loaded index, uneven loops, claiming with `ATOM_ADD` |
-| `scan` | 1 | Blelloch prefix sum, 64 values | Power-of-2 strides in `LDS`, many barriers, idle warps |
-| `scan_shuffle` | 3 | The same with `SHFL` | What `SHFL` saves |
-| `bitonic` | 1 | Sort of 128 keys with a payload | `CMP` and `SEL` without branches, constant `LDS` traffic |
-| `bitonic_shuffle` | 3 | Sort of 64 keys with `SHFL` | `SHFL.xor`, `MIN` and `MAX`, `CALL` and `RET` |
-| `sobel` | 2 | 3 × 3 edge filter, 64 × 64 image | Tile border in `LDS`, mixed fixed-point `FMA`, saturation, `PACK` |
-| `raster` | 2 | Triangle bins and 16 × 16 tiles, 64 × 64 image | Append with `ATOM_ADD`, `q8.24` × `q16.16`, Z16 in `LDS`, skipped shading |
-| `sphere_trace` | 3 | Ball on a floor, 24 × 24 image | `f16` precision, `SFU.rsq`, uneven loops, normals from quads |
-| `particles` | 3 | 256 particles with mass, pulled and pushed by 4 centers, 64 × 48 image with trails | `SFU.rsq` in nested loops, bounces that few lanes take, `ATOM_ADD` on crowded pixels |
-| `mesh` | 3 | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |
-| `spectral` | 3 | Light in a flat world: a prism that moves, a lens, a ball, mirrors and rough walls, 48 × 36 image | The longest program, paths that wait in memory for the next launch, materials that send lanes different ways, six `ATOM_ADD`s for each pixel of a line |
+| Name | Workload | Looks at |
+| :--- | :--- | :--- |
+| `sad` | Block motion search, 32 × 32 frame | Byte loads at every alignment, absolute differences, a minimum over a workgroup |
+| `histogram` | 256 saturating bins, 64 × 64 image | `ATOM_ADD` in `LDS` and `GLOB`, crowded banks |
+| `bfs` | Breadth-first search, 128 nodes | Loads through a loaded index, uneven loops, claiming with `ATOM_ADD` |
+| `scan` | Blelloch prefix sum, 64 values | Power-of-2 strides in `LDS`, many barriers, idle warps |
+| `scan_shuffle` | The same with `SHFL` | What `SHFL` saves |
+| `bitonic` | Sort of 128 keys with a payload | `CMP` and `SEL` without branches, constant `LDS` traffic |
+| `bitonic_shuffle` | Sort of 64 keys with `SHFL` | `SHFL.xor`, `MIN` and `MAX`, `CALL` and `RET` |
+| `sobel` | 3 × 3 edge filter, 64 × 64 image | Tile border in `LDS`, fixed-point `FMA` with several shifts, `PACK` |
+| `raster` | Triangle bins and 16 × 16 tiles, 64 × 64 image | Append with `ATOM_ADD`, `q8.24` × `q16.16`, Z16 in `LDS`, skipped shading |
+| `sphere_trace` | Ball on a floor, 24 × 24 image | `f16` precision, `SFU.rsq`, uneven loops, normals from quads |
+| `particles` | 256 particles with mass, pulled and pushed by 4 centers, 64 × 48 image with trails | `SFU.rsq` in nested loops, bounces that few lanes take, `ATOM_ADD` on crowded pixels |
+| `mesh` | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |
+| `spectral` | Light in a flat world: a prism that moves, a lens, a ball, mirrors and rough walls, 48 × 36 image | The longest program, paths that wait in memory for the next launch, materials that send lanes different ways, six `ATOM_ADD`s for each pixel of a line |
 
 `histogram.pcc`, `raster.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
 `particles`, `mesh` and `spectral` exist only in that language. The findings below are older than these three.
@@ -70,6 +70,7 @@ the case with scattered atomics.
 | `seconds` | Time the simulator took. It says nothing about hardware (SIM-009) |
 
 ## Findings on `ecp5_85f`
+These are from version 1 of the ISA, and led to parts of version 2 (`docs/proposals/ISS-054-isa-v2.md`).
 Shares are shares of the steps of that kernel, not of time. No instruction below has been added.
 `docs/proposals/ISS-038-isa-usage.md` weighs the candidates, with `just usage` as its source.
 
@@ -78,8 +79,6 @@ Shares are shares of the steps of that kernel, not of time. No instruction below
   and an absolute difference in one instruction 25%. In `sobel`, `ABS` would save 3%.
 - **Uniform records are loaded word by word.** `raster` reads 16 words per triangle into sGPRs, which is 15%
   of its steps. A scalar load of 4 words at once would save 11%.
-- **One `f16` in both halves takes a `PACK`.** This is needed before scaling an `f16x2` by a scalar, and is 5%
-  of `sphere_trace`.
 - **`ATOM_ADD` is the only atomic.** `sad` needs a tree with 5 barriers for a minimum, and `histogram` a second
   launch to clamp. `bfs` can claim nodes with `ATOM_ADD`, so it does not need a compare-and-swap.
 
@@ -100,7 +99,7 @@ Shares are shares of the steps of that kernel, not of time. No instruction below
 - **Coverage:** together the kernels use every instruction except `NOP`, `PLOG` and `VOTE`.
 
 ## Adding a kernel
-Add a module with `ABOUT` (what it does, in plain words, for the reports), `STAGE`, `run(host)` and
+Add a module with `ABOUT` (what it does, in plain words, for the reports), `run(host)` and
 `reference()`, and list it in `stress/__init__.py`. Both functions return named arrays that must be equal. The reference must not use the arithmetic in `sim/`. For `f16`, use
 `stress/half.py`, because `np.float16` keeps denormals (ISA-071), and for fixed-point `stress/fixed.py`.
 

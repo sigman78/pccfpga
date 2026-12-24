@@ -83,7 +83,7 @@ queues, but not register files.
 ## Multipliers
 - **A DSP block [D]** does one `36x36`, four `18x18` or eight `9x9` multiplications. Each slice has two `18x18`
   multipliers, optional pre-adders and a 54-bit adder with accumulator. That adder is narrower than the 65-bit
-  sum of `FMA` (ISA-061), so the top part needs LUTs or a second slice.
+  sum that `FMA` had in version 1, so the top part needs LUTs or a second slice.
 - **Yosys** maps `32x32` and `33x33` signed products to 4 multipliers plus about 55 carry cells, and `18x18` and
   `11x11` (an `f16` mantissa) to 1 **[M]**.
 - **Pipeline registers are not moved into the DSP.** The registers around the product stayed in flip-flops
@@ -111,7 +111,7 @@ The last row is inside the target range of 60 to 90 MHz, but with little room. A
 multiplier would limit the clock.
 
 ## Size and speed of the core
-The whole core, with all stages, 8 warps, caches and `LDS` **[M]**. The first two columns are `rtl/gpu_core.sv` placed
+The whole core of version 1, with 8 warps, caches and `LDS` **[M]**. The first two columns are `rtl/gpu_core.sv` placed
 and routed alone between registers, which are not counted (`just synth`, and `--set PHYS_LANES=4 --name lanes4`). The
 third is everything on the board (`just bitstream --seeds 16`), with the floorplan below, before it had performance
 counters.
@@ -153,7 +153,11 @@ counters.
   (75.8 / 81.4 / 85.2) in an earlier version, and without the counters all 8 for 75 MHz (78.2 / 79.8 / 81.4). The board
   ran all kernels and shaders with two cores at both clocks. The vGPRs of the second core need fixed places, too: when
   the placer chose them, 2 of 6 placements were fast enough.
-- **Each physical lane has 6 multipliers:** 4 for the integer and fixed-point product, and 1 for each half of `f16x2`.
+- **With version 2 of the ISA (DEC-094),** the unit with two cores needs 60,580 LUTs (72%), 28,417 flip-flops, 85 EBRs and
+  40 multipliers. All 8 placements reach every clock for 75 MHz (core 76.0 / 79.0 / 83.1). Version 1, placed again on the same
+  day with the same 8 seeds, reached 75.2 / 79.5 / 81.1. With one core, 3 of 4 placements reach 75 MHz (72.4 / 75.7 /
+  76.2), with 31,243 LUTs, 15,103 flip-flops, 44 EBRs and 20 multipliers. All figures above this point are from version 1.
+- **Each physical lane has 5 multipliers:** 4 for the integer product, and 1 for `f16`. Version 1 had 6.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement
   until it got a stage of its own (DEC-084).

@@ -17,8 +17,8 @@ missing, because nothing follows it.
 
 | Instructions | Kind | Occupancy | Latency | Fetch interval | Each, 8 warps |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `ADD`, `SUB`, `MUL`, `MULHI`, `MIN`, `MAX`, `FMA`, `CVT`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PACK`, `UNPACK`, `MOVI`, `SFU` | scalar | 1 | 10 | 6 | 1 |
-| `ADD`, `SUB`, `MUL`, `MULHI`, `MIN`, `MAX`, `FMA`, `CVT`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PACK`, `UNPACK`, `MOVI`, `SEL`, `SHFL`, `CMP`, `PLOG`, `SFU` | vector | 4 / 2 | 10 | 6 | 4 / 2 |
+| `ADD`, `SUB`, `MUL`, `MIN`, `MAX`, `FMA`, `ITOF`, `FTOI`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PACK`, `UNPACK`, `MOVI`, `SFU` | scalar | 1 | 10 | 6 | 1 |
+| `ADD`, `SUB`, `MUL`, `MIN`, `MAX`, `FMA`, `ITOF`, `FTOI`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PACK`, `UNPACK`, `MOVI`, `SEL`, `SHFL`, `CMP`, `PLOG`, `SFU` | vector | 4 / 2 | 10 | 6 | 4 / 2 |
 | `FMA`, `PACK` | vector, 3 vGPRs | 6 / 3 | 10 | 6 | 6 / 3 |
 | `NOP`, `BRA` (`always`) | control | 1 | - | 6 | 1 |
 | `CALL`, `VOTE` | control | 1 | 10 | 6 | 1 |
@@ -27,12 +27,12 @@ missing, because nothing follows it.
 | `BAR` | control | 1 | - | 14 | 2.4 |
 | `LD`, `ATOM_ADD` (`u32 lds`) | scalar | 1 | 22 | 6 | 2.5 |
 | `ATOM_ADD` (`u32 glob`) | scalar | 1 | 22 | 6 | 7 |
-| `LD` (`b32 glob`, `b32 const`, `u8 glob`, `u8 const`, `i8 glob`, `i8 const`, `u16 glob`, `u16 const`, `i16 glob`, `i16 const`), `ATOM_ADD` (`u32 lds`) | vector | 4 / 2 | 32 / 30 | 6 | 8 |
-| `LD` (`b32 lds`, `u8 lds`, `i8 lds`, `u16 lds`, `i16 lds`) | vector | 4 / 2 | 28 / 24 | 6 | 4.1 / 3 |
-| `ST` (`b32 glob`, `u8 glob`, `u16 glob`) | vector | 4 / 2 | - | 6 | 8 |
-| `ST` (`b32 lds`, `u8 lds`, `u16 lds`) | vector | 4 / 2 | - | 6 | 4 / 2.9 |
+| `LD` (`b32 glob`, `b32 const`, `u8 glob`, `u8 const`, `i8 glob`, `i8 const`, `u16 glob`, `u16 const`, `i16 glob`, `i16 const`, `f16 glob`, `f16 const`), `ATOM_ADD` (`u32 lds`) | vector | 4 / 2 | 32 / 30 | 6 | 8 |
+| `LD` (`b32 lds`, `u8 lds`, `i8 lds`, `u16 lds`, `i16 lds`, `f16 lds`) | vector | 4 / 2 | 28 / 24 | 6 | 4.1 / 3 |
+| `ST` (`b32 glob`, `u8 glob`, `u16 glob`, `f16 glob`) | vector | 4 / 2 | - | 6 | 8 |
+| `ST` (`b32 lds`, `u8 lds`, `u16 lds`, `f16 lds`) | vector | 4 / 2 | - | 6 | 4 / 2.9 |
 | `ATOM_ADD` (`u32 glob`) | vector | 4 / 2 | 74 / 72 | 6 | 56 |
-| `ST` (`b32 glob`, `u8 glob`, `u16 glob`) | vector, 3 vGPRs | 6 / 3 | - | 6 | 8 |
-| `ST` (`b32 lds`, `u8 lds`, `u16 lds`) | vector, 3 vGPRs | 6 / 3 | - | 6 | 6 / 3.1 |
+| `ST` (`b32 glob`, `u8 glob`, `u16 glob`, `f16 glob`) | vector, 3 vGPRs | 6 / 3 | - | 6 | 8 |
+| `ST` (`b32 lds`, `u8 lds`, `u16 lds`, `f16 lds`) | vector, 3 vGPRs | 6 / 3 | - | 6 | 6 / 3.1 |
 | `ATOM_ADD` (`u32 glob`) | vector, 3 vGPRs | 6 / 3 | 74 / 72 | 6 | 56 |
 | `ATOM_ADD` (`u32 lds`) | vector, 3 vGPRs | 6 / 3 | 32 / 30 | 6 | 8 |

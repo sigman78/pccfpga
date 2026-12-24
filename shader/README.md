@@ -44,24 +44,24 @@ computed inside `with t.setup():` go before the loop. They run once per row, mos
 take 1 cycle and not one for each group of lanes. So put everything there that does not depend on x.
 
 ## Speed
-Measured on the board on 2026-12-24, each shader for 10 s and `julia` for 40 s: 75 MHz with 4 physical lanes for each core, 320 × 240
+Measured on the board on 2026-12-24 with version 2 of the ISA, each shader for 10 s and `julia` for 40 s: 75 MHz with 4 physical lanes for each core, 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.
 *Compiled* is the same shader in the kernel language, from `shader/NAME.pcc`.
 
 | Shader | Images per second, two cores | Cycles per image | Fastest possible, at the slowest image | Images per second, one core | Cycles per image | Shows |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| `gradient` | 59.6 | 176,000 to 188,000 | 399 | 59.5 | 178,000 to 187,000 | Integers only. A quarter of the time goes into memory |
-| compiled | 59.6 | 165,000 to 177,000 | 423 | 59.5 | 163,000 to 173,000 | |
-| `plasma` | 59.5 | 307,000 to 312,000 | 240 | 59.6 | 609,000 to 613,000 | Sines and a square root |
-| compiled | 59.6 | 212,000 to 217,000 | 346 | 59.6 | 422,000 to 432,000 | |
-| `blobs` | 59.5 | 353,000 to 357,000 | 210 | 59.6 | 701,000 to 706,000 | Reciprocals |
-| compiled | 59.5 | 230,000 to 234,000 | 320 | 59.6 | 455,000 to 456,000 | |
-| `ball` | 59.6 | 540,000 to 572,000 | 131 | 59.5 | 1,069,000 to 1,140,000 | A reflecting ball with shadow, solved exactly |
-| compiled | 59.6 | 289,000 to 317,000 | 237 | 59.5 | 554,000 to 607,000 | |
-| `julia` | 59.5 | 503,000 to 1,080,000 | 69 | 51.4 | 1,001,000 to 2,157,000 | A fractal in `q8.24`, up to 32 rounds, that lanes leave at different times. Its cost changes with its shape |
-| compiled | 59.5 | 465,000 to 989,000 | 76 | 53.2 | 925,000 to 1,975,000 | |
-| `lattice` | 18.1 | 3,918,000 to 4,392,000 | 17 | 9.1 | 7,804,000 to 8,764,000 | A ray that takes up to 20 steps, through endless balls |
-| compiled | 25.2 | 2,818,000 to 3,153,000 | 24 | 12.6 | 5,616,000 to 6,289,000 | |
+| `gradient` | 59.5 | 173,000 to 184,000 | 408 | 59.5 | 177,000 to 186,000 | Integers only. A quarter of the time goes into memory |
+| compiled | 59.6 | 182,000 to 197,000 | 380 | 59.5 | 185,000 to 197,000 | |
+| `plasma` | 59.6 | 277,000 to 282,000 | 266 | 59.5 | 549,000 to 554,000 | Sines and a square root |
+| compiled | 59.6 | 266,000 to 272,000 | 276 | 59.6 | 525,000 to 528,000 | |
+| `blobs` | 59.5 | 321,000 to 324,000 | 231 | 59.6 | 635,000 to 638,000 | Reciprocals |
+| compiled | 59.5 | 289,000 to 293,000 | 256 | 59.5 | 573,000 to 576,000 | |
+| `ball` | 59.6 | 510,000 to 543,000 | 138 | 59.6 | 1,010,000 to 1,078,000 | A reflecting ball with shadow, solved exactly |
+| compiled | 59.6 | 288,000 to 314,000 | 239 | 59.6 | 556,000 to 603,000 | |
+| `julia` | 59.5 | 464,000 to 1,039,000 | 72 | 52.3 | 923,000 to 2,077,000 | A fractal with 24 fraction bits, up to 32 rounds, that lanes leave at different times. Its cost changes with its shape |
+| compiled | 59.5 | 447,000 to 970,000 | 77 | 53.6 | 887,000 to 1,939,000 | |
+| `lattice` | 18.2 | 3,885,000 to 4,364,000 | 17 | 9.1 | 7,745,000 to 8,702,000 | A ray that takes up to 20 steps, through endless balls |
+| compiled | 25.4 | 2,790,000 to 3,125,000 | 24 | 12.8 | 5,559,000 to 6,233,000 | |
 
 `just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --cores 1 --load` puts one core on the
 board. The cycles of an animated shader depend on the part of the animation that was seen.
