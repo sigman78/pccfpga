@@ -37,6 +37,7 @@ ASSIGN = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
 
 TOKEN = re.compile(
     r"(?P<space>\s+|//[^\n]*|/\*.*?\*/)"
+    r"|(?P<include>\#[ \t]*include\b[^\n]*)"
     r"|(?P<number>(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
     r"(?:_(?P<suffix>[A-Za-z]\w*(?:\.\d+)?))?)"
     r"|(?P<name>[A-Za-z_]\w*)"
@@ -47,7 +48,7 @@ TOKEN = re.compile(
 
 @dataclass(frozen=True)
 class Token:
-    kind: str  # number, name, symbol or end
+    kind: str  # number, name, symbol, include or end
     text: str
     at: Position
 
@@ -221,9 +222,19 @@ class Function:
 
 
 @dataclass(frozen=True)
+class Include:
+    """`#include "file"` next to this file, or `#include <file>` from the library."""
+
+    at: Position
+    file: str
+    library: bool
+
+
+@dataclass(frozen=True)
 class Module:
     functions: tuple[Function, ...]
     parameters: tuple[Variable, ...]
+    includes: tuple[Include, ...] = ()
 
 
 def tokens(source: Source) -> list[Token]:
@@ -238,7 +249,7 @@ def tokens(source: Source) -> list[Token]:
         if m["number"]:
             _check_number(m, text[offset : offset + 1], at)
         if m.lastgroup != "space" and not m["space"]:
-            kind = "number" if m["number"] else "name" if m["name"] else "symbol"
+            kind = next(k for k in ("number", "name", "include", "symbol") if m[k])
             found.append(Token(kind, m[0], at))
     return [*found, Token("end", "end of file", Position(source, max(len(text.rstrip()) - 1, 0)))]
 
@@ -252,6 +263,13 @@ def _check_number(m: re.Match, after: str, at: Position) -> None:
         )
     if m["suffix"] and m["suffix"] not in SUFFIXES:
         raise CompileError(f"unknown type {m['suffix']}; use one of {', '.join(SUFFIXES)}", at)
+
+
+def _include(token: Token) -> Include:
+    m = re.fullmatch(r'#\s*include\s*(?:"([^"]+)"|<([^>]+)>)\s*(?://.*)?', token.text)
+    if not m:
+        raise CompileError('write #include "file.pcc", or <file.pcc> for the library', token.at)
+    return Include(token.at, m[1] or m[2], bool(m[2]))
 
 
 class Parser:
@@ -308,16 +326,18 @@ class Parser:
     # Declarations -------------------------------------------------------------------------------
 
     def module(self) -> Module:
-        functions, parameters = [], []
+        functions, parameters, includes = [], [], []
         while self.next.kind != "end":
-            if self.accept("param"):
+            if self.next.kind == "include":
+                includes.append(_include(self.advance()))
+            elif self.accept("param"):
                 kind, name = self.type(), self.name("a name")
                 self.expect("=")
                 parameters.append(Variable(name.at, True, kind, name.text, self.expression()))
                 self.expect(";")
             else:
                 functions.append(self.function())
-        return Module(tuple(functions), tuple(parameters))
+        return Module(tuple(functions), tuple(parameters), tuple(includes))
 
     def function(self) -> Function:
         special = self.accept("pixel", "kernel")

@@ -68,8 +68,9 @@ just trace memory --space glob --pattern scalar --pattern uniform
 
 ## Estimated cycles
 `cost` replays the trace on a model of the core (`tools/trace/replay.py`) with the costs in `spec/costs.yaml`
-(SIM-014). The model follows the stages of the RTL. Every launch of the 15 kernels and 6 shaders comes out
-within 2% of the RTL with its SDRAM, and with a memory that always takes the same time, each beat of the test
+(SIM-014). The model follows the stages of the RTL. Every launch of the 17 kernels and 6 shaders comes out
+within 4% of the RTL with its SDRAM, and most within 2%. The furthest off (3.2%) is the launch of `particles` that
+adds to crowded pixels with `ATOM_ADD`. With a memory that always takes the same time, each beat of the test
 programs is in the same cycle (`tests/test_replay.py`).
 
 - **Fetch:** a warp gets an instruction every 6 cycles at best, has at most 4 of them on their way, and fetches

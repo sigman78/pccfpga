@@ -8,9 +8,11 @@ import argparse
 import sys
 import time
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 
+from examples.host import write_png
 from sim.core import TRACES
 from sim.target import DEFAULT_TARGET, load_target, load_targets
 from stress import KERNELS
@@ -19,6 +21,7 @@ from tools.page import open_page
 from tools.trace.reader import Trace
 from tools.trace.report import write_report
 
+IMAGES, SCALE = TRACES.parent / "stress", 6
 COLUMNS = ["kernel", "stage", "words", "vGPRs", "steps", "scalar", "lanes", "lines", "conflicts"]
 COLUMNS += ["3 vGPRs", "seconds", "result"]
 
@@ -74,6 +77,13 @@ def unique_launches(host: Host) -> list:
     return list({tuple(x.profile.program.words): x for x in host.launches}.values())
 
 
+def save_image(name: str, image: np.ndarray) -> Path:
+    IMAGES.mkdir(parents=True, exist_ok=True)
+    path, (height, width) = IMAGES / f"{name}.png", image.shape
+    write_png(path, width, height, [int(pixel) for pixel in image.ravel()], SCALE)
+    return path
+
+
 def print_mix(host: Host) -> None:
     mix = sum((launch.profile.by_opcode() for launch in host.launches), Counter())
     total = mix.total()
@@ -91,6 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--report", action="store_true", help="write a trace and open its analysis in the browser"
+    )
+    parser.add_argument(
+        "--png", action="store_true", help="write build/stress/<name>.png if it draws an image"
     )
     args = parser.parse_args(argv)
 
@@ -116,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
             print_mix(host)
         for problem in problems:
             print(f"  {problem}")
+        if args.png and "image" in found:
+            print(f"  saved {save_image(name, found['image'])}")
         for path in host.traces:
             if args.report:
                 report = path.with_suffix(".html")

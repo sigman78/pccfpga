@@ -9,6 +9,7 @@ from typing import ClassVar
 from lang.build import COSTS, finish, make
 from lang.check import Buffer, Checker, Result
 from lang.emit import Places
+from lang.include import read, whole
 from lang.ir import Block, Graph, Machine, interpret
 from lang.shader import prelude
 from lang.source import CompileError, Position, Source
@@ -31,7 +32,7 @@ class CompiledKernel:
     @classmethod
     def load(cls, path: Path, name: str | None = None, costs: str = COSTS) -> "CompiledKernel":
         """The kernel `name` of a file, or its only one."""
-        source = Source(str(path), path.read_text(encoding="utf-8"))
+        source = read(path)
         found = kernel_names(source)
         if name is None and len(found) == 1:
             name = found[0]
@@ -44,12 +45,12 @@ class CompiledKernel:
     @classmethod
     def load_all(cls, path: Path, costs: str = COSTS) -> list["CompiledKernel"]:
         """The kernels of a file, in their order."""
-        source = Source(str(path), path.read_text(encoding="utf-8"))
+        source = read(path)
         return [cls(source, name, costs) for name in kernel_names(source)]
 
     @cached_property
     def module(self) -> Module:
-        return parse(self.source)
+        return whole(self.source)
 
     @cached_property
     def entry(self) -> Function:
@@ -100,7 +101,8 @@ class CompiledKernel:
             else:
                 values.append(g.word(n, p.type))
         checker.inline(entry, values, [p.at for p in entry.parameters])
-        checker.unused(self.module.functions)
+        # What a file includes is checked only as far as it is used.
+        checker.unused(tuple(f for f in self.module.functions if f.at.source == self.source))
         finish(program, g, checker, fast)
         return program, checker.shared_bytes
 

@@ -40,6 +40,12 @@ Shares of all cycles of a launch.
 | raster-1 | 2,211 | 13% | 38% | 4% | 6% | - | 2% | - | 37% | - | +0% | +0% |
 | raster-2 | 94,462 | 70% | 2% | - | 1% | - | - | 18% | 5% | 3% | +2% | -0% |
 | sphere_trace | 62,138 | 78% | 18% | 1% | 2% | - | - | - | 1% | - | +0% | +0% |
+| particles-1 | 33,770 | 84% | 1% | - | 2% | - | - | 8% | - | 4% | +3% | -0% |
+| particles-2 | 53,145 | 14% | 11% | 2% | 8% | - | - | 59% | 5% | - | +10% | +3% |
+| particles-3 | 114,197 | 74% | 1% | - | 5% | - | 1% | 5% | 6% | 7% | +1% | -0% |
+| mesh-1 | 8,312 | 45% | 2% | - | 3% | - | 1% | 43% | 3% | 3% | +11% | -2% |
+| mesh-3 | 23,259 | 67% | 10% | 1% | 5% | - | - | 12% | 2% | 2% | +10% | +1% |
+| mesh-4 | 709,790 | 85% | 2% | - | 4% | - | - | 2% | - | 6% | +5% | -0% |
 | gradient | 7,853 | 72% | 1% | - | 1% | - | 4% | 7% | 13% | 2% | +8% | +0% |
 | matmul-1 | 87,583 | 66% | 5% | - | 3% | - | - | 23% | 1% | - | +10% | -2% |
 | matmul-3 | 8,200 | 64% | 7% | - | 2% | - | 4% | 4% | 15% | 5% | +8% | -0% |
@@ -84,6 +90,12 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 | raster-1 | 37% | 2% | - | 16% | 16% | - | 3% | - | 3% |
 | raster-2 | 26% | 17% | 3% | 5% | - | - | 1% | 1% | 3% |
 | sphere_trace | 1% | - | - | - | - | - | - | - | - |
+| particles-1 | 12% | 2% | 3% | 2% | - | 2% | 2% | 2% | 6% |
+| particles-2 | 65% | 1% | - | 4% | 50% | 2% | 7% | - | 6% |
+| particles-3 | 19% | 1% | 6% | 2% | - | 2% | 2% | 4% | 8% |
+| mesh-1 | 49% | 12% | 2% | 3% | - | 4% | 26% | 2% | 35% |
+| mesh-3 | 16% | 6% | 2% | 1% | 1% | 2% | 4% | - | 9% |
+| mesh-4 | 9% | 2% | 5% | 2% | - | - | 1% | - | 3% |
 | gradient | 22% | 13% | 2% | 5% | - | - | - | 1% | 10% |
 | matmul-1 | 25% | 15% | 6% | 1% | - | 1% | 2% | - | 11% |
 | matmul-3 | 23% | 7% | 4% | 5% | - | 4% | 3% | - | 10% |
@@ -127,6 +139,12 @@ Shares of the time of a launch, while the display is dark:
 | raster-1 | 9% | 5% | - | 1% | 85% | 2% | 102 | 100% |
 | raster-2 | 13% | 4% | - | 1% | 81% | 10% | 16,384 | 100% |
 | sphere_trace | 2% | 1% | - | 1% | 96% | 10% | 1,728 | 100% |
+| particles-1 | 11% | 2% | - | 1% | 86% | 10% | 2,048 | 100% |
+| particles-2 | 30% | 18% | - | 1% | 50% | 10% | 0 | - |
+| particles-3 | 28% | 5% | - | 1% | 65% | 10% | 18,432 | 100% |
+| mesh-1 | 51% | 7% | - | 1% | 41% | 10% | 2,448 | 100% |
+| mesh-3 | 42% | 23% | - | 1% | 33% | 9% | 8,524 | 100% |
+| mesh-4 | 9% | 2% | - | 1% | 88% | 10% | 16,384 | 100% |
 | gradient | 19% | 1% | - | 1% | 79% | 11% | 2,048 | 100% |
 | matmul-1 | 14% | 2% | - | 1% | 83% | 10% | 2,048 | 100% |
 | matmul-3 | 38% | 3% | - | 1% | 58% | 11% | 2,048 | 100% |
@@ -163,6 +181,12 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | raster-1 | 21: `ATOM_ADD.u32.glob v7, [s1 + v8 + 0], c_one` 25%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 6%<br>17: `SAVEXEC s5, p1, 13` 5% |
 | raster-2 | 108: `LD.b32.lds v16, [v6 + sr_zero + 1792]` 1%<br>106: `LD.b32.lds v16, [v6 + sr_zero + 768]` 1%<br>109: `ST.b32.glob [s5 + v7 + 3072], v16` 1% |
 | sphere_trace | 48: `PACK.u32.h16 v11, v14, v14` 2%<br>62: `SUB.u32 s14, s14, c_one` 2%<br>60: `SAVEXEC s13, p3, 3` 2% |
+| particles-1 | 45: `LD.u16.glob s0, [s3 + sr_zero + 0]` 2%<br>24: `LD.b32.glob v8, [s25 + v16 + 0]` 2%<br>26: `LD.b32.glob v10, [s24 + v16 + 0]` 1% |
+| particles-2 | 61: `ATOM_ADD.u32.glob sr_zero, [s0 + v9 + 0], v6` 46%<br>63: `ATOM_ADD.u32.glob sr_zero, [s0 + v9 + 4], v7` 15%<br>65: `BRA.nz s0, -26` 3% |
+| particles-3 | 9: `LD.b32.glob v12, [s9 + v16 + 0]` 5%<br>91: `ST.b32.glob [s9 + v16 + 4], v11` 5%<br>48: `LD.b32.glob s0, [s3 + sr_zero + 4]` 3% |
+| mesh-1 | 20: `LD.b32.glob v9, [s7 + v15 + 0]` 23%<br>62: `LD.b32.glob v8, [s7 + v15 + 12]` 2%<br>23: `LD.b32.glob v8, [s7 + v15 + 4]` 2% |
+| mesh-3 | 145: `LD.b32.glob v29, [s0 + v39 + 0]` 3%<br>20: `LD.u16.glob v35, [s9 + v30 + 0]` 2%<br>29: `LD.b32.glob v20, [s8 + v32 + 0]` 2% |
+| mesh-4 | - |
 | gradient | 23: `ST.b32.glob [s4 + v7 + 0], v5` 13%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 5%<br>1: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 3% |
 | matmul-1 | 21: `LD.b32.glob v9, [s1 + v5 + 0]` 13%<br>20: `LD.b32.glob v8, [s0 + v3 + 0]` 10%<br>25: `SUB.i32 s5, s5, c_one` 5% |
 | matmul-3 | 9: `LD.b32.glob v2, [s0 + v5 + 0]` 11%<br>22: `ST.b32.glob [s6 + v10 + 0], v3` 6%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 4% |

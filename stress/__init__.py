@@ -8,6 +8,8 @@ from stress import (
     bitonic,
     bitonic_shuffle,
     histogram,
+    mesh,
+    particles,
     raster,
     sad,
     scan,
@@ -28,4 +30,8 @@ KERNELS = {
     "sobel": sobel,
     "raster": raster,
     "sphere_trace": sphere_trace,
+    "particles": particles,
+    "mesh": mesh,
 }
+# Written in the kernel language only, so there is no version by hand to compare with.
+COMPILED_ONLY = {"particles", "mesh"}

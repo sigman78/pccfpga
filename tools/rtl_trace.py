@@ -32,7 +32,7 @@ from sim.core import TRACES, KernelDescriptor, run_traced
 from sim.memory import Memory
 from sim.sanitizers import Counters
 from tb import cosim, shader_sim, unit_run
-from tools.measure import ALL, COMPILED, ROOT, STAGE, shader_launch
+from tools.measure import ALL, COMPILED, ONLY, ROOT, STAGE, shader_launch
 from tools.study_instructions import CORES, TARGET
 from tools.trace.cost import CostAnalysis, load_costs
 from tools.trace.reader import Trace
@@ -203,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lanes", type=int, choices=CORES, help="of the core alone. Default: 4")
     args = parser.parse_args(argv)
     names = [Path(name).as_posix().removeprefix("./") for name in args.kernels]
+    names = [ONLY.get(name, name) for name in names]
     if unknown := set(names) - set(ALL) - set(COMPILED):
         parser.error(f"no kernel or shader named {', '.join(sorted(unknown))}")
     if args.latency is None and args.lanes:

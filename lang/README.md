@@ -132,6 +132,35 @@ while (count < 32) {
 - **Constants without a type are exact:** `1.0 / 3.0` is a third, and `7 / 2` is 3.5. They are rounded once, to the
   nearest value of the type they get. A fraction as an integer and a value out of range are errors.
 
+## Functions and other files
+```c
+#include "shapes.pcc"      // next to this file
+#include <texture.pcc>     // from the library, lang/library/
+
+q16_16 half_of(q16_16 a) { return a * 0.5; }
+
+kernel void draw(global u32 *image, global u32 *bricks) {
+    image[column] = bilinear(bricks, 0, 32, half_of(q16_16(column)), 0.25);
+}
+```
+
+- **A function** can call any other of the program, also one that comes later. It may take arrays and vectors, and
+  `uniform` in front of a parameter demands a value that is the same for all threads.
+- **There is no call at run time.** The compiler puts the body of a function in the place of each call. So a small function
+  costs nothing, a large one that is called often makes the program long, and a function must not call itself.
+- **An included file** has only functions, and may include others. Each file counts once, however often it is included.
+- **Two functions must not have the same name,** in whatever files they are.
+- **Only what is called** ends up in the program. The compiler reports syntax errors in all of an included file, but other
+  mistakes only in the functions that are used.
+- **There is no other preprocessor:** no `#define`, and no `#if`.
+
+| Library | Functions |
+| :--- | :--- |
+| [`reciprocal.pcc`](library/reciprocal.pcc) | `rcp_q8`, `rcp_q16`: 1 / a with about 20 bits, where `rcp` has 11 |
+| [`texture.pcc`](library/texture.pcc) | `bilinear`, `nearest`: the color of a texture at a point. `mix_colors`, `lit`: arithmetic with `u32` colors |
+
+`tests/test_lang_include.py` must test every function of the library.
+
 ## Values that every function of a pixel shader can read
 | Name | Type | Meaning |
 | :--- | :--- | :--- |
@@ -215,19 +244,22 @@ board gave the right results for all of these programs, and at 320 × 240 pixels
 
 | Program | By hand, one core | Compiled | Change | Estimated change (SIM-014) | By hand, two cores | Compiled | Change |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `gradient` | 15,293 | 15,157 | -0.9% | -0.9% | 15,002 | 14,614 | -2.6% |
-| `plasma` | 57,462 | 41,640 | -27.5% | -27.8% | 32,178 | 23,549 | -26.8% |
-| `blobs` | 68,576 | 46,944 | -31.5% | -31.7% | 38,278 | 26,469 | -30.9% |
-| `julia` | 106,597 | 97,746 | -8.3% | -8.3% | 58,281 | 53,593 | -8.0% |
-| `ball` | 110,054 | 60,633 | -44.9% | -45.0% | 60,427 | 32,863 | -45.6% |
-| `lattice` | 776,837 | 559,029 | -28.0% | -28.0% | 417,683 | 300,661 | -28.0% |
-| `matmul` | 184,749 | 182,237 | -1.4% | -1.5% | 98,074 | 96,180 | -1.9% |
-| `histogram` | 50,110 | 50,001 | -0.2% | -0.2% | 26,728 | 26,545 | -0.7% |
-| `sobel` | 92,572 | 87,859 | -5.1% | -4.4% | 48,670 | 44,923 | -7.7% |
+| `gradient` | 15,287 | 15,178 | -0.7% | -0.9% | 14,924 | 14,636 | -1.9% |
+| `plasma` | 57,452 | 41,760 | -27.3% | -27.8% | 32,171 | 23,542 | -26.8% |
+| `blobs` | 68,608 | 46,936 | -31.6% | -31.7% | 38,303 | 26,466 | -30.9% |
+| `julia` | 106,597 | 97,747 | -8.3% | -8.3% | 58,385 | 53,564 | -8.3% |
+| `ball` | 110,053 | 60,606 | -44.9% | -45.0% | 60,410 | 32,854 | -45.6% |
+| `lattice` | 776,837 | 559,029 | -28.0% | -28.0% | 417,695 | 300,953 | -27.9% |
+| `matmul` | 184,779 | 182,083 | -1.5% | -1.5% | 98,041 | 96,266 | -1.8% |
+| `histogram` | 50,107 | 49,973 | -0.3% | -0.2% | 26,561 | 26,655 | +0.4% |
+| `sobel` | 92,356 | 87,905 | -4.8% | -4.4% | 47,700 | 44,919 | -5.8% |
+| `raster` | 96,723 | 100,346 | +3.7% | +3.7% | 53,154 | 54,416 | +2.4% |
 
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
 - **Kernels that use memory gain little.** `histogram` waits for `ATOM_ADD` in half of all cycles, and `matmul` for memory
   in 29%. No order of instructions changes that.
+- **`raster` is slower than by hand.** For each row of a triangle, the compiler moves three pointers into `LDS` where one
+  would do. Written with `&&` for the three edges, and with `y` computed from the loop counter, it was 16% slower.
 - **`julia`, `ball` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from test_shader import needs_tools
 
+import stress
 from shader import counters
 from shader.counters import BEATS, COUNT, EVENTS, FIRST, KINDS, STATES, parse
 from shader.gallery import SHADERS
@@ -234,6 +235,14 @@ def test_page_of_the_baseline(monkeypatch, tmp_path):
     assert before == {name: (tmp_path / f"{name}.json").read_text() for name in measure.RUNS}
     with pytest.raises(ValueError, match="no run of all programs in board-1.json"):
         measure.write_page(tmp_path / "none")
+
+
+@needs_tools
+def test_large_compiled_kernels_run_on_the_rtl():
+    """`measure` compares their results with the references."""
+    assert not stress.COMPILED_ONLY & set(measure.COMPILED.values())
+    found = measure.measure_all(sorted(stress.COMPILED_ONLY))
+    assert [m.estimate for m in found] == pytest.approx([m.counts.cycles for m in found], rel=0.03)
 
 
 @needs_tools

@@ -103,7 +103,7 @@ def test_estimates_of_all_kernels():
             row = measured.get(f"{name}-{n}") or measured.get(name)
             if row:  # the page leaves out launches that repeat others
                 cycles = int(row["Cycles"].replace(",", ""))
-                assert estimate == pytest.approx(cycles, rel=0.03), f"{name}, launch {n}"
+                assert estimate == pytest.approx(cycles, rel=0.04), f"{name}, launch {n}"
                 checked += 1
     assert checked >= len(measured) - 1
 

@@ -172,7 +172,12 @@ class Checker:
         self.spare: list[Block] = []  # code that never runs, but must be correct
         for function in module.functions:
             if function.name in self.functions or function.name in BUILT_IN:
-                raise self.error(f"there already is a function `{function.name}`", function.at)
+                known = self.functions.get(function.name)
+                where = (
+                    f", in {known.at}" if known and known.at.source != function.at.source else ""
+                )
+                message = f"there already is a function `{function.name}`{where}"
+                raise self.error(message, function.at)
             self.functions[function.name] = function
 
     def error(self, message: str, at: Position) -> CompileError:

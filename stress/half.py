@@ -39,6 +39,12 @@ def rsq(x: Array) -> Array:
         return nearest(1 / np.sqrt(x))
 
 
+def rcp(x: Array) -> Array:
+    """1 / x."""
+    with np.errstate(divide="ignore"):
+        return nearest(1 / np.asarray(x))
+
+
 def bits(x: float) -> int:
     """Encoding of a value that is an f16 already."""
     return int(np.float16(x).view(np.uint16))
