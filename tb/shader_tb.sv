@@ -8,6 +8,7 @@ module shader_tb;
   import target_pkg::*;
   parameter int unsigned LANES = 4;
   parameter int unsigned SCALE = 2;
+  parameter int unsigned CORES = 1;
   parameter int unsigned CORE_HZ = 80_000_000;
 
   function automatic target_t build();
@@ -49,6 +50,7 @@ module shader_tb;
       .T(build()),
       .CORE_HZ(CORE_HZ),
       .SCALE(SCALE),
+      .CORES(CORES),
       .READ_DELAY(5)
   ) unit (
       .rst_core(rst),
@@ -103,7 +105,10 @@ module shader_tb;
 
   always @(posedge save) $writememh("save.hex", sdram.mem, from, from + count - 1);
   always @(posedge fill) $readmemh("fill.hex", sdram.mem, from, from + count - 1);
-  always @(posedge fill_program) $readmemh("program.hex", unit.core.imem, 0, count - 1);
+  for (genvar n = 0; n < CORES; n++) begin : g_program
+    always @(posedge fill_program)
+      $readmemh("program.hex", unit.g_core[n].core.imem, 0, count - 1);
+  end
 
   // With +show, the display reads buffer 0 from the start, and not only when an image is finished.
   initial if ($test$plusargs("show")) force unit.sequencer.show = 1'b1;

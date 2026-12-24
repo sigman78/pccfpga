@@ -1,5 +1,10 @@
-// A complete machine for screen-space shaders: the core, a display, memory and a serial port to a
+// A complete machine for screen-space shaders: one core or more, a display, memory and a serial port to a
 // computer. It has everything except what depends on the board (synth/ulx3s_shader.sv).
+//
+// Several cores run the workgroups of the same launch, each with its own copy of the program and its own
+// caches. A workgroup sees what others have written only in the next launch (ARCH-043), and every
+// launch starts with empty caches, so these need nothing to agree. rtl/shader/memory_port.sv does the
+// atomic additions, because those of all cores count.
 //
 // Three clocks need no fixed relation: that of the core, that of the SDRAM and that of the pixels.
 
@@ -12,6 +17,7 @@ module shader_unit
     parameter int unsigned BAUD = 3_000_000,
     parameter int unsigned READ_DELAY = 6,
     parameter int unsigned SCALE = 2,  // display pixels per pixel, in both directions
+    parameter int unsigned CORES = 1,  // up to 4
     parameter int unsigned COUNTERS = 1  // 0: without performance counters, for a faster clock
 ) (
     input logic clk_core,
@@ -41,61 +47,126 @@ module shader_unit
     output logic sdram_dq_oe,
     input logic [15:0] sdram_dq_in
 );
-  localparam int unsigned HOST = 0, SEQUENCER = 1, CORE = 2;
+  localparam int unsigned HOST = 0, SEQUENCER = 1, CORE = 2;  // and the ones after it
+  localparam int unsigned USERS = CORE + CORES;
 
   if (T.mem_bus_width != 32) begin : g_unsupported
     $error("shader_unit: the memory bus must have 32 bits");
   end
 
-  // The core and what it talks to -----------------------------------------------------------------
+  // The cores and what they talk to ---------------------------------------------------------------
 
   logic core_rst, core_reset;
-  logic [2:0] req_valid, req_ready, req_write, resp_valid, pending;
-  logic [2:0][22:0] req_word;
-  logic [2:0][31:0] req_data;
-  logic [2:0][3:0] req_strobe;
+  logic [USERS-1:0] req_valid, req_ready, req_write, req_atomic, resp_valid;
+  logic [USERS-1:0][22:0] req_word;
+  logic [USERS-1:0][31:0] req_data;
+  logic [USERS-1:0][3:0] req_strobe;
   logic [31:0] resp_data;
 
-  logic imem_we, launch_valid, launch_ready, fault_valid, core_req_valid;
+  logic imem_we, launch_valid, launch_ready, fault_valid;
   logic [63:0] imem_data;
   kernel_t kernel;
   fault_t fault;
-  events_t events;
+  logic [CORES-1:0] ready, turn, claim, core_fault_valid;
+  fault_t [CORES-1:0] core_fault;
+  events_t [CORES-1:0] events;
+  logic advance, running;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [11:0] imem_addr;
-  logic [31:0] core_addr;  // memory repeats after 32 MB
-  logic mem_resp_ready;
-  logic [1:0] commit_valid;
-  commit_t [1:0] commit;
+  logic [USERS-1:0] pending;
+  logic [1:0] counted_core;  // whose counters the host reads
   /* verilator lint_on UNUSEDSIGNAL */
 
   // After a reset in the middle of a launch, the core waits for the answers it no longer wants.
-  always_ff @(posedge clk_core) core_rst <= rst_core || core_reset || core_rst && pending[CORE];
-  assign req_valid[CORE] = core_req_valid && !core_rst;
-  assign req_word[CORE] = core_addr[24:2];
+  always_ff @(posedge clk_core)
+    core_rst <= rst_core || core_reset || core_rst && pending[USERS-1:CORE] != '0;
 
-  gpu_core #(
-      .T(T)
-  ) core (
-      .clk(clk_core),
-      .rst(core_rst),
-      .imem_addr($clog2(T.imem_depth)'(imem_addr)),
-      .mem_req_valid(core_req_valid),
-      .mem_req_ready(req_ready[CORE]),
-      .mem_req_write(req_write[CORE]),
-      .mem_req_addr(core_addr),
-      .mem_req_data(req_data[CORE]),
-      .mem_req_strobe(req_strobe[CORE]),
-      .mem_resp_valid(resp_valid[CORE] && !core_rst),
-      .mem_resp_data(resp_data),
-      .*
-  );
+  // All start together, and the launch ends with the last one.
+  assign launch_ready = ready == '1;
+
+  // Core n may claim a workgroup every 2 * CORES cycles, so all have heard of it before the next turn.
+  if (CORES == 1) begin : g_single
+    assign turn = 1'b1;
+    assign advance = claim;
+  end else begin : g_turns
+    logic [2*CORES-1:0] turns;
+    always_ff @(posedge clk_core) begin
+      turns   <= core_rst ? (2 * CORES)'(1) : {turns[2*CORES-2:0], turns[2*CORES-1]};
+      advance <= claim != '0;
+    end
+    for (genvar n = 0; n < CORES; n++) begin : g_turn
+      assign turn[n] = turns[2*n];
+    end
+  end
+
+  always_comb begin
+    fault_valid = core_fault_valid != '0;
+    fault = core_fault[0];
+    for (int n = CORES - 1; n >= 0; n--) if (core_fault_valid[n]) fault = core_fault[n];
+    running = 1'b0;
+    for (int n = 0; n < CORES; n++) running |= events[n].running;
+  end
+
+  logic [5:0] reg_index;
+  logic [CORES-1:0][31:0] counts;
+  for (genvar n = 0; n < CORES; n++) begin : g_core
+    logic valid;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [31:0] address;  // memory repeats after 32 MB
+    logic mem_resp_ready;
+    logic [1:0] commit_valid;
+    commit_t [1:0] commit;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign req_valid[CORE+n] = valid && !core_rst;
+    assign req_word[CORE+n] = address[24:2];
+
+    gpu_core #(
+        .T(T),
+        .SHARED(CORES > 1)
+    ) core (
+        .clk(clk_core),
+        .rst(core_rst),
+        .imem_addr($clog2(T.imem_depth)'(imem_addr)),
+        .launch_valid(launch_valid && launch_ready),
+        .launch_ready(ready[n]),
+        .turn(turn[n]),
+        .claim(claim[n]),
+        .mem_req_valid(valid),
+        .mem_req_ready(req_ready[CORE+n]),
+        .mem_req_write(req_write[CORE+n]),
+        .mem_req_atomic(req_atomic[CORE+n]),
+        .mem_req_addr(address),
+        .mem_req_data(req_data[CORE+n]),
+        .mem_req_strobe(req_strobe[CORE+n]),
+        .mem_resp_valid(resp_valid[CORE+n] && !core_rst),
+        .mem_resp_data(resp_data),
+        .fault_valid(core_fault_valid[n]),
+        .fault(core_fault[n]),
+        .events(events[n]),
+        .*
+    );
+
+    // A core that has no more work counts on until the others are done, as `empty`.
+    events_t counted;
+    always_comb begin
+      counted = events[n];
+      counted.running = running;
+      if (COUNTERS == 0) counted = '0;  // synthesis then removes all that belongs to them
+    end
+    perf_counters counters (
+        .clk(clk_core),
+        .rst(rst_core),
+        .events(counted),
+        .reg_data(counts[n]),
+        .*
+    );
+  end
 
   logic reg_we;
-  logic [5:0] reg_index;
-  logic [31:0] reg_data, setting, count;
-  assign reg_data = setting | (COUNTERS != 0 ? count : '0);  // the one that does not have this register gives 0
+  logic [31:0] reg_data, setting;
+  assign reg_data = setting | (COUNTERS != 0 ? counts[$clog2(CORES+1)'(counted_core)] : '0);  // the one that does not have this register gives 0
   assign req_strobe[HOST] = '1;
+  assign req_atomic[SEQUENCER:HOST] = '0;
   host_port #(
       .CLK_HZ(CORE_HZ),
       .BAUD(BAUD)
@@ -120,7 +191,8 @@ module shader_unit
   frame_sequencer #(
       .CLK_HZ(CORE_HZ),
       .WIDTH(640 / SCALE),
-      .HEIGHT(480 / SCALE)
+      .HEIGHT(480 / SCALE),
+      .CORES(CORES)
   ) sequencer (
       .clk(clk_core),
       .rst(rst_core),
@@ -134,14 +206,6 @@ module shader_unit
       .launch_ready(launch_ready && !core_rst),
       .frame_end(frame_end_core),
       .late(late_core),
-      .*
-  );
-
-  perf_counters counters (
-      .clk(clk_core),
-      .rst(rst_core),
-      .events(COUNTERS != 0 ? events : '0),  // synthesis then removes all that belongs to them
-      .reg_data(count),
       .*
   );
 
@@ -188,7 +252,10 @@ module shader_unit
   logic [22:0] out_word;
   logic [31:0] out_data, in_data;
   logic [3:0] out_strobe;
-  memory_port shared (
+  memory_port #(
+      .USERS(USERS),
+      .CORES(CORE)
+  ) shared (
       .clk(clk_core),
       .rst(rst_core),
       .*
@@ -232,6 +299,6 @@ module shader_unit
   );
 
   assign status = {
-    fault_valid, core_rst, late_core, show, pending[CORE], !launch_ready, memory_ready, 1'b1
+    fault_valid, core_rst, late_core, show, pending[USERS-1:CORE] != '0, !launch_ready, memory_ready, 1'b1
   };
 endmodule

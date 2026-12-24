@@ -6,7 +6,7 @@ belong to `Control.LAUNCH` and `Control.IMAGE`, and not to a shader that runs al
 """
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from shader.unit import REGISTERS
 
@@ -44,17 +44,18 @@ GROUPS = {
 
 @dataclass(frozen=True)
 class Counts:
-    """The counters after one launch, or the sums of several."""
+    """The counters after one launch, or the sums of several. Those of several cores are added."""
 
     cycles: int
     kinds: dict[str, int]
     states: dict[str, int]
     events: dict[str, int]
+    cores: int = 1
 
     def share(self, *names: str) -> float:
-        """Of all cycles. The names are those of KINDS or of STATES, which have none in common."""
+        """Of all cycles of all cores. KINDS and STATES have no name in common."""
         both = self.kinds | self.states
-        return sum(both[name] for name in names) / self.cycles
+        return sum(both[name] for name in names) / (self.cycles * self.cores)
 
     @property
     def busy(self) -> float:
@@ -82,6 +83,12 @@ def parse(words: Sequence[int], cycles: int) -> Counts:
     return counts
 
 
+def merge(found: Iterable[Counts]) -> Counts:
+    """Of the cores that shared one launch."""
+    all_ = list(found)
+    return replace(add(all_), cycles=all_[0].cycles, cores=len(all_))
+
+
 def add(found: Iterable[Counts]) -> Counts:
     """Of several launches."""
     all_ = list(found)
@@ -91,7 +98,7 @@ def add(found: Iterable[Counts]) -> Counts:
         return {key: sum(part[key] for part in parts) for key in parts[0]}
 
     cycles = sum(counts.cycles for counts in all_)
-    return Counts(cycles, sums("kinds"), sums("states"), sums("events"))
+    return Counts(cycles, sums("kinds"), sums("states"), sums("events"), all_[0].cores)
 
 
 def describe(counts: Counts) -> str:

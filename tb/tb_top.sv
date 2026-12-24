@@ -28,6 +28,13 @@ module tb_top;
   logic [31:0] vgpr_count, lds_bytes, const_base, const_size;
 
   logic mem_req_valid, mem_req_ready, mem_req_write;
+  /* verilator lint_off UNUSEDSIGNAL */
+  /* verilator lint_off UNDRIVEN */
+  logic mem_req_atomic, turn, claim, advance;  // for several cores
+  /* verilator lint_on UNDRIVEN */
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign turn = 1'b1;
+  assign advance = claim;
   logic [31:0] mem_req_addr;
   logic [T.mem_bus_width-1:0] mem_req_data;
   logic [T.mem_bus_width/8-1:0] mem_req_strobe;

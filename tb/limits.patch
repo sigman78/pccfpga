@@ -1,16 +1,17 @@
 diff --git a/rtl/gpu_core.sv b/rtl/gpu_core.sv
 --- a/rtl/gpu_core.sv
 +++ b/rtl/gpu_core.sv
-@@ -25,7 +25,7 @@
+@@ -25,8 +25,8 @@
    import isa_pkg::*, core_pkg::*, target_pkg::*;
  #(
      parameter target_t T = DEFAULT_TARGET,
--    parameter int unsigned ENTRIES = 4  // of each warp in the scoreboard
-+    parameter int unsigned ENTRIES = 16  // of each warp in the scoreboard
+-    parameter int unsigned ENTRIES = 4,  // of each warp in the scoreboard
++    parameter int unsigned ENTRIES = 16,  // of each warp in the scoreboard
+     parameter bit SHARED = 1'b0  // other cores use the same memory, so that adds for ATOM_ADD
  ) (
      input logic clk,
      input logic rst,
-@@ -63,7 +63,7 @@
+@@ -70,7 +70,7 @@
    localparam int unsigned SGPR_BITS = $clog2(32'(SGPR_LAST) - 32'(SGPR_FIRST) + 1);
  
    localparam int unsigned STAGES = 7;  // x1 to x7
@@ -19,7 +20,7 @@ diff --git a/rtl/gpu_core.sv b/rtl/gpu_core.sv
    localparam int unsigned SLOT_BITS = $clog2(SLOTS);
  
    if (T.reg_ram_outreg != 1 || T.vgpr_read_ports != 2 || T.fma_mode != FMA_MODE_PIPE
-@@ -210,6 +210,18 @@
+@@ -217,6 +217,18 @@
    op_t finished;  // what leaves the memory unit
    /* verilator lint_on UNUSEDSIGNAL */
  
@@ -38,7 +39,7 @@ diff --git a/rtl/gpu_core.sv b/rtl/gpu_core.sv
    scoreboard #(
        .WARPS(WARPS),
        .ENTRIES(ENTRIES)
-@@ -224,8 +236,8 @@
+@@ -231,8 +243,8 @@
        .add_legal(legal),
        .add_entry(decode_entry),
        .issue_warp(choice),
@@ -49,7 +50,7 @@ diff --git a/rtl/gpu_core.sv b/rtl/gpu_core.sv
        .*
    );
  
-@@ -620,6 +632,10 @@
+@@ -639,6 +651,10 @@
    // makes one. A store, or an atomic addition without a destination, writes nothing and needs no gap.
  
    op_t accesses[SLOTS];
@@ -60,7 +61,7 @@ diff --git a/rtl/gpu_core.sv b/rtl/gpu_core.sv
    /* verilator lint_off UNUSEDSIGNAL */
    op_t x2, access, failed;
    /* verilator lint_on UNUSEDSIGNAL */
-@@ -641,8 +657,10 @@
+@@ -660,8 +676,10 @@
    assign next_issued = issued + (SLOT_BITS + 1)'(issue && is_memory[choice])
        - (SLOT_BITS + 1)'(done[1]);
    assign hold = lsu_age[3];
@@ -73,7 +74,7 @@ diff --git a/rtl/gpu_core.sv b/rtl/gpu_core.sv
    assign lds_slot = x2.warp;
    assign push_access = '{
        store: x2.decoded.is_store,
-@@ -686,7 +704,7 @@
+@@ -706,7 +724,7 @@
      if (x2_push && x2.beat == '0) accesses[push_slot] <= x2;
      if (x2_push && x2.last) push_slot <= push_slot + 1;
      issued <= next_issued;
@@ -82,7 +83,7 @@ diff --git a/rtl/gpu_core.sv b/rtl/gpu_core.sv
      lsu_age <= !lsu_valid || lsu_take ? '0 : hold ? lsu_age : lsu_age + 1;
      if (rst) begin
        push_slot <= '0;
-@@ -729,7 +747,17 @@
+@@ -749,7 +767,17 @@
  
    // Writeback -----------------------------------------------------------------------------------
  
@@ -101,10 +102,9 @@ diff --git a/rtl/gpu_core.sv b/rtl/gpu_core.sv
  
    always_comb begin
      written = x[STAGES];
-diff --git a/rtl/lsu.sv b/rtl/lsu.sv
 --- a/rtl/lsu.sv
 +++ b/rtl/lsu.sv
-@@ -78,7 +78,24 @@
+@@ -84,7 +84,24 @@
    localparam int unsigned FILLS = 4;  // lines on their way
    localparam int unsigned FILL_WORDS = FILLS * LINE_REQUESTS;
    localparam int unsigned FILL_BITS = $clog2(FILL_WORDS);
@@ -130,7 +130,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
    localparam int unsigned REQUESTS = 16;  // waiting for the bus
    localparam int unsigned ANSWERS = 32;  // on their way
  
-@@ -94,6 +111,9 @@
+@@ -100,6 +117,9 @@
      access_t access;
      logic [31:0] addr;
      logic [31:0] data;
@@ -140,7 +140,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
    } step_t;
  
    function automatic logic [3:0] bytes_of(mem_type_e element);
-@@ -131,7 +151,18 @@
+@@ -137,7 +157,18 @@
    logic [LANES-1:0][31:0] beat_addr, beat_data;
  
    assign {next_access, next_lanes} = headers[SLOT_BITS'(taken)];
@@ -160,7 +160,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
  
    always_comb begin
      lane = '0;
-@@ -143,6 +174,9 @@
+@@ -149,6 +180,9 @@
      always_ff @(posedge clk)
        if (push) beats[32'(push_slot)*BEATS+32'(push_beat)] <= {push_addr[n], push_data[n]};
      assign {beat_addr[n], beat_data[n]} = beats[32'(lane_slot)*BEATS+32'(lane)/LANES];
@@ -170,7 +170,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
    end
  
    step_t check, tag, compare, act;
-@@ -154,7 +188,7 @@
+@@ -160,7 +194,7 @@
        arrived <= arrived + 1;
      end
      if (feed) begin
@@ -179,7 +179,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
        if (!lane_valid || lane_last) begin
          lane_valid <= arrived != taken;
          if (arrived != taken) taken <= taken + 1;
-@@ -170,6 +204,9 @@
+@@ -176,6 +210,9 @@
        check.access <= access;
        check.addr <= beat_addr[32'(lane)%LANES];
        check.data <= beat_data[32'(lane)%LANES];
@@ -189,7 +189,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
      end
      if (rst) begin
        arrived <= '0;
-@@ -229,6 +266,11 @@
+@@ -235,6 +272,11 @@
        default: ;
      endcase
      located.data <= check.data << {check.addr[1:0], 3'd0};
@@ -201,11 +201,17 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
      located_strobe <= bytes_of(check.access.element) << check.addr[1:0];
      located_cause <= cause;
      located_valid <= feed && check_valid && !rst;
-@@ -309,23 +351,54 @@
+@@ -314,26 +356,57 @@
+   always_ff @(posedge clk)
+     if (advance) begin
        is_cached <= compare_cached;
-       miss <= compare_cached && !compare.access.store && !hit;
-       needs_request <= compare_cached && (compare.access.store || !hit);
--      is_atomic_act <= compare.access.atomic && !compare.none;
+-      miss <= compare_cached && !compare.access.store && !compare_remote && !hit;
+-      remote <= compare_remote;
+-      needs_request <= compare_cached && (compare.access.store || compare_remote || !hit);
+-      is_atomic_act <= compare.access.atomic && !compare.none && !compare_remote;
++      miss <= compare_cached && !compare.access.store && !hit;
++      remote <= compare_remote;  // Limits: never, because this is for a single core
++      needs_request <= compare_cached && (compare.access.store || !hit);
 +      // Nothing has to wait for a fast addition in LDS, because it sends no request.
 +      is_atomic_act <= compare.access.atomic && !compare.none
 +          && !(fast_atomic && compare.access.space == LD_LDS);
@@ -262,7 +268,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
      else if (is_atomic_act) advance = 1'b0;
      else if (needs_request) advance = request_valid && request_ready && last_request;
      else advance = queue_ready;
-@@ -337,7 +410,7 @@
+@@ -345,7 +418,7 @@
      if (act_valid && is_atomic_act && !waiting && !stopped
          && (miss ? request_valid && request_ready && last_request : enqueue))
        waiting <= 1'b1;
@@ -271,7 +277,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
      if (rst) begin
        requested <= '0;
        waiting <= 1'b0;
-@@ -411,14 +484,13 @@
+@@ -421,15 +494,14 @@
  
    // Lines that have arrived
    logic [BUS_WIDTH-1:0] filled[FILL_WORDS];
@@ -283,11 +289,13 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
        fill_tail <= fill_tail + 1;
      end
 -    if (fill_take) fill_head <= fill_head + 1;
+-    fills <= fills + ($clog2(FILLS) + 1)'(allocate || enqueue && remote) - ($clog2(FILLS) + 1)'(line_done);
 +    if (fill_take) fill_head <= fill_head + (fast_copy ? (FILL_BITS + 1)'(LINE_WORDS) : 1);
-     fills <= fills + ($clog2(FILLS) + 1)'(allocate) - ($clog2(FILLS) + 1)'(line_done);
++    fills <= fills + ($clog2(FILLS) + 1)'(allocate) - ($clog2(FILLS) + 1)'(line_done);
      if (rst) begin
        fill_head <= '0;
-@@ -439,7 +511,6 @@
+       fill_tail <= '0;
+@@ -450,7 +522,6 @@
  
    entry_t queue[QUEUE];
    entry_t entry;
@@ -295,7 +303,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
    logic entry_valid, entry_done;
  
    always_ff @(posedge clk) begin
-@@ -453,7 +524,7 @@
+@@ -465,7 +536,7 @@
        };
        queue_tail <= queue_tail + 1;
      end
@@ -304,14 +312,17 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
      if (!entry_valid || entry_done) begin
        entry <= queue[$clog2(QUEUE)'(queue_head)];
        entry_valid <= queue_head != queue_tail;
-@@ -491,9 +562,16 @@
+@@ -504,11 +575,17 @@
    assign is_store = entry.step.access.store && !entry.step.none;
-   assign is_atomic = entry.step.access.atomic && !entry.step.none;
+   assign is_atomic = entry.step.access.atomic && !entry.step.none && !entry.remote;
    assign copying = entry_valid && entry.miss && phase == NEW;
 -  assign line_ready = fill_head != fill_tail;
--  assign line_done = copying && line_ready && copied == '1;
--  assign reading = entry_valid && (phase == COPIED || phase == NEW && !entry.miss);
+-  assign fetching = entry_valid && entry.remote && phase == NEW;
+-  assign line_done = line_ready && (copying && copied == '1 || fetching);
+-  assign reading = entry_valid
+-      && (phase == COPIED || phase == NEW && !entry.miss && (!entry.remote || line_ready));
 +  assign line_ready = fast_copy ? 32'(arrived_words) >= LINE_WORDS : fill_head != fill_tail;
++  assign fetching = 1'b0;
 +  assign line_done = copying && line_ready && (fast_copy || copied == '1);
 +  // Limits: these memories read any words at once, two cycles after the address like a block RAM.
 +  logic [31:0] cache[2*HALF_BYTES/4], lds[T.lds_bytes/4];
@@ -324,7 +335,7 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
    assign cache_word = {entry.step.access.space == LD_CONST, entry.step.addr[HALF_BITS-1:2]};
    assign lds_word = entry.step.addr[LDS_BITS-1:2];
  
-@@ -507,7 +585,7 @@
+@@ -522,7 +599,7 @@
    end
  
    always_comb begin
@@ -333,34 +344,41 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
      cache_write_word = cache_word;
      cache_we = '0;
      lds_we = '0;
-@@ -515,54 +593,69 @@
+@@ -530,61 +607,74 @@
        write_word = fill_word;
        cache_write_word[$clog2(LINE_WORDS)-1:0] = copied;
        cache_we = {4{line_ready}};
--    end else if (entry_valid && (reading && is_store || phase == ADDED && atomic_done)) begin
+-    end else if (entry_valid && (reading && is_store || phase == ADDED && added)) begin
 +    end else if (entry_valid && (reading && is_store || atomic_done)) begin
        if (entry.in_lds) lds_we = entry.strobe;
        else if (entry.present) cache_we = entry.strobe;
      end
    end
  
--  assign atomic_request = phase == ADDED && !entry.in_lds;
--  assign atomic_done = phase == ADDED && (entry.in_lds || request_ready);
+-  assign atomic_request = phase == ADDED && !entry.in_lds && !entry.remote;
+-  assign atomic_done = phase == ADDED && !entry.remote && (entry.in_lds || request_ready);
+-  assign added = atomic_done || phase == ADDED && entry.remote;
+-  assign entry_done = added || reading && !is_atomic && !entry.remote;
 +  assign atomic_request = (phase == ADDED || adds) && !entry.in_lds;
 +  assign atomic_done = adds || phase == ADDED && (entry.in_lds || request_ready);
-   assign entry_done = atomic_done || reading && !is_atomic;
++  assign added = atomic_done;
++  assign entry_done = atomic_done || reading && !is_atomic;
  
    assign request = atomic_request ?
--      '{write: 1'b1, word: entry.step.addr[31:2], data: sum, strobe: 4'b1111}
-+      '{write: 1'b1, word: entry.step.addr[31:2], data: adds ? old + entry.step.data : sum, strobe: 4'b1111}
+-      '{write: 1'b1, atomic: 1'b0, word: entry.step.addr[31:2], data: sum, strobe: 4'b1111}
+-      : remote ?
+-      '{write: 1'b0, atomic: 1'b1, word: act.addr[31:2], data: act.data, strobe: '0}
++      '{write: 1'b1, atomic: 1'b0, word: entry.step.addr[31:2], data: adds ? old + entry.step.data : sum, strobe: 4'b1111}
        : miss ?
        '{write: 1'b0,
+         atomic: 1'b0,
          word: 30'({act.addr[31:LINE_BITS], requested}) << (BUS_BITS - 2),
          data: '0,
          strobe: '0}
--      : '{write: 1'b1, word: act.addr[31:2], data: act.data, strobe: act_strobe};
+-      : '{write: 1'b1, atomic: 1'b0, word: act.addr[31:2], data: act.data, strobe: act_strobe};
 +      : '{
 +          write: 1'b1,
++          atomic: 1'b0,
 +          word: {act.addr[31:LINE_BITS], store_word},
 +          data: word_data[store_word],
 +          strobe: word_strobe[store_word]
@@ -417,21 +435,27 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
 +    read2_words <= read1_words;
 +  end
  
-   assign value = read2.access.store ? read2.data : read2_in_lds ? lds_data : cache_data;
+   assign value = read2.access.store || read2_remote ? read2.data : read2_in_lds ? lds_data : cache_data;
  
    always_ff @(posedge clk) begin
 -    if (copying && line_ready) copied <= copied + 1;
 +    if (copying && line_ready && !fast_copy) copied <= copied + 1;
      case (phase)
-       NEW: if (line_done) phase <= COPIED;
+-      NEW: if (fetching) phase <= line_ready ? ADDED : NEW;
+-      else if (line_done) phase <= COPIED;
 -      else if (reading && is_atomic) phase <= ADDING;
 -      COPIED: phase <= is_atomic ? ADDING : NEW;
+-      ADDING: if (aligned_valid && aligned.access.atomic && !aligned.none && !aligned_remote) phase <= ADDED;
+-      default: if (added) phase <= NEW;
++      NEW: if (line_done) phase <= COPIED;
 +      else if (reading && is_atomic && !adds) phase <= ADDING;
 +      COPIED: if (reading) phase <= is_atomic && !adds ? ADDING : NEW;
-       ADDING: if (aligned_valid && aligned.access.atomic && !aligned.none) phase <= ADDED;
-       default: if (atomic_done) phase <= NEW;
++      ADDING: if (aligned_valid && aligned.access.atomic && !aligned.none) phase <= ADDED;
++      default: if (atomic_done) phase <= NEW;
      endcase
-@@ -575,6 +668,9 @@
+     read1_valid <= reading;
+     read1 <= entry.step;
+@@ -599,6 +689,9 @@
      aligned_valid <= read2_valid;
      aligned <= read2;
      aligned.data <= extend(value >> {read2.addr[1:0], 3'd0}, read2.access.element);
@@ -439,9 +463,9 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
 +      aligned.datas[n] <= extend((read2.access.store ? read2.datas[n] : read2_words[n])
 +          >> {read2.addrs[n][1:0], 3'd0}, read2.access.element);
      if (phase == ADDING) sum <= aligned.data + entry.step.data;
+     else if (fetching) sum <= fill_word + entry.step.data;
      if (rst) begin
-       copied <= '0;
-@@ -595,8 +691,9 @@
+@@ -620,8 +713,9 @@
    for (genvar n = 0; n < LANES; n++) begin : g_results
      logic [31:0] results[SLOTS*BEATS];
      always_ff @(posedge clk)
@@ -453,7 +477,6 @@ diff --git a/rtl/lsu.sv b/rtl/lsu.sv
      assign data[n] = results[32'(slot)*BEATS+32'(beat)];
    end
  
-diff --git a/rtl/scoreboard.sv b/rtl/scoreboard.sv
 --- a/rtl/scoreboard.sv
 +++ b/rtl/scoreboard.sv
 @@ -70,8 +70,11 @@
@@ -469,7 +492,6 @@ diff --git a/rtl/scoreboard.sv b/rtl/scoreboard.sv
      finished = '0;
      for (int d = 0; d < 2; d++) if (done[d]) finished[done_warp[d]][done_entry[d]] = 1'b1;
    end
-diff --git a/tb/core_probe.sv b/tb/core_probe.sv
 --- a/tb/core_probe.sv
 +++ b/tb/core_probe.sv
 @@ -122,17 +122,8 @@
@@ -492,7 +514,6 @@ diff --git a/tb/core_probe.sv b/tb/core_probe.sv
      .lane(memory.lane_valid),
      .lane_slot(memory.lane_slot),
      .request(memory.request_push && !memory.atomic_request),
-diff --git a/tb/sdram_model.sv b/tb/sdram_model.sv
 --- a/tb/sdram_model.sv
 +++ b/tb/sdram_model.sv
 @@ -146,7 +146,7 @@
@@ -504,10 +525,9 @@ diff --git a/tb/sdram_model.sv b/tb/sdram_model.sv
  
          if (power_off) begin
              power_up();
-diff --git a/tb/shader_tb.sv b/tb/shader_tb.sv
 --- a/tb/shader_tb.sv
 +++ b/tb/shader_tb.sv
-@@ -34,7 +34,10 @@
+@@ -35,7 +35,10 @@
    /* verilator public_off */
    logic clk_core = 0, clk_memory = 0, clk_pixel = 0;
    always #(500_000_000.0 / CORE_HZ) clk_core = !clk_core;

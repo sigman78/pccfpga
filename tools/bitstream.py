@@ -171,15 +171,16 @@ def build(
     need: int,
     check: bool = False,
     count: bool = True,
+    cores: int = 1,
 ) -> tuple[bool, Path | None]:
     """Whether enough placements reach every clock, and the bitstream of the best one."""
     folder = BUILD / name
     folder.mkdir(parents=True, exist_ok=True)
     dividers = pll(mhz)
     clock = frequency(dividers)
-    print(f"core at {float(clock) / 1e6:.2f} MHz with {lanes} lanes", flush=True)
+    print(f"core at {float(clock) / 1e6:.2f} MHz with {cores} x {lanes} lanes", flush=True)
     parameters = {"PHYS_LANES": lanes, "SCALE": scale, "CORE_HZ": round(clock)}
-    parameters["COUNTERS"] = int(count)
+    parameters |= {"COUNTERS": int(count), "CORES": cores}
     names = ("PLL_REFERENCE", "PLL_FEEDBACK", "PLL_OUTPUT")
     synthesize(folder, parameters | dict(zip(names, dividers, strict=True)))
     wanted = required(float(clock))
@@ -209,13 +210,14 @@ def build(
     data = {
         "core_hz": round(clock),
         "lanes": lanes,
+        "cores": cores,
         "scale": scale,
         "verdict": text,
         "seed": best and best[1],
         "cells": used,
         "placements": placements,
     }
-    title = f"Shader unit `{name}`: {lanes} lanes at {float(clock) / 1e6:.2f} MHz"
+    title = f"Shader unit `{name}`: {cores} x {lanes} lanes at {float(clock) / 1e6:.2f} MHz"
     (folder / "report.md").write_text(markdown(title, data), encoding="utf-8", newline="\n")
     text = json.dumps(data, indent=1) + "\n"
     (folder / "report.json").write_text(text, encoding="utf-8", newline="\n")
@@ -240,6 +242,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--mhz", type=float, default=75, help="clock of the core (default 75)")
     parser.add_argument("--lanes", type=int, default=4, choices=(2, 4))
+    parser.add_argument("--cores", type=int, default=1, choices=(1, 2), help="default 1")
     parser.add_argument("--scale", type=int, default=2, choices=(1, 2), help="1: 640 x 480 pixels")
     parser.add_argument("--no-counters", action="store_true", help="leave out the counters")
     parser.add_argument("--seeds", type=int, default=8, help="number of placements (default 8)")
@@ -255,7 +258,7 @@ def main() -> None:
         parser.error("--check makes no bitstream that --load could take")
     try:
         options = (args.name, args.mhz, args.lanes, args.scale, args.seeds, need, args.check)
-        passed, bitstream = build(*options, not args.no_counters)
+        passed, bitstream = build(*options, not args.no_counters, args.cores)
         if args.check:
             sys.exit(not passed)
         if bitstream is None:

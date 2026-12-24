@@ -1,11 +1,19 @@
-// The core side of the memory: three users share one stream of 32-bit requests.
+// The core side of the memory: its users share one stream of 32-bit requests.
 //
 // Requests leave in the order in which they are taken, and memory answers reads in that order. A
 // write is answered as soon as it is the oldest request, because every later request sees it. So the
 // answers of each user are in order too, as rtl/lsu.sv needs it (DEC-078).
+//
+// The users from CORES on are cores. They take turns of up to BURST requests, and of whole lines,
+// because the SDRAM has one open row, and takes 8 cycles to open another one. A core can have an atomic addition: a read, after
+// which the port adds and writes the sum. Until then no core gets to this word, so no other access
+// comes between the two (ARCH-044).
 
 module memory_port #(
-    parameter int unsigned USERS = 3,  // the lowest one goes first
+    parameter int unsigned USERS = 3,
+    parameter int unsigned CORES = 2,  // the first user that is a core. The lowest one goes first
+    parameter int unsigned BURST = 16,  // requests of a core before another one can go first
+    parameter int unsigned ATOMICS = 8,  // additions that are not written yet
     parameter int unsigned DEPTH = 64,  // requests without an answer
     localparam int unsigned USER_BITS = $clog2(USERS)
 ) (
@@ -14,6 +22,7 @@ module memory_port #(
     input logic [USERS-1:0] req_valid,
     output logic [USERS-1:0] req_ready,
     input logic [USERS-1:0] req_write,
+    input logic [USERS-1:0] req_atomic,
     input logic [USERS-1:0][22:0] req_word,  // address / 4
     input logic [USERS-1:0][31:0] req_data,
     input logic [USERS-1:0][3:0] req_strobe,
@@ -33,26 +42,27 @@ module memory_port #(
 );
   localparam int unsigned INDEX = $clog2(DEPTH);
 
-  logic [USER_BITS:0] owners[DEPTH];  // {is a write, user}
+  logic [USER_BITS+1:0] owners[DEPTH];  // {atomic, is a write, user}
   logic [INDEX:0] head, tail;
   logic [USER_BITS-1:0] user, owner;
-  logic has_room, take, stage_ready, give, is_write;
+  logic has_room, take, stage_ready, give, is_write, is_atomic;
 
   // A register for each user, so that no user waits within a cycle for what another one does.
   typedef struct packed {
+    logic atomic;
     logic write;
     logic [22:0] word;
     logic [31:0] data;
     logic [3:0] strobe;
   } request_t;
   request_t [USERS-1:0] request;
-  logic [USERS-1:0] valid, taken;
+  logic [USERS-1:0] valid, taken, allowed;
   for (genvar n = 0; n < USERS; n++) begin : g_user
     pipe_reg #(
         .WIDTH($bits(request_t)),
         .REGISTER_READY(1'b1)
     ) first (
-        .in_data({req_write[n], req_word[n], req_data[n], req_strobe[n]}),
+        .in_data({req_atomic[n], req_write[n], req_word[n], req_data[n], req_strobe[n]}),
         .in_valid(req_valid[n]),
         .in_ready(req_ready[n]),
         .out_data(request[n]),
@@ -62,26 +72,112 @@ module memory_port #(
     );
   end
 
+  // Atomic additions, in the order of their reads: those with a sum to write come first. ----------
+  localparam int unsigned ATOMIC_BITS = $clog2(ATOMICS);
+  localparam int unsigned COMPARED = 10;  // bits of the address. Another word may wait in vain
+  logic [22:0] atomic_word[ATOMICS];
+  logic [31:0] added[ATOMICS], sums[ATOMICS];
+  logic [ATOMICS-1:0][COMPARED-1:0] atomic_low;
+  logic [ATOMICS-1:0] atomic_busy;
+  logic [ATOMIC_BITS-1:0] atomic_tail, atomic_answer, atomic_sum, atomic_head;
+  logic [ATOMICS-1:0] has_sum;
+  logic answered_atomic, sum_valid, sum_taken;
+  assign sum_valid = has_sum[atomic_head];
+  assign sum_taken = sum_valid && stage_ready;
+
+  always_comb
+    for (int n = 0; n < USERS; n++) begin
+      allowed[n] = valid[n];
+      if (n >= CORES) begin
+        for (int k = 0; k < ATOMICS; k++)
+          if (atomic_busy[k] && atomic_low[k] == request[n].word[COMPARED-1:0]) allowed[n] = 1'b0;
+        if (request[n].atomic && atomic_busy[atomic_tail]) allowed[n] = 1'b0;
+      end
+    end
+
+  always_ff @(posedge clk) begin
+    if (take && request[user].atomic) begin
+      atomic_word[atomic_tail] <= request[user].word;
+      atomic_low[atomic_tail] <= request[user].word[COMPARED-1:0];
+      added[atomic_tail] <= request[user].data;
+      atomic_busy[atomic_tail] <= 1'b1;
+      atomic_tail <= atomic_tail + 1;
+    end
+    // One cycle later, so that the sum does not start at the answer of the memory
+    answered_atomic <= give && is_atomic;
+    if (give && is_atomic) atomic_answer <= atomic_answer + 1;
+    atomic_sum <= atomic_answer;
+    if (answered_atomic) begin
+      sums[atomic_sum] <= resp_data + added[atomic_sum];
+      has_sum[atomic_sum] <= 1'b1;
+    end
+    if (sum_taken) begin
+      has_sum[atomic_head] <= 1'b0;
+      atomic_busy[atomic_head] <= 1'b0;
+      atomic_head <= atomic_head + 1;
+    end
+    if (rst) begin
+      atomic_busy <= '0;
+      has_sum <= '0;
+      answered_atomic <= 1'b0;
+      {atomic_tail, atomic_answer, atomic_head} <= '0;
+    end
+  end
+
+  // The core that goes first
+  localparam int unsigned LINE_BITS = 4;  // words of a line
+  logic [USER_BITS-1:0] favorite;
+  logic [$clog2(BURST)-1:0] burst;  // requests of the favorite, minus 1
+  logic in_line, others_turn;
+  assign in_line = !request[user].write && !request[user].atomic
+      && request[user].word[LINE_BITS-1:0] != '1;
+  assign others_turn = user == favorite && burst == '1 && !in_line;
+  always_ff @(posedge clk) begin
+    if (take && 32'(user) >= CORES) begin
+      favorite <= !others_turn ? user : 32'(user) == USERS - 1 ? USER_BITS'(CORES) : user + 1;
+      if (others_turn || user != favorite) burst <= '0;
+      else if (burst != '1) burst <= burst + 1;
+    end
+    if (rst) begin
+      favorite <= USER_BITS'(CORES);
+      burst <= '0;
+    end
+  end
+
+  request_t sent;
+  assign sent = sum_valid ? '{
+          atomic: 1'b0,
+          write: 1'b1,
+          word: atomic_word[atomic_head],
+          data: sums[atomic_head],
+          strobe: '1
+      } : request[user];
+
   always_comb begin
     user = '0;
-    for (int n = USERS - 1; n >= 0; n--) if (valid[n]) user = USER_BITS'(n);
-    take = valid != '0 && stage_ready && has_room;
+    for (int n = USERS - 1; n >= 0; n--) if (allowed[n]) user = USER_BITS'(n);
+    for (int n = USERS - 1; n >= CORES; n--)
+      if (allowed[n] && USER_BITS'(n) == favorite && allowed[CORES-1:0] == '0) user = favorite;
+    take = allowed != '0 && stage_ready && has_room && !sum_valid;
     taken = '0;
     taken[user] = take;
   end
 
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic unused_atomic;  // memory only reads
+  /* verilator lint_on UNUSEDSIGNAL */
   pipe_reg #(
       .WIDTH($bits(request_t)),
       .REGISTER_READY(1'b1)
   ) stage (
-      .in_data(request[user]),
-      .in_valid(take),
+      .in_data(sent),
+      .in_valid(take || sum_valid),
       .in_ready(stage_ready),
-      .out_data({out_write, out_word, out_data, out_strobe}),
+      .out_data({unused_atomic, out_write, out_word, out_data, out_strobe}),
       .*
   );
 
-  assign {is_write, owner} = owners[INDEX'(head)];
+  assign {is_atomic, is_write, owner} = owners[INDEX'(head)];
   assign give = head != tail && (is_write || in_valid);
   assign in_ready = head != tail && !is_write;
 
@@ -90,7 +186,7 @@ module memory_port #(
 
   always_ff @(posedge clk) begin
     if (take) begin
-      owners[INDEX'(tail)] <= {request[user].write, user};
+      owners[INDEX'(tail)] <= {request[user].atomic, request[user].write, user};
       tail <= tail + 1;
     end
     has_room <= tail - head < (INDEX + 1)'(DEPTH - 1);

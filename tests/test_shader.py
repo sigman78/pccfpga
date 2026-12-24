@@ -37,8 +37,8 @@ FREE = 0x300000  # memory that no shader uses
 
 def test_the_registers_are_those_of_the_hardware():
     source = (cosim.ROOT / "rtl" / "shader" / "frame_sequencer.sv").read_text(encoding="utf-8")
-    names = re.findall(r"^    R_(\w+?),?$", source, re.MULTILINE)
-    assert names == [register.name for register in Register]
+    names = re.findall(r"^    R_(\w+?)(?:,| = 6'd63.*)?$", source, re.MULTILINE)
+    assert names == [register.name for register in Register] and Register.CORE == 63
 
 
 def test_commands():
@@ -212,6 +212,61 @@ def test_the_unit_recovers_from_a_fault(tmp_path):
     assert result.images[0] == simulate(SHADERS["gradient"], 320, 240, 9)[0]
 
 
+TWO = 2  # cores
+
+
+@needs_tools
+def test_two_cores_add_to_the_same_words(tmp_path):
+    """ARCH-044: every addition counts, whichever core does it. The old values are those of
+    some order, and a load after a barrier sees the sum of its own warp in a word of its own."""
+    source = f"""
+        MOVI s0, {FREE}
+        MOVI v0, 1
+        ATOM_ADD.b32.glob v1, [s0 + sr_zero + 0], v0
+        ATOM_ADD.b32.glob s1, [s0 + sr_zero + 4], c_one
+        SHL.u32 v2, v1, c_two
+        ST.b32.glob [s0 + v2 + 64], v1
+        SHL.u32 s2, sr_bid_x, c_two
+        ADD.u32 s2, s2, s0
+        LD.b32.glob v3, [s2 + sr_zero + 8192]
+        ATOM_ADD.b32.glob v4, [s2 + sr_zero + 8192], v0
+        BAR
+        LD.b32.glob v5, [s2 + sr_zero + 8192]
+        ST.b32.glob [s2 + sr_zero + 12288], v5
+        EXIT"""
+    groups, threads = 60, 8
+    kernel = KernelDescriptor((threads, 1), 8, grid_dim=(groups, 1))
+    steps = [("write", *write) for write in load_kernel(parse(source).words(), kernel)]
+    steps += [("fill", FREE, bytes(16384)), ("launch",), ("counts",), ("save", FREE, 16384)]
+    result = shader_sim.run(steps, tmp_path, cores=TWO)
+    assert not result.error and not result.faults, result.error
+    words = struct.unpack("<4096I", result.saved[0])
+    count = groups * threads
+    assert words[:2] == (count, groups)
+    assert words[16 : 16 + count] == tuple(range(count))  # each old value once
+    assert words[2048 : 2048 + groups] == words[3072 : 3072 + groups] == (threads,) * groups
+    each = [core.events["instructions"] for core in result.cores[0]]
+    assert len(each) == TWO and min(each) > sum(each) // 3  # both had work
+
+
+@needs_tools
+def test_two_cores_recover_from_a_fault(tmp_path):
+    """ARCH-052: only one core has a fault, and the reset ends the work of both."""
+    source = f"MOVI s0, {FREE}\nMOVI v0, 1\nCMP.u32.eq p1, sr_bid_x, c_one\n"
+    source += "ATOM_ADD.b32.glob v1, [s0 + sr_zero + 0], v0\n" * 4
+    source += "@p1 ST.b32.glob [s0 + v0 + 6], v0\n"
+    source += "ATOM_ADD.b32.glob v1, [s0 + sr_zero + 0], v0\n" * 4
+    kernel = KernelDescriptor((8, 1), 4, grid_dim=(20, 1))
+    steps = [("write", *write) for write in load_kernel(parse(source + "EXIT").words(), kernel)]
+    steps += [("launch",), ("read", Register.FAULT_PC.address, 3)]
+    steps += [("load", SHADERS["gradient"], 9), ("image",)]
+    result = shader_sim.run(steps, tmp_path, cores=TWO)
+    assert not result.error, result.error
+    (status,) = result.faults
+    assert status >> 8 & 7 == 2 and result.answers == [[7, 1, 0]]
+    assert result.images[0] == simulate(SHADERS["gradient"], 320, 240, 9)[0]
+
+
 def run_small_bench(name: str, folder: Path, *modules: str) -> str:
     """Build a bench of tb/ that needs no cocotb, with these files of rtl/. Returns its output."""
     files = [cosim.ROOT / "rtl" / f"{module}.sv" for module in modules]
@@ -224,7 +279,8 @@ def run_small_bench(name: str, folder: Path, *modules: str) -> str:
 
 @needs_tools
 def test_memory_port_keeps_every_answer(tmp_path):
-    """DEC-078: three users at once, and a memory that answers without a pause."""
+    """DEC-078: four users at once, and a memory that answers without a pause. Two of them are
+    cores that add to the same words: no addition gets lost, and none sees a sum twice."""
     printed = run_small_bench("memory_port_tb", tmp_path, "pvrfpga/pipe_reg", "shader/memory_port")
     sent, received, errors = map(int, re.findall(r"(\d+) (?:req|ans|err)", printed))
     assert (received, errors) == (sent, 0) and sent >= 20000

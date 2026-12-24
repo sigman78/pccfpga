@@ -14,7 +14,8 @@ module frame_sequencer
 #(
     parameter int unsigned CLK_HZ = 75_000_000,
     parameter int unsigned WIDTH = 320,
-    parameter int unsigned HEIGHT = 240
+    parameter int unsigned HEIGHT = 240,
+    parameter int unsigned CORES = 1
 ) (
     input logic clk,
     input logic rst,
@@ -34,6 +35,7 @@ module frame_sequencer
     output logic launch_valid,
     input logic launch_ready,
     output kernel_t kernel,
+    output logic [1:0] counted_core,  // whose performance counters the host reads
     input logic fault_valid,
     input fault_t fault,
     // The display
@@ -68,7 +70,8 @@ module frame_sequencer
     R_FAULT_Y,
     R_CLOCK_HZ,
     R_SCREEN,
-    R_FINISHED
+    R_FINISHED,
+    R_CORE = 6'd63  // write: whose counters to read. Read: how many cores there are
   } reg_e;
 
   typedef enum logic [1:0] {
@@ -178,6 +181,7 @@ module frame_sequencer
         R_FRAME: frame <= reg_in;
         R_TIME: now <= reg_in;
         R_TIME_STEP: now_step <= reg_in;
+        R_CORE: counted_core <= reg_in[1:0];
         default: ;
       endcase
 
@@ -197,6 +201,7 @@ module frame_sequencer
       R_CLOCK_HZ: reg_data <= CLK_HZ;
       R_SCREEN: reg_data <= {16'(HEIGHT), 16'(WIDTH)};
       R_FINISHED: reg_data <= 32'(finished_buffer);
+      R_CORE: reg_data <= CORES;
       default: reg_data <= '0;
     endcase
 
@@ -205,6 +210,7 @@ module frame_sequencer
       {run, want_launch, want_image, core_reset, show, is_waiting, was_late} <= '0;
       {drawing, shown, finished_buffer} <= '0;
       {frame, now, refreshes, last_cycles} <= '0;
+      counted_core <= '0;
       now_step <= 32'd1101;  // 1/65536 s in the 16.8 ms of an image
     end
   end

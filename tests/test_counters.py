@@ -44,7 +44,8 @@ def test_the_lists_are_those_of_the_hardware():
     found = re.findall(r"events\.(\w+)", events)[::-1]
     assert [name.rstrip("s") for name in EVENTS] == [name.rstrip("s") for name in found]
     assert f"EVENTS = {len(EVENTS)};" in unit and f"FIRST = {FIRST}\n" in unit
-    assert max(Register) < FIRST and FIRST + COUNT <= 64
+    numbers = {*Register} & {*range(FIRST, FIRST + COUNT)}
+    assert not numbers and FIRST + COUNT <= Register.CORE < 64
 
 
 def test_every_cycle_has_one_kind():

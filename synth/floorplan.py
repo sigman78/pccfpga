@@ -18,12 +18,8 @@ import sys
 
 ctx = globals()["ctx"]  # from nextpnr
 
-LEFT, RIGHT = (82, 84, 87, 89), (93, 96, 98, 100)
-# Each lane has 4 block RAMs in a build with 4 lanes, and 8 in one with 2.
-LANES = {
-    4: [(22, LEFT), (22, RIGHT), (46, RIGHT), (46, LEFT)],
-    2: [(22, LEFT + RIGHT), (46, LEFT + RIGHT)],
-}
+# Left and right half of the block of each core
+CORES = [((82, 84, 87, 89), (93, 96, 98, 100)), ((31, 33, 35, 37), (42, 44, 46, 49))]
 # Name of the RAMs, y, and x of their sites in the order of the names. There may be more sites.
 PLAN = [
     (r"display\.line_buffer\.mem\.0\.\d+$", 70, (114, 116, 118)),
@@ -42,11 +38,21 @@ for bel in ctx.getBels():
         at = ctx.getBelLocation(bel)
         sites[at.x, at.y] = bel
 rams = sorted(name for name, cell in ctx.cells if cell.type == "DP16KD")
-lanes = {m[1] for name in rams if (m := re.search(r"g_lane\[(\d)\]\.vgprs_", name))}
-if len(lanes) not in LANES:
-    stop(f"no plan for {len(lanes)} lanes")
-for lane, (y, columns) in enumerate(LANES[len(lanes)]):
-    PLAN.append((rf"g_lane\[{lane}\]\.vgprs_[ab]\.mem\.0\.\d+$", y, columns))
+LANE = r"g_core\[(\d)\]\.core\.g_lane\[(\d)\]\.vgprs_"
+found = {m.groups() for name in rams if (m := re.search(LANE, name))}
+cores, lanes = (len({pair[n] for pair in found}) for n in (0, 1))
+if lanes not in (2, 4) or cores > len(CORES):
+    stop(f"no plan for {cores} cores with {lanes} lanes")
+for core, (left, right) in enumerate(CORES[:cores]):
+    if core and os.environ.get("PLAN") == "free":
+        continue
+    # Each lane has 4 block RAMs in a build with 4 lanes, and 8 in one with 2.
+    places = [(22, left), (22, right), (46, right), (46, left)]
+    if lanes == 2:
+        places = [(22, left + right), (46, left + right)]
+    for lane, (y, columns) in enumerate(places):
+        name = rf"g_core\[{core}\]\.core\.g_lane\[{lane}\]\.vgprs_[ab]\.mem\.0\.\d+$"
+        PLAN.append((name, y, columns))
 placed = 0
 for pattern, y, columns in PLAN:
     names = [name for name in rams if re.search(pattern, name)]

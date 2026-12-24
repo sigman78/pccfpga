@@ -2,6 +2,9 @@
 // as there are enough free slots (SIM-010). Slot n owns the vGPRs from n * vgpr_count (ARCH-023). In
 // the same way, resident workgroup n owns the LDS from n * lds_bytes (ARCH-045). The dispatcher also
 // counts the warps that wait at a barrier (ARCH-043).
+//
+// Several cores can share a launch. All of them count through the same workgroups. The one that has
+// its turn and enough free slots claims the next workgroup, and then all go on to the one after it.
 
 module dispatcher
   import core_pkg::*, target_pkg::*;
@@ -26,6 +29,9 @@ module dispatcher
     input logic [SLOT_BITS-1:0] lds_slot,
     output logic [LDS_BITS-1:0] lds_base,  // of the warp in `lds_slot`
     input logic memory_idle,
+    input logic turn,  // this core may claim a workgroup. Always 1 for a single core
+    output logic claim,
+    input logic advance,  // some core has claimed one. It must arrive before the next turn of any core
     // A warp starts
     output logic start,
     output logic [SLOT_BITS-1:0] start_slot,
@@ -59,10 +65,10 @@ module dispatcher
   } state_e;
 
   state_e state;
-  logic [31:0] grid_x, grid_y;
+  logic [31:0] grid_x, grid_y, next_bid_x, next_bid_y;
   logic [7:0] vgpr_count;
   logic [2:0] last_warp;  // of a workgroup
-  logic all_started;
+  logic all_started;  // by any core
 
   logic [5:0] thread;
   logic [6:0] x, y;
@@ -114,6 +120,9 @@ module dispatcher
       end
   end
 
+  assign claim = state == WAIT && !all_started && turn && group_found
+      && free_count > (SLOT_BITS + 1)'(last_warp);
+
   always_ff @(posedge clk) begin
     if (stop) begin
       resident[stop_slot] <= 1'b0;
@@ -133,8 +142,8 @@ module dispatcher
         lds_bytes <= {kernel.lds_bytes[LDS_BITS:2] + (LDS_BITS - 1)'(kernel.lds_bytes[1:0] != '0),
                       2'b00};
         lds_next <= '0;
-        start_bid_x <= '0;
-        start_bid_y <= '0;
+        next_bid_x <= '0;
+        next_bid_y <= '0;
         start_warp_id <= '0;
         all_started <= 1'b0;
         thread <= '0;
@@ -169,7 +178,9 @@ module dispatcher
       WAIT:
       if (all_started) begin
         if (resident == '0 && memory_idle) state <= IDLE;
-      end else if (free_count > (SLOT_BITS + 1)'(last_warp) && group_found) begin
+      end else if (claim) begin
+        start_bid_x <= next_bid_x;
+        start_bid_y <= next_bid_y;
         group <= free_group;
         group_busy[free_group] <= 1'b1;
         group_left[free_group] <= last_warp;
@@ -183,15 +194,17 @@ module dispatcher
         if (start_warp_id == last_warp) begin
           start_warp_id <= '0;
           state <= WAIT;
-          start_bid_x <= start_bid_x + 1;
-          if (start_bid_x + 1 == grid_x) begin
-            start_bid_x <= '0;
-            start_bid_y <= start_bid_y + 1;
-            all_started <= start_bid_y + 1 == grid_y;
-          end
         end
       end
     endcase
+    if (advance) begin
+      next_bid_x <= next_bid_x + 1;
+      if (next_bid_x + 1 == grid_x) begin
+        next_bid_x <= '0;
+        next_bid_y <= next_bid_y + 1;
+        all_started <= next_bid_y + 1 == grid_y;
+      end
+    end
     if (rst) begin
       state <= IDLE;
       resident <= '0;

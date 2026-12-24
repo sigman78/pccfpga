@@ -148,8 +148,13 @@ class Session:
         return True
 
     async def counts(self) -> None:
-        words = await self.host.read(counters.ADDRESS, counters.COUNT)
-        self.result.counts.append(counters.parse(words, self.result.cycles[-1]))
+        found = []
+        for core in range(await self.get(Register.CORE)):
+            await self.host.write(Register.CORE.address, [core])
+            words = await self.host.read(counters.ADDRESS, counters.COUNT)
+            found.append(counters.parse(words, self.result.cycles[-1]))
+        self.result.cores.append(found)
+        self.result.counts.append(counters.merge(found))
 
     async def image(self) -> None:
         if await self.launch(Control.IMAGE):

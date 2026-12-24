@@ -13,12 +13,17 @@
 // updates a line that is there, but does not fetch one. A load that misses requests its line at once
 // and waits in the queue, so later loads can request theirs. Because memory answers in order, the
 // order of all accesses is the order of the instructions.
+//
+// An atomic addition reads the cache, and all accesses behind it wait until its sum is written. With
+// SHARED, another core may have changed the word in memory. Then memory adds, and answers with the
+// old value. This goes through the queue like a line of one word, and nothing waits for it.
 
 module lsu
   import isa_pkg::*, core_pkg::*, target_pkg::*;
 #(
     parameter target_t T = DEFAULT_TARGET,
     parameter int unsigned SLOTS = 8,
+    parameter bit SHARED = 1'b0,
     localparam int unsigned LANES = T.phys_lanes,
     localparam int unsigned SLOT_BITS = $clog2(SLOTS),
     localparam int unsigned BUS_WIDTH = T.mem_bus_width
@@ -55,6 +60,7 @@ module lsu
     output logic mem_req_valid,
     input logic mem_req_ready,
     output logic mem_req_write,
+    output logic mem_req_atomic,
     output logic [31:0] mem_req_addr,
     output logic [BUS_WIDTH-1:0] mem_req_data,
     output logic [BUS_WIDTH/8-1:0] mem_req_strobe,
@@ -82,7 +88,7 @@ module lsu
   localparam int unsigned REQUESTS = 16;  // waiting for the bus
   localparam int unsigned ANSWERS = 32;  // on their way
 
-  if (LINE_REQUESTS < 4 || LANES > WARP_SIZE) begin : g_unsupported
+  if (LINE_REQUESTS < 4 || LANES > WARP_SIZE || SHARED && BUS_WIDTH != 32) begin : g_unsupported
     $error("lsu: unsupported target");
   end
 
@@ -295,21 +301,23 @@ module lsu
 
   // Act -------------------------------------------------------------------------------------------
 
-  logic is_cached, miss, needs_request, stopped;
+  logic is_cached, miss, remote, needs_request, stopped;  // remote: memory adds
   logic [$clog2(LINE_REQUESTS)-1:0] requested;  // words of the line
   logic last_request, waiting;  // for the atomic addition
   logic enqueue, queue_ready, request_ready, request_valid, fill_ready;
   logic [$clog2(FILLS):0] fills;
 
   // What `act` has to do, decided one stage before, because it stalls all stages up to here.
-  logic compare_cached, has_cause, is_atomic_act;
+  logic compare_cached, compare_remote, has_cause, is_atomic_act;
+  assign compare_remote = SHARED && compare.access.atomic && compare_cached;
   assign compare_cached = compare.access.space != LD_LDS && !compare.none;
   always_ff @(posedge clk)
     if (advance) begin
       is_cached <= compare_cached;
-      miss <= compare_cached && !compare.access.store && !hit;
-      needs_request <= compare_cached && (compare.access.store || !hit);
-      is_atomic_act <= compare.access.atomic && !compare.none;
+      miss <= compare_cached && !compare.access.store && !compare_remote && !hit;
+      remote <= compare_remote;
+      needs_request <= compare_cached && (compare.access.store || compare_remote || !hit);
+      is_atomic_act <= compare.access.atomic && !compare.none && !compare_remote;
       has_cause <= compare_cause != FAULT_NONE;
     end
   assign stopped = act_valid && has_cause;
@@ -351,6 +359,7 @@ module lsu
 
   typedef struct packed {
     logic write;
+    logic atomic;
     logic [29:0] word;  // address / 4
     logic [31:0] data;
     logic [3:0] strobe;
@@ -367,6 +376,7 @@ module lsu
   assign sent = requests[$clog2(REQUESTS)'(request_head)];
   assign mem_req_valid = request_head != request_tail && answers_left != '0;
   assign mem_req_write = sent.write;
+  assign mem_req_atomic = sent.atomic;
   assign mem_req_addr = {sent.word[29:BUS_BITS-2], BUS_BITS'(0)};
   if (BUS_WIDTH == 32) begin : g_narrow
     assign mem_req_data = sent.data;
@@ -419,7 +429,7 @@ module lsu
       fill_tail <= fill_tail + 1;
     end
     if (fill_take) fill_head <= fill_head + 1;
-    fills <= fills + ($clog2(FILLS) + 1)'(allocate) - ($clog2(FILLS) + 1)'(line_done);
+    fills <= fills + ($clog2(FILLS) + 1)'(allocate || enqueue && remote) - ($clog2(FILLS) + 1)'(line_done);
     if (rst) begin
       fill_head <= '0;
       fill_tail <= '0;
@@ -434,6 +444,7 @@ module lsu
     logic [3:0] strobe;
     logic in_lds;
     logic miss;
+    logic remote;
     logic present;  // the line is in the cache, or will be
   } entry_t;
 
@@ -449,6 +460,7 @@ module lsu
           strobe: act_strobe,
           in_lds: act.access.space == LD_LDS,
           miss: miss,
+          remote: remote,
           present: is_cached && (act_hit || miss)
       };
       queue_tail <= queue_tail + 1;
@@ -477,29 +489,32 @@ module lsu
 
   phase_e phase;
   logic [$clog2(LINE_WORDS)-1:0] copied;
-  logic copying, reading, line_ready;
+  logic copying, reading, line_ready, fetching;  // the old value that memory sends
   logic [HALF_BITS-2:0] cache_word, cache_write_word;  // one more bit than a half needs
   logic [LDS_BITS-3:0] lds_word;
   logic [3:0] cache_we, lds_we;
   logic [31:0] write_word, cache_data, lds_data, fill_word, sum;
-  logic is_atomic, is_store;
+  logic is_atomic, is_store, added;
 
   step_t read1, read2, aligned;
   logic read1_valid, read2_valid, aligned_valid, read1_in_lds, read2_in_lds;
+  logic read1_remote, read2_remote, aligned_remote;
   logic [31:0] value;
 
   assign is_store = entry.step.access.store && !entry.step.none;
-  assign is_atomic = entry.step.access.atomic && !entry.step.none;
+  assign is_atomic = entry.step.access.atomic && !entry.step.none && !entry.remote;
   assign copying = entry_valid && entry.miss && phase == NEW;
   assign line_ready = fill_head != fill_tail;
-  assign line_done = copying && line_ready && copied == '1;
-  assign reading = entry_valid && (phase == COPIED || phase == NEW && !entry.miss);
+  assign fetching = entry_valid && entry.remote && phase == NEW;
+  assign line_done = line_ready && (copying && copied == '1 || fetching);
+  assign reading = entry_valid
+      && (phase == COPIED || phase == NEW && !entry.miss && (!entry.remote || line_ready));
   assign cache_word = {entry.step.access.space == LD_CONST, entry.step.addr[HALF_BITS-1:2]};
   assign lds_word = entry.step.addr[LDS_BITS-1:2];
 
   if (BUS_WIDTH == 32) begin : g_fill_narrow
     assign fill_word = filled[FILL_BITS'(fill_head)];
-    assign fill_take = copying && line_ready;
+    assign fill_take = (copying || fetching) && line_ready;
   end else begin : g_fill_wide
     localparam int unsigned PART_BITS = $clog2(BUS_WIDTH / 32);
     assign fill_word = 32'(filled[FILL_BITS'(fill_head)] >> {copied[PART_BITS-1:0], 5'd0});
@@ -515,24 +530,28 @@ module lsu
       write_word = fill_word;
       cache_write_word[$clog2(LINE_WORDS)-1:0] = copied;
       cache_we = {4{line_ready}};
-    end else if (entry_valid && (reading && is_store || phase == ADDED && atomic_done)) begin
+    end else if (entry_valid && (reading && is_store || phase == ADDED && added)) begin
       if (entry.in_lds) lds_we = entry.strobe;
       else if (entry.present) cache_we = entry.strobe;
     end
   end
 
-  assign atomic_request = phase == ADDED && !entry.in_lds;
-  assign atomic_done = phase == ADDED && (entry.in_lds || request_ready);
-  assign entry_done = atomic_done || reading && !is_atomic;
+  assign atomic_request = phase == ADDED && !entry.in_lds && !entry.remote;
+  assign atomic_done = phase == ADDED && !entry.remote && (entry.in_lds || request_ready);
+  assign added = atomic_done || phase == ADDED && entry.remote;
+  assign entry_done = added || reading && !is_atomic && !entry.remote;
 
   assign request = atomic_request ?
-      '{write: 1'b1, word: entry.step.addr[31:2], data: sum, strobe: 4'b1111}
+      '{write: 1'b1, atomic: 1'b0, word: entry.step.addr[31:2], data: sum, strobe: 4'b1111}
+      : remote ?
+      '{write: 1'b0, atomic: 1'b1, word: act.addr[31:2], data: act.data, strobe: '0}
       : miss ?
       '{write: 1'b0,
+        atomic: 1'b0,
         word: 30'({act.addr[31:LINE_BITS], requested}) << (BUS_BITS - 2),
         data: '0,
         strobe: '0}
-      : '{write: 1'b1, word: act.addr[31:2], data: act.data, strobe: act_strobe};
+      : '{write: 1'b1, atomic: 1'b0, word: act.addr[31:2], data: act.data, strobe: act_strobe};
 
   ram_1r1w #(
       .DEPTH(2 * HALF_BYTES / 4)
@@ -555,20 +574,25 @@ module lsu
       .*
   );
 
-  assign value = read2.access.store ? read2.data : read2_in_lds ? lds_data : cache_data;
+  assign value = read2.access.store || read2_remote ? read2.data : read2_in_lds ? lds_data : cache_data;
 
   always_ff @(posedge clk) begin
     if (copying && line_ready) copied <= copied + 1;
     case (phase)
-      NEW: if (line_done) phase <= COPIED;
+      NEW: if (fetching) phase <= line_ready ? ADDED : NEW;
+      else if (line_done) phase <= COPIED;
       else if (reading && is_atomic) phase <= ADDING;
       COPIED: phase <= is_atomic ? ADDING : NEW;
-      ADDING: if (aligned_valid && aligned.access.atomic && !aligned.none) phase <= ADDED;
-      default: if (atomic_done) phase <= NEW;
+      ADDING: if (aligned_valid && aligned.access.atomic && !aligned.none && !aligned_remote) phase <= ADDED;
+      default: if (added) phase <= NEW;
     endcase
     read1_valid <= reading;
     read1 <= entry.step;
+    if (entry.remote) read1.data <= fill_word;
     read1_in_lds <= entry.in_lds;
+    read1_remote <= entry.remote;
+    read2_remote <= read1_remote;
+    aligned_remote <= read2_remote;
     read2_valid <= read1_valid;
     read2 <= read1;
     read2_in_lds <= read1_in_lds;
@@ -576,6 +600,7 @@ module lsu
     aligned <= read2;
     aligned.data <= extend(value >> {read2.addr[1:0], 3'd0}, read2.access.element);
     if (phase == ADDING) sum <= aligned.data + entry.step.data;
+    else if (fetching) sum <= fill_word + entry.step.data;
     if (rst) begin
       copied <= '0;
       phase <= NEW;
@@ -618,7 +643,7 @@ module lsu
 
   // Performance counters. The queue has at most one place left when it holds back a request.
   assign lsu_events = '{
-      atomic: waiting,
+      atomic: waiting || fetching && !line_ready,
       copying: copying,
       line_ready: line_ready,
       reading: reading,

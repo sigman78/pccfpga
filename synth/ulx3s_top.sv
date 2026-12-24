@@ -65,6 +65,7 @@ module ulx3s_top
     led <= shift_out[$bits(outputs_t)-1];
   end
 
+  logic claim;
   gpu_core #(
       .T(T),
       .ENTRIES(ENTRIES)
@@ -77,6 +78,10 @@ module ulx3s_top
       .launch_valid(in.launch_valid),
       .launch_ready(out.launch_ready),
       .kernel(in.kernel),
+      .turn(1'b1),
+      .claim,
+      .advance(claim),
+      .mem_req_atomic(),
       .mem_req_valid(out.mem_req_valid),
       .mem_req_ready(in.mem_req_ready),
       .mem_req_write(out.mem_req_write),

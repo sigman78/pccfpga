@@ -25,7 +25,8 @@ module gpu_core
   import isa_pkg::*, core_pkg::*, target_pkg::*;
 #(
     parameter target_t T = DEFAULT_TARGET,
-    parameter int unsigned ENTRIES = 4  // of each warp in the scoreboard
+    parameter int unsigned ENTRIES = 4,  // of each warp in the scoreboard
+    parameter bit SHARED = 1'b0  // other cores use the same memory, so that adds for ATOM_ADD
 ) (
     input logic clk,
     input logic rst,
@@ -35,9 +36,15 @@ module gpu_core
     input logic launch_valid,
     output logic launch_ready,
     input kernel_t kernel,
+    // Which core takes the next workgroup (rtl/dispatcher.sv). A single core has `turn` = 1 and
+    // `advance` = `claim`.
+    input logic turn,
+    output logic claim,
+    input logic advance,
     output logic mem_req_valid,
     input logic mem_req_ready,
     output logic mem_req_write,
+    output logic mem_req_atomic,  // a read after which memory adds `mem_req_data`
     output logic [31:0] mem_req_addr,
     output logic [T.mem_bus_width-1:0] mem_req_data,
     output logic [T.mem_bus_width/8-1:0] mem_req_strobe,
@@ -667,7 +674,8 @@ module gpu_core
 
   lsu #(
       .T(T),
-      .SLOTS(SLOTS)
+      .SLOTS(SLOTS),
+      .SHARED(SHARED)
   ) memory (
       .flush(launched),
       .push(x2_push),

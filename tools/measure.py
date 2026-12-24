@@ -92,11 +92,14 @@ class Machine(Protocol):
 @dataclass(frozen=True)
 class Simulated:
     display: bool = False
+    cores: int = 1
 
     def __call__(
         self, words: list[int], kernel: KernelDescriptor, base: int, image: bytes
     ) -> tuple[Counts, bytes]:
-        launch = unit_run.run(words, kernel, base, image, self.display, probes=False)
+        launch = unit_run.run(
+            words, kernel, base, image, self.display, probes=False, cores=self.cores
+        )
         return launch.counts, launch.image
 
 
@@ -258,11 +261,11 @@ def measure(name: str, machine: Machine) -> Measured:
     return recorder.result()
 
 
-def measure_all(names: list[str], display: bool = False) -> list[Measured]:
+def measure_all(names: list[str], display: bool = False, cores: int = 1) -> list[Measured]:
     """In simulation."""
-    shader_sim.build(*unit_run.UNIT)
+    shader_sim.build(*unit_run.UNIT, cores=cores)
     with ProcessPoolExecutor(16) as pool:
-        tasks = [pool.submit(measure, name, Simulated(display)) for name in names]
+        tasks = [pool.submit(measure, name, Simulated(display, cores)) for name in names]
         return [task.result() for task in tasks]
 
 
@@ -338,7 +341,7 @@ def changes_table(found: list[Measured], before: dict[str, Measured]) -> list[Ro
             continue
         moved = {}
         for name, kinds in counters.GROUPS.items():
-            now, was = (sum(c.kinds[k] for k in kinds) for c in (m.counts, old.counts))
+            now, was = (c.share(*kinds) * c.cycles for c in (m.counts, old.counts))
             moved[name] = (now - was) / old.counts.cycles
         parts = [f"{name} {moved[name]:+.0%}" for name in moved if abs(moved[name]) >= 0.01]
         if m.programs != old.programs:
@@ -406,6 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("names", nargs="*", metavar="NAME", help=", ".join(ALL))
     parser.add_argument("--display", action="store_true", help="the display shows an image")
+    parser.add_argument("--cores", type=int, default=1, help="only in simulation (default 1)")
     parser.add_argument("--board", metavar="PORT", help="serial port, such as /dev/ttyUSB0")
     parser.add_argument("--against", type=Path, metavar="FILE", help="a run that was saved before")
     parser.add_argument("-o", "--output", type=Path, help="default: in build/measure/")
@@ -428,12 +432,14 @@ def main(argv: list[str] | None = None) -> int:
         machine = OnBoard(args.board)
         found = [measure(name, machine) for name in names]
     else:
-        found = measure_all(names, args.display)
+        found = measure_all(names, args.display, args.cores)
     where = "board" if args.board else "unit-display" if args.display else "unit"
+    where += f"-{found[0].counts.cores}-cores" if found[0].counts.cores > 1 else ""
     output = args.output or FOLDER / f"{where}.json"
     save(output, found)
     tables = [kinds_table(found), states_table(found), events_table(found)]
-    tables.append(estimate_table(found))
+    if found[0].counts.cores == 1:  # the estimate is for one
+        tables.append(estimate_table(found))
     if before:
         tables.append(changes_table(found, before))
     print("\n\n".join(map(text, tables)))

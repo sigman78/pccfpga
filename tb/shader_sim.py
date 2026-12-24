@@ -44,6 +44,7 @@ class Result:
     faults: list[int] = field(default_factory=list)  # STATUS after each fault
     late: int = 0  # lines that did not arrive in time
     counts: list[Counts] = field(default_factory=list)  # by the steps `counts`
+    cores: list[list[Counts]] = field(default_factory=list)  # the same for each core
     # With `times`, for each launch: tb/core_probe.sv, tb/memory_probe.sv and tb/sdram_probe.sv
     times: list[Times] = field(default_factory=list)
     limits: list[dict[str, int]] = field(default_factory=list)
@@ -102,17 +103,18 @@ def relaxed_sources(folder: Path) -> list[Path]:
     return [folder / name for name in found]
 
 
-def build(lanes: int, scale: int, core_hz: int, relaxed: bool = False) -> Path:
-    return _build(lanes, scale, core_hz, relaxed)
+def build(lanes: int, scale: int, core_hz: int, relaxed: bool = False, cores: int = 1) -> Path:
+    return _build(lanes, scale, core_hz, relaxed, cores)
 
 
 @cache
-def _build(lanes: int, scale: int, core_hz: int, relaxed: bool) -> Path:
-    folder = BUILD / f"shader-{lanes}-{scale}-{core_hz}{'-relaxed' if relaxed else ''}"
+def _build(lanes: int, scale: int, core_hz: int, relaxed: bool, cores: int) -> Path:
+    kind = ("-relaxed" if relaxed else "") + (f"-{cores}-cores" if cores > 1 else "")
+    folder = BUILD / f"shader-{lanes}-{scale}-{core_hz}{kind}"
     folder.mkdir(parents=True, exist_ok=True)
     files = relaxed_sources(folder / "sources") if relaxed else sources()
     libraries = config.libs_dir
-    parameters = {"LANES": lanes, "SCALE": scale, "CORE_HZ": core_hz}
+    parameters = {"LANES": lanes, "SCALE": scale, "CORE_HZ": core_hz, "CORES": cores}
     result = toolchain.run(
         "verilator",
         *("--cc", "--exe", "--build", "-j", "0", "--vpi", "--prefix", "Vtop", "-o", "shader_tb"),
@@ -139,13 +141,17 @@ def run(
     times: bool = False,
     show: bool = False,
     relaxed: dict[str, int] | None = None,
+    cores: int = 1,
 ) -> Result:
     """Let the host do `steps` on the unit in simulation. A failed step is in `error`.
 
     With `show`, the display reads buffer 0 all the time, even if no image was drawn.
     `relaxed` runs a copy of the unit with other limits: the plusargs of tb/limits.patch.
+    Both `times` and `relaxed` are only for one core.
     """
-    binary = build(lanes, scale, core_hz, relaxed is not None)
+    if (times or relaxed is not None) and cores > 1:
+        raise ValueError("the probes and tb/limits.patch are for one core")
+    binary = build(lanes, scale, core_hz, relaxed is not None, cores)
     folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     outcome, log = folder / "result.pickle", folder / "bench.log"

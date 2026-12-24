@@ -43,11 +43,12 @@ def run(
     display: bool = False,
     relaxed: dict[str, int] | None = None,
     probes: bool = True,
+    cores: int = 1,
 ) -> Launch:
     """Run a launch on memory that has `image` from address `base` on.
 
     `relaxed` is that of shader_sim.run. Without `probes`, this is faster, but only the counters of
-    the hardware are there, and the fields of the probes are empty.
+    the hardware are there, and the fields of the probes are empty. Several `cores` need that.
 
     Nothing here checks the program or its result: the simulator has to run the launch, too.
     """
@@ -68,7 +69,7 @@ def run(
     ]
     with tempfile.TemporaryDirectory() as folder:
         result = shader_sim.run(
-            steps, Path(folder), *UNIT, times=probes, show=display, relaxed=relaxed
+            steps, Path(folder), *UNIT, times=probes, show=display, relaxed=relaxed, cores=cores
         )
     if result.error or result.faults:
         raise RuntimeError(result.error or f"the core reports a fault: {result.faults}")
