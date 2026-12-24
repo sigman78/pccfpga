@@ -270,6 +270,55 @@ def test_two_cores_add_to_the_same_words(tmp_path):
 
 
 @needs_tools
+def test_two_cores_add_in_memory_and_in_lds(tmp_path):
+    """Additions in GLOB right behind some in LDS. The cache gets their sums, too (DEC-092)."""
+    source = f"""
+        MOVI s0, {FREE}
+        MOVI s1, 5
+        SHL.u32 s2, sr_bid_x, s1
+        ADD.u32 s2, s2, s0
+        SHL.u32 v0, sr_lane_id, c_two
+        ADD.u32 v1, sr_lane_id, c_one
+        ST.b32.lds [v0 + sr_zero + 0], sr_zero
+        BAR
+        LD.b32.glob v2, [s2 + v0 + 0]
+        ADD.u32 v2, v2, v1"""
+    turns = 6
+    source += (
+        """
+        ATOM_ADD.u32.glob v3, [s2 + v0 + 0], v1
+        ATOM_ADD.u32.lds v4, [sr_zero + sr_zero + 0], v1"""
+        * turns
+    )
+    # Once per warp, so that memory has answered before the sums in LDS are written
+    for n in range(8):
+        source += f"""
+        ATOM_ADD.u32.lds s{3 + n}, [sr_zero + sr_zero + 4], c_one
+        ATOM_ADD.u32.glob s{11 + n}, [s2 + sr_zero + {4 * n}], c_two"""
+    source += """
+        LD.b32.glob v5, [s2 + v0 + 0]
+        ST.b32.glob [s2 + v0 + 4096], v5
+        ST.b32.glob [s2 + v0 + 8192], v3
+        ST.b32.glob [s2 + v0 + 12288], v4
+        EXIT"""
+    groups = 40
+    kernel = KernelDescriptor((8, 1), 8, grid_dim=(groups, 1), lds_bytes=32)
+    steps = [("write", *write) for write in load_kernel(parse(source).words(), kernel)]
+    steps += [("fill", FREE, bytes(16384)), ("launch",), ("save", FREE, 16384)]
+    result = shader_sim.run(steps, tmp_path, cores=TWO)
+    assert not result.error and not result.faults, result.error
+    words = struct.unpack("<4096I", result.saved[0])
+    sums = tuple(turns * n + 2 for n in range(1, 9)) * groups
+    assert words[: 8 * groups] == sums
+    assert words[1024 : 1024 + 8 * groups] == sums  # from the cache
+    olds = tuple((turns - 1) * n for n in range(1, 9)) * groups
+    assert words[2048 : 2048 + 8 * groups] == olds
+    # All lanes add to one word, in ascending order.
+    olds = tuple(36 * (turns - 1) + n * (n - 1) // 2 for n in range(1, 9)) * groups
+    assert words[3072 : 3072 + 8 * groups] == olds
+
+
+@needs_tools
 def test_two_cores_recover_from_a_fault(tmp_path):
     """ARCH-052: only one core has a fault, and the reset ends the work of both."""
     source = f"MOVI s0, {FREE}\nMOVI v0, 1\nCMP.u32.eq p1, sr_bid_x, c_one\n"

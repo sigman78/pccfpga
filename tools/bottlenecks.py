@@ -304,7 +304,7 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 - **Lanes:** it loads or stores the data of one lane after the other.
 - **Gap:** its result is there, but the pipeline uses the write port of the registers.
 - **Stages:** it passes the stages before and after the memory unit. They take a fixed time.
-- **Atomic:** it is an `ATOM_ADD`.
+- **Atomic:** it is an `ATOM_ADD` that waits, or waits for the sum of one.
 - **Copy:** its line is copied into the cache, and all words are there in time.
 - **Line:** its line, or the rest of it, has not arrived from the SDRAM.
 - **Store:** the queue of requests is full, so stores leave only as fast as the SDRAM takes them.

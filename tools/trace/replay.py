@@ -116,6 +116,8 @@ class MemoryUnit:
             "const": LineCache(max(size, 2048), self.line_bytes),
         }
         self.atomic, self.whole_lines = int(core["atomic"]), core["whole_lines"]
+        self.lds_sum = int(core["lds_sum"])
+        self.summed = -1  # when the last ATOM_ADD in LDS has written its sum
         # When `act` stands still. A launch first empties the caches, one line per cycle.
         self.stalls: deque[tuple[int, int]] = deque([(0, 2 * self.caches["const"].sets + 1)])
         self.act_free = 0  # when the lane before has left `act`
@@ -166,6 +168,9 @@ class MemoryUnit:
             entered = max(act, self.act_free)
             act = leave = max(entered, self.queued[0])
             data = max(act + SERVE, self.data_free)
+            adds = bool(group) and step.op == "ATOM_ADD"
+            if group and (adds if in_memory else not adds):
+                data = max(data, self.summed + 1)
             if not group or not in_memory:
                 pass
             elif step.op == "ST":
@@ -179,12 +184,13 @@ class MemoryUnit:
             self.queued.append(data)
             self.data_free, self.act_free = data + 1, leave + 1
             served = data
-            if group and step.op == "ATOM_ADD":
+            if adds and not in_memory:
+                self.summed = data + self.lds_sum
+            elif adds:
                 # The next lane waits until the sum is stored.
                 stored = data + self.atomic - SERVE - 1
-                if in_memory:
-                    stored, _ = self.bus.request(stored, group[0], True)
-                    self.writes += 1
+                stored, _ = self.bus.request(stored, group[0], True)
+                self.writes += 1
                 self.act_free, self.data_free = stored + 1, max(stored, served) + 1
             if self.act_free > entered + 1:
                 self.stalls.append((entered, self.act_free - 1))

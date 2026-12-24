@@ -43,6 +43,20 @@ PROGRAMS = {
     "LDS": "SHL.u32 v0, sr_tid_x, c_two\nST.b32.lds [v0 + sr_zero + 0], v0\nBAR\n"
     "LD.b32.lds v1, [v0 + sr_zero + 0]\nATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], v1\n"
     "ADD.u32 v3, v2, v1\nEXIT",
+    # In many words and in one, and then accesses that wait for the sums
+    "LDS additions": f"{ADDRESSES}ST.b32.lds [v0 + sr_zero + 0], v0\nBAR\n"
+    "LD.b32.glob s1, [s0 + sr_zero + 0]\n"
+    "ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one\n"
+    "ATOM_ADD.u32.lds v3, [sr_zero + sr_zero + 0], v0\n"
+    "ATOM_ADD.u32.glob v4, [s0 + v0 + 512], c_one\n"
+    "ATOM_ADD.u32.lds s2, [sr_zero + sr_zero + 0], c_one\n"
+    "ADD.u32 v4, v4, v3\n"
+    "ATOM_ADD.u32.lds sr_zero, [v0 + sr_zero + 0], v2\n"
+    "LD.b32.glob v5, [s0 + v0 + 0]\nBAR\n"
+    "LD.b32.lds v5, [v0 + sr_zero + 0]\n"
+    "ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one\nBAR\n"
+    "ST.b32.lds [v0 + sr_zero + 0], v2\n"
+    "ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one\nEXIT",
 }
 
 
@@ -139,7 +153,7 @@ def test_what_changes_of_the_core_would_gain():
             gain = (single[name] | several[name])[column].replace("-%", "-")
             measured = 0 if gain == "-" else int(gain.removesuffix("%"))
             misses[name, column] = abs(100 * (sum(cycles) / sum(before) - 1) - measured)
-    assert len(misses) == 20 * len(RELAXED)
+    assert len(misses) == 22 * len(RELAXED)
     assert mean(misses.values()) < 1
     assert max(misses.values()) < 7, max(misses, key=misses.get)
 

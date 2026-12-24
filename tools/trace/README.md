@@ -79,8 +79,9 @@ programs is in the same cycle (`tests/test_replay.py`).
   it uses, and an access also for one of the 8 places in the memory unit.
 - **Beats** are how long an instruction keeps the pipeline busy. A third register can add some.
 - **Memory unit:** it serves one lane after the other, in the order of the instructions. A miss requests its
-  line word by word and copies it, and an `ATOM_ADD` holds up everything behind it. A result waits for a gap in
-  the pipeline, and stops the pipeline after 8 cycles without one.
+  line word by word and copies it. An `ATOM_ADD` in `GLOB` holds up everything behind it, and one in `LDS` only
+  the other kinds of access to `LDS`, for 4 cycles. A result waits for a gap in the pipeline, and stops the
+  pipeline after 8 cycles without one.
 - **SDRAM:** one word at a time, more for another row, and a queue that can be full.
 - **Waits** are cycles in which no warp could issue. Each belongs to one cause: a result (`alu`, `memory` and so
   on), `fetch`, `branch`, `slots` (no place in the memory unit), `write` (the pipeline stopped for a memory
@@ -102,9 +103,9 @@ For a trace of `just rtl-trace`, the report begins with a time line. It has one 
   before, the instruction that kept a place in the scoreboard, or one of the 8 places in the memory unit.
 - **Ready, but another warp runs** also has the cycles in which the core stops to write a memory result, because the
   trace does not tell them apart. In the estimate, those are waits for memory.
-- **The estimate** gives a whole wait to what came last, and the RTL side can split it. In `matmul`, for example, a
-  warp waits for the branch of its loop and then for a place in the memory unit, and the estimate counts all of that
-  as memory. So a difference of some points is not an error of the model.
+- **The estimate** gives a whole wait to what came last, and the RTL side can split it. In `matmul`, a warp waits for
+  the branch of its loop and then for a place in the memory unit, and the estimate counts all of that as memory. There,
+  that explains a difference of some points. In other programs, it can also be an error of the model.
 - **Rows** need not match the warp slots of the hardware, and one warp can have another row in the estimate.
 - A warp begins when its first instruction is in the scoreboard, so the start of a workgroup is an empty piece before.
 - The time line ends after 60,000 instructions, because the page would be too large. The table covers the whole launch.

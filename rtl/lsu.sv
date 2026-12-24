@@ -14,7 +14,11 @@
 // and waits in the queue, so later loads can request theirs. Because memory answers in order, the
 // order of all accesses is the order of the instructions.
 //
-// An atomic addition reads the cache, and all accesses behind it wait until its sum is written. With
+// Atomic additions in LDS follow each other in every cycle. Each writes its sum 4 cycles after it has
+// read, and one behind it that needs the sum earlier gets it directly. All other accesses to LDS wait
+// until the sums are written.
+//
+// An atomic addition in GLOB reads the cache, and all accesses behind it wait for its sum. With
 // SHARED, another core may have changed the word in memory. Then memory adds, and answers with the
 // old value. This goes through the queue like a line of one word, and nothing waits for it.
 
@@ -317,7 +321,7 @@ module lsu
       miss <= compare_cached && !compare.access.store && !compare_remote && !hit;
       remote <= compare_remote;
       needs_request <= compare_cached && (compare.access.store || compare_remote || !hit);
-      is_atomic_act <= compare.access.atomic && !compare.none && !compare_remote;
+      is_atomic_act <= compare.access.atomic && compare_cached && !compare_remote;
       has_cause <= compare_cause != FAULT_NONE;
     end
   assign stopped = act_valid && has_cause;
@@ -494,7 +498,7 @@ module lsu
   logic [LDS_BITS-3:0] lds_word;
   logic [3:0] cache_we, lds_we;
   logic [31:0] write_word, cache_data, lds_data, fill_word, sum;
-  logic is_atomic, is_store, added;
+  logic is_atomic, is_store, added;  // is_atomic: in the cache
 
   step_t read1, read2, aligned;
   logic read1_valid, read2_valid, aligned_valid, read1_in_lds, read2_in_lds;
@@ -502,12 +506,27 @@ module lsu
   logic [31:0] value;
 
   assign is_store = entry.step.access.store && !entry.step.none;
-  assign is_atomic = entry.step.access.atomic && !entry.step.none && !entry.remote;
+  assign is_atomic = entry.step.access.atomic && !entry.step.none && !entry.remote && !entry.in_lds;
+
+  // Atomic additions in LDS, by what they do in this cycle. The last one has written its sum.
+  typedef struct packed {
+    logic valid;
+    logic [LDS_BITS-3:0] word;
+  } addition_t;
+  addition_t lds_read1, lds_read2, lds_add, lds_write, lds_written;
+  logic lds_atomic, adding, held;
+  logic same_1, same_2, same_3, same_4, add_same_1;  // the word of the addition 1 to 4 cycles before
+  logic [31:0] addend, sum_1, sum_2, old;  // sum_1 and sum_2: the sums before `sum`
+  assign lds_atomic = entry.step.access.atomic && !entry.step.none && entry.in_lds;
+  assign adding = lds_read1.valid || lds_read2.valid || lds_add.valid || lds_write.valid;
+  // Atomic additions in GLOB use the same adder.
+  assign held = adding && !lds_atomic && !entry.step.none
+      && (entry.in_lds || entry.step.access.atomic);
   assign copying = entry_valid && entry.miss && phase == NEW;
   assign line_ready = fill_head != fill_tail;
-  assign fetching = entry_valid && entry.remote && phase == NEW;
+  assign fetching = entry_valid && entry.remote && phase == NEW && !held;
   assign line_done = line_ready && (copying && copied == '1 || fetching);
-  assign reading = entry_valid
+  assign reading = entry_valid && !held
       && (phase == COPIED || phase == NEW && !entry.miss && (!entry.remote || line_ready));
   assign cache_word = {entry.step.access.space == LD_CONST, entry.step.addr[HALF_BITS-1:2]};
   assign lds_word = entry.step.addr[LDS_BITS-1:2];
@@ -534,10 +553,11 @@ module lsu
       if (entry.in_lds) lds_we = entry.strobe;
       else if (entry.present) cache_we = entry.strobe;
     end
+    if (lds_write.valid) lds_we = '1;
   end
 
-  assign atomic_request = phase == ADDED && !entry.in_lds && !entry.remote;
-  assign atomic_done = phase == ADDED && !entry.remote && (entry.in_lds || request_ready);
+  assign atomic_request = phase == ADDED && !entry.remote;
+  assign atomic_done = atomic_request && request_ready;
   assign added = atomic_done || phase == ADDED && entry.remote;
   assign entry_done = added || reading && !is_atomic && !entry.remote;
 
@@ -567,14 +587,15 @@ module lsu
       .DEPTH(T.lds_bytes / 4)
   ) lds (
       .we(lds_we),
-      .waddr(lds_word),
-      .wdata(write_word),
+      .waddr(lds_write.valid ? lds_write.word : lds_word),
+      .wdata(lds_write.valid ? sum : entry.step.data),
       .raddr(lds_word),
       .rdata(lds_data),
       .*
   );
 
   assign value = read2.access.store || read2_remote ? read2.data : read2_in_lds ? lds_data : cache_data;
+  assign old = add_same_1 ? sum : aligned.data;
 
   always_ff @(posedge clk) begin
     if (copying && line_ready) copied <= copied + 1;
@@ -599,14 +620,34 @@ module lsu
     aligned_valid <= read2_valid;
     aligned <= read2;
     aligned.data <= extend(value >> {read2.addr[1:0], 3'd0}, read2.access.element);
-    if (phase == ADDING) sum <= aligned.data + entry.step.data;
+    // The latest addition to the same word counts. That of the cycle before has no sum yet.
+    if (lds_read2.valid && same_2) aligned.data <= sum;
+    else if (lds_read2.valid && same_3) aligned.data <= sum_1;
+    else if (lds_read2.valid && same_4) aligned.data <= sum_2;
+    addend <= read2.data;
+    add_same_1 <= lds_read2.valid && same_1;
+    if (lds_add.valid || phase == ADDING) sum <= old + addend;
     else if (fetching) sum <= fill_word + entry.step.data;
+    {sum_1, sum_2} <= {sum, sum_1};
+    lds_read1 <= '{valid: reading && lds_atomic, word: lds_word};
+    lds_read2 <= lds_read1;
+    lds_add <= lds_read2;
+    lds_write <= lds_add;
+    lds_written <= lds_write;
+    same_1 <= lds_read2.valid && lds_read2.word == lds_read1.word;
+    same_2 <= lds_add.valid && lds_add.word == lds_read1.word;
+    same_3 <= lds_write.valid && lds_write.word == lds_read1.word;
+    same_4 <= lds_written.valid && lds_written.word == lds_read1.word;
     if (rst) begin
       copied <= '0;
       phase <= NEW;
       read1_valid <= 1'b0;
       read2_valid <= 1'b0;
       aligned_valid <= 1'b0;
+      lds_read1.valid <= 1'b0;
+      lds_read2.valid <= 1'b0;
+      lds_add.valid <= 1'b0;
+      lds_write.valid <= 1'b0;
     end
   end
 
@@ -621,7 +662,7 @@ module lsu
     logic [31:0] results[SLOTS*BEATS];
     always_ff @(posedge clk)
       if (aligned_valid && 32'(aligned.lane) % LANES == n)
-        results[32'(aligned.slot)*BEATS+32'(aligned.lane)/LANES] <= aligned.data;
+        results[32'(aligned.slot)*BEATS+32'(aligned.lane)/LANES] <= old;
     assign data[n] = results[32'(slot)*BEATS+32'(beat)];
   end
 
@@ -643,7 +684,7 @@ module lsu
 
   // Performance counters. The queue has at most one place left when it holds back a request.
   assign lsu_events = '{
-      atomic: waiting || fetching && !line_ready,
+      atomic: waiting || fetching && !line_ready || entry_valid && held,
       copying: copying,
       line_ready: line_ready,
       reading: reading,
@@ -658,12 +699,18 @@ module lsu
 
   // What each lane did. Synthesis removes this, because only the commit port reads it.
   logic [WARP_SIZE-1:0][31:0] addr_log[SLOTS], data_log[SLOTS];
+  logic [1:0][31:0] log_addend;
+  logic [31:0] log_read1;
+  always_ff @(posedge clk) begin
+    log_read1  <= entry.step.data;
+    log_addend <= {log_addend[0], log_read1};
+  end
   always_ff @(posedge clk)
     if (aligned_valid) begin
       addr_log[aligned.slot][aligned.lane] <=
           aligned.access.space == LD_LDS ? aligned.addr - 32'(aligned.access.lds_base) : aligned.addr;
       data_log[aligned.slot][aligned.lane] <=
-          aligned.access.atomic ? aligned.data + entry.step.data : aligned.data;
+          aligned.access.atomic ? old + log_addend[1] : aligned.data;
     end
   assign all_addr = addr_log[slot];
   assign all_data = data_log[slot];

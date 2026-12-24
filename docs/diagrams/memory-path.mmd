@@ -6,7 +6,8 @@ flowchart TB
   end
   subgraph back["lsu: data"]
     direction LR
-    data["data<br/>copy a line: 8 cycles,<br/>read, store or add: 1 lane"] --> align["read1, read2,<br/>align"] --> results["results<br/>of 8<br/>instructions"]
+    data["data<br/>copy a line: 8 cycles,<br/>read, store or add: 1 lane"] --> align["read1, read2,<br/>align"] -. "sums of<br/>ATOM_ADD to LDS" .-> data
+    align --> results["results<br/>of 8<br/>instructions"]
   end
   arrays[("cache: 2 KB GLOB, 2 KB CONST<br/>LDS: 16 KB")]
   write["gpu_core, write"]
@@ -20,7 +21,6 @@ flowchart TB
 
   x2 == "8 instructions" ==> front
   front == "queue,<br/>16 lanes" ==> back
-  back -. "ATOM_ADD to LDS:<br/>act waits for the sum" .-> front
   back <--> arrays
   back == "in a free cycle,<br/>or with hold" ==> write
   front == "16 requests,<br/>32 without an answer" ==> shared

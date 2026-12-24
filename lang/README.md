@@ -244,20 +244,20 @@ board gave the right results for all of these programs, and at 320 × 240 pixels
 
 | Program | By hand, one core | Compiled | Change | Estimated change (SIM-014) | By hand, two cores | Compiled | Change |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `gradient` | 15,287 | 15,178 | -0.7% | -0.9% | 14,924 | 14,636 | -1.9% |
-| `plasma` | 57,452 | 41,760 | -27.3% | -27.8% | 32,171 | 23,542 | -26.8% |
-| `blobs` | 68,608 | 46,936 | -31.6% | -31.7% | 38,303 | 26,466 | -30.9% |
-| `julia` | 106,597 | 97,747 | -8.3% | -8.3% | 58,385 | 53,564 | -8.3% |
-| `ball` | 110,053 | 60,606 | -44.9% | -45.0% | 60,410 | 32,854 | -45.6% |
-| `lattice` | 776,837 | 559,029 | -28.0% | -28.0% | 417,695 | 300,953 | -27.9% |
-| `matmul` | 184,779 | 182,083 | -1.5% | -1.5% | 98,041 | 96,266 | -1.8% |
-| `histogram` | 50,107 | 49,973 | -0.3% | -0.2% | 26,561 | 26,655 | +0.4% |
-| `sobel` | 92,356 | 87,905 | -4.8% | -4.4% | 47,700 | 44,919 | -5.8% |
-| `raster` | 96,723 | 100,346 | +3.7% | +3.7% | 53,154 | 54,416 | +2.4% |
+| `gradient` | 15,294 | 15,211 | -0.5% | -0.9% | 14,986 | 14,565 | -2.8% |
+| `plasma` | 57,452 | 41,680 | -27.5% | -27.8% | 32,127 | 23,526 | -26.8% |
+| `blobs` | 68,576 | 46,976 | -31.5% | -31.7% | 38,296 | 26,261 | -31.4% |
+| `julia` | 106,597 | 97,747 | -8.3% | -8.3% | 58,400 | 53,549 | -8.3% |
+| `ball` | 110,082 | 60,735 | -44.8% | -45.0% | 60,371 | 32,751 | -45.8% |
+| `lattice` | 776,837 | 559,013 | -28.0% | -28.0% | 417,684 | 300,665 | -28.0% |
+| `matmul` | 184,839 | 182,247 | -1.4% | -1.5% | 98,117 | 96,395 | -1.8% |
+| `histogram` | 24,713 | 24,596 | -0.5% | -0.4% | 14,213 | 14,066 | -1.0% |
+| `sobel` | 92,533 | 87,883 | -5.0% | -4.4% | 47,517 | 44,850 | -5.6% |
+| `raster` | 96,669 | 100,379 | +3.8% | +3.7% | 53,190 | 54,455 | +2.4% |
 
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
-- **Kernels that use memory gain little.** `histogram` waits for `ATOM_ADD` in half of all cycles, and `matmul` for memory
-  in 29%. No order of instructions changes that.
+- **Kernels that use memory gain little.** `histogram` waits for memory in 53% of all cycles, mostly for `ATOM_ADD`, and
+  `matmul` in 23%. No order of instructions changes that.
 - **`raster` is slower than by hand.** For each row of a triangle, the compiler moves three pointers into `LDS` where one
   would do. Written with `&&` for the three edges, and with `y` computed from the loop counter, it was 16% slower.
 - **`julia`, `ball` and `lattice` also use better math** than their versions by hand, which could do the same.

@@ -136,7 +136,7 @@ bind gpu_core memory_probe memory_limits (
       memory.copying && memory.line_ready,
       memory.copying && !memory.line_ready,
       memory.miss && memory.request_valid && memory.request_ready,
-      memory.waiting,
+      memory.waiting || memory.entry_valid && memory.held,
       memory.mem_req_valid && !memory.mem_req_ready,
       memory.answers_left == '0,
       !memory.request_ready,

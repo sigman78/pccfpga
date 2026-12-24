@@ -25,7 +25,7 @@ Shares of all cycles of a launch.
 | Kernel | Cycles | Beats | Arithmetic | Branch | Fetch | Barrier | Other | `SLOTS` | Result | `hold` | Display | Estimate |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 65,387 | 86% | 4% | - | 2% | - | - | 3% | 1% | 4% | +3% | -1% |
-| histogram-1 | 48,310 | 12% | 3% | - | 10% | - | - | 18% | 57% | - | +7% | -1% |
+| histogram-1 | 22,960 | 26% | 12% | - | 4% | - | 1% | 35% | 22% | - | +8% | -2% |
 | histogram-2 | 1,549 | 33% | 18% | - | 1% | - | 9% | 10% | 26% | 3% | +0% | +0% |
 | bfs-1 | 1,646 | 13% | 20% | 9% | 5% | - | 3% | 10% | 41% | - | -1% | -1% |
 | bfs-2 | 10,661 | 11% | 24% | 11% | 6% | - | - | 2% | 47% | - | +4% | -0% |
@@ -66,7 +66,7 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 - **Lanes:** it loads or stores the data of one lane after the other.
 - **Gap:** its result is there, but the pipeline uses the write port of the registers.
 - **Stages:** it passes the stages before and after the memory unit. They take a fixed time.
-- **Atomic:** it is an `ATOM_ADD`.
+- **Atomic:** it is an `ATOM_ADD` that waits, or waits for the sum of one.
 - **Copy:** its line is copied into the cache, and all words are there in time.
 - **Line:** its line, or the rest of it, has not arrived from the SDRAM.
 - **Store:** the queue of requests is full, so stores leave only as fast as the SDRAM takes them.
@@ -75,7 +75,7 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 | Kernel | Memory | Lanes | Gap | Stages | Atomic | Copy | Line | Store | Line and store with display |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 8% | 3% | 3% | 1% | - | - | - | - | 3% |
-| histogram-1 | 75% | 7% | - | 10% | 54% | - | 4% | - | 8% |
+| histogram-1 | 57% | 16% | - | 6% | 32% | - | 3% | - | 7% |
 | histogram-2 | 39% | 17% | 2% | 7% | - | 5% | 8% | - | 8% |
 | bfs-1 | 51% | 3% | - | 25% | 12% | 1% | 10% | - | 10% |
 | bfs-2 | 48% | 2% | - | 25% | 14% | - | 7% | - | 7% |
@@ -124,7 +124,7 @@ Shares of the time of a launch, while the display is dark:
 | Kernel | Data | Row | Turn | Refresh | Idle | Display | Stores | Merged |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 6% | 1% | - | 1% | 92% | 10% | 4,128 | 100% |
-| histogram-1 | 8% | - | - | 1% | 90% | 10% | 0 | - |
+| histogram-1 | 17% | 1% | - | 1% | 81% | 10% | 0 | - |
 | histogram-2 | 38% | 2% | - | 1% | 58% | - | 256 | 50% |
 | bfs-1 | 9% | 4% | - | 1% | 86% | - | 20 | 100% |
 | bfs-2 | 9% | 6% | - | 1% | 84% | 9% | 212 | 100% |
@@ -166,7 +166,7 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | Kernel | Instructions |
 | :--- | :--- |
 | sad | 103: `SHR.u32 s14, s14, c_one` 1% |
-| histogram-1 | 17: `ATOM_ADD.u32.lds sr_zero, [v2 + sr_zero + 0], c_one` 45%<br>15: `LD.u8.glob v2, [s2 + v0 + 0]` 16%<br>29: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 5% |
+| histogram-1 | 15: `LD.u8.glob v2, [s2 + v0 + 0]` 13%<br>29: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 10%<br>23: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 0], v2` 9% |
 | histogram-2 | 7: `MIN.u32 v2, v2, s2` 18%<br>5: `LD.b32.glob v2, [s0 + v1 + 0]` 17%<br>8: `ST.u8.glob [s1 + v0 + 0], v2` 12% |
 | bfs-1 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 16%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 10%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 9% |
 | bfs-2 | 24: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 19%<br>22: `LD.b32.glob v4, [s1 + v2 + 0]` 16%<br>28: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 12% |

@@ -36,7 +36,9 @@ picture shows one of the two cores.
 - **One lane per cycle** passes, whatever the number of physical lanes (ISS-044). A vector access takes 8 cycles.
 - **A store to `GLOB`** sends a request for each active lane. Stores are not merged.
 - **An `ATOM_ADD` to `GLOB`** does so, too, because `memory_port` adds. A unit with one core adds in its cache: it loads
-  the line, and then sends the sum. Until then, no lane behind it goes on, and the same is true for `LDS`.
+  the line, and then sends the sum. Until then, no lane behind it goes on.
+- **An `ATOM_ADD` to `LDS`** takes one cycle for each lane, like a load. It writes the sum 4 cycles after it has read, and
+  other kinds of access to `LDS` wait for that (DEC-092).
 
 ## Limits
 Each of these can hold back the parts before it. The names are those in the RTL.

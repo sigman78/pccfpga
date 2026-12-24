@@ -19,7 +19,7 @@ upper bounds.
 - **Slots 16:** 16 of them.
 - **Lines:** all lanes that use the same line pass the memory unit in one cycle, and a store sends
   one request for each word.
-- **Atomic:** an `ATOM_ADD` takes one cycle for each lane after its line is there.
+- **Atomic:** an `ATOM_ADD` in `GLOB` takes one cycle for each lane after its line is there.
 - **Gaps:** a store waits for the write port, although it writes no register.
 - **Entries 8:** 8 instructions of each warp in the scoreboard instead of 4.
 - **Copy:** a line is copied into the cache in one cycle, when all of it is there.
@@ -30,7 +30,7 @@ upper bounds.
 | Program | Cycles | Slots 4 | Slots 16 | Lines | Atomic | Gaps | Entries 8 | Copy | SDRAM | 1 later | 2 later |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 65,387 | +31% | -1% | - | - | -1% | -2% | - | -3% | -1% | -1% |
-| histogram | 49,859 | +2% | - | -9% | -59% | - | +1% | - | -4% | - | - |
+| histogram | 24,509 | +7% | -1% | -16% | -17% | - | - | - | -8% | - | - |
 | bfs | 34,332 | +3% | -1% | - | -5% | - | -1% | - | -8% | +1% | +3% |
 | scan | 24,047 | +1% | -1% | -8% | - | - | -2% | - | - | - | +2% |
 | scan_shuffle | 6,782 | +1% | -2% | -3% | - | +3% | - | -2% | -2% | - | +1% |
@@ -39,6 +39,8 @@ upper bounds.
 | sobel | 92,242 | +3% | -1% | -14% | - | +3% | -4% | -1% | -2% | +1% | +2% |
 | raster | 96,673 | +13% | -4% | -6% | - | +1% | +2% | - | -1% | +1% | +1% |
 | sphere_trace | 62,138 | - | - | - | - | - | - | - | - | +3% | +5% |
+| particles | 603,949 | -2% | - | - | -3% | - | -1% | - | -9% | - | - |
+| mesh | 743,253 | +6% | -1% | -1% | - | +1% | -1% | - | -1% | - | +1% |
 | gradient | 7,853 | +5% | -4% | -1% | - | - | - | - | - | - | +1% |
 | matmul | 183,597 | +15% | -1% | +4% | - | - | - | - | -7% | - | - |
 | matmul_tuned | 180,518 | +12% | -1% | -11% | - | - | - | - | -7% | - | - |
@@ -49,7 +51,7 @@ upper bounds.
 | shader-blobs | 68,607 | -1% | - | - | - | +3% | +1% | - | - | +1% | +1% |
 | shader-julia | 106,596 | - | - | - | - | +4% | - | - | - | +1% | +2% |
 | shader-ball | 110,053 | - | - | +1% | - | +2% | +1% | - | - | - | +1% |
-| **Mean of the stress kernels** | | +6% | -1% | -10% | -9% | +1% | -1% | - | -2% | - | +1% |
+| **Mean of the stress kernels** | | +5% | -1% | -9% | -2% | +1% | -1% | - | -3% | - | +1% |
 | **Mean of the examples** | | +6% | -2% | -2% | - | - | - | - | -3% | +1% | +2% |
 | **Mean of the shaders** | | -1% | - | - | - | +3% | +1% | - | -1% | +1% | +1% |
 
@@ -57,7 +59,7 @@ upper bounds.
 | Program | Cycles | Slots 4, gaps | Slots 16, lines | Lines, atomic | All but the SDRAM |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | sad | 65,387 | +30% | +2% | - | +1% |
-| histogram | 49,859 | +2% | -9% | -67% | -67% |
+| histogram | 24,509 | +7% | -17% | -32% | -34% |
 | bfs | 34,332 | +3% | -1% | -5% | -8% |
 | scan | 24,047 | +2% | -9% | -8% | -10% |
 | scan_shuffle | 6,782 | +4% | -5% | -3% | -6% |
@@ -66,6 +68,8 @@ upper bounds.
 | sobel | 92,242 | +4% | -15% | -14% | -17% |
 | raster | 96,673 | +14% | -11% | -6% | -9% |
 | sphere_trace | 62,138 | - | - | - | -1% |
+| particles | 603,949 | -2% | -1% | -3% | -5% |
+| mesh | 743,253 | +7% | -3% | -1% | -4% |
 | gradient | 7,853 | +5% | -6% | -1% | -6% |
 | matmul | 183,597 | +15% | -1% | +4% | -1% |
 | matmul_tuned | 180,518 | +12% | -16% | -11% | -16% |
@@ -76,7 +80,7 @@ upper bounds.
 | shader-blobs | 68,607 | +3% | - | - | +1% |
 | shader-julia | 106,596 | +4% | - | - | - |
 | shader-ball | 110,053 | +2% | +1% | +1% | +1% |
-| **Mean of the stress kernels** | | +6% | -12% | -19% | -21% |
+| **Mean of the stress kernels** | | +6% | -11% | -11% | -14% |
 | **Mean of the examples** | | +6% | -5% | -2% | -5% |
 | **Mean of the shaders** | | +3% | - | - | - |
 
@@ -86,7 +90,7 @@ Compared with the real unit, also with an image.
 | Program | Cycles | Slots 4, gaps | Slots 16 | Lines | SDRAM |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | sad | 67,168 | +31% | - | +4% | -4% |
-| histogram | 53,121 | +1% | +1% | -10% | -9% |
+| histogram | 26,432 | +8% | -1% | -15% | -12% |
 | bfs | 36,614 | +3% | -1% | - | -12% |
 | scan | 24,695 | +1% | - | -8% | -3% |
 | scan_shuffle | 6,880 | +10% | -1% | -2% | -3% |
@@ -95,6 +99,8 @@ Compared with the real unit, also with an image.
 | sobel | 96,261 | +6% | - | -11% | -5% |
 | raster | 98,306 | +14% | -3% | -4% | -2% |
 | sphere_trace | 62,138 | - | - | - | - |
+| particles | 629,277 | - | -1% | - | -11% |
+| mesh | 783,278 | +6% | -2% | -2% | -6% |
 | gradient | 8,494 | +1% | -6% | -1% | -6% |
 | matmul | 201,981 | +14% | -1% | +4% | -12% |
 | matmul_tuned | 198,177 | +13% | -1% | -10% | -12% |
@@ -105,6 +111,6 @@ Compared with the real unit, also with an image.
 | shader-blobs | 70,523 | +2% | - | -1% | -2% |
 | shader-julia | 107,166 | +4% | - | - | - |
 | shader-ball | 110,775 | +1% | - | - | -1% |
-| **Mean of the stress kernels** | | +7% | -1% | -9% | -4% |
+| **Mean of the stress kernels** | | +7% | -1% | -8% | -5% |
 | **Mean of the examples** | | +5% | -2% | -2% | -6% |
 | **Mean of the shaders** | | +2% | - | - | -4% |

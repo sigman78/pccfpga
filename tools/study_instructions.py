@@ -237,7 +237,8 @@ def expected(case: Case, lanes: int) -> tuple[int, int, str]:
     latency = costs.latency[unit]
     if case.is_memory and not case.scalar:
         # The other lanes follow the first one, and then the beats of the result.
-        lane = int(costs.core["atomic"]) if case.name == "ATOM_ADD" else 1
+        in_cache = case.name == "ATOM_ADD" and case.instr.space != "lds"
+        lane = int(costs.core["atomic"]) if in_cache else 1
         latency += (costs.target.warp_size - 1) * lane + use.result_beats - 1
     return use.beats, latency, unit
 

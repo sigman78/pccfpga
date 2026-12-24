@@ -49,7 +49,9 @@ SINGLE = [
         (LINES,),
     ),
     Variant(
-        "Atomic", "an `ATOM_ADD` takes one cycle for each lane after its line is there", (ATOMIC,)
+        "Atomic",
+        "an `ATOM_ADD` in `GLOB` takes one cycle for each lane after its line is there",
+        (ATOMIC,),
     ),
     Variant("Gaps", "a store waits for the write port, although it writes no register", (GAPS,)),
     Variant("Entries 8", "8 instructions of each warp in the scoreboard instead of 4", (ENTRIES,)),

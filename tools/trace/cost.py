@@ -24,7 +24,7 @@ COSTS_PATH = Path(__file__).resolve().parents[2] / "spec" / "costs.yaml"
 OCCUPANCY = {"scalar", "third_vgpr", "iterations"}
 LATENCY = {"alu", "multiply", "f16", "sfu", "lds", "const", "l1_hit", "memory"}
 LATENCY |= {"branch", "exec", "barrier"}
-CORE = {"fetch", "entries", "slots", "atomic", "whole_lines", "hold", "store_waits"}
+CORE = {"fetch", "entries", "slots", "atomic", "lds_sum", "whole_lines", "hold", "store_waits"}
 CORE |= {"transfer", "row", "queue"}
 # What an idle cycle can wait for: a result, or one of these
 CAUSES = LATENCY | {"fetch", "slots", "write", "launch"}

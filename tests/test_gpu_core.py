@@ -733,6 +733,56 @@ def test_random_memory(target, seed, tmp_path):
     cosim.cosim(program, kernel, memory, tmp_path, target=target, seed=seed, **options)
 
 
+def crowded_additions(rng: random.Random) -> str:
+    """Atomic additions that often meet in one word, at all distances, also with other accesses in
+    between. Lane L of a warp adds to word (L * factor + offset) & mask."""
+    lines = [f"MOVI s0, {BASE:#x}", "MOVI s1, 0", "MOVI v6, 1", "ADD.u32 v7, sr_tid_x, c_two"]
+    lines += ["AND.u32 v3, sr_lane_id, c_three", "CMP.u32.lt p1, v3, c_two", "MOVI v4, 0"]
+    lines += ["SHL.u32 v5, sr_lane_id, c_two", "CMP.u32.eq p2, sr_warp_id, sr_zero"]
+    lines += ["@p2 ST.b32.lds [v5 + sr_zero + 0], sr_zero", "BAR"]
+    for _ in range(40):
+        factor, mask = rng.choice([(0, 0), (1, 1), (1, 3), (3, 3), (1, 7), (5, 7), (3, 7)])
+        lines += [f"MOVI s2, {factor}", f"MOVI s3, {rng.randrange(8)}", f"MOVI s4, {mask}"]
+        lines += ["MUL.u32 v1, sr_lane_id, s2", "ADD.u32 v1, v1, s3", "AND.u32 v1, v1, s4"]
+        lines += ["SHL.u32 v1, v1, c_two"]
+        for _ in range(rng.randrange(1, 5)):
+            guard = rng.choice(["", "", "@p1 ", "@~p1 "])
+            space, base = rng.choice([("lds", "sr_zero"), ("lds", "sr_zero"), ("glob", "s0")])
+            rd = rng.choice(["v4", "v5", "sr_zero"])
+            value = rng.choice(["v6", "v7"])
+            lines.append(f"{guard}ATOM_ADD.u32.{space} {rd}, [{base} + v1 + 0], {value}")
+        if rng.random() < 0.6:
+            # A single lane between two barriers. Behind a load from GLOB, its accesses to LDS
+            # follow each other at once.
+            lines += ["BAR", f"MOVI s2, {rng.randrange(8)}", "CMP.u32.eq p2, sr_tid_x, s2"]
+            lines.append("@p2 LD.b32.glob v2, [s0 + sr_zero + 128]")
+            for _ in range(rng.randrange(2, 5)):
+                kind, place = rng.choice(["b32", "u8", "u16"]), 4 * rng.randrange(2)
+                lines.append(
+                    rng.choice(
+                        [f"@p2 ATOM_ADD.u32.lds v5, [sr_zero + sr_zero + {place}], v7"] * 3
+                        + [f"@p2 LD.{kind}.lds v4, [sr_zero + sr_zero + {place}]"]
+                        + [f"@p2 ST.{kind}.lds [sr_zero + sr_zero + {place}], v7"]
+                    )
+                )
+            lines.append("BAR")
+    return "\n".join([*lines, "EXIT"])
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("seed", range(6))
+def test_crowded_additions(target, seed, tmp_path):
+    rng = random.Random(seed)
+    memory = Memory(size=16384)
+    memory.write(memory.alloc(256), rng.randbytes(256))
+    block, grid = [((8, 1), (1, 1)), ((64, 1), (1, 1)), ((16, 1), (4, 1))][seed % 3]
+    kernel = KernelDescriptor(block, 8, grid, lds_bytes=64)
+    options = SLOW if seed % 2 else {"latency": (8, 12)}
+    words = parse(crowded_additions(rng)).words()
+    program = "\n".join(f"{word:016x}" for word in words)
+    cosim.cosim(program, kernel, memory, tmp_path, target=target, seed=seed, **options)
+
+
 def test_lds_limits_the_resident_workgroups(tmp_path):
     """ARCH-045: 4 warp slots are free, but the LDS has room for 2 workgroups of 8000 bytes only."""
     source = "SHL.u32 v0, sr_lane_id, c_two\nST.b32.lds [v0 + sr_zero + 7968], sr_bid_x\nBAR\n"

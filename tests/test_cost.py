@@ -20,7 +20,15 @@ from tools.trace.reader import Trace
 OCCUPANCY = {"scalar": 1, "third_vgpr": 1, "iterations": 4}
 LATENCY = {"alu": 10, "multiply": 10, "f16": 10, "sfu": 10, "lds": 22, "const": 22, "l1_hit": 22}
 LATENCY |= {"memory": 51, "branch": 12, "exec": 12, "barrier": 13}
-CORE = {"fetch": 6, "entries": 4, "slots": 4, "atomic": 7, "whole_lines": 0, "hold": 8}
+CORE = {
+    "fetch": 6,
+    "entries": 4,
+    "slots": 4,
+    "atomic": 7,
+    "lds_sum": 4,
+    "whole_lines": 0,
+    "hold": 8,
+}
 CORE |= {"store_waits": 1, "transfer": 1.5, "row": 5, "queue": 36}
 # A launch numbers its threads, 8 at least, and the first beat comes 13 cycles later. It ends 11
 # cycles after the last beat.
@@ -149,8 +157,8 @@ def test_occupancy(small, one_fma_unit, text, beats):
         ("LD.b32.lds v2, [v0 + sr_zero + 0]", {}, 22 + 7 + 3),  # 7 more lanes, and 4 writes
         ("LD.b32.lds v2, [v0 + sr_zero + 0]", {"whole_lines": 1}, 22 + 3),
         ("LD.b32.lds v2, [v1 + sr_zero + 0]", {"whole_lines": 1}, 22 + 7 + 3),  # 8 lines
-        ("ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one", {}, 22 + 7 * 7 + 3),
-        ("ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one", {"atomic": 2}, 22 + 7 * 2 + 3),
+        ("ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one", {}, 22 + 7 + 3),  # like a load
+        ("ATOM_ADD.u32.lds v2, [v0 + sr_zero + 0], c_one", {"atomic": 2}, 22 + 7 + 3),  # only GLOB
     ],
 )
 def test_lanes_are_served_one_after_the_other(tmp_path, access, changes, cycles):

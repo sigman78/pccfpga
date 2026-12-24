@@ -51,8 +51,8 @@ board does, so a miss takes about one cycle more there.
 | `ST.lds` 8 lanes | 29 | 29 | 29 | 8.0 | 8.0 | 300 | Memory unit |
 | `ATOM_ADD.glob` 8 lanes, hit | 72 | 72 | 142 | 56.0 | 59.1 | 43 | Atomic |
 | `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 605 | 88.1 | 97.8 | 27 | Atomic |
-| `ATOM_ADD.lds` 8 lanes | 72 | 72 | 72 | 56.0 | 56.0 | 43 | Atomic |
-| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 567 | 16.2 | 18.2 | 148 | SDRAM |
+| `ATOM_ADD.lds` 8 lanes | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
+| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 560 | 16.2 | 18.2 | 148 | SDRAM |
 
 One warp that loads a line at a time gets the answer to a request after
 18 to 36 cycles, 20 on average. With the display: 18 to 504 cycles, 28 on average.
@@ -92,7 +92,7 @@ The same runs with 8 warps and without the display.
 | `ST.lds` 8 lanes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 0% | 0% | 99% |
 | `ATOM_ADD.glob` 8 lanes, hit | 98% | 86% | 0% | 0% | 0% | 0% | 0% | 14% | 21% | 0% | 77% |
 | `ATOM_ADD.glob` 8 lanes, miss, same line | 98% | 91% | 0% | 0% | 0% | 0% | 9% | 9% | 27% | 2% | 69% |
-| `ATOM_ADD.lds` 8 lanes | 98% | 86% | 0% | 0% | 0% | 0% | 0% | 14% | 0% | 0% | 99% |
+| `ATOM_ADD.lds` 8 lanes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 0% | 0% | 99% |
 | Copy: `LD.glob` and `ST.glob` of a line | 93% | 50% | 41% | 0% | 0% | 5% | 25% | 50% | 74% | 16% | 9% |
 
 ## The core alone

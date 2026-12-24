@@ -117,7 +117,7 @@ runs, and stay until the next one.
 | State | The oldest access |
 | :--- | :--- |
 | `load`, `store` | Moves the data of one lane after the other |
-| `atomic` | Is an `ATOM_ADD` |
+| `atomic` | Is an `ATOM_ADD` that waits, or waits for the sum of one |
 | `line`, `copy` | Waits for its line from the SDRAM, or copies it into the cache |
 | `queue` | Waits because the SDRAM takes requests too slowly. These are mostly stores |
 | `gap` | Is done, but the pipeline uses the write port |

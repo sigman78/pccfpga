@@ -48,7 +48,8 @@ core:  # limits and times of the core and of the memory behind it
   fetch: 6        # cycles from one instruction of a warp to its next, at least
   entries: 4      # instructions of a warp that have been fetched and are not finished
   slots: 8        # memory instructions that have been issued and are not finished
-  atomic: 7       # cycles for each lane of an ATOM_ADD
+  atomic: 7       # cycles for each lane of an ATOM_ADD in GLOB
+  lds_sum: 4      # until an ATOM_ADD in LDS has written its sum. Other accesses to LDS wait for that
   whole_lines: 0  # 1: lanes that use the same line are served in one cycle, except for ATOM_ADD
   hold: 8         # cycles that a memory result waits for a gap, before the pipeline stops for it
   store_waits: 0  # 1: a store waits for such a gap, too, although it writes no register
