@@ -9,7 +9,7 @@ from sim.disasm import format_instr
 
 
 def loop_of_pixels(program: Program) -> range:
-    """The instructions that run for every 8 pixels. The others run once per row."""
+    """The instructions that run for every 8 or 16 pixels. The others run once per row."""
     last = max(n for n, i in enumerate(program.instrs) if i.name == "BRA")
     return range(last + 1 + program.instrs[last].imm, last + 1)
 
@@ -30,12 +30,14 @@ def listing(shader: CompiledShader, width: int = 320, height: int = 240) -> str:
     program, places = shader.make(width, height)
     pixels = loop_of_pixels(program)
     count = len(program.lines)
+    drawn = 8 * sum(program.instrs[n].name == "ST" for n in pixels)
     title = [
         f"{shader.source.name}, {width} x {height}",
-        f"{count} instructions: {count - len(pixels)} once per row, {len(pixels)} for 8 pixels",
+        f"{count} instructions: {count - len(pixels)} once per row, "
+        f"{len(pixels)} for {drawn} pixels",
         registers(program),
     ]
-    parts = {0: "once per row", pixels.start: "for 8 pixels", pixels.stop: "once per row"}
+    parts = {0: "once per row", pixels.start: f"for {drawn} pixels", pixels.stop: "once per row"}
     return _lines(title, program, places, parts)
 
 

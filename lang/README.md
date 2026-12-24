@@ -177,7 +177,8 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Where | What |
 | :--- | :--- |
 | Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
-| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else reads the counter |
+| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else in the loop reads the counter |
+| Pixels | Draws 16 pixels in each round instead of 8, if the shader has no branches and the width is a multiple of 16. Each step in `f16` is then one `f16x2` instruction for both blocks |
 | Sums | Forms `FMA`. Adds the fixed and uniform parts of an integer or fixed-point sum first |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
 | Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |
@@ -185,6 +186,13 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 
 **To help with `f16` pairs,** write the same steps for each value, as vectors do. Multiplying both by the same varying
 number needs one instruction more, to have that number twice. Constants cost nothing.
+
+**To stay without branches,** write `c ? a : b`, `min`, `max` and `clamp` instead of `if`. One `if` or loop
+that stays in the program makes the whole shader draw 8 pixels at a time.
+
+**To repeat a pattern in fixed-point,** choose the unit so that the pattern repeats where the 32 bits wrap around. Then
+nothing has to cut positions off. `shader/lattice.pcc` does this with `q8_24` and saves 6 of 25 instructions in each
+step.
 
 **The profile** is `four_lanes`, the board, unless you name another: `just compile FILE.pcc --costs ecp5_85f`, or
 `CompiledKernel(source, name, costs)`. Only the order of instructions depends on it, so a program gives the same result
@@ -201,12 +209,12 @@ compares all of memory.
 
 | Program | By hand | Compiled | Change | Estimated change (SIM-014) |
 | :--- | ---: | ---: | ---: | ---: |
-| `gradient` | 16,258 | 16,120 | -0.8% | -3.9% |
-| `plasma` | 58,963 | 52,737 | -10.6% | -10.3% |
-| `blobs` | 70,411 | 60,975 | -13.4% | -12.6% |
-| `julia` | 110,475 | 107,382 | -2.8% | -4.2% |
-| `ball` | 112,092 | 96,499 | -13.9% | -12.8% |
-| `lattice` | 778,871 | 745,262 | -4.3% | -3.1% |
+| `gradient` | 16,258 | 15,173 | -6.7% | -14.4% |
+| `plasma` | 58,963 | 41,033 | -30.4% | -32.2% |
+| `blobs` | 70,411 | 47,882 | -32.0% | -33.4% |
+| `julia` | 110,475 | 101,778 | -7.9% | -8.8% |
+| `ball` | 112,092 | 94,921 | -15.3% | -14.8% |
+| `lattice` | 778,871 | 563,300 | -27.7% | -27.4% |
 | `matmul` | 210,469 | 200,293 | -4.8% (-1.4% against `matmul_tuned`) | -18.6% |
 | `histogram` | 50,729 | 50,767 | +0.1% | -5.3% |
 | `sobel` | 96,143 | 93,613 | -2.6% | -3.5% |
@@ -214,7 +222,9 @@ compares all of memory.
 - **For shaders, the estimates are good.** They wait little, so fewer instructions make them faster.
 - **For kernels that use memory, they promise too much.** `histogram` waits for `ATOM_ADD` in half of all cycles, and
   `matmul` for memory in 29%. The estimate leaves out most of that, and no order of instructions changes it.
+- **`julia` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 
-`ball` and `lattice` round in other places than their versions by hand. At 64 × 48 pixels, at most 80 of 3072 differ by
-more than 4 of 255, most of them at the edges of the mirrored squares. The other four are equal on every bit.
+`ball` rounds in other places than its version by hand, and `lattice` measures positions in other units. At 64 × 48
+pixels, at most 80 of 3072 in `ball` and 10 in `lattice` differ by more than 4 of 255. The other four are equal on every
+bit.

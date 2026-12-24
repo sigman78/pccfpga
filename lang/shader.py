@@ -13,6 +13,7 @@ from lang.ir import interpret as run
 from lang.source import CompileError, Position, Source
 from lang.syntax import VECTORS, Function, Module, parse
 from shader.toy import BLOCK, FIXED, Uniform
+from sim import f16
 from sim.asm import Program
 
 PRELUDE = Path(__file__).with_name("prelude.pcc")
@@ -84,11 +85,26 @@ class CompiledShader:
             raise CompileError("it must be `pixel u32 name(f16 x, f16 y)`", found[0].at)
         return found[0]
 
-    def tree(self, width: int, height: int, fast: bool = True) -> Block:
+    def tree(self, width: int, height: int, fast: bool = True, blocks: int | None = None) -> Block:
         """The whole kernel for one size of the image: each warp draws a row, 8 pixels at a time.
+
+        A shader without branches draws 2 blocks of 8 pixels in each round of the loop. Both compute
+        the same, so one instruction can do each step in f16 for both (`lang/pairs.py`). `blocks`
+        sets their number.
 
         Without `fast` it is what the source says, step by step. Both must draw the same image.
         """
+        if blocks:
+            return self._tree(width, height, fast, blocks)[0]
+        program, loop = self._tree(width, height, fast, 1)
+        *body, _, _ = loop.body.items  # without the end of the loop
+        if fast and width % (2 * BLOCK) == 0 and width > 2 * BLOCK:
+            if all(isinstance(item, Value) for item in body):
+                return self._tree(width, height, fast, 2)[0]
+        return program
+
+    def _tree(self, width: int, height: int, fast: bool, blocks: int) -> tuple[Block, Loop]:
+        """The kernel, and its loop over the pixels of a row."""
         entry, g = self.entry(), Graph(fast)
         program = g.block
         row = g.binary("SHL", g.special("sr_bid_y"), g.constant("u32", 3))
@@ -97,18 +113,23 @@ class CompiledShader:
         start = g.binary("ADD", start, g.word(Uniform.FRAMEBUFFER, "u32"))
         offset = g.binary("SHL", g.special("sr_lane_id"), g.constant("u32", 2))
         # The columns are counted from -width up to 0, so the loop can end at 0.
-        lanes = g.binary("ADD", g.constant("i32", width), g.special("sr_lane_id", "i32"))
+        lane = g.special("sr_lane_id", "i32")
+        lanes = [g.binary("ADD", g.constant("i32", width + BLOCK * n), lane) for n in range(blocks)]
         position, address = g.phi("i32"), g.phi("u32")
-        g.add(Set([(position, g.constant("i32", -width)), (address, start)]))
+        first = [(position, g.constant("i32", -width)), (address, start)]
+        # f16 has every integer up to 2048, so there the columns can be counted in f16 as well.
+        exact = [g.phi("f16") for _ in lanes] if fast and width + blocks * BLOCK <= 2048 else []
+        for n, phi in enumerate(exact):
+            column = g.binary("ADD", lane, g.constant("i32", BLOCK * n))
+            first.append((phi, g.convert(column, "f16")))
+        g.add(Set(first))
         scope, loop = Scope(Block()), Loop(Block())
         g.add(scope)
         scope.body.items.append(loop)
         g.block = loop.body
 
-        column = g.binary("ADD", position, lanes)
         built_in: dict[str, Result] = {
             "row": g.bits(row, "i32"),
-            "column": column,
             "width": Fraction(width),
             "height": Fraction(height),
             "frame": g.word(Uniform.FRAME, "u32"),
@@ -117,7 +138,7 @@ class CompiledShader:
         }
         index = FIXED
         for p in self.module.parameters:
-            if p.name in built_in:
+            if p.name in (*built_in, "column"):
                 raise CompileError(f"there already is a `{p.name}`", p.at)
             parts = Local.new(p.name, p.type, True).single
             values = [self.parameter(g, index + n, part.type) for n, part in enumerate(parts)]
@@ -125,23 +146,36 @@ class CompiledShader:
             built_in[p.name] = Vector(tuple(values)) if p.type in VECTORS else values[0]
         functions = (*prelude().functions, *self.module.functions)
         checker = Checker(Module(functions, ()), g, built_in)
-        x = _scaled(checker, column, Fraction(1, height), Fraction(1 - width, 2 * height))
         y = _scaled(
-            checker, built_in["row"], Fraction(-1, height), Fraction(height - 1, 2 * height)
+            checker,
+            g.convert(built_in["row"], "f16"),
+            Fraction(-1, height),
+            Fraction(height - 1, 2 * height),
         )
-        color = checker.inline(entry, [x, y], [p.at for p in entry.parameters])
+        colors = []
+        for n in range(blocks):
+            built_in["column"] = column = g.binary("ADD", position, lanes[n])
+            number = exact[n] if exact else g.convert(column, "f16")
+            x = _scaled(checker, number, Fraction(1, height), Fraction(1 - width, 2 * height))
+            colors.append(checker.inline(entry, [x, y], [p.at for p in entry.parameters]))
         checker.unused(functions)
 
         g.at = None  # the rest belongs to no line
-        g.value("ST", "none", address, offset, color, mods=("b32", "glob"), imm=0)
-        next_address = g.binary("ADD", address, g.constant("u32", 4 * BLOCK))
-        next_position = g.binary("ADD", position, g.constant("i32", BLOCK))
+        for n, color in enumerate(colors):
+            g.value("ST", "none", address, offset, color, mods=("b32", "glob"), imm=4 * BLOCK * n)
+        step = blocks * BLOCK
+        moves = [
+            (address, g.binary("ADD", address, g.constant("u32", 4 * step))),
+            (position, next_position := g.binary("ADD", position, g.constant("i32", step))),
+        ]
+        by = g.constant("f16", f16.encode(step, 0))
+        moves += [(phi, g.binary("ADD", phi, by)) for phi in exact]
         done = g.compare("eq", next_position, g.constant("i32", 0))
         g.add(If(done, Block([Leave(scope)]), Block()))
-        g.add(Set([(address, next_address), (position, next_position)]))
+        g.add(Set(moves))
 
         finish(program, g, checker, fast)
-        return program
+        return program, loop
 
     def parameter(self, g: Graph, index: int, type_: str) -> Value:
         if type_ == "bool":
@@ -153,16 +187,20 @@ class CompiledShader:
 
     def make(self, width: int, height: int) -> tuple[Program, Places]:
         if (width, height) not in self._made:
-            self._made[width, height] = make(self.tree(width, height), self.costs)
+            try:
+                made = make(self.tree(width, height), self.costs)
+            except CompileError:  # two blocks at a time may need too many registers
+                made = make(self.tree(width, height, blocks=1), self.costs)
+            self._made[width, height] = made
         return self._made[width, height]
 
 
 def _scaled(checker: Checker, number: Value, factor: Result, middle: Result) -> Value:
-    """An integer as f16, times a constant plus another. This makes x and y as in shader/toy.py."""
+    """A number times a constant plus another. This makes x and y as in shader/toy.py."""
     g = checker.graph
     at = Position(Source("", ""), 0)
     a, b = checker.typed(factor, "f16", at), checker.typed(middle, "f16", at)
-    return g.value("FMA", "f16", g.convert(number, "f16"), a, b, mods=("f16",))
+    return g.value("FMA", "f16", number, a, b, mods=("f16",))
 
 
 def interpret(

@@ -64,10 +64,10 @@ def in_the_loop(program: Program) -> list[str]:
 # Whole shaders ----------------------------------------------------------------------------------
 
 
-# In some shaders, the program by hand rounds in other places: it cuts products off, or adds in
-# another order. These are the pixels of 3072 that may differ by more than 4 of 255. In `ball` they
-# are at the edges of the squares in the mirror, and in both shaders others differ a little.
-EDGES = {"ball": 80, "lattice": 40}
+# `ball` by hand rounds in other places, and `lattice` by hand measures positions in other units.
+# These are the pixels of 3072 that may differ by more than 4 of 255. In `ball` they are at the
+# edges of the squares in the mirror, and in both shaders others differ a little.
+EDGES = {"ball": 80, "lattice": 10}
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
@@ -104,8 +104,44 @@ def test_work_moves_out_of_the_loop():
 
 
 def test_equal_values_are_computed_once():
-    program = shader("return u32(column * column) + u32(column * column);").program(64, 48)
+    program = shader("return u32(column * column) + u32(column * column);").program(16, 8)
     assert names(program).count("MUL") == 2  # one of them is for the address
+
+
+def test_a_shader_without_branches_draws_16_pixels_at_a_time():
+    """Each step in f16 is then one instruction for both blocks of 8 pixels."""
+    body = "f16 a = x * 3.0 + y; a = max(a, 0.25) - x; return u32.bits(a);"
+    one, two = (in_the_loop(shader(body).program(width, 8)) for width in (24, 32))
+    assert one.count("ST") == 1 and two.count("ST") == 2
+    for name in ("FMA", "MAX", "SUB"):
+        assert one.count(name) == two.count(name) > 0
+    branches = shader("f16 a = x; if (x > y) a = sin(cos(sin(a))); return u32.bits(a);")
+    assert in_the_loop(branches.program(32, 8)).count("ST") == 1
+
+
+def test_a_shader_with_too_few_registers_for_16_pixels_draws_8(monkeypatch):
+    names_ = [f"v{n}" for n in range(8)]
+    body = "".join(f"u32 {v} = u32(column) * {n + 3};" for n, v in enumerate(names_))
+    body += "".join(f"{v} = {v} * {v} + {n};" for n, v in enumerate(names_))
+    s = shader(f"{body} return {' ^ '.join(names_ + names_[::-1])} ^ v0 * v7;")
+    assert in_the_loop(s.program(32, 8)).count("ST") == 2
+    monkeypatch.setitem(registers.LIMITS, "v", 12)
+    few = CompiledShader(s.source)
+    assert in_the_loop(few.program(32, 8)).count("ST") == 1
+    assert simulate(few, 32, 8)[0] == interpret(s, 32, 8, fast=False)
+
+
+def test_columns_can_be_counted_in_f16():
+    """Every integer up to 2048 is exact, also one block after the last pixel."""
+    for step in (8, 16):
+        for n in range(0, 2049 - step):
+            assert f16.add(f16.encode(n, 0), f16.encode(step, 0)) == f16.encode(n + step, 0)
+
+
+@pytest.mark.parametrize("width", [2032, 2048])  # with and without counting in f16
+def test_wide_images(width):
+    s = shader("return u32.bits(x) << 16 | u32.bits(f16(column));")
+    assert simulate(s, width, 8)[0] == interpret(s, width, 8, fast=False)
 
 
 def test_shader_parameters():
@@ -533,6 +569,46 @@ def test_a_simple_loop_counter_counts_down_to_zero():
     assert "MAX" not in names(program)
     first = names(program).index("BRA")
     assert names(program)[first - 2 : first + 1] == ["SFU", "ADD", "BRA"]
+
+
+def test_a_counter_that_is_read_after_its_loop_counts_down_as_well():
+    body = """f16 a = x; u32 n = 3;
+        while (n < 60) { if (a > 0.9) break; a = sin(a) + 0.3; n++; } return n;"""
+    program = names(shader(body).program(16, 8))
+    first = program.index("BRA")
+    assert program[first - 1] == "ADD" and "SUB" in program[first:]
+    image(body)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Some lanes leave in every round, and others never
+        "u32 n = 0; while (n < 12) { if (n * 2 > u32(column)) break; n++; } return n;",
+        """u32 n = 0; u32 r = 0; while (n < 12) { if (r > u32(column)) break; r += 3; n++; }
+           return n;""",
+        # Two ways out, and the counter is read more than once
+        """i32 n = -4; u32 r = u32(column); while (n < 9) { r = r * 5 + 1;
+           if ((r & 31) == 7) break; if ((r & 15) == 2) break; n++; }
+           return u32(n + 4) * 100 + u32.bits(n) + r;""",
+        # In another loop, which goes on with the result
+        """u32 sum = 0; for (u32 k = 0; k < 10; k++) { u32 n = 0; u32 r = u32(column) + sum;
+           while (n < 11) { if ((r & 7) == 3) break; r = r * 3 + k; n++; } sum += n * k + 1; }
+           return sum;""",
+        # All lanes leave together, or none does
+        "u32 n = 0; u32 r = frame; while (n < 14) { if (r > 40) break; r += 7; n++; } return n;",
+        # Steps of more than 1, up and down
+        """u32 n = 0; u32 r = 0; while (n < 36) { if (r > u32(column)) break; r += 2; n += 3; }
+           return n;""",
+        """i32 n = 40; u32 r = 0; while (n > 0) { if (r > u32(column)) break; r++; n -= 2; }
+           return u32.bits(n);""",
+        "i32 n = 20; while (n > 0) { if (n < i32(column)) break; n--; } return u32.bits(n);",
+        # After `return` from the loop
+        "for (u32 n = 0; n < 13; n++) { if (n * n > u32(column)) return n; } return 99;",
+    ],
+)
+def test_counters_that_are_read_after_their_loop(body):
+    image(body)
 
 
 def test_short_loops_are_written_out():
@@ -1016,6 +1092,13 @@ def test_random_programs(seed):
     agree(Random(seed).shader(), seed)
 
 
+@pytest.mark.parametrize("kind", ["Random", "RandomPairs"])
+@pytest.mark.parametrize("seed", range(300, 340))
+def test_random_programs_with_16_pixels_at_a_time(kind, seed):
+    """Those with branches still draw 8."""
+    agree(globals()[kind](seed).shader(), seed, 32, 8)
+
+
 class RandomPairs(RandomFlow):
     """Does the same to two or three f16 at a time, as with vectors, so that they share registers.
 
@@ -1097,11 +1180,12 @@ def test_random_programs_with_few_registers(seed, scalars, predicates, short, mo
     agree(RandomFlow(seed).shader(), seed)
 
 
-def agree(s: CompiledShader, seed: int) -> None:
+def agree(s: CompiledShader, seed: int, width: int = 16, height: int = 16) -> None:
     """The program, its tree, and its tree before any optimization agree on every bit."""
-    pixels, _ = simulate(s, 16, 16, 12345, 3 * SECOND + 77, seed=seed)
-    assert pixels == interpret(s, 16, 16, 12345, 3 * SECOND + 77), s.source.text
-    assert pixels == interpret(s, 16, 16, 12345, 3 * SECOND + 77, fast=False), s.source.text
+    at = (width, height, 12345, 3 * SECOND + 77)
+    pixels, _ = simulate(s, *at, seed=seed)
+    assert pixels == interpret(s, *at), s.source.text
+    assert pixels == interpret(s, *at, fast=False), s.source.text
 
 
 def test_the_command_draws_a_file(tmp_path):

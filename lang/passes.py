@@ -620,7 +620,10 @@ def count_exactly(program: Block, graph: Graph) -> None:
 
 
 def count_down(program: Block, graph: Graph) -> None:
-    """Let a counter that is only a counter end at 0, which BRA can test without a SUB."""
+    """Let a counter that is only a counter end at 0, which BRA can test without a SUB.
+
+    If it goes up by 1, it may also be read after the loop: one SUB there finds out how far it got.
+    """
     uses: dict[int, int] = defaultdict(int)
     sets: dict[int, list[Set]] = defaultdict(list)
     for item in walk(program):
@@ -640,7 +643,13 @@ def count_down(program: Block, graph: Graph) -> None:
             if counter.op != "ADD" or counter.args[1].op != "CONST" or end.type not in INTEGERS:
                 continue
             phi, by = counter.args
-            only = uses[id(phi)] == 1 and uses[id(counter)] == 2 and uses[id(test)] == 1
+            by_one = by.imm == 1 and end.op == "CONST"
+            after = _reads_after(program, loop, (phi, counter)) if by_one else {}
+            inside = {id(v): uses[id(v)] for v in (phi, counter)}
+            for _, sets_after in after.values():
+                for item_after, target in sets_after:
+                    inside[id(next(v for p, v in item_after.moves if p is target))] -= 1
+            only = inside[id(phi)] == 1 and inside[id(counter)] == 2 and uses[id(test)] == 1
             if not only or phi.op != "PHI" or phi.varying or len(sets[id(phi)]) != 2:
                 continue
             first, last = sets[id(phi)]
@@ -662,6 +671,45 @@ def count_down(program: Block, graph: Graph) -> None:
             first.moves = [(p, rounds if p is phi else v) for p, v in first.moves]
             counter.args = (phi, graph.constant(counter.type, -1))
             test.args = (counter, graph.constant(counter.type, 0))
+            for scope, sets_after in after.values():
+                _count_back(program, graph, scope, sets_after, end)
+
+
+def _reads_after(
+    program: Block, loop: Loop, counters: tuple[Value, ...]
+) -> dict[int, tuple[Scope, list[tuple[Set, Value]]]]:
+    """The PHIs behind scopes around the loop that only ever get one of the counters.
+
+    Each has its scope and the `Set`s that write it, and the key is the id of the PHI.
+    """
+    around = {id(i) for i in walk(program) if isinstance(i, Scope) and loop in walk(i.body)}
+    found: dict[int, tuple[Scope, list[tuple[Set, Value]]]] = {}
+    others: set[int] = set()
+    for item in walk(program):
+        for phi, value in item.moves if isinstance(item, Set) else ():
+            if value in counters and id(phi.join) in around:
+                found.setdefault(id(phi), (phi.join, []))[1].append((item, phi))
+            else:
+                others.add(id(phi))
+    return {key: value for key, value in found.items() if key not in others}
+
+
+def _count_back(
+    program: Block, graph: Graph, scope: Scope, sets: list[tuple[Set, Value]], end: Value
+) -> None:
+    """A PHI gets a counter that now counts down. Read `end` minus that instead."""
+    old = sets[0][1]
+    left = Value("PHI", old.type, (), varying=old.varying, at=old.at, join=scope)
+    left.rounds = old.rounds
+    for item, _ in sets:
+        item.moves = [(left if p is old else p, v) for p, v in item.moves]
+    graph.at, graph.block = old.at, Block()
+    count = graph.binary("SUB", end, left)
+    for block in [program, *(b for item in walk(program) for b in blocks_of(item))]:
+        if scope in block.items:
+            block.items.insert(block.items.index(scope) + 1, count)
+            break
+    replace(program, {id(old): count})
 
 
 def test_last(program: Block) -> None:
