@@ -21,12 +21,13 @@ module perf_counters
 );
   localparam int unsigned KINDS = 32'(CYCLE_EMPTY) + 1;
   localparam int unsigned STATES = 32'(ACCESS_WRITE) + 1;
-  localparam int unsigned EVENTS = 9;
+  localparam int unsigned EVENTS = 10;
   localparam int unsigned COUNTERS = KINDS + STATES + EVENTS;
   localparam int unsigned LANES_AT = KINDS + STATES + 5;  // the only one that counts several at once
 
   logic [EVENTS-1:0] counted;
   assign counted = {
+    events.refetched,
     events.bus_busy,
     events.write,
     events.line,

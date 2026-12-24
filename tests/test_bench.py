@@ -142,7 +142,7 @@ def test_launches_are_added_up(tmp_path):
         detail.add(*analyze(tmp_path, source))
     data = detail.data()
     # Each launch starts with an empty L1: one miss and two hits.
-    assert data["memory"]["kinds"] == [["glob", "LD", "scalar", 6, 1, 6, 4, 6]]
+    assert data["memory"]["kinds"] == [["glob", "LD", "scalar", 6, 1, 6, 4, 0, 6]]
     assert data["starts"] == [0, data["cycles"] // 2] and data["instructions"] == 10
     assert [row[0] for row in data["spent"]].count(1) == 1
 

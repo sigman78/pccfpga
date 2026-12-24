@@ -26,7 +26,7 @@ name can be copied into `-w`.
 | `cost` | How many cycles might it take, and what would the core wait for? |
 | `cost --compare` | How would the other targets and made-up hardware do? |
 | `times` | Where did instructions really wait? Only for a trace of `just rtl-trace` |
-| `memory` | Which loads are scalar, uniform or scattered? How many lines and L1 hits do they need? |
+| `memory` | Which loads are scalar, uniform or scattered? How many lines and L1 hits do they need? Does the cache thrash? |
 | `memory -w X/Y/N` | Which addresses did one warp access, in order? |
 | `warps` | Which warps lose lanes, which instruction caused it, and who waits at barriers? |
 | `warps -w X/Y/N` | How did `EXEC` change over the life of one warp? |
@@ -124,6 +124,10 @@ For a trace of `just rtl-trace`, the report begins with a time line. It has one 
   uniform, `CONST` could hold its data.
 - **Hits** come from a direct-mapped L1 of the target (`L1_MODE`), in the order of the trace, as DEC-078
   describes it.
+- **Refetched** lines are those that their place in the cache had lost just before, to a line that now has to be
+  fetched again as well. If many are, the cache thrashes. The last table says which instructions replace each other's
+  lines. The hardware counts the same (DEC-101), also with two cores, where the warps come in another order than in a
+  trace. So if `just measure` shows more of them than `memory`, look at how the workgroups are divided.
 - **Addresses** counts different ones. Many loads of few addresses mean that warps repeat each other.
 - **Step** is the usual distance between two executions by one warp.
 

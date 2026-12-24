@@ -142,6 +142,8 @@ for (const [label, value, note] of [
   ["Warps", count(D.warpCount), `on ${count(D.pathCount)} different paths`],
   ["Lines per GLOB access", D.total.globals ? D.total.lines.toFixed(2) : "none",
     `${count(D.total.globals)} accesses`],
+  ["Cache thrashing", D.total.fetched ? percent(D.total.refetched / D.total.fetched, 0) : "none",
+    `of ${count(D.total.fetched)} fetched lines had just been replaced`],
   ["LDS bank conflicts", D.total.lds ? count(D.total.conflicts) : "none",
     `${count(D.total.lds)} accesses`],
 ]) {

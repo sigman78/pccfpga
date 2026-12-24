@@ -9,6 +9,7 @@ from pathlib import Path
 from tools.page import markdown_table, write_page
 from tools.trace.clock import STATES, Clock, Life, Wait, estimate_of, measured
 from tools.trace.listing import GROUP_OF, GROUPS, arrows, loops
+from tools.trace.memory import MemoryAnalysis
 from tools.trace.profile import Profile
 from tools.trace.reader import Trace, WarpKey, warp_name
 from tools.trace.warps import Timeline, WarpAnalysis
@@ -42,10 +43,11 @@ def report_data(trace: Trace) -> dict:
     """Everything the page shows."""
     program = trace.program
     profile, warps, timeline = Profile(program), WarpAnalysis(program), Timeline(program)
+    memory = MemoryAnalysis(program)
     has_times = False
     for record in trace:
         has_times = "cycles" in record
-        for analysis in (profile, warps, timeline):
+        for analysis in (profile, warps, timeline, memory):
             analysis.add(record)
 
     total = profile.total
@@ -69,6 +71,8 @@ def report_data(trace: Trace) -> dict:
             "utilization": total.lane_utilization,
             "globals": total.global_instructions,
             "lines": total.lines_per_access,
+            "fetched": sum(a.lines - a.hits for a in memory.accesses if a.op != "ST"),
+            "refetched": sum(a.refetched for a in memory.accesses),
             "lds": total.lds_instructions,
             "conflicts": total.lds_bank_conflicts,
         },

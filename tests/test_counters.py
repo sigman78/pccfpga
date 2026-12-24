@@ -79,6 +79,12 @@ def test_sums_and_words():
     assert counters.limit(lanes) == "the lanes"
     assert counters.describe(lanes) == "beats 100%, nothing else"
 
+    words = {"stages": 0, "atomic": 0, "line": 30, "lines": 10}
+    assert counters.limit(example(**words, refetched=3)) == "memory 18%, line 18%"
+    full = example(**words, refetched=9)
+    assert counters.limit(full) == "memory 18%, line 18%, refetched 90%"
+    assert "just lost 90% of the lines" in counters.describe(full)
+
 
 @needs_tools
 def test_counters_are_those_of_the_probes(monkeypatch):
@@ -142,6 +148,21 @@ def test_a_trace_has_the_counters(tmp_path):
     assert found == recorded.counts
     assert found.cycles == recorded.cycles
     assert found.events["instructions"] == len(records)
+
+
+@needs_tools
+@pytest.mark.parametrize(("step", "refetched"), [(2048, 14), (32, 0), (0, 0)])
+def test_lines_that_take_turns_in_a_set(step, refetched, tmp_path):
+    """16 loads: from two lines of one set in turns, of two sets, or from one line."""
+    loads = [f"LD.b32.glob s4, [sr_zero + sr_zero + {n % 2 * step}]" for n in range(16)]
+    words = assemble("\n".join([*loads, "EXIT"])).words()
+    steps = [("write", *write) for write in load_kernel(words, KernelDescriptor((8, 1), 1))]
+    result = shader_sim.run([*steps, ("launch",), ("counts",)], tmp_path)
+    assert not result.error, result.error
+    events = result.counts[0].events
+    assert events["loads"] == 16
+    assert events["lines"] == (16 if refetched else 2 if step else 1)
+    assert events["refetched"] == refetched
 
 
 @needs_tools

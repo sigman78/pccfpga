@@ -32,19 +32,29 @@ def pattern(addresses: dict[int | None, int], size: int) -> str:
 
 
 class LineCache:
-    """A direct-mapped cache of lines. With no capacity, nothing hits."""
+    """A direct-mapped cache of lines. With no capacity, nothing hits.
+
+    `refetched` counts the misses that fetch the line which their set has lost last, as the counter
+    of the hardware does (DEC-101).
+    """
 
     def __init__(self, capacity: int, line_bytes: int):
         self.sets = capacity // line_bytes
         self._line: dict[int, int] = {}
+        self._lost: dict[int, int | None] = {}
+        self.refetched = 0
 
     def load(self, line: int) -> bool:
         """Whether the line is present. Afterwards it is."""
         if not self.sets:
             return False
-        hit = self._line.get(line % self.sets) == line
-        self._line[line % self.sets] = line
-        return hit
+        place = line % self.sets
+        before = self._line.get(place)
+        if before == line:
+            return True
+        self.refetched += self._lost.get(place) == line
+        self._lost[place], self._line[place] = before, line
+        return False
 
 
 @dataclass
@@ -62,6 +72,7 @@ class Access:
     size: int
     lines: int
     hits: int  # lines found in a cache; always 0 for ST
+    refetched: int  # lines that another one had just replaced in the cache
 
 
 @dataclass
@@ -72,6 +83,7 @@ class Group:
     lanes: int = 0
     lines: int = 0
     hits: int = 0
+    refetched: int = 0
     patterns: Counter[str] = field(default_factory=Counter)
     addresses: set[int] = field(default_factory=set)
     read_only: int = 0  # loads of bytes that the launch never writes; set by finish()
@@ -81,11 +93,12 @@ class Group:
         self.lanes += len(access.addresses)
         self.lines += access.lines
         self.hits += access.hits
+        self.refetched += access.refetched
         self.patterns[access.pattern] += 1
         self.addresses.update(access.addresses.values())
 
     def merge(self, other: "Group") -> None:
-        for name in ("count", "lanes", "lines", "hits", "read_only"):
+        for name in ("count", "lanes", "lines", "hits", "refetched", "read_only"):
             setattr(self, name, getattr(self, name) + getattr(other, name))
         self.patterns.update(other.patterns)
         self.addresses |= other.addresses
@@ -99,6 +112,9 @@ class MemoryAnalysis:
         self.program, self.target = program, target or program.target
         self.accesses: list[Access] = []
         self.written: set[int] = set()  # bytes of GLOB
+        # Refetched lines, by the instruction that loads one and that which had replaced it
+        self.turns: Counter[tuple[int, int]] = Counter()
+        self._fetched_by: dict[tuple[str, int], int] = {}  # the pc for each set
         self.records = 0
         size, line = L1_BYTES[self.target.l1_mode], self.target.coalesce_line_bytes
         self._l1, self._const = LineCache(size, line), LineCache(max(size, 2048), line)
@@ -112,10 +128,20 @@ class MemoryAnalysis:
         op, space, size = ops[0]["op"], ops[0]["space"], ops[0]["size"]
         addresses = {o["lane"]: o["addr"] for o in ops}
         lines = sorted({a // self.target.coalesce_line_bytes for a in addresses.values()})
-        hits = 0
+        hits = refetched = 0
         if op != "ST":
             cache = self._const if space == "const" else self._l1
-            hits = sum([cache.load(line) for line in lines])
+            before = cache.refetched
+            for line in lines:
+                last = cache.refetched
+                if cache.load(line):
+                    hits += 1
+                elif cache.sets:
+                    place = space, line % cache.sets
+                    if cache.refetched > last:
+                        self.turns[record["pc"], self._fetched_by[place]] += 1
+                    self._fetched_by[place] = record["pc"]
+            refetched = cache.refetched - before
         if op != "LD":
             for a in set(addresses.values()):
                 self.written.update(range(a, a + size))
@@ -131,6 +157,7 @@ class MemoryAnalysis:
             size,
             len(lines),
             hits,
+            refetched,
         )
         self.accesses.append(found)
         return found

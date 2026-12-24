@@ -215,17 +215,21 @@ const hits = k => {
   const lines = sum(loads.map(m => m[5]));
   return lines ? percent(sum(loads.map(m => m[6])) / lines, 0) : "";
 };
-const kernelRows = table("kernels", ["kernel", "est. time", "steps", "busy", "lanes", "L1 hits", "beats by kind"],
+const refetched = k => {
+  const lines = sum(k.memory.kinds.filter(m => m[1] !== "ST").map(m => m[5] - m[6]));
+  return lines ? percent(sum(k.memory.kinds.map(m => m[7])) / lines, 0) : "";
+};
+const kernelRows = table("kernels", ["kernel", "est. time", "steps", "busy", "lanes", "L1 hits", "refetched", "beats by kind"],
   D.kernels.map((k, n) => {
     const b = make("button", k.name);
     b.addEventListener("pointermove", e => tip(e, [k.name, k.about]));
     b.addEventListener("pointerleave", () => tip());
     b.addEventListener("click", () => { choose(n); $("one").scrollIntoView(); });
     return [b, time(k.cycles), count(k.instructions), percent(k.busy / k.cycles, 0),
-      percent(k.utilization, 0), hits(k),
+      percent(k.utilization, 0), hits(k), refetched(k),
       stack(k.groups, GROUPS.map(g => "--" + g), { title: k.name, list: D.groups.map(g => g[1]) })];
   }), [0]);
-kernelRows.forEach(row => row.cells[6].className = "bar");
+kernelRows.forEach(row => row.cells[7].className = "bar");
 
 // One kernel
 let K = D.kernels[0];
@@ -358,10 +362,11 @@ function choose(n) {
   const loads = sum(kinds.filter(m => m[0] === "glob" && m[1] === "LD").map(m => m[3]));
   $("memory-note").textContent = !loads ? "This kernel loads nothing from GLOB." :
     `${count(sum(single.map(m => m[3])))} of ${count(loads)} GLOB loads fetch one value for a whole warp. ` +
-    `${count(sum(single.map(m => m[7])))} of these read data that the launch never writes, so CONST could hold it.`;
-  table("memory", ["space", "op", "pattern", "count", "addresses", "lines each", "L1 hits", "read-only"],
-    kinds.map(([space, op, pattern, n, addresses, lines, hit, readOnly]) => [space, op, pattern, count(n),
+    `${count(sum(single.map(m => m[8])))} of these read data that the launch never writes, so CONST could hold it.`;
+  table("memory", ["space", "op", "pattern", "count", "addresses", "lines each", "L1 hits", "refetched", "read-only"],
+    kinds.map(([space, op, pattern, n, addresses, lines, hit, again, readOnly]) => [space, op, pattern, count(n),
       count(addresses), (lines / n).toFixed(2), op === "LD" ? percent(hit / lines, 0) : "",
+      op === "ST" ? "" : percent(again / lines, 0),
       op === "LD" ? percent(readOnly / n, 0) : ""]), [0, 1, 2]);
   $("map-note").textContent = "Lines that no instruction used are left out. " +
     "The lowest address is at the top.";

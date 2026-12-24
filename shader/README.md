@@ -125,11 +125,17 @@ runs, and stay until the next one.
 
 **Events:** `instructions`, and of these `scalar` (once per warp), `loads`, `stores` and `atomics`; `lanes` that the
 memory unit served, `lines` and `writes` that it requested, and `bus_busy` cycles in which a request waited for the bus.
+`refetched` lines are those that their set of the cache had lost just before.
 
 - **A wait says where time was lost, not what a change would win.** Another limit may take its place. Compare two runs
   with `just measure --against FILE` for that.
 - **If warps wait for different things**, the first in this order counts: `write`, `wait_math`, `wait_integer`, `slots`,
   `wait_branch`, `wait_fetch`, `wait_memory`, `wait_barrier`. So a wait for memory only shows if no warp waits for less.
+- **The cache thrashes** if many lines are `refetched`: two lines or more take turns in one set. `just measure` says so
+  behind *limited by* if it is 40% of them and the core waits for lines in 5% of the cycles. `just trace memory` shows
+  which instructions do it. With one core `adpcm` fetches 2,411 lines, and with two 9,672, of which 89% are refetched:
+  each core gets every other workgroup, and their data are 2 KB apart, which is the size of the cache. With workgroups
+  of 64 threads it fetches 2,412 and takes 46% fewer cycles.
 - **Several cores** have counters each. The host writes the number of a core to register 63, and then reads those of this
   core. Tables show the sum, as shares of the cycles of all cores. A core that has no more work counts `empty`.
 - **Not counted:** what the SDRAM itself does, and the display. They have another clock. `just bottlenecks` shows them in

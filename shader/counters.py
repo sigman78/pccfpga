@@ -19,7 +19,7 @@ IN_MEMORY = ("write", "slots", "wait_memory")
 # What the oldest access did in the idle cycles of IN_MEMORY, in the order of `access_state_e`
 STATES = ("stages", "load", "store", "atomic", "copy", "line", "queue", "gap")
 EVENTS = ("instructions", "scalar", "loads", "stores", "atomics", "lanes", "lines", "writes")
-EVENTS += ("bus_busy",)
+EVENTS += ("bus_busy", "refetched")
 COUNT = len(KINDS) + len(STATES) + len(EVENTS)
 FIRST = 25  # register
 ADDRESS = REGISTERS + 4 * FIRST
@@ -56,6 +56,11 @@ class Counts:
         """Of all cycles of all cores. KINDS and STATES have no name in common."""
         both = self.kinds | self.states
         return sum(both[name] for name in names) / (self.cycles * self.cores)
+
+    @property
+    def refetched(self) -> float:
+        """The share of the lines that the cache had lost just before."""
+        return self.events.get("refetched", 0) / max(self.events["lines"], 1)
 
     @property
     def busy(self) -> float:
@@ -109,7 +114,14 @@ def describe(counts: Counts) -> str:
     waits = counts.share(*IN_MEMORY)
     states = [f"{name} {counts.share(name):.0%}" for name in STATES if counts.share(name) >= 0.01]
     memory = f"; memory unit in {waits:.0%}: {', '.join(states)}" if states else ""
+    if thrashes(counts):
+        memory += f"; the cache had just lost {counts.refetched:.0%} of the lines"
     return f"beats {counts.busy:.0%}, {', '.join(parts) or 'nothing else'}{memory}"
+
+
+def thrashes(counts: Counts) -> bool:
+    """Whether lines that replace each other in the cache cost time. The limits are a choice."""
+    return counts.refetched >= 0.4 and counts.share("line", "copy") >= 0.05
 
 
 def limit(counts: Counts) -> str:
@@ -123,4 +135,5 @@ def limit(counts: Counts) -> str:
     if most > memory:
         return f"{name.removeprefix('wait ')} {most:.0%}"
     state = max(STATES, key=lambda name: counts.states[name])
-    return f"memory {memory:.0%}, {state} {counts.share(state):.0%}"
+    again = f", refetched {counts.refetched:.0%}" if thrashes(counts) else ""
+    return f"memory {memory:.0%}, {state} {counts.share(state):.0%}{again}"

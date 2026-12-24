@@ -261,6 +261,9 @@ def test_direct_mapped_cache():
     cache = LineCache(2048, 32)  # 64 lines
     assert [cache.load(n) for n in (0, 0, 64, 0, 1, 1)] == [False, True, False, False, False, True]
 
+    assert cache.refetched == 1  # line 0, after 64
+    assert not cache.load(64) and not cache.load(128) and not cache.load(0)
+    assert cache.refetched == 2  # 64, but not 0: the set had lost 64 last
     assert not any(LineCache(0, 32).load(0) for _ in range(3))  # BYPASS
 
 
@@ -318,6 +321,20 @@ def test_memory_command(accesses, capsys):
     assert main(["memory", str(accesses), "-w", "0/0/0", "-n", "3"]) == 0
     out = capsys.readouterr().out
     assert f"{BASE + 128:#x}" in out and "... 4 more" in out
+
+
+def test_lines_that_take_turns(tmp_path, capsys):
+    path = tmp_path / "x.jsonl"
+    loads = [f"LD.b32.glob s1, [s0 + sr_zero + {at}]" for at in (0, 2048, 0, 2048, 32)]
+    record_run(path, "\n".join([f"MOVI s0, {BASE}", *loads, "EXIT"]), size=4096)
+    trace = Trace(path)
+    analysis = MemoryAnalysis(trace.program)
+    for record in trace:
+        analysis.add(record)
+    assert [a.refetched for a in analysis.accesses] == [0, 0, 1, 1, 0]
+    assert analysis.turns == {(3, 2): 1, (4, 3): 1}
+    assert main(["memory", str(path)]) == 0
+    assert "Lines that were fetched again" in capsys.readouterr().out
 
 
 def test_strides(tmp_path):

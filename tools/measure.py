@@ -345,10 +345,11 @@ def states_table(found: list[Measured]) -> list[Row]:
 
 
 def events_table(found: list[Measured]) -> list[Row]:
-    rows = [["kernel", *(name.replace("_", " ") for name in counters.EVENTS)]]
+    names = [name.replace("_", " ") for name in counters.EVENTS]
+    rows = [["kernel", *names, "of lines"]]
     for m in found:
         events = [f"{count:,}" for count in m.counts.events.values()]
-        rows.append([m.name, *events])
+        rows.append([m.name, *events, percent(m.counts.refetched)])
     return rows
 
 

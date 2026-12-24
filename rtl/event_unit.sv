@@ -148,7 +148,7 @@ module event_unit
   reason_e [WARPS-1:0] reason_1;
   reason_e issued_1;  // the reason of the instruction that is on its way
   access_state_e state_1;
-  logic line_1, write_1, bus_busy_1;
+  logic line_1, write_1, bus_busy_1, refetched_1;
   logic [3:0] lanes_1;
   cycle_e unit_1;
   // An instruction was issued in the cycle before, so `seen.load_warp` is new.
@@ -189,6 +189,7 @@ module event_unit
     line_1 <= seen.lsu_events.line;
     write_1 <= seen.lsu_events.write;
     bus_busy_1 <= seen.lsu_events.bus_busy;
+    refetched_1 <= seen.lsu_events.refetched;
 
     if (seen.beat_extra) unit_1 <= CYCLE_OPERAND;
     else if (seen.beat_decoded.is_load || seen.beat_decoded.is_store || seen.beat_decoded.is_atomic)
@@ -250,7 +251,8 @@ module event_unit
         lanes: lanes_1,
         line: line_1,
         write: write_1,
-        bus_busy: bus_busy_1
+        bus_busy: bus_busy_1,
+        refetched: refetched_1
     };
   end
 

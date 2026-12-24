@@ -153,6 +153,7 @@ package core_pkg;
     logic line;  // a line is requested
     logic write;  // a write is requested
     logic bus_busy;  // a request waits, and the bus does not take it
+    logic refetched;  // the line requested just before is the one that its set has lost last
   } lsu_events_t;
 
   typedef struct packed {
@@ -171,6 +172,7 @@ package core_pkg;
     logic line;
     logic write;
     logic bus_busy;
+    logic refetched;
   } events_t;
 
   // One finished instruction, for co-simulation only (SIM-015). A scalar instruction uses lane 0.

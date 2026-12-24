@@ -446,6 +446,19 @@ module lsu
     if (flush || rst) flushed <= '0;
   end
 
+  // For the counters only: the line that each set has lost last. If a miss fetches just that one, two
+  // lines take turns in the set, and the cache does not help either of them.
+  (* ram_style = "distributed" *) logic [TAG_BITS:0] victims[SETS];  // {valid, tag}
+  logic [TAG_BITS:0] replaced;  // what the set of `act` had before
+  logic [SET_BITS-1:0] victim_set;
+  logic refetched;
+  assign victim_set = flushing ? SET_BITS'(flushed) : act_set;
+  always_ff @(posedge clk) begin
+    if (advance) replaced <= found;
+    if (flushing || allocated) victims[victim_set] <= flushing ? '0 : replaced;
+    refetched <= allocated && victims[victim_set] == {1'b1, act.addr[31:HALF_BITS]};
+  end
+
   // Act -------------------------------------------------------------------------------------------
 
   logic is_cached, miss, remote, needs_request, stopped;  // remote: memory adds
@@ -884,7 +897,8 @@ module lsu
       lanes: enqueue ? 4'($countones(act.group)) : '0,
       line: allocate,
       write: request_push && request.write,
-      bus_busy: mem_req_valid && !mem_req_ready
+      bus_busy: mem_req_valid && !mem_req_ready,
+      refetched: refetched
   };
 
   // What each lane did. Synthesis removes this, because only the commit port reads it.

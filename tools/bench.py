@@ -149,7 +149,7 @@ class Detail:
         order = sorted(found, key=lambda k: (k[0], k[1], PATTERNS.index(k[2])))
         return {
             "kinds": [
-                [*kind, g.count, len(g.addresses), g.lines, g.hits, g.read_only]
+                [*kind, g.count, len(g.addresses), g.lines, g.hits, g.refetched, g.read_only]
                 for kind, g in ((kind, found[kind]) for kind in order)
             ],
             "map": address_map([analysis.memory for _, analysis in self.launches]),
@@ -202,7 +202,7 @@ FIELDS = {
     "kernels[].split": "scalar, control, vector share of steps; the same of beats; extra beats if "
     "scalar and control were as slow as vector; beats saved at most by a scalar pipeline",
     "kernels[].memory.kinds": "space, op, pattern, count, different addresses, lines, hits, "
-    "accesses to data that the launch never writes",
+    "lines that the cache had lost just before, accesses to data that the launch never writes",
     "kernels[].memory.map": "spans: first and last byte per row; cells: row, column, loads, stores",
     "measured": "with --measure or --board: counters of the hardware for each kernel, as in "
     "shader/counters.py, and the tables of `just measure`",
@@ -302,6 +302,7 @@ def summary(data: dict) -> str:
                 "addresses",
                 "lines",
                 "hits",
+                "refetched",
                 "read-only",
             ],
             memory,

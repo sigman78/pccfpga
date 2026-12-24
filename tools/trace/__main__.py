@@ -35,6 +35,8 @@ from tools.trace.state import WarpState
 from tools.trace.times import MEMORY_PARTS, WARP_PARTS, Times
 from tools.trace.warps import WarpAnalysis, WarpHistory
 
+TURNS = 10  # pairs of instructions that replace each other's lines, in a table
+
 
 def print_table(header: list[str], rows: list[list], left: int = 0) -> None:
     """Print right-aligned columns, except for the last `left` ones. None prints as nothing."""
@@ -304,10 +306,11 @@ def memory_command(args: argparse.Namespace) -> int:
             len(group.addresses),
             number(group.lines / group.count),
             share(group.hits, group.lines) if loads else None,
+            share(group.refetched, group.lines) if op != "ST" else None,
             share(group.read_only, group.count) if loads else None,
         ]
 
-    columns = ["count", "steps", "addresses", "lines", "hits", "read-only"]
+    columns = ["count", "steps", "addresses", "lines", "hits", "refetched", "read-only"]
     kinds = analysis.groups(chosen, lambda a: (a.space, a.op, a.pattern))
     order = sorted(kinds, key=lambda k: (k[0], k[1], PATTERNS.index(k[2])))
     rows = [[*kind, *cells(kinds[kind], kind[1])] for kind in order]
@@ -328,6 +331,14 @@ def memory_command(args: argparse.Namespace) -> int:
         rows.append([pc, *cells(group, op), step, kind, trace.program.text(pc)])
     print_table(["pc", *columns, "step", "pattern", "instruction"], rows, left=2)
     print("\nstep: how far a warp usually moves between two executions of the instruction")
+    print("refetched: lines that their place in the cache had lost just before (thrashing)")
+    pcs = {a.pc for a in chosen}
+    turns = [(pair, n) for pair, n in analysis.turns.most_common() if pair[0] in pcs]
+    if turns:
+        print("\nLines that were fetched again, and what had replaced them:\n")
+        text = trace.program.text
+        rows = [[n, pc, text(pc), other, text(other)] for (pc, other), n in turns[:TURNS]]
+        print_table(["lines", "pc", "loads", "pc", "had replaced it"], rows, left=0)
     return 0
 
 
