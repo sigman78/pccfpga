@@ -162,6 +162,9 @@ counters.
   router did not finish the eighth in 45 minutes. Each takes 13 to 14 minutes with 8 side by side, and 6 to 7 before. With one core, only 1
   of 4 placements reaches 75 MHz (67.2 / 70.7 / 75.4), with 35,411 LUTs, 17,099 flip-flops, 52 EBRs and 24 multipliers.
   Of the 8,700 more LUTs with two cores, the second `f16` units take about 5,400, and the `SFU` 1,800.
+- **With the counter of refetched lines (DEC-101),** the unit with two cores needs 70,212 LUTs (84%), 32,479 flip-flops, 101
+  EBRs and 48 multipliers. All 8 placements reach every clock for 75 MHz (core 76.1 / 79.5 / 80.6). With one core, 3 of 8 do
+  (68.1 / 73.2 / 76.7), with 35,918 LUTs, 17,134 flip-flops, 52 EBRs and 24 multipliers.
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement
