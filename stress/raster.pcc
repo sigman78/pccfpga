@@ -53,11 +53,10 @@ kernel void tile(global i32 *records, global u32 *counts, global u32 *bins, i32 
         uniform q8_24 down_depth = q8_24.bits(records[at + 10]);
         uniform q8_24 down_light = q8_24.bits(records[at + 13]);
         uniform u32 color = u32.bits(records[at + 15]);
-        q16_16 y = first_y;
         for (i32 line = 0; line < 4; line++) {
-            // Inside if the least of the three is
-            if (min(min(q16_16.fma(down0, y, edge0), q16_16.fma(down1, y, edge1)),
-                    q16_16.fma(down2, y, edge2)) >= 0.0) {
+            q16_16 y = first_y + q16_16(4 * line);
+            if (q16_16.fma(down0, y, edge0) >= 0.0 && q16_16.fma(down1, y, edge1) >= 0.0
+                && q16_16.fma(down2, y, edge2) >= 0.0) {
                 u32 far = u32(i32(max(q16_16.fma(down_depth, y, depth), 0.0)));
                 u32 key = far << 16 | t;
                 if (key < nearest_key[mine + 64*line]) {
@@ -68,7 +67,6 @@ kernel void tile(global i32 *records, global u32 *counts, global u32 *bins, i32 
                                                   i32.mul.rnd(i32(color >> 16 & 255), bright));
                 }
             }
-            y += 4.0;
         }
     }
     for (i32 n = 0; n < 4; n++) {

@@ -277,7 +277,9 @@ def _keep_in_vgpr(code: Code, reg: Register) -> Code:
                 0, Node("CMP", ("u32", "ne"), short, [Operand(home, "u32"), zero], at=node.at)
             )
         if node.result is reg:
-            node.result = short = Register("p", "bool", reg.at, short=True)
+            if not node.keeps:  # else it changes its guard, which is loaded already
+                short = Register("p", "bool", reg.at, short=True)
+            node.result = short
             reads = [Operand(C.c_one, "u32"), zero, Operand(short)]
             found.append(Node("SEL", ("u32",), home, reads, at=node.at))
         return found

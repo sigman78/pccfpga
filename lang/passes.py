@@ -656,6 +656,135 @@ def count_exactly(program: Block, graph: Graph) -> None:
                 item.cond.mods = (counter.type, "ne")
 
 
+def follow_counters(program: Block, graph: Graph) -> None:
+    """Add a constant in each round, instead of computing a value from the counter of the loop.
+
+    That is possible if the value changes by the same amount in each round, such as
+    `y + q16_16(4 * n)`. All of this wraps around, so no bit differs. It must save instructions, and
+    what is computed only below a condition stays there.
+    """
+
+    def visit(block: Block) -> None:
+        for item in list(block.items):
+            for inner in blocks_of(item):
+                visit(inner)
+            if isinstance(item, Loop):
+                front = _follow(program, item, graph)
+                at = block.items.index(item)
+                block.items[at:at] = front
+
+    visit(program)
+
+
+def _follow(program: Block, loop: Loop, graph: Graph) -> list[Item]:
+    """Do this for one loop. Returns what goes in front of it."""
+    sets: dict[int, list[Value]] = defaultdict(list)
+    readers: dict[int, list[Item]] = defaultdict(list)
+    for item in walk(loop.body):
+        for v in reads(item):
+            readers[id(v)].append(item)
+    for item in walk(program):
+        for phi, value in item.moves if isinstance(item, Set) else ():
+            sets[id(phi)].append(value)
+    counters, inside = _counters(loop, sets), computed_in(loop)
+    if not counters:
+        return []
+    steps: dict[int, int | None] = {key: by for key, (_, by) in counters.items()}
+
+    def step(v: Value) -> int | None:
+        """What each round adds to a value, or None if that is not always the same."""
+        if id(v) not in steps:
+            steps[id(v)] = find_step(v) if id(v) in inside else 0
+        return steps[id(v)]
+
+    def find_step(v: Value) -> int | None:
+        if v.type == "f16" or v.op not in ("BITS", "ADD", "SUB", "MUL", "SHL", "CVT", "FMA"):
+            return None
+        a, *others = v.args
+        by = step(a) if a.type != "f16" else None
+        if by is None or v.op == "BITS":
+            return by
+        if v.op in ("ADD", "SUB"):
+            other = step(others[0])
+            return None if other is None else by + other if v.op == "ADD" else by - other
+        if v.op == "CVT":
+            shift = FRACTIONS.get(v.type, 0) - FRACTIONS.get(a.type, 0)
+            return by << shift if shift >= 0 and "sat" not in v.mods else None
+        if others[0].op != "CONST":
+            return None
+        factor = others[0].imm
+        factor -= factor >> 31 << 32  # an FMA reads it with its sign, and the others do not mind
+        if v.op == "SHL":
+            return by << (factor & 31)
+        if v.op == "MUL":
+            return by * factor
+        # A fixed-point product with a whole number is exact.
+        zero = others[1].op == "CONST" and not others[1].imm
+        exact = zero and not factor % (1 << v.imm) and "sat" not in v.mods
+        return by * (factor >> v.imm) if exact else None
+
+    def start(v: Value) -> Value:
+        """The value in the first round, computed in front of the loop."""
+        if id(v) in counters:
+            return counters[id(v)][0]
+        if id(v) not in inside:
+            return v
+        graph.at = v.at
+        args = [start(a) for a in v.args]
+        if v.op in ("ADD", "SUB"):
+            return graph.binary(v.op, *args, v.products)
+        return graph.value(v.op, v.type, *args, mods=v.mods, imm=v.imm)
+
+    def saved(v: Value) -> int:
+        """The time of what only `v` needs, and `v` itself. A varying value takes twice as long."""
+        # `fuse` makes one instruction of a sum and a product in it.
+        fused = any(
+            flag and _is_product(a) and a.varying == v.varying
+            for flag, a in zip(v.products, v.args, strict=False)
+        )
+        cost = (1 + v.varying) * (v.op != "BITS" and not fused)
+        for a in {id(a): a for a in v.args}.values():
+            only = all(reader is v for reader in readers[id(a)])
+            if only and step(a) and id(a) not in counters:  # what never changes can leave the loop
+                cost += saved(a)
+        return cost
+
+    def always(block: Block) -> list[Value]:
+        """The values that each round computes."""
+        found = []
+        for item in block.items:
+            if isinstance(item, Value):
+                found.append(item)
+            elif isinstance(item, Scope):
+                found += always(item.body)
+        return found
+
+    front, ends, new = Block(), [], {}
+    graph.block, each = front, always(loop.body)
+    known = set(map(id, each))
+    for v in each:
+        if v.op == "BITS" or not step(v):
+            continue
+        copied = any(isinstance(r, Set) for r in readers[id(v)])  # such as the start of a loop
+        if saved(v) <= (1 + v.varying) * (1 + copied):
+            continue
+        if all(id(r) in known and step(r) and r.op != "BITS" for r in readers[id(v)]):
+            continue  # it is only a part of others
+        first, phi = start(v), graph.phi(v.type)
+        phi.varying, by = v.varying, graph.constant(v.type, step(v))
+        front.items.append(Set([(phi, first)]))
+        moved = Value("ADD", v.type, (phi, by), (v.type,), varying=v.varying, at=v.at)
+        ends.append((phi, moved))
+        new[id(v)] = phi
+    if ends:
+        last = loop.body.items.pop()
+        loop.body.items += [moved for _, moved in ends]
+        loop.body.items.append(last)
+        last.moves += ends
+        replace(program, new)
+    return front.items
+
+
 def count_down(program: Block, graph: Graph) -> None:
     """Let a counter that is only a counter end at 0, which BRA can test without a SUB.
 
@@ -750,15 +879,18 @@ def _count_back(
 
 
 def test_last(program: Block) -> None:
-    """Move the uniform values after the last test of a loop in front of it, to save a branch."""
+    """Move the values after the last test of a loop in front of it, to save a branch."""
     for loop in walk(program):
         if not isinstance(loop, Loop) or not loop.body.items:
             continue
         *items, last = loop.body.items
         n = len(items)
-        while n and isinstance(v := items[n - 1], Value) and not v.varying and v.op not in MEMORY:
+        while n and isinstance(v := items[n - 1], Value) and v.op not in MEMORY:
             n -= 1
-        if n and isinstance(last, Set) and isinstance(items[n - 1], If):
+        if not n or not isinstance(last, Set) or not isinstance(test := items[n - 1], If):
+            continue
+        # Lanes that leave on their own need no varying values any more.
+        if not test.cond.varying or not any(v.varying for v in items[n:]):
             loop.body.items = [*items[: n - 1], *items[n:], items[n - 1], last]
 
 
@@ -804,10 +936,13 @@ def prepare(program: Block, graph: Graph, fast: bool = True) -> None:
         count_exactly(program, graph)
     find_varying(program)
     if fast:
+        share(program)  # equal parts of addresses can follow the same pointer
         split_addresses(program, graph)
         drop_dead(program)
         share(program)  # a sum that is used twice should stay in one piece
         regroup(program, graph)
+        drop_dead(program)
+        follow_counters(program, graph)
         drop_dead(program)
         count_down(program, graph)
     fuse(program, graph)

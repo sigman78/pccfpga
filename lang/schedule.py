@@ -21,7 +21,8 @@ def schedule(code: Code, costs: Costs) -> Code:
     part: list[Node] = []
     copies, times = _copies(code), _Times(costs)
     for item in code:
-        if isinstance(item, Node) and item.name in MOVABLE and not item.guard:
+        # A guarded one is part of an `if`, unless it goes on with its guard.
+        if isinstance(item, Node) and item.name in MOVABLE and (not item.guard or item.keeps):
             part.append(item)
             continue
         found += _order(part, copies, times)
@@ -83,7 +84,8 @@ def _needs(nodes: list[Node], copies: dict[int, list[int]], times: _Times) -> li
         needs[n][earlier] = max(cycles, needs[n].get(earlier, 0))
 
     for n, node in enumerate(nodes):
-        read = {id(o.reg) for o in node.reads if isinstance(o.reg, Register)}
+        guard = [node.guard] if node.guard else []
+        read = {id(o.reg) for o in [*node.reads, *guard] if isinstance(o.reg, Register)}
         for reg in read:
             if reg in writer:
                 after(n, writer[reg], times.latency(nodes[writer[reg]]))

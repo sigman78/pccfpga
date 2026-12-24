@@ -206,10 +206,11 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Where | What |
 | :--- | :--- |
 | Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
-| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else in the loop reads the counter |
+| Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter. Adds a constant in each round instead of computing something like `y + q16_16(4 * n)` again. Counts down to 0 if nothing else in the loop reads the counter |
 | Pixels | Draws 16 pixels in each round instead of 8, if the shader has no branches and the width is a multiple of 16. Each step in `f16` is then one `f16x2` instruction for both blocks |
 | Sums | Forms `FMA`, also for a difference if only a uniform value or a constant has to be negated for it. Adds the fixed and uniform parts of an integer or fixed-point sum first |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
+| `&&`, `\|\|` | Lets each comparison run only for the lanes that it can still decide, which needs no instruction to combine them |
 | Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |
 | `f16` | Does two equal operations with one `f16x2` instruction, if they do not need each other. Two values may share a register |
 
@@ -243,7 +244,7 @@ compares all of memory.
 
 | Program | By hand | Compiled | Change | Estimated change (SIM-014) |
 | :--- | ---: | ---: | ---: | ---: |
-| `gradient` | 16,258 | 15,173 | -6.7% | -8.8% |
+| `gradient` | 16,258 | 15,160 | -6.8% | -7.7% |
 | `plasma` | 58,963 | 41,033 | -30.4% | -30.6% |
 | `blobs` | 70,411 | 47,882 | -32.0% | -32.0% |
 | `julia` | 110,475 | 101,778 | -7.9% | -7.9% |
@@ -252,13 +253,12 @@ compares all of memory.
 | `matmul` | 210,469 | 200,293 | -4.8% (-1.4% against `matmul_tuned`) | -5.0% |
 | `histogram` | 50,729 | 50,767 | +0.1% | +0.1% |
 | `sobel` | 96,143 | 92,908 | -3.4% | -4.0% |
-| `raster` | 110,118 | 113,093 | +2.7% | +1.5% |
+| `raster` | 110,118 | 110,430 | +0.3% | -1.7% |
 
 - **The estimates are good** for all of them, so `just trace cost` can judge a change without the RTL.
 - **Kernels that use memory gain little.** `histogram` waits for `ATOM_ADD` in half of all cycles, and `matmul` for memory
   in 29%. No order of instructions changes that.
-- **`raster` is slower than by hand.** For each row of a triangle, the compiler moves three pointers into `LDS` where one
-  would do. Written with `&&` for the three edges, and with `y` computed from the loop counter, it was 16% slower.
+- **`raster` takes as long as by hand.** Its loop over the rows of a triangle has nearly the same instructions.
 - **`julia`, `ball` and `lattice` also use better math** than their versions by hand, which could do the same.
 - **The order of instructions** alone saves 0% to 3% of the cycles.
 

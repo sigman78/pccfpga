@@ -5,6 +5,7 @@ Lanes that leave several constructs at once are taken out of all their masks but
 then be 0, so each construct ends with a branch to the place where the next lanes wait (ARCH-030).
 """
 
+from collections import Counter
 from dataclasses import dataclass, field, replace
 
 from lang.ir import (
@@ -153,7 +154,8 @@ class Lowering:
         self.masks = _need_masks(program)
         self.at: Position | None = None  # the source of what is added
         self.placed: set[int] = set()  # ids of registers with a value in one half
-        self.used = {id(v.root) for item in walk(program) for v in reads(item)}
+        self.uses = Counter(id(v.root) for item in walk(program) for v in reads(item))
+        self.guarded: set[int] = set()  # ids of comparisons that run as a part of `and` or `or`
         self.block(program)
         self.add("EXIT")
         self.code = self.constants + self.code
@@ -212,6 +214,7 @@ class Lowering:
     # Blocks -------------------------------------------------------------------------------------
 
     def block(self, block: Block) -> None:
+        self.find_guarded(block)
         for item in block.items:
             match item:
                 case Value():
@@ -230,7 +233,42 @@ class Lowering:
                 case Leave():
                     self.leave(item.scope)
 
+    def find_guarded(self, block: Block) -> None:
+        """Find each comparison that only decides if another condition does not.
+
+        It can wait for the `and` or `or`, if all between them are values. Nothing then writes what
+        it reads.
+        """
+        near: set[int] = set()
+        for item in block.items:
+            if not isinstance(item, Value):
+                near.clear()
+                continue
+            if item.op == "CMP" and self.uses[id(item)] == 1:
+                near.add(id(item))
+            if item.op == "PLOG" and item.mods[0] != "xor":
+                for own, other in (item.args[::-1], item.args):
+                    if id(own) in near and other.op != "NOT":
+                        self.guarded.add(id(own))
+                        break
+
+    def chain(self, value: Value) -> bool:
+        """`a and b` is `a`, but where it holds the comparison `b` replaces it. `or` is the same
+        where `a` does not hold. The copy of `a` mostly needs no instruction."""
+        own = next((a for a in value.args if id(a) in self.guarded), None)
+        if own is None:
+            return False
+        first = next(a for a in value.args if a is not own)
+        result = self.register(value)
+        self.add("COPY", (), result, [self.operand(first)])
+        node = self.add("CMP", own.mods, result, [self.operand(a) for a in own.args])
+        node.guard = Operand(result, "bool", value.mods[0] == "or")
+        node.keeps = True
+        return True
+
     def value(self, value: Value) -> None:
+        if id(value) in self.guarded or value.op == "PLOG" and self.chain(value):
+            return
         op, mods, imm = value.op, value.mods, value.imm
         self.at = value.at
         if op in ("BITS", "NOT", *FLOATING):
@@ -239,7 +277,7 @@ class Lowering:
             message = "some threads may not get to this barrier, and then the others wait for ever"
             raise CompileError(message, value.at)
         operands = [self.operand(a) for a in value.args]
-        if op in ("ST", "BAR") or op == "ATOM_ADD" and id(value) not in self.used:
+        if op in ("ST", "BAR") or op == "ATOM_ADD" and id(value) not in self.uses:
             self.add(op, mods, None, operands, imm)
             return
         result = self.register(value)
@@ -382,7 +420,7 @@ class Lowering:
                     self.value(item)
         for block in (then, other):
             code, self.code = self.code, []
-            for item in block.items:
+            for item in block.items:  # one by one, as `chain` needs the guards for itself
                 if isinstance(item, Set):
                     self.code += self.moves(item)
                 elif item.varying:
