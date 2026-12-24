@@ -104,49 +104,80 @@ def _is_product(v: Value) -> bool:
 
 
 def fuse(program: Block, graph: Graph) -> None:
-    """Turn a sum with a product into one FMA, if nothing has to be negated for it.
+    """Turn a sum with a product into one FMA, if nothing varying has to be negated for it.
 
     If both sides are products, the varying one goes into the FMA, so that the other can move out of
     a loop. A uniform product stays on its own if the other side is varying.
 
     Only for f16, this changes a result. The slow way does only what is needed to agree with that.
     """
-    for item in walk(program):
+
+    def fused(item: Item) -> None:
         if not (isinstance(item, Value) and item.op in ("ADD", "SUB") and any(item.products)):
-            continue
+            return
         if not graph.fast and item.type != "f16":
-            continue
+            return
         a, b = item.args
         # A product of constants is a constant by now.
         first, second = (
             flag and _is_product(v) for flag, v in zip(item.products, item.args, strict=True)
         )
         if not first and not second:
-            continue
+            return
         if first and second:
             first = item.op == "SUB" or a.varying or not b.varying
             second = not first
         product, c = (a, b) if first else (b, a)
         if c.varying and not product.varying:
-            continue
+            return
         x, y = product.args[:2]
         if item.op == "SUB":
-            if first and c.op == "CONST":
-                c = negative(graph, c)
-            elif second and product.type in ("f16", "i32") and "CONST" in (x.op, y.op):
-                # Only here: rounding half up is not symmetric.
-                x, y = (x, negative(graph, y)) if y.op == "CONST" else (negative(graph, x), y)
+            graph.at = item.at
+            if first:
+                c = _opposite(graph, c, item.varying)
+            elif product.type in ("f16", "i32"):  # rounding half up is not symmetric
+                if other := _opposite(graph, y, item.varying):
+                    y = other
+                else:
+                    x = _opposite(graph, x, item.varying)
             else:
-                continue
+                return
+            if x is None or c is None:
+                return
         item.op, item.args = "FMA", (x, y, c)
         item.mods, item.imm = (item.type,), None
         if item.type != "f16":
             item.imm = FRACTIONS[x.type] + FRACTIONS[y.type] - FRACTIONS[item.type]
             item.mods += ("rnd",) if item.imm else ()
 
+    def visit(block: Block) -> None:
+        old, block.items = block.items, []
+        for item in old:
+            for inner in blocks_of(item):
+                visit(inner)
+            graph.block = block  # what is negated goes in front
+            fused(item)
+            block.items.append(item)
 
-def negative(graph: Graph, c: Value) -> Value:
-    return graph.constant(c.type, c.imm ^ 0x8000 if c.type == "f16" else -c.imm)
+    visit(program)
+
+
+def _opposite(graph: Graph, v: Value, varying: bool) -> Value | None:
+    """`-v`, if that costs no instruction for each lane. `varying`: is the sum it is for?
+
+    For f16, only the sign of a zero may be another one.
+    """
+    if v.op == "CONST":
+        return graph.constant(v.type, v.imm ^ 0x8000 if v.type == "f16" else -v.imm)
+    if not v.varying:  # a scalar instruction, but only to save one for each lane
+        return graph.binary("SUB", graph.constant(v.type, 0), v) if varying else None
+    if v.type == "f16" and v.op == "FMA" and _is_product(v):
+        x, y, zero = v.args
+        if y.op != "CONST":
+            x, y = y, x
+        if y.op == "CONST":  # the product with the other constant takes the place of this one
+            return graph.value("FMA", "f16", x, _opposite(graph, y, varying), zero, mods=("f16",))
+    return None
 
 
 # Addresses ----------------------------------------------------------------------------------------

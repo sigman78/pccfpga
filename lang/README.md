@@ -167,7 +167,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | `7 / 2` | Is 3.5, because constants are exact. `floor(7 / 2)` is 3 |
 | `a / b` | `f16`, rounded twice, or `u32` by a constant. There is no divider for anything else |
 | `a % b` | Only `u32` by a power of 2 |
-| `a * b + c` | May be rounded once, as one `FMA`. `fma` always is |
+| `a * b + c`, `a * b - c`, `c - a * b` | May be rounded once, as one `FMA`. `fma` always is |
 | `a + 0.0`, `a - 0.0`, `a * 1.0` | Are `a`, with no instruction. For `f16`, C would turn -0.0 into 0.0 in the first one, and the instruction would turn denormals into 0 and change the bits of a NaN |
 | Fixed-point `a * b` | Rounds half up. `T.mul` rounds down without `.rnd` |
 | `a << b` | Uses the low 5 bits of `b` |
@@ -179,7 +179,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
 | Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter, and counts down to 0 if nothing else in the loop reads the counter |
 | Pixels | Draws 16 pixels in each round instead of 8, if the shader has no branches and the width is a multiple of 16. Each step in `f16` is then one `f16x2` instruction for both blocks |
-| Sums | Forms `FMA`. Adds the fixed and uniform parts of an integer or fixed-point sum first |
+| Sums | Forms `FMA`, also for a difference if only a uniform value or a constant has to be negated for it. Adds the fixed and uniform parts of an integer or fixed-point sum first |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
 | Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |
 | `f16` | Does two equal operations with one `f16x2` instruction, if they do not need each other. Two values may share a register |
