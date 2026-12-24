@@ -124,6 +124,5 @@ def constant(k: Kernel, value: int, type_: str = "u32") -> Reg:
 def thread_index(k: Kernel) -> Reg:
     """This thread's number within its workgroup, row by row (ARCH-012)."""
     index = k.vreg("u32")
-    k.MUL.u32(index, C.sr_tid_y, C.sr_bdim_x)
-    k.ADD.u32(index, index, C.sr_tid_x)
+    k.FMA.u32(index, C.sr_tid_y, C.sr_bdim_x, C.sr_tid_x, 0)
     return index

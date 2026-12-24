@@ -103,18 +103,15 @@ def constant(k: Kernel, value: int, type_: str) -> Reg:
 def pixel_position(k: Kernel) -> tuple[Reg, Reg]:
     """The x and y of this thread's pixel, as i32."""
     x, y = k.vreg("i32"), k.vreg("i32")
-    k.MUL.i32(x, C.sr_bid_x, C.sr_bdim_x)
-    k.ADD.i32(x, x, C.sr_tid_x)
-    k.MUL.i32(y, C.sr_bid_y, C.sr_bdim_y)
-    k.ADD.i32(y, y, C.sr_tid_y)
+    k.FMA.i32(x, C.sr_bid_x, C.sr_bdim_x, C.sr_tid_x, 0)
+    k.FMA.i32(y, C.sr_bid_y, C.sr_bdim_y, C.sr_tid_y, 0)
     return x, y
 
 
 def word_offset(k: Kernel, x: Reg, y: Reg, width: Reg) -> Reg:
     """Byte offset of element (x, y) in an array of words with `width` columns."""
     index, offset = k.vreg("i32"), k.vreg("u32")
-    k.MUL.i32(index, y, width)
-    k.ADD.i32(index, index, x)
+    k.FMA.i32(index, y, width, x, 0)
     k.SHL.u32(offset, bitcast(index, "u32"), C.c_two)
     return offset
 

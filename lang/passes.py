@@ -4,13 +4,12 @@
 BRA can test. After it, no pass changes a result. `optimize` only makes the program faster.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from lang.ir import (
     EFFECTS,
     FLOATING,
-    FRACTIONS,
     INTEGERS,
     MEMORY,
     Block,
@@ -90,6 +89,8 @@ def find_varying(program: Block) -> None:
 
 # Products and sums --------------------------------------------------------------------------------
 
+INLINE_POWERS = range(9)  # 1 to 256 are inline constants (ISA-012)
+
 
 def _is_product(v: Value) -> bool:
     """`a * 1` is `a`, so what was written as a product may be an FMA with a sum in it.
@@ -109,12 +110,16 @@ def fuse(program: Block, graph: Graph) -> None:
     a loop. A uniform product stays on its own if the other side is varying.
 
     Only for f16, this changes a result. The slow way does only what is needed to agree with that.
+    So for f16 a product must be written in the sum, and `_fuse_integers` does the others.
     """
+    uses = Counter(id(v) for item in walk(program) for v in reads(item))
 
     def fused(item: Item) -> None:
-        if not (isinstance(item, Value) and item.op in ("ADD", "SUB") and any(item.products)):
+        if not (isinstance(item, Value) and item.op in ("ADD", "SUB")):
             return
-        if not graph.fast and item.type != "f16":
+        if item.type != "f16":
+            if graph.fast:
+                _fuse_integers(graph, item, uses)
             return
         a, b = item.args
         # A product of constants is a constant by now.
@@ -134,20 +139,13 @@ def fuse(program: Block, graph: Graph) -> None:
             graph.at = item.at
             if first:
                 c = _opposite(graph, c, item.varying)
-            elif not product.imm:  # rounding half up is not symmetric
-                if other := _opposite(graph, y, item.varying):
-                    y = other
-                else:
-                    x = _opposite(graph, x, item.varying)
+            elif other := _opposite(graph, y, item.varying):
+                y = other
             else:
-                return
+                x = _opposite(graph, x, item.varying)
             if x is None or c is None:
                 return
-        item.op, item.args = "FMA", (x, y, c)
-        item.mods, item.imm = (machine(item.type),), None
-        if item.type != "f16":
-            item.imm = FRACTIONS[x.type] + FRACTIONS[y.type] - FRACTIONS[item.type]
-            item.mods += ("rnd",) if item.imm else ()
+        item.op, item.args, item.mods, item.imm = "FMA", (x, y, c), ("f16",), None
 
     def visit(block: Block) -> None:
         old, block.items = block.items, []
@@ -159,6 +157,56 @@ def fuse(program: Block, graph: Graph) -> None:
             block.items.append(item)
 
     visit(program)
+
+
+def _fuse_integers(graph: Graph, item: Value, uses: Counter[int]) -> None:
+    """The same for a sum of integers. It is exact, so any product will do, and `x << n` is one.
+
+    But if others need the product as well, FMA saves nothing, and its result only comes later.
+    """
+
+    def product(v: Value) -> Value | None:
+        while v.op == "BITS" and v.args[0].type != "f16":
+            v = v.args[0]
+        if v.op == "SHL":
+            # The factor must not cost more than the SHL that is saved.
+            n = v.args[1]
+            free = n.op == "CONST" and (item.varying or n.imm & 31 in INLINE_POWERS)
+            return v if free else None
+        alone = v.op == "FMA" and v.args[2].op == "CONST" and not v.args[2].imm
+        if alone and v.imm and v.mods[0] != machine(item.type):
+            return None  # the shift depends on the sign
+        return v if v.type != "f16" and (v.op == "MUL" or alone) else None
+
+    a, b = item.args
+    choices = []
+    for v, c, first in ((a, b, True), (b, a, False)):
+        p = product(v)
+        if p is None or uses[id(v)] > 1 or uses[id(p)] > 1:
+            continue
+        if item.op == "SUB" and not first and p.imm:
+            continue  # rounding half up is not symmetric
+        choices.append((not p.varying, p.op == "SHL", not first, p, c))
+    if not choices:
+        return
+    *_, second, p, c = min(choices, key=lambda choice: choice[:3])
+    x, y = p.args[:2]
+    if p.op == "SHL":
+        y = graph.constant("u32", 1 << (y.imm & 31))
+    if item.op == "SUB":
+        graph.at = item.at
+        if not second:
+            c = _opposite(graph, c, item.varying)
+        elif other := _opposite(graph, y, item.varying):
+            y = other
+        else:
+            x = _opposite(graph, x, item.varying)
+        if x is None or c is None:
+            return
+    type_ = machine(item.type)
+    args = (v if machine(v.type) == type_ else graph.bits(v, type_) for v in (x, y, c))
+    item.op, item.args, item.imm = "FMA", tuple(args), p.imm if p.op == "FMA" else 0
+    item.mods = (type_, *p.mods[1:])
 
 
 def _opposite(graph: Graph, v: Value, varying: bool) -> Value | None:

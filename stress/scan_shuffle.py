@@ -21,8 +21,7 @@ def scan_kernel() -> Kernel:
     k = Kernel()
     s_in, s_out = arguments(k, 2)
     index, value, total = k.vreg("u32"), k.vreg("u32"), k.vreg("u32")
-    k.MUL.u32(index, C.sr_bid_x, C.sr_bdim_x)
-    k.ADD.u32(index, index, C.sr_tid_x)
+    k.FMA.u32(index, C.sr_bid_x, C.sr_bdim_x, C.sr_tid_x, 0)
     k.SHL.u32(index, index, C.c_two)
     k.LD.b32.glob(value, s_in, index, 0)
 

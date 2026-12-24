@@ -22,12 +22,9 @@ def multiply_kernel(left_type: str, right_type: str) -> Kernel:
     k.MUL.i32(row_bytes, n, C.c_four)
     k.ADD.i32(end, a, row_bytes)
 
-    # The workgroup's corner is uniform, so it costs scalar instructions only.
-    left, top, column, row = k.sreg("i32"), k.sreg("i32"), k.vreg("i32"), k.vreg("i32")
-    k.MUL.i32(left, C.sr_bid_x, C.sr_bdim_x)
-    k.MUL.i32(top, C.sr_bid_y, C.sr_bdim_y)
-    k.ADD.i32(column, left, C.sr_tid_x)
-    k.ADD.i32(row, top, C.sr_tid_y)
+    column, row = k.vreg("i32"), k.vreg("i32")
+    k.FMA.i32(column, C.sr_bid_x, C.sr_bdim_x, C.sr_tid_x, 0)
+    k.FMA.i32(row, C.sr_bid_y, C.sr_bdim_y, C.sr_tid_y, 0)
 
     # Addresses: just past this row of A, the top of this column of B, and the result.
     at_a, at_b, at_c = (k.vreg("i32") for _ in range(3))

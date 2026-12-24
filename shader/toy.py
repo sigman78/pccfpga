@@ -254,8 +254,8 @@ class Toy(Kernel):
         """Emit the whole program: a loop over the row, around the body that `pixel` makes."""
 
         def first_address(reg: Reg) -> None:
-            self.MUL.u32(reg, self.row, self.bits(4 * self.width))
-            self.ADD.u32(reg, reg, self.uniform(Uniform.FRAMEBUFFER))
+            start = self.uniform(Uniform.FRAMEBUFFER)
+            self.FMA.u32(reg, self.row, self.bits(4 * self.width), start, 0)
 
         def lane_offset(reg: Reg) -> None:
             self.SHL.u32(reg, C.sr_lane_id, C.c_two)

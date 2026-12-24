@@ -104,7 +104,15 @@ def test_work_moves_out_of_the_loop():
 
 def test_equal_values_are_computed_once():
     program = shader("return u32(column * column) + u32(column * column);").program(16, 8)
-    assert names(program).count("MUL") == 2  # one of them is for the address
+    assert names(program).count("MUL") == 1
+
+
+def test_integer_products_become_one_instruction_with_their_sum():
+    """`x << 4` is a product too, and it need not be written in the sum."""
+    program = shader("i32 a = column << 4; return u32(a + row);").program(16, 8)
+    assert "SHL" not in in_the_loop(program)
+    program = shader("i32 a = column * column; return u32((a + row) ^ a);").program(16, 8)
+    assert "MUL" in in_the_loop(program)  # which is needed anyway, so FMA would save nothing
 
 
 def test_columns_can_be_counted_in_f16():

@@ -78,8 +78,7 @@ def binning_kernel() -> Kernel:
     k.ADD.u32(tile, tile, x)
     k.SHL.u32(at, tile, C.c_two)
     k.ATOM_ADD.u32.glob(slot, s_counts, at, 0, C.c_one)
-    k.MUL.u32(at, tile, s_capacity)
-    k.ADD.u32(at, at, slot)
+    k.FMA.u32(at, tile, s_capacity, slot, 0)
     k.SHL.u32(at, at, C.c_two)
     k.ST.b32.glob(s_bins, at, 0, C.sr_tid_x)
     k.ADD.u32(x, x, C.c_one)
@@ -102,11 +101,10 @@ def tile_kernel() -> Kernel:
     k.ADD.u32(tile, tile, C.sr_bid_x)
     k.SHL.u32(at, tile, C.c_two)
     k.LD.b32.glob(left, s_counts, at, 0)
-    k.MUL.u32(at, at, s_capacity)
-    k.ADD.u32(at, at, s_bins)
+    k.FMA.u32(at, at, s_capacity, s_bins, 0)
 
     # Pixel centers in q16.16, and offsets of the first pixel in LDS and in the image.
-    origin, whole = k.sreg("i32"), k.vreg("i32")
+    whole = k.vreg("i32")
     column, row = k.vreg("i32"), k.vreg("i32")
     x, first_y, y = (k.vreg("i32") for _ in range(3))
     one, middle = constant(k, 1 << 16, "i32"), constant(k, 1 << 15, "i32")
@@ -114,8 +112,7 @@ def tile_kernel() -> Kernel:
         (column, x, C.sr_bid_x, C.sr_tid_x),
         (row, first_y, C.sr_bid_y, C.sr_tid_y),
     ):
-        k.MUL.i32(origin, block, C.c_sixteen)
-        k.ADD.i32(pixel, origin, thread)
+        k.FMA.i32(pixel, block, C.c_sixteen, thread, 0)
         k.FMA.i32(center, pixel, one, middle, 0)
     local, out = k.vreg("u32"), k.vreg("u32")
     k.SHL.u32(local, C.sr_tid_y, C.c_four)

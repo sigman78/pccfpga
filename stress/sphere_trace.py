@@ -61,8 +61,7 @@ def trace_kernel() -> Kernel:
         k.SHL.u32(origin, block, C.c_three)
         k.ADD.i32(pixel, bitcast(inside, "i32"), bitcast(origin, "i32"))
     out = k.vreg("u32")
-    k.MUL.u32(out, bitcast(y, "u32"), constant(k, SIZE))
-    k.ADD.u32(out, out, bitcast(x, "u32"))
+    k.FMA.u32(out, bitcast(y, "u32"), constant(k, SIZE), bitcast(x, "u32"), 0)
 
     # Direction (u, -v, FOCAL) of unit length, with u and v from -1 to 1 at the pixel centers.
     odd, focal = constant(k, 1 - SIZE, "i32"), f16(k, FOCAL)

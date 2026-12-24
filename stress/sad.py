@@ -46,24 +46,20 @@ def search_kernel() -> Kernel:
     x, y, size = k.sreg("u32"), k.sreg("u32"), constant(k, FRAME)
     k.SHL.u32(x, C.sr_bid_x, C.c_three)
     k.SHL.u32(y, C.sr_bid_y, C.c_three)
-    k.MUL.u32(size, y, size)
-    k.ADD.u32(at_current, at_current, size)
+    k.FMA.u32(at_current, y, size, at_current, 0)
     k.ADD.u32(at_current, at_current, x)
     stride = constant(k, WIDTH)
     row, candidate = k.vreg("u32"), k.vreg("u32")
     k.ADD.u32(row, C.sr_tid_y, y)
     k.ADD.u32(row, row, C.c_two)  # the first offset is MARGIN - 2 rows down
-    k.MUL.u32(candidate, row, stride)
-    k.ADD.u32(candidate, candidate, C.sr_tid_x)
+    k.FMA.u32(candidate, row, stride, C.sr_tid_x, 0)
     k.ADD.u32(candidate, candidate, x)
 
     group, out = k.sreg("u32"), k.vreg("u32")
-    k.MUL.u32(group, C.sr_bid_y, C.c_four)
-    k.ADD.u32(group, group, C.sr_bid_x)
+    k.FMA.u32(group, C.sr_bid_y, C.c_four, C.sr_bid_x, 0)
     k.SHL.u32(out, thread, C.c_four)  # four parts of 4 bytes
     k.MOVI(size, CANDIDATES * PARTS * 4)
-    k.MUL.u32(size, size, group)
-    k.ADD.u32(s_parts, s_parts, size)
+    k.FMA.u32(s_parts, size, group, s_parts, 0)
 
     pixel, other = k.sreg("u32"), k.vreg("u32")
     a, b = bitcast(other, "i32"), bitcast(pixel, "i32")

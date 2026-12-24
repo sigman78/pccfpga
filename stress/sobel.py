@@ -79,8 +79,7 @@ def filter_kernel() -> Kernel:
 
     # Each thread filters 4 pixels: column tid_x, and rows tid_y, tid_y + 4, + 8 and + 12.
     local, out = k.vreg("u32"), k.vreg("u32")
-    k.MUL.u32(local, C.sr_tid_y, constant(k, SPAN))
-    k.ADD.u32(local, local, C.sr_tid_x)
+    k.FMA.u32(local, C.sr_tid_y, constant(k, SPAN), C.sr_tid_x, 0)
     k.SHL.u32(local, local, C.c_two)
     k.FMA.i32(at, C.sr_tid_y, size, C.sr_tid_x, 0)
     k.FMA.i32(at, top, size, at, 0)
