@@ -107,7 +107,7 @@ Cycles are estimates for one core (`just trace cost`), compared with version 1.
 | 3b. Using the new ISA | **Done** | `MUL` and `ADD` became one integer `FMA`, in kernels by hand and in the compiler. Another 0.9% less in the mean, and no program takes longer |
 | 4. RTL, checked against the simulator | **Done** | 263 tests of the core, with every shift of `FMA`, all `f16` numbers as bytes and random programs. The studies of `limits`, `memory`, `instructions` and `bottlenecks` ran again |
 | 5. Size and clock | **Done** | Two cores need 3.7% fewer LUTs and 17% fewer multipliers. The clock is the same. See below |
-| 6. Board | **Done**, one question open | All 34 programs give the right results with one and with two cores, and four images at 320 × 240 equal the simulator's. One of about 35 loads of the unit with one core was bad (ISS-055) |
+| 6. Board | **Done**, one question open | All 34 programs give the right results with one and with two cores, and all six shaders, by hand and compiled, draw the simulator's images at 320 × 240 with two cores. One of about 35 loads of the unit with one core was bad (ISS-055) |
 | 7. Reports and docs | **Done** | The results of version 1 stay in `docs/targets/ecp5/baseline/v1/` for comparison |
 
 ## 5. Version 1 against version 2
@@ -138,10 +138,12 @@ Cycles are estimates for one core (`just trace cost`), compared with version 1.
   Both compiled shaders still draw more than 250 images per second, and are faster than their versions by hand.
 - **The compiled `gradient` is about 10% slower at 320 × 240,** which the small images above do not show: 181,000 to 197,000
   cycles after 165,000 to 177,000. The compiler drew 16 pixels in each round for the sake of pairs, and that also
-  halved the work of the loop. It could do so again without pairs, if a shader ever needs it.
+  halved the work of the loop. Version 1 without that mode is estimated at 174,000 cycles instead of 154,000, and version 2
+  at 174,000. The mode could come back without pairs, if a shader ever needs it.
 - **It saved less hardware than hoped, because `PACK.f16` took the room.** In the netlists, the `f16` units of all 8 lanes
   went from about 9,700 to 6,000 LUTs. The 3 units per lane that turn a channel into a byte take about 3,500, which is 6% of
   everything. They make shaders by hand 5% to 10% faster. Making them smaller is the first place to look for more room.
 - **The gain is in simplicity:** the simulator, checker, traces and compiler have no register halves any more, and the
   compiler lost a whole pass and its 16-pixel mode.
-- **`histogram` with two cores** differs by several percent from run to run, so its +4.6% there says nothing.
+- **`histogram` with two cores** depends on how the additions of both cores meet. Five runs of version 2 took 14,149 to 14,801
+  cycles, and the one run of version 1 took 14,154. So it may be up to 5% slower, or not at all.
