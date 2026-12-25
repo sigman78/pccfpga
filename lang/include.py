@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from lang.source import CompileError, Source
-from lang.syntax import Function, Include, Module, parse
+from lang.syntax import Constant, Function, Include, Module, parse
 
 LIBRARY = Path(__file__).with_name("library")
 
@@ -15,13 +15,14 @@ def read(path: Path) -> Source:
 
 
 def whole(source: Source) -> Module:
-    """The tree of a file, with the functions of all files that it includes in front.
+    """The tree of a file, with what all files that it includes have in front.
 
     Each file counts once, however often it is included. So files may also include each other.
     """
     main = parse(source)
     seen = {Path(source.name).resolve()}
     functions: list[Function] = []
+    constants: list[Constant] = []
 
     def add(includes: tuple[Include, ...], user: Source) -> None:
         for include in includes:
@@ -34,11 +35,15 @@ def whole(source: Source) -> Module:
             add(part.includes, file)
             for item in (*part.parameters, *(f for f in part.functions if f.role)):
                 what = item.role if isinstance(item, Function) else "param"
-                raise CompileError(f"an included file has only functions, no `{what}`", item.at)
+                message = f"an included file has only functions and constants, no `{what}`"
+                raise CompileError(message, item.at)
             functions.extend(part.functions)
+            constants.extend(part.constants)
 
     add(main.includes, source)
-    return Module((*functions, *main.functions), main.parameters, main.includes)
+    functions += main.functions
+    constants += main.constants
+    return Module(tuple(functions), main.parameters, main.includes, tuple(constants))
 
 
 def _find(include: Include, user: Source) -> Path:

@@ -1,6 +1,9 @@
 // Looks up keys in a hash table with open addressing: `table` has pairs of a key and a number, and
 // the key 0 is an empty place.
 
+const EMPTY = 0_u32;
+const MISSING = 0xFFFFFFFF_u32;  // the result for a key that is not in the table
+
 // The end of MurmurHash3, which spreads every bit of the key.
 u32 mixed(u32 h) {
     h ^= h >> 16;
@@ -22,15 +25,15 @@ kernel void join(global u32 *keys, global u32 *table, u32 mask, global u32 *foun
             number = table[2 * at + 1];
             break;
         }
-        if (there == 0) {
-            number = 0xFFFFFFFF;
+        if (there == EMPTY) {
+            number = MISSING;
             break;
         }
         at = at + 1 & mask;
         steps++;
     }
     found[column] = number;
-    if (number == 0xFFFFFFFF) {
+    if (number == MISSING) {
         atomic_add(totals[0], 1);
     } else {
         atomic_add(totals[1], number);

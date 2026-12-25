@@ -135,6 +135,75 @@ def test_shader_parameters():
     assert set(simulate(s, 8, 8)[0]) == {10 - 98304 & 0xFFFFFFFF}
 
 
+# Constants --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "constants, text, type_, wanted",
+    [
+        ("const A = 3;", "A * 2", "u32", 6),
+        ("const A = 3;", "A * 1.5", "f16", 0x4480),  # exact, so it has the type that is needed
+        ("const A = 7 / 2;", "A * 2", "u32", 7),
+        ("const A = 3_i32;", "A - 4", "i32", 0xFFFFFFFF),  # the type of the literal
+        ("const i32 A = 3;", "A - 4", "i32", 0xFFFFFFFF),
+        ("const q16 A = 1.5;", "u32.bits(A)", "u32", 0x18000),
+        ("const bool A = 3 > 2;", "A ? 1 : 2", "u32", 1),
+        ("const B = 2 * A; const A = 4;", "A + B", "u32", 12),  # in any order, like functions
+        ("const f16 A = sin(0.25);", "A", "f16", 0x3C00),
+        ("const vec2 A = vec2(1.0, 2.0);", "A.y + dot(A, A)", "f16", 0x4700),
+        ("const vec3 A = vec3(1.0, 2.0, 3.0);", "A.zx.x", "f16", 0x4200),
+        ("const A = 3; u32 f(u32 A) { return A; }", "f(A + 1)", "u32", 4),  # a parameter hides it
+        ("const A = 3; const B = A; u32 f(u32 A) { return A + B; }", "f(1)", "u32", 4),
+        ("u32 f() { const A = 3; const u32 B = A + 1; return A * B; }", "f()", "u32", 12),
+        ("const A = 3; u32 f() { const A = 5; { const A = 7; } return A; }", "f()", "u32", 5),
+    ],
+)
+def test_constants(constants, text, type_, wanted):
+    """DEC-108"""
+    assert one(text, type_, constants) == wanted
+
+
+def test_a_constant_costs_as_much_as_its_literal():
+    named = shader(
+        "f16 a = x; for (i32 n = 0; n < N; n++) { const STEP = 0.5; a = a * STEP + W; }"
+        "return rainbow(a);",
+        "const N = 20; const W = width / 4;",
+    )
+    plain = shader("f16 a = x; for (i32 n = 0; n < 20; n++) a = a * 0.5 + 4; return rainbow(a);")
+    assert named.program(16, 8).words() == plain.program(16, 8).words()
+
+
+def test_a_shader_parameter_can_start_with_a_constant():
+    assert shader("return zoom;", "param u32 zoom = 2 * A; const A = 5;").parameters == (10,)
+
+
+@pytest.mark.parametrize(
+    "body, before, message",
+    [
+        ("A = 4; return 0;", "const A = 3;", "`A` cannot be changed"),
+        ("const A = 3; A++; return 0;", "", "`A` is constant and cannot be changed"),
+        ("while (true) { const A = 3; A++; } return 0;", "", "`A` is constant and cannot"),
+        ("return 0;", "const A = 3; const A = 4;", "there already is a `A`"),
+        ("return 0;", "const width = 3;", "there already is a `width`"),
+        ("return 0;", "param u32 A = 1; const A = 3;", "there already is a `A`"),
+        ("u32 A = 1; const A = 2; return 0;", "", "there already is a `A`"),
+        ("return A;", "const A = B; const B = A;", "the constant `A` needs its own value"),
+        ("return 0;", "const A = B;", "unknown name `B`"),  # also if nothing uses it
+        ("return 0;", "const A = time;", "the value of `A` is not constant"),
+        ("u32 b = 1; const A = b; return 0;", "", "`A` is constant, but `b` is a variable"),
+        ("vec2 b = vec2(x); const A = b.x; return 0;", "", "`b` is a variable"),
+        ("return 0;", "u32 f() { return 1; } const A = f();", "so it cannot call `f`"),
+        ("return 0;", "const i32 A = 1.5;", "1.5 is not an integer"),
+        ("return 0;", "const u32 A = 1.5_f16;", "`A` must be u32 but is f16"),
+        ("return A;", "const A = 3_i32;", "must be u32 but is i32"),
+        ("return 0;", "const A;", "expected `=`"),
+        ("return 0;", "const uniform u32 A = 1;", "expected a name"),
+    ],
+)
+def test_wrong_constants(body, before, message):
+    assert message in error(body, before)
+
+
 # Literals ---------------------------------------------------------------------------------------
 
 

@@ -1,5 +1,11 @@
-// The kernel of stress/sobel.py in the kernel language: finds edges in a 64 x 64 image. Each
-// workgroup of 16 x 4 threads does a tile of 16 x 16 pixels.
+// The kernel of stress/sobel.py in the kernel language: finds edges in an image. Each workgroup of
+// 16 x 4 threads does a tile.
+
+const SIZE = 64;         // width and height of the image
+const TILE = 16;         // and of a tile
+const SPAN = TILE + 2;   // a tile with a border of one pixel
+const THREADS = 64;      // of a workgroup
+const THREAD_ROWS = 4;
 
 q16 brightness(u32 color) {
     q16 light = q16.mul(i32(color & 255), 0.299_q24);
@@ -12,25 +18,25 @@ i32 level(q16 strength) {
 }
 
 kernel void sobel(global u32 *source, global u32 *result) {
-    shared q16 tile[18 * 18];  // with a border of one pixel
-    uniform i32 left = workgroup_x * 16;
-    uniform i32 top = workgroup_y * 16;
-    for (u32 n = u32(thread); n < 18 * 18; n += 64) {
-        i32 y = i32(n / 18);
-        i32 x = i32(n) - y * 18;
-        x = clamp(x + left - 1, 0, 63);
-        y = clamp(y + top - 1, 0, 63);
-        tile[n] = brightness(source[y * 64 + x]);
+    shared q16 tile[SPAN * SPAN];
+    uniform i32 left = workgroup_x * TILE;
+    uniform i32 top = workgroup_y * TILE;
+    for (u32 n = u32(thread); n < SPAN * SPAN; n += THREADS) {
+        i32 y = i32(n / SPAN);
+        i32 x = i32(n) - y * SPAN;
+        x = clamp(x + left - 1, 0, SIZE - 1);
+        y = clamp(y + top - 1, 0, SIZE - 1);
+        tile[n] = brightness(source[y * SIZE + x]);
     }
     barrier();
 
-    for (i32 line = 0; line < 16; line += 4) {  // 4 pixels for each thread
-        i32 at = (thread_y + line) * 18 + thread_x;
-        q16 falling = tile[at + 38] - tile[at];
-        q16 rising = tile[at + 2] - tile[at + 36];
-        q16 gx = abs((tile[at + 20] - tile[at + 18]) * 2_i32 + falling + rising);
-        q16 gy = abs((tile[at + 37] - tile[at + 1]) * 2_i32 + falling - rising);
-        result[(top + thread_y + line) * 64 + left + thread_x]
+    for (i32 line = 0; line < TILE; line += THREAD_ROWS) {
+        i32 at = (thread_y + line) * SPAN + thread_x;
+        q16 falling = tile[at + 2*SPAN + 2] - tile[at];
+        q16 rising = tile[at + 2] - tile[at + 2*SPAN];
+        q16 gx = abs((tile[at + SPAN + 2] - tile[at + SPAN]) * 2_i32 + falling + rising);
+        q16 gy = abs((tile[at + 2*SPAN + 1] - tile[at + 1]) * 2_i32 + falling - rising);
+        result[(top + thread_y + line) * SIZE + left + thread_x]
             = rgb8(level(gx + gy), level(gx), level(gy));
     }
 }

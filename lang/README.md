@@ -33,14 +33,19 @@ just compile stress/histogram.pcc                            the same for each k
 
 ## A kernel
 ```c
+const BINS = 256;
+const THREADS = 64;   // of a workgroup
+const PIXELS = 1024;  // for each workgroup
+
 kernel void count(global u8 *pixels, global u32 *bins) {
-    shared u32 mine[256];
-    for (i32 n = 0; n < 4; n++) mine[thread + 64 * n] = 0;
+    shared u32 mine[BINS];
+    for (i32 n = 0; n < BINS / THREADS; n++) mine[thread + THREADS * n] = 0;
     barrier();
-    for (i32 n = 0; n < 16; n++)
-        atomic_add(mine[pixels[workgroup_x * 1024 + 64 * n + thread]], 1);
+    for (i32 n = 0; n < PIXELS / THREADS; n++)
+        atomic_add(mine[pixels[workgroup_x * PIXELS + THREADS * n + thread]], 1);
     barrier();
-    for (i32 n = 0; n < 4; n++) atomic_add(bins[thread + 64 * n], mine[thread + 64 * n]);
+    for (i32 n = 0; n < BINS / THREADS; n++)
+        atomic_add(bins[thread + THREADS * n], mine[thread + THREADS * n]);
 }
 ```
 
@@ -131,6 +136,24 @@ while (count < 32) {
 - **Constants without a type are exact:** `1.0 / 3.0` is a third, and `7 / 2` is 3.5. They are rounded once, to the
   nearest value of the type they get. A fraction as an integer and a value out of range are errors.
 
+## Named constants
+```c
+const TILE = 16;                 // exact, like the literal 16: an i32, a u32 or an f16, as needed
+const THREADS = TILE * 4;        // computed from other constants
+const EMPTY = 0xFFFFFFFF_u32;    // a u32, from its literal
+const q24 FASTEST = 4.0;         // a q24, because it says so
+const vec3 TO_LIGHT = vec3(-0.48, 0.74, -0.47);
+```
+
+- **They stand** outside of functions, inside of them, or in an included file. Those outside may come in any order.
+- **The value** can use literals, other constants, operators and the built-in functions, but no variable and no function
+  of the program. In a pixel shader, it can also use `width` and `height`.
+- **They cost nothing:** the program is the same as with the number in its place. The size of a `shared` array can be one.
+- **Give a type** if a wrong use should be an error. Without one, a constant fits wherever its literal would.
+- **By convention,** names are in upper case. Name sizes, strides, fields of a record and special values. A 2 or a 1 that
+  is only arithmetic reads better as it is.
+- **A variable or parameter with the same name** hides a constant that stands outside of the function.
+
 ## Functions and other files
 ```c
 #include "shapes.pcc"      // next to this file
@@ -147,11 +170,11 @@ kernel void draw(global u32 *image, global u32 *bricks) {
   `uniform` in front of a parameter demands a value that is the same for all threads.
 - **There is no call at run time.** The compiler puts the body of a function in the place of each call. So a small function
   costs nothing, a large one that is called often makes the program long, and a function must not call itself.
-- **An included file** has only functions, and may include others. Each file counts once, however often it is included.
-- **Two functions must not have the same name,** in whatever files they are.
+- **An included file** has only functions and constants, and may include others. Each file counts once, however often it is included.
+- **Two functions must not have the same name,** in whatever files they are. Nor must two constants.
 - **Only what is called** ends up in the program. The compiler reports syntax errors in all of an included file, but other
   mistakes only in the functions that are used.
-- **There is no other preprocessor:** no `#define`, and no `#if`.
+- **There is no other preprocessor:** no `#if`, and `const` instead of `#define`.
 
 | Library | Functions |
 | :--- | :--- |

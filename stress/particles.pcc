@@ -3,6 +3,16 @@
 // Lengths are in pixels and times in steps. A position is q16 and a speed q24, so that slow
 // particles still move. Forces are f16, because they range over many powers of 2.
 
+const FASTEST = 4.0;     // so that one bounce in a step is enough
+const BOUNCE = -0.8;     // what a wall leaves of the speed
+const FLOOR = 0.9;       // and the rough floor of the speed along it
+const SOFTENING = 16.0;  // added to r^2, so that a force stays finite close to a center
+
+const HOTTEST = 1.2;  // the square of a speed. 40 times the largest one would not fit in q24
+const GAIN = 400.0;   // the light that makes a pixel half as bright as it can get
+const ATTRACTS = 0xFF60E0FF;  // colors of the centers
+const REPELS = 0xFFFF6060;
+
 // Turns around at a wall, where a particle also loses some speed. `lost` is negative.
 q24 bounce(q24 speed, q24 lost) { return speed * lost; }
 
@@ -24,8 +34,8 @@ kernel void move(global q16 *position, global q24 *speed, global f16 *inverse_ma
             uniform q16 center_y = center[2*n + 1];
             f16 to_x = f16(center_x - x);
             f16 to_y = f16(center_y - y);
-            // The force is strength / r^2. The 16 keeps it finite close to the center.
-            f16 inverse = rsq(fma(to_x, to_x, fma(to_y, to_y, 16.0)));
+            // The force is strength / r^2.
+            f16 inverse = rsq(fma(to_x, to_x, fma(to_y, to_y, SOFTENING)));
             f16 force = strength[n] * inverse * inverse;
             force_x = fma(to_x * inverse, force, force_x);
             force_y = fma(to_y * inverse, force, force_y);
@@ -33,24 +43,24 @@ kernel void move(global q16 *position, global q24 *speed, global f16 *inverse_ma
         // A heavy particle is slow to change its speed. Gravity pulls all of them alike.
         speed_x += q24(force_x * lightness) - speed_x * drag;
         speed_y += q24(force_y * lightness) - speed_y * drag + gravity;
-        speed_x = clamp(speed_x, -4.0, 4.0);  // so that one bounce in a step is enough
-        speed_y = clamp(speed_y, -4.0, 4.0);
+        speed_x = clamp(speed_x, -FASTEST, FASTEST);
+        speed_y = clamp(speed_y, -FASTEST, FASTEST);
         x += q16.rnd(speed_x);
         y += q16.rnd(speed_y);
         if (x < 1.0) {
             x = 2.0 - x;
-            speed_x = bounce(speed_x, -0.8);
+            speed_x = bounce(speed_x, BOUNCE);
         } else if (x > right) {
             x = right + right - x;
-            speed_x = bounce(speed_x, -0.8);
+            speed_x = bounce(speed_x, BOUNCE);
         }
         if (y < 1.0) {
             y = 2.0 - y;
-            speed_y = bounce(speed_y, -0.8);
+            speed_y = bounce(speed_y, BOUNCE);
         } else if (y > bottom) {
             y = bottom + bottom - y;
-            speed_y = bounce(speed_y, -0.8);
-            speed_x = speed_x * 0.9;  // the floor is rough
+            speed_y = bounce(speed_y, BOUNCE);
+            speed_x = speed_x * FLOOR;
         }
     }
     position[2*i] = x;
@@ -67,8 +77,7 @@ kernel void splat(global q16 *position, global q24 *speed, global u32 *light, i3
     q16 y = position[2*i + 1] - 0.5;
     q24 speed_x = speed[2*i];
     q24 speed_y = speed[2*i + 1];
-    // First the limit, because 40 times the largest square would not fit in q24.
-    u32 heat = u32(min(speed_x * speed_x + speed_y * speed_y, 1.2) * 40_i32);
+    u32 heat = u32(min(speed_x * speed_x + speed_y * speed_y, HOTTEST) * 40_i32);
     u32 red = 12 + heat;
     u32 green = 28;
     u32 blue = 60 - heat;
@@ -86,7 +95,7 @@ kernel void splat(global q16 *position, global q24 *speed, global u32 *light, i3
 // More light makes a pixel brighter, but never white at once.
 f16 exposed(u32 light, uniform f16 darkest) {
     f16 a = f16(light);
-    return a * rcp(a + 400.0) + darkest;
+    return a * rcp(a + GAIN) + darkest;
 }
 
 u32 faded(u32 light) { return min(light * 7 >> 3, 40000); }
@@ -104,7 +113,7 @@ kernel void show(global u32 *light, global u32 *image, global q16 *center,
         uniform q16 center_x = center[2*n];
         uniform q16 center_y = center[2*n + 1];
         i32 away = max(abs(i32(center_x) - column), abs(i32(center_y) - row));
-        if (away == 1) color = strength[n] > 0.0 ? 0xFF60E0FF : 0xFFFF6060;  // a small ring
+        if (away == 1) color = strength[n] > 0.0 ? ATTRACTS : REPELS;  // a small ring
     }
     image[i] = color;
     light[2*i] = faded(red) | faded(green) << 16;

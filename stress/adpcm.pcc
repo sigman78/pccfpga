@@ -1,3 +1,5 @@
+const LAST_STEP = 88;  // of the table `steps`
+
 // Decodes sound in the format IMA ADPCM. Each thread decodes a block of its own: a header with the
 // first sample and the index of the first step, and then two samples in each byte.
 kernel void adpcm(global i16 *headers, global u8 *codes, global i16 *steps, global i8 *changes,
@@ -17,7 +19,7 @@ kernel void adpcm(global i16 *headers, global u8 *codes, global i16 *steps, glob
         } else {
             value = min(value + difference, 32767);
         }
-        index = clamp(index + changes[code & 7], 0, 88);
+        index = clamp(index + changes[code & 7], 0, LAST_STEP);
         samples[column * length + n] = value;
     }
 }

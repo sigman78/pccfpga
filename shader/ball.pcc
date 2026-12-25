@@ -7,12 +7,17 @@
 // once. That is why they have a path of their own at the end, and why sums that depend on y only
 // stand in parentheses.
 
-vec3 to_light() { return vec3(-0.48, 0.74, -0.47); }
+const vec3 TO_LIGHT = vec3(-0.48, 0.74, -0.47);
+const HORIZON = -0.03;  // rays that go down more than this hit the floor
+const LIGHT = 0.95;     // the squares of the floor
+const DARK = 0.4;
+const SHADOW = 0.35;    // what is left of their light in the shadow
+const MIRROR = 0.7;     // and in the ball
 
 // Does the way from here to the light come closer than 1 to the center of the ball?
 // x, y and z are measured from that center.
 bool in_shadow(f16 x, f16 y, f16 z) {
-    f16 near = x * to_light().x + (z * to_light().z + y * to_light().y);
+    f16 near = x * TO_LIGHT.x + (z * TO_LIGHT.z + y * TO_LIGHT.y);
     return x*x + (z*z + (y*y - 1.0)) < near*near;
 }
 
@@ -54,30 +59,30 @@ pixel u32 ball(f16 x, f16 y) {
         vec3 to = normal * (2.0*depth) + vec3(x, y, 1.0);  // the reflection
         vec3 tint = vec3(0.1, 0.04, 0.14);
         vec3 color;
-        if (to.y < -0.03) {
+        if (to.y < HORIZON) {
             f16 t = (floor_y - normal.y) * rcp(to.y);
             vec2 floor_xz = to.xz * t + normal.xz;
-            f16 level = is_bright(floor_xz.x + center.x, floor_xz.y + center.z) ? 0.95 : 0.4;
-            if (in_shadow(floor_xz.x, floor_y, floor_xz.y)) level *= 0.35;
-            color = floor_color(level, 0.7, tint);
+            f16 level = is_bright(floor_xz.x + center.x, floor_xz.y + center.z) ? LIGHT : DARK;
+            if (in_shadow(floor_xz.x, floor_y, floor_xz.y)) level *= SHADOW;
+            color = floor_color(level, MIRROR, tint);
         } else {
-            color = sky_color(to.y, 0.7, tint);
+            color = sky_color(to.y, MIRROR, tint);
         }
-        f16 spot = max(dot(normal, to_light()), 0.0);  // where the ball mirrors the light
+        f16 spot = max(dot(normal, TO_LIGHT), 0.0);  // where the ball mirrors the light
         spot *= spot;
         spot *= spot;
         spot *= spot;
         return packed(spot * 0.5 + color);
     }
 
-    if (y < -0.03) {
+    if (y < HORIZON) {
         uniform f16 floor_z = -rcp(y);
         f16 floor_x = x * floor_z;
         // There are only four colors, so they are ready before the row starts.
         bool bright = is_bright(floor_x, floor_z);
-        u32 color = bright ? floor_pixel(0.95) : floor_pixel(0.4);
+        u32 color = bright ? floor_pixel(LIGHT) : floor_pixel(DARK);
         if (in_shadow(floor_x - center.x, floor_y, floor_z - center.z))
-            color = bright ? floor_pixel(0.95 * 0.35) : floor_pixel(0.4 * 0.35);
+            color = bright ? floor_pixel(LIGHT * SHADOW) : floor_pixel(DARK * SHADOW);
         return color;
     }
     return packed(sky_color(y, 1.0, vec3(0.0)));

@@ -1,15 +1,18 @@
 // z = z * z + c with a c that moves on a circle. The color tells how soon |z| gets larger than 2.
 
+const ROUNDS = 32;
+const PIXEL = 3.0 / height;  // the size of one: the image is 3 high
+
 pixel u32 julia(f16 x, f16 y) {
     uniform q24 real = q24(wave(0.03, 0.7885, 0.0, 0.25));
     uniform q24 imaginary = q24(wave(0.03, 0.7885, 0.0, 0.0));
     uniform q24 limit = real + 4.0;
-    uniform q24 step = 3.0 / height;  // of one pixel: f16 would be too coarse
-    q24 zx = column * step - (width - 1) / 2 * (3.0 / height);
-    q24 zy = row * -step + (height - 1) / 2 * (3.0 / height);
+    uniform q24 step = PIXEL;  // f16 would be too coarse
+    q24 zx = column * step - (width - 1) / 2 * PIXEL;
+    q24 zy = row * -step + (height - 1) / 2 * PIXEL;
 
     u32 count = 0;
-    while (count < 32) {
+    while (count < ROUNDS) {
         q24 xx = zx * zx + real;  // `real` costs nothing here, so the limit has it as well
         q24 yy = zy * zy;
         if (xx + yy > limit) break;
@@ -17,5 +20,5 @@ pixel u32 julia(f16 x, f16 y) {
         zx = xx - yy;
         count++;
     }
-    return palette(f16(count) * (1.0 / 32) + 0.5, 0.0, 0.08, 0.2);
+    return palette(f16(count) * (1.0 / ROUNDS) + 0.5, 0.0, 0.08, 0.2);
 }

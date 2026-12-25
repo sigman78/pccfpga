@@ -85,7 +85,8 @@ class CompiledKernel:
             "workgroup_height": special("bdim_y"),
         }
         functions = (*prelude().functions, *self.module.functions)
-        checker = Checker(Module(functions, ()), g, built_in)
+        constants = (*prelude().constants, *self.module.constants)
+        checker = Checker(Module(functions, (), (), constants), g, built_in)
         values: list[Result] = []
         for n, p in enumerate(entry.parameters):
             space, *rest = p.type.split()
@@ -99,7 +100,7 @@ class CompiledKernel:
                 values.append(g.word(n, p.type))
         checker.inline(entry, values, [p.at for p in entry.parameters])
         # What a file includes is checked only as far as it is used.
-        checker.unused(tuple(f for f in self.module.functions if f.at.source == self.source))
+        checker.unused(self.source)
         finish(program, g, checker, fast)
         return program, checker.shared_bytes
 

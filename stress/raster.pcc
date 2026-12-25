@@ -1,18 +1,39 @@
 // Draws flat triangles in tiles, with a depth test and a brightness that changes across each one.
 //
-// `binning` lists the triangles of each tile of 16 x 16 pixels, and `tile` draws a tile in LDS.
+// `binning` lists the triangles of each tile, and `tile` draws a tile in LDS.
 
-// Lists each triangle in the tiles that its box touches. A box has 4 bytes, in pixels.
+const WIDTH = 64;  // of the image
+const TILE_BITS = 4;
+const TILE = 1 << TILE_BITS;      // width and height of a tile
+const TILES = WIDTH / TILE;       // in a row of the image
+const THREAD_ROWS = 4;            // of a workgroup, which is as wide as a tile
+const THREADS = TILE * THREAD_ROWS;
+const ROUNDS = TILE / THREAD_ROWS;  // pixels for each thread
+
+const BOX = 4;  // bytes: left, top, right and bottom, in pixels
+
+// A record has A, B and C of five planes, which are three edges, the depth and the brightness, and
+// then a color.
+const RECORD = 16;
+const PLANE = 3;
+const DEPTH = 3 * PLANE;
+const LIGHT = 4 * PLANE;
+const COLOR = 5 * PLANE;
+
+const BACKGROUND = 0xFF281C14;
+const NOTHING = 0xFFFFFFFF;  // the key of a pixel without a triangle
+
+// Lists each triangle in the tiles that its box touches.
 kernel void binning(global u8 *boxes, global u32 *counts, global u32 *bins, i32 capacity) {
     i32 t = column;
     if (t >= capacity) return;
-    i32 left = i32(boxes[4*t] >> 4);
-    i32 top = i32(boxes[4*t + 1] >> 4);
-    i32 right = i32(boxes[4*t + 2] >> 4);
-    i32 bottom = i32(boxes[4*t + 3] >> 4);
+    i32 left = i32(boxes[BOX*t] >> TILE_BITS);
+    i32 top = i32(boxes[BOX*t + 1] >> TILE_BITS);
+    i32 right = i32(boxes[BOX*t + 2] >> TILE_BITS);
+    i32 bottom = i32(boxes[BOX*t + 3] >> TILE_BITS);
     for (i32 y = top; y <= bottom; y++) {
         for (i32 x = left; x <= right; x++) {
-            i32 bin = 4*y + x;
+            i32 bin = TILES*y + x;
             bins[bin * capacity + i32(atomic_add(counts[bin], 1))] = u32(t);
         }
     }
@@ -23,55 +44,55 @@ q16 along(global i32 *records, uniform i32 at, q16 x) {
     return q16.fma(q24.bits(records[at]), x, q16.bits(records[at + 2]));
 }
 
-// A record has 16 words: A, B and C of three edges, of the depth and of the brightness, then a color.
-// Each thread draws 4 pixels of a column.
+// Each thread draws some pixels of a column.
 kernel void tile(global i32 *records, global u32 *counts, global u32 *bins, i32 capacity,
                  global u32 *image, global u32 *keys) {
-    shared u32 colors[256];
-    shared u32 nearest_key[256];  // depth in the upper half, and then the number of the triangle
-    i32 mine = 16 * thread_y + thread_x;
-    for (i32 n = 0; n < 4; n++) {
-        colors[mine + 64*n] = 0xFF281C14;
-        nearest_key[mine + 64*n] = 0xFFFFFFFF;
+    shared u32 colors[TILE * TILE];
+    shared u32 nearest_key[TILE * TILE];  // depth in the upper half, then the triangle
+    i32 mine = TILE * thread_y + thread_x;
+    for (i32 n = 0; n < ROUNDS; n++) {
+        colors[mine + THREADS*n] = BACKGROUND;
+        nearest_key[mine + THREADS*n] = NOTHING;
     }
-    uniform i32 bin = 4 * workgroup_y + workgroup_x;
+    uniform i32 bin = TILES * workgroup_y + workgroup_x;
     uniform i32 listed = i32(counts[bin]);
     q16 x = q16(column) + 0.5;
-    i32 first_row = 16 * workgroup_y + thread_y;  // a tile has 16 rows, but only 4 rows of threads
+    i32 first_row = TILE * workgroup_y + thread_y;
     q16 first_y = q16(first_row) + 0.5;
     for (i32 n = 0; n < listed; n++) {
         uniform u32 t = bins[bin * capacity + n];
-        uniform i32 at = 16 * i32(t);
+        uniform i32 at = RECORD * i32(t);
         q16 edge0 = along(records, at, x);
-        q16 edge1 = along(records, at + 3, x);
-        q16 edge2 = along(records, at + 6, x);
-        q16 depth = along(records, at + 9, x);
-        q16 light = along(records, at + 12, x);
+        q16 edge1 = along(records, at + PLANE, x);
+        q16 edge2 = along(records, at + 2*PLANE, x);
+        q16 depth = along(records, at + DEPTH, x);
+        q16 light = along(records, at + LIGHT, x);
         uniform q24 down0 = q24.bits(records[at + 1]);
-        uniform q24 down1 = q24.bits(records[at + 4]);
-        uniform q24 down2 = q24.bits(records[at + 7]);
-        uniform q24 down_depth = q24.bits(records[at + 10]);
-        uniform q24 down_light = q24.bits(records[at + 13]);
-        uniform u32 color = u32.bits(records[at + 15]);
-        for (i32 line = 0; line < 4; line++) {
-            q16 y = first_y + q16(4 * line);
+        uniform q24 down1 = q24.bits(records[at + PLANE + 1]);
+        uniform q24 down2 = q24.bits(records[at + 2*PLANE + 1]);
+        uniform q24 down_depth = q24.bits(records[at + DEPTH + 1]);
+        uniform q24 down_light = q24.bits(records[at + LIGHT + 1]);
+        uniform u32 color = u32.bits(records[at + COLOR]);
+        for (i32 line = 0; line < ROUNDS; line++) {
+            q16 y = first_y + q16(THREAD_ROWS * line);
             if (q16.fma(down0, y, edge0) >= 0.0 && q16.fma(down1, y, edge1) >= 0.0
                 && q16.fma(down2, y, edge2) >= 0.0) {
                 u32 far = u32(i32(max(q16.fma(down_depth, y, depth), 0.0)));
                 u32 key = far << 16 | t;
-                if (key < nearest_key[mine + 64*line]) {
-                    nearest_key[mine + 64*line] = key;
+                if (key < nearest_key[mine + THREADS*line]) {
+                    nearest_key[mine + THREADS*line] = key;
                     q16 bright = q16.fma(down_light, y, light);
-                    colors[mine + 64*line] = rgb8(i32.mul.rnd(i32(color & 255), bright),
+                    colors[mine + THREADS*line] = rgb8(i32.mul.rnd(i32(color & 255), bright),
                                                   i32.mul.rnd(i32(color >> 8 & 255), bright),
                                                   i32.mul.rnd(i32(color >> 16 & 255), bright));
                 }
             }
         }
     }
-    for (i32 n = 0; n < 4; n++) {
-        i32 out = (first_row + 4*n) * 64 + column;
-        image[out] = colors[mine + 64*n];
+    for (i32 n = 0; n < ROUNDS; n++) {
+        i32 out = (first_row + THREAD_ROWS*n) * WIDTH + column;
+        image[out] = colors[mine + THREADS*n];
     }
-    for (i32 n = 0; n < 4; n++) keys[(first_row + 4*n) * 64 + column] = nearest_key[mine + 64*n];
+    for (i32 n = 0; n < ROUNDS; n++)
+        keys[(first_row + THREAD_ROWS*n) * WIDTH + column] = nearest_key[mine + THREADS*n];
 }

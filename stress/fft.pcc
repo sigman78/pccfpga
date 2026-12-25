@@ -1,4 +1,9 @@
-// The spectrum of a sound: 256 samples at a time, each time half of them new.
+// The spectrum of a sound: a piece of it at a time, each time with half of the samples new.
+
+const PIECE = 256;        // samples
+const HALF = PIECE / 2;   // also the frequencies in a spectrum
+const PIECE_BITS = 8;     // PIECE is 1 << PIECE_BITS
+const THREADS = 64;       // of a workgroup. Each combines 4 points in a pass
 
 // a * b for complex numbers
 vec2 times(vec2 a, vec2 b) {
@@ -10,65 +15,67 @@ f16 power(f16 real, f16 imaginary) { return fma(real, real, imaginary * imaginar
 // The bits of an f16 rise like its logarithm: 8 levels for each factor of 2.
 u32 level(f16 a) { return u32.bits(a) >> 7; }
 
-// Each workgroup of 64 threads transforms two pieces of the sound at once, as the real and the
-// imaginary part. `turns[n]` is exp(-2 pi i n / 256).
+// Each workgroup transforms two pieces of the sound at once, as the real and the
+// imaginary part. `turns[n]` is exp(-2 pi i n / PIECE).
 kernel void spectrum(global i16 *samples, global u32 *turns, global u8 *levels) {
-    shared u32 points[512];  // the numbers before and after a pass, which take turns
+    shared u32 points[2 * PIECE];  // the numbers before and after a pass, which take turns
     i32 piece = 2 * workgroup_x;
-    for (i32 n = thread; n < 256; n += 64) {
+    for (i32 n = thread; n < PIECE; n += THREADS) {
         // As q16, a sample is between -0.5 and 0.5.
         f16 window = fma(unpack_f16(turns[n]).x, -0.5, 0.5);
-        f16 first = f16(q16.bits(samples[128 * piece + n]));
-        f16 second = f16(q16.bits(samples[128 * piece + 128 + n]));
+        f16 first = f16(q16.bits(samples[HALF * piece + n]));
+        f16 second = f16(q16.bits(samples[HALF * piece + HALF + n]));
         points[n] = pack_f16(first * window, second * window);
     }
 
     // Four passes. Each thread combines 4 points, which come from transforms of `step` points.
     i32 from = 0;
-    for (i32 bits = 0; bits < 8; bits += 2) {
+    for (i32 bits = 0; bits < PIECE_BITS; bits += 2) {
         barrier();
         i32 step = 1_i32 << bits;
         i32 place = thread & (step - 1);
-        i32 turn = place << (6 - bits);
+        i32 turn = place << (PIECE_BITS - 2 - bits);
         vec2 a = unpack_f16(points[from + thread]);
-        vec2 b = times(unpack_f16(points[from + thread + 64]), unpack_f16(turns[turn]));
-        vec2 c = times(unpack_f16(points[from + thread + 128]), unpack_f16(turns[2 * turn]));
-        vec2 d = times(unpack_f16(points[from + thread + 192]), unpack_f16(turns[3 * turn]));
+        vec2 b = times(unpack_f16(points[from + thread + THREADS]), unpack_f16(turns[turn]));
+        vec2 c = times(unpack_f16(points[from + thread + 2*THREADS]), unpack_f16(turns[2 * turn]));
+        vec2 d = times(unpack_f16(points[from + thread + 3*THREADS]), unpack_f16(turns[3 * turn]));
         vec2 even = a + c;
         vec2 odd = b + d;
         vec2 even_less = a - c;
         vec2 odd_less = b - d;
-        i32 to = (256 - from) + (thread - place) * 4 + place;
+        i32 to = (PIECE - from) + (thread - place) * 4 + place;
         points[to] = pack_f16(even.x + odd.x, even.y + odd.y);
         points[to + step] = pack_f16(even_less.x + odd_less.y, even_less.y - odd_less.x);
         points[to + 2 * step] = pack_f16(even.x - odd.x, even.y - odd.y);
         points[to + 3 * step] = pack_f16(even_less.x - odd_less.y, even_less.y + odd_less.x);
-        from = 256 - from;
+        from = PIECE - from;
     }
     barrier();
 
     // The spectrum of a real signal is symmetric, and this takes the two apart.
-    for (i32 n = thread; n < 128; n += 64) {
+    for (i32 n = thread; n < HALF; n += THREADS) {
         vec2 a = unpack_f16(points[n]);
-        vec2 b = unpack_f16(points[(256 - n) & 255]);
-        levels[128 * piece + n] = level(power(a.x + b.x, a.y - b.y));
-        levels[128 * piece + 128 + n] = level(power(a.y + b.y, a.x - b.x));
+        vec2 b = unpack_f16(points[(PIECE - n) & (PIECE - 1)]);
+        levels[HALF * piece + n] = level(power(a.x + b.x, a.y - b.y));
+        levels[HALF * piece + HALF + n] = level(power(a.y + b.y, a.x - b.x));
     }
 }
+
+const CLOSE = 32;  // levels: a factor of 16
 
 // For each piece: the loudest frequency, its level, and how many come close to it.
 kernel void loudest(global u8 *levels, global u32 *found) {
     u32 best = 0;
     i32 place = 0;
-    for (i32 n = 1; n < 128; n++) {
-        u32 now = levels[128 * column + n];
+    for (i32 n = 1; n < HALF; n++) {
+        u32 now = levels[HALF * column + n];
         if (now > best) {
             best = now;
             place = n;
         }
     }
     i32 close = 0;
-    for (i32 n = 1; n < 128; n++)
-        if (levels[128 * column + n] + 32 > best) close++;
+    for (i32 n = 1; n < HALF; n++)
+        if (levels[HALF * column + n] + CLOSE > best) close++;
     found[column] = u32.bits(place) | best << 8 | u32.bits(close) << 16;
 }

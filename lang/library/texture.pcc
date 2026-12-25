@@ -3,9 +3,10 @@
 
 // Mixes two colors, two channels at a time. `part` goes from 0 for `a` to 256 for `b`.
 u32 mix_colors(u32 a, u32 b, u32 part) {
-    u32 even = (a & 0x00FF00FF) * (256 - part) + (b & 0x00FF00FF) * part;
-    u32 odd = (a >> 8 & 0x00FF00FF) * (256 - part) + (b >> 8 & 0x00FF00FF) * part;
-    return (even >> 8 & 0x00FF00FF) | (odd & 0xFF00FF00);
+    const EVEN = 0x00FF00FF;  // the channels in the bytes 0 and 2
+    u32 even = (a & EVEN) * (256 - part) + (b & EVEN) * part;
+    u32 odd = (a >> 8 & EVEN) * (256 - part) + (b >> 8 & EVEN) * part;
+    return (even >> 8 & EVEN) | (odd & 0xFF00FF00);
 }
 
 // The color at (u, v), where 1 is the size of the image. It has `size` x `size` pixels, a power of

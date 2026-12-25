@@ -18,12 +18,13 @@ from sim import f16
 from sim.asm import Program
 
 PRELUDE = Path(__file__).with_name("prelude.pcc")
+PRELUDE_SOURCE = Source(PRELUDE.name, PRELUDE.read_text(encoding="utf-8"))
 PARAMETERS = 64 - FIXED  # words of CONST that are left
 
 
 @lru_cache
 def prelude() -> Module:
-    return parse(Source(PRELUDE.name, PRELUDE.read_text(encoding="utf-8")))
+    return parse(PRELUDE_SOURCE)
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,7 @@ class CompiledShader:
     @cached_property
     def parameters(self) -> tuple[int, ...]:
         """The first values of the shader parameters, as words."""
-        checker = Checker(Module((), ()), Graph(), {})
+        checker = Checker(Module((), (), (), self.module.constants), Graph(), {})
         words = []
         for p in self.module.parameters:
             value = checker.typed(checker.expression(p.value), p.type, p.value.at, f"`{p.name}`")
@@ -130,7 +131,8 @@ class CompiledShader:
             index += len(values)
             built_in[p.name] = Vector(tuple(values)) if p.type in VECTORS else values[0]
         functions = (*prelude().functions, *self.module.functions)
-        checker = Checker(Module(functions, ()), g, built_in)
+        constants = (*prelude().constants, *self.module.constants)
+        checker = Checker(Module(functions, (), (), constants), g, built_in)
         y = _scaled(
             checker,
             g.convert(built_in["row"], "f16"),
@@ -142,8 +144,7 @@ class CompiledShader:
         x = _scaled(checker, number, Fraction(1, height), Fraction(1 - width, 2 * height))
         color = checker.inline(entry, [x, y], [p.at for p in entry.parameters])
         # What a file includes is checked only as far as it is used.
-        own = [f for f in self.module.functions if f.at.source == self.source]
-        checker.unused((*prelude().functions, *own))
+        checker.unused(PRELUDE_SOURCE, self.source)
 
         g.at = None  # the rest belongs to no line
         g.value("ST", "none", address, offset, color, mods=("b32", "glob"), imm=0)

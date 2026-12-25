@@ -1,7 +1,12 @@
 // Flies through an endless lattice of balls, one step at a time along each ray.
 //
-// The pattern repeats every 2 units. Positions are q24 with 128 for 1 unit, so they wrap around
+// The pattern repeats every 2 units. Positions are q24 with UNIT for 1 unit, so they wrap around
 // exactly there, and nothing has to cut them off. The middle of a ball is at 0.
+
+const UNIT = 128.0;
+const RADIUS = 0.45 * UNIT;
+const CLOSE = 0.02 * UNIT;  // near enough to count as a hit
+const STEPS = 20;
 
 pixel u32 lattice(f16 x, f16 y) {
     f16 way_x = x + wave(0.04, 0.35, 0.0, 0.0);
@@ -11,18 +16,18 @@ pixel u32 lattice(f16 x, f16 y) {
     q24 ray_y = q24(way_y * inverse);
     q24 ray_z = q24(0.894427191 * inverse);
     // The camera starts between the balls and moves by half a unit per second.
-    uniform q24 start = -128.0;
+    uniform q24 start = -UNIT;
     uniform q24 start_z = q24.bits(u32.bits(time) << 14) + start;
 
-    q16 travelled = 0.0;  // also with 128 for 1 unit
+    q16 travelled = 0.0;  // also with UNIT for 1 unit
     u32 count = 0;
-    while (count < 20) {
+    while (count < STEPS) {
         f16 dx = f16(q24.fma.rnd(ray_x, travelled, start));
         f16 dy = f16(q24.fma.rnd(ray_y, travelled, start));
         f16 dz = f16(q24.fma.rnd(ray_z, travelled, start_z));
         f16 square = dz*dz + (dy*dy + dx*dx);  // at most 3 * 128 * 128, which f16 can hold
-        f16 gap = square * rsq(square) - 0.45 * 128;
-        if (gap <= 0.02 * 128) break;
+        f16 gap = square * rsq(square) - RADIUS;
+        if (gap <= CLOSE) break;
         travelled += q16(gap);
         count++;
     }

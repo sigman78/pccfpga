@@ -53,6 +53,15 @@ def test_an_included_function_is_like_one_in_the_file(files):
     assert [f.name for f in whole(read(split)).functions] == ["triple", "double_", "test"]
 
 
+def test_constants_of_an_included_file(files):
+    path = files(main=f'#include "a.pcc"\nconst B = 2 * A;\n{MAIN % "B"}', a="const A = 3;")
+    assert words(path) == words(files(alone=MAIN % "6"))
+    files(a="const A = 3; const B = 4;")
+    assert "main.pcc:2:7: there already is a `B`" in error(path)
+    files(a="const A = 3; const C = none;")  # nobody uses it
+    assert words(path) == words(files(alone=MAIN % "6"))
+
+
 def test_a_shader_can_include(files):
     path = files(
         main='#include "a.pcc"\npixel u32 test(f16 x, f16 y) { return blue(); }',
@@ -87,8 +96,8 @@ def test_what_nobody_uses_of_an_included_file_costs_nothing(files):
         ("#include <none.pcc>", "the library has no `none.pcc`, but: reciprocal.pcc, texture.pcc"),
         ("#include none.pcc", 'write #include "file.pcc"'),
         ("#define A 1", "unknown sign"),
-        ('#include "entry.pcc"', "an included file has only functions, no `kernel`"),
-        ('#include "value.pcc"', "an included file has only functions, no `param`"),
+        ('#include "entry.pcc"', "an included file has only functions and constants, no `kernel`"),
+        ('#include "value.pcc"', "an included file has only functions and constants, no `param`"),
         ("kernel void a() { #include <texture.pcc>\n }", "but found"),
     ],
 )

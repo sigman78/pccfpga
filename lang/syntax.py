@@ -12,7 +12,18 @@ SMALL = ("u8", "i8", "u16", "i16")  # elements of an array only
 SPACES = ("global", "shared")
 FLOW = {"if", "else", "for", "while", "do", "break", "continue", "return"}
 NEVER = {"goto", "switch", "struct", "float", "double", "int", "unsigned"}
-KEYWORDS = {"uniform", "varying", "param", "pixel", "kernel", "void", "bool", "true", "false"}
+KEYWORDS = {
+    "const",
+    "uniform",
+    "varying",
+    "param",
+    "pixel",
+    "kernel",
+    "void",
+    "bool",
+    "true",
+    "false",
+}
 KEYWORDS |= {*TYPES, *VECTORS, *FLOW, *SMALL, *SPACES, *NEVER}
 # From loose to tight, as in C
 BINARY = [
@@ -134,6 +145,16 @@ class Variable:
 
 
 @dataclass(frozen=True)
+class Constant:
+    """`const name = value;`, or with a type in front of the name."""
+
+    at: Position
+    type: str | None
+    name: str
+    value: Expression
+
+
+@dataclass(frozen=True)
 class Assign:
     """`name = value`. `which` has the numbers of the elements, if not all of a vector change."""
 
@@ -202,7 +223,8 @@ class Jump:
     kind: str  # break or continue
 
 
-Statement = Call | Store | Array | Variable | Assign | Return | Block | Condition | Repeat | Jump
+Statement = Call | Store | Array | Variable | Constant | Assign | Return | Block
+Statement |= Condition | Repeat | Jump
 
 
 @dataclass(frozen=True)
@@ -229,6 +251,7 @@ class Module:
     functions: tuple[Function, ...]
     parameters: tuple[Variable, ...]
     includes: tuple[Include, ...] = ()
+    constants: tuple[Constant, ...] = ()
 
 
 def tokens(source: Source) -> list[Token]:
@@ -320,10 +343,13 @@ class Parser:
     # Declarations -------------------------------------------------------------------------------
 
     def module(self) -> Module:
-        functions, parameters, includes = [], [], []
+        functions, parameters, includes, constants = [], [], [], []
         while self.next.kind != "end":
             if self.next.kind == "include":
                 includes.append(_include(self.advance()))
+            elif self.accept("const"):
+                constants.append(self.constant())
+                self.expect(";")
             elif self.accept("param"):
                 kind, name = self.type(), self.name("a name")
                 self.expect("=")
@@ -331,7 +357,14 @@ class Parser:
                 self.expect(";")
             else:
                 functions.append(self.function())
-        return Module(tuple(functions), tuple(parameters), tuple(includes))
+        return Module(tuple(functions), tuple(parameters), tuple(includes), tuple(constants))
+
+    def constant(self) -> Constant:
+        """What follows `const`. Without a type, it has that of its value."""
+        kind = self.type() if self.next.text in (*TYPES, "bool", *VECTORS) else None
+        name = self.name("a name")
+        self.expect("=")
+        return Constant(name.at, kind, name.text, self.expression())
 
     def function(self) -> Function:
         special = self.accept("pixel", "kernel")
@@ -363,6 +396,8 @@ class Parser:
             found = Return(token.at, None if self.next.text == ";" else self.expression())
         elif token := self.accept("break", "continue"):
             found = Jump(token.at, token.text)
+        elif self.accept("const"):
+            found = self.constant()
         elif self.accept("shared"):
             element, name = self.element(), self.name("a name")
             self.expect("[")

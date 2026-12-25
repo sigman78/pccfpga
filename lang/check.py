@@ -26,7 +26,7 @@ from lang.ir import (
     machine,
     walk,
 )
-from lang.source import CompileError, Position
+from lang.source import CompileError, Position, Source
 from lang.syntax import (
     VECTORS,
     Assign,
@@ -66,6 +66,7 @@ class Local:
     uniform: bool
     value: Value | None = None
     parts: tuple["Local", ...] = ()  # one for each element of a vector, which has no value itself
+    constant: bool = False  # its value may also be a Fraction or a whole vector
 
     @classmethod
     def new(cls, name: str, type_: str, uniform: bool) -> "Local":
@@ -170,6 +171,13 @@ class Checker:
         self.promises: list[Promise] = []
         self.shared_bytes = 0  # of all arrays in LDS
         self.spare: list[Block] = []  # code that never runs, but must be correct
+        self.source_constants: dict[str, syntax.Constant] = {}  # those outside of functions
+        self.constants: dict[str, Result] = {}  # the values of those that were needed so far
+        self.finding: list[str] = []  # constants whose values are being computed
+        for constant in module.constants:
+            if constant.name in self.source_constants or constant.name in built_in:
+                raise self.error(f"there already is a `{constant.name}`", constant.at)
+            self.source_constants[constant.name] = constant
         for function in module.functions:
             if function.name in self.functions or function.name in BUILT_IN:
                 known = self.functions.get(function.name)
@@ -205,6 +213,32 @@ class Checker:
         if value and not bits & (0x7FFF if type_ == "f16" else -1):
             raise self.error(f"{show(value)} would become 0 in {type_}", at)
         return bits
+
+    def constant(self, node: syntax.Constant) -> Result:
+        """The value of `const`: exact if nothing gives it a type."""
+        if node.name in self.finding:
+            raise self.error(f"the constant `{node.name}` needs its own value", node.at)
+        self.finding.append(node.name)
+        old = self.into(Block())
+        value = self.expression(node.value)
+        if node.type:
+            value = self.typed(value, node.type, node.value.at, f"`{node.name}`")
+        self.into(old)
+        self.finding.pop()
+        for part in getattr(value, "values", (value,)):
+            if not isinstance(part, Fraction) and not (
+                isinstance(part, Value) and part.op == "CONST"
+            ):
+                raise self.error(f"the value of `{node.name}` is not constant", node.value.at)
+        return value
+
+    def source_constant(self, name: str) -> Result:
+        """A constant outside of functions, which cannot see the names inside of one."""
+        if name not in self.constants:
+            outer, self.names = self.names, []
+            self.constants[name] = self.constant(self.source_constants[name])
+            self.names = outer
+        return self.constants[name]
 
     def typed(self, value: Result, type_: str, at: Position, what: str = "this") -> Value:
         """`value` where `type_` is needed. Only constants without a type adapt."""
@@ -434,20 +468,24 @@ class Checker:
         return self.graph.value("SEL", a.type, a, b, condition, mods=(machine(a.type),))
 
     def read(self, node: Name) -> Result:
-        for names in reversed(self.names):
-            if local := names.get(node.name):
-                if any(part.value is None for part in local.single):
-                    raise self.error(f"`{node.name}` has no value yet on some way here", node.at)
-                if local.parts:
-                    return Vector(tuple(part.value for part in local.parts))
-                return local.value
+        if local := self.find(node.name):
+            if self.finding and not local.constant:
+                message = f"`{self.finding[-1]}` is constant, but `{node.name}` is a variable"
+                raise self.error(message, node.at)
+            if any(part.value is None for part in local.single):
+                raise self.error(f"`{node.name}` has no value yet on some way here", node.at)
+            if local.parts:
+                return Vector(tuple(part.value for part in local.parts))
+            return local.value
+        if node.name in self.source_constants:
+            return self.source_constant(node.name)
         if node.name in self.built_in:
             return self.built_in[node.name]
         raise self.error(f"unknown name `{node.name}`", node.at)
 
     def elements(self, node: syntax.Elements) -> Result:
         local = self.find(node.value.name) if isinstance(node.value, Name) else None
-        if local and local.parts:  # the other elements may have no value yet
+        if local and local.parts and not self.finding:  # the other elements may have no value yet
             self.count_elements(node, len(local.parts))
             values = [local.parts[n].value for n in node.which]
             if None in values:
@@ -675,6 +713,9 @@ class Checker:
             return self.type_call(node)
         if node.name in VECTORS:
             return self.vector(node)
+        if self.finding and node.name not in BUILT_IN:
+            message = f"`{self.finding[-1]}` is constant, so it cannot call `{node.name}`"
+            raise self.error(message, node.at)
         if node.name == "atomic_add":
             return self.atomic_add(node)
         if node.name == "barrier":
@@ -895,6 +936,13 @@ class Checker:
                 self.array(node)
             case syntax.Variable():
                 self.declare(node)
+            case syntax.Constant():
+                if node.name in self.names[-1]:
+                    raise self.error(f"there already is a `{node.name}`", node.at)
+                value = self.constant(node)
+                type_ = "" if isinstance(value, Fraction) else value.type
+                local = Local(node.name, type_, True, value, constant=True)
+                self.names[-1][node.name] = local
             case syntax.Condition():
                 self.if_(node)
             case syntax.Repeat():
@@ -1048,9 +1096,11 @@ class Checker:
     def assign(self, node: Assign) -> None:
         local = self.find(node.name)
         if local is None:
-            known = node.name in self.built_in
+            known = node.name in self.built_in or node.name in self.source_constants
             why = "cannot be changed" if known else "is not a variable"
             raise self.error(f"`{node.name}` {why}", node.at)
+        if local.constant:
+            raise self.error(f"`{node.name}` is constant and cannot be changed", node.at)
         if local.type.endswith("*"):
             raise self.error("an array cannot be changed, only its elements", node.at)
         at = node.value.at
@@ -1124,10 +1174,14 @@ class Checker:
         mods = ("i32", "rnd") if rnd else ("i32",)
         return self.graph.value("FMA", type_, a, b, c, mods=mods, imm=shift)
 
-    def unused(self, functions: tuple[Function, ...]) -> None:
-        """Check those of these functions that nothing calls, with made-up arguments."""
-        for function in functions:
-            if function.name not in self.used and not function.role:
+    def unused(self, *sources: Source) -> None:
+        """Check what these files have but nothing uses. Functions get made-up arguments."""
+        for constant in self.source_constants.values():
+            if constant.at.source in sources:
+                self.source_constant(constant.name)
+        for function in self.functions.values():
+            own = function.at.source in sources
+            if own and function.name not in self.used and not function.role:
                 values = []
                 for n, p in enumerate(function.parameters):
                     if p.type.endswith("*"):

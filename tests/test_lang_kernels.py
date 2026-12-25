@@ -307,6 +307,14 @@ def test_mistakes(body, message):
     assert message in error(body)
 
 
+def test_the_size_of_a_shared_array_can_be_a_constant():
+    before = "const N = 4; const u32 M = 2 * N;"
+    k = kernel("shared u32 a[M + 1]; a[M] = 1; barrier(); out[0] = a[M];", before=before)
+    assert k.lds_bytes == 36
+    assert "`atomic_add`" in error("const A = atomic_add(out[0], 1);")
+    assert "`out` is a variable" in error("const A = out[0];")
+
+
 def test_mistakes_in_a_file():
     assert "must be declared in a kernel" in error("f();", before="void f() { shared u32 a[4]; }")
     assert "`f` gives no value" in error("u32 a = f();", before="void f() { }")
@@ -337,7 +345,7 @@ def test_a_barrier_in_a_loop_of_all_threads():
 def test_the_listing_of_a_kernel():
     text = kernel_listing(load("stress/histogram.pcc", "count"))
     assert "1024 bytes of LDS" in text and "arguments: pixels, bins" in text
-    assert "histogram.pcc:7: barrier();" in text
+    assert "histogram.pcc:11: barrier();" in text
 
 
 # What the compiler makes of loops and conditions -------------------------------------------------
