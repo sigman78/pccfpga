@@ -3,8 +3,8 @@
 // Every instruction passes the same stages, so results leave in the order of issue. Only accesses to
 // memory finish later, in cycles in which no other instruction writes (rtl/lsu.sv).
 //
-//   select  a warp that can fetch                    read1  read the register files
-//   fetch   read the word at its pc                  read2  read predicates, select the operands
+//   select  a warp that can fetch                    read1  read the registers and predicates
+//   fetch   read the word at its pc                  read2  select the operands
 //   word    register behind the instruction memory   x1     add, shift, multiply, resolve branches
 //   decode  what the instruction does                x2     address to memory; x2 to x5 finish what
 //   enter   put it into the scoreboard                      takes longer (rtl/execute_lane.sv)
