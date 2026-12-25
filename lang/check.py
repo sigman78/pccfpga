@@ -139,6 +139,7 @@ class Vector:
     """
 
     values: tuple[Value, ...]
+    written: tuple["Result", ...] = ()  # what `ivec2(a, b)` got, where 1 is still a plain number
 
     @property
     def type(self) -> str:
@@ -532,6 +533,8 @@ class Checker:
                 message = f"this array takes a position, such as [{POSITION}(x, y)]"
                 raise self.error(message, node.index.at)
             self.graph.at = node.at
+            for value, length in zip(index.written, reversed(array.lengths), strict=False):
+                self.inside(value, length, node.index.at)
             x, y = index.values
             element = self.flat(y, array.lengths[1], x, node.at)
             return replace(array, lengths=(), row=element, image=False)
@@ -1027,19 +1030,21 @@ class Checker:
 
     def vector(self, node: Call) -> Vector:
         """`vec3(a, b, c)`, `vec3(a.xy, b)`, or `vec3(a)` with the same number three times."""
-        count, values = VECTORS[node.name], []
+        count, values, written = VECTORS[node.name], [], []
         type_ = "i32" if node.name == POSITION else "f16"
         for argument in node.arguments:
             value = self.expression(argument)
             if isinstance(value, Vector):
                 values += [self.typed(v, type_, argument.at) for v in value.values]
+                written += value.written or value.values
             else:
+                written.append(value)
                 values.append(self.typed(value, type_, argument.at))
         if len(values) == 1 and len(node.arguments) == 1:
-            values *= count
+            values, written = values * count, written * count
         if len(values) != count:
             raise self.error(f"{node.name} needs {count} numbers, not {len(values)}", node.at)
-        return Vector(tuple(values))
+        return Vector(tuple(values), tuple(written))
 
     def numbers(self, node: Call) -> list[Result]:
         """The arguments of a function that takes no bool."""
@@ -1288,7 +1293,7 @@ class Checker:
         step: Fraction,
         body: syntax.Block,
     ) -> syntax.Repeat:
-        """A loop from `start` to `end`. Its shape is that of `for (...; n < end; n += step)`.
+        """A loop from `start` to `end`. Its shape is that of `while (n < end) { ...; n += step; }`.
 
         The counter could wrap around if it steps over an end that is close to the largest number.
         If that is not known to be impossible, the distance to the end is tested instead.
@@ -1418,7 +1423,7 @@ class Checker:
         """A loop. The condition is tested at the end of each round, and once before the first."""
         if self.graph.fast and self.unroll(node):
             return
-        test_first = node.first and node.condition is not None
+        test_first = node.first
         if test_first:
             found: list[Value] = []
             self.apart(lambda: found.append(self.condition(node.condition)))
@@ -1431,7 +1436,7 @@ class Checker:
 
     def unroll(self, node: syntax.Repeat) -> bool:
         """Write the rounds one after the other, if they are few and small. Else change nothing."""
-        if node.condition is None or node.again:
+        if node.again:
             return False
         block, state, count = self.graph.block, self.state(), len(self.graph.block.items)
         exits = [len(s.exits) for s in self.opened()]
@@ -1504,7 +1509,7 @@ class Checker:
                 self.leave_unless(node.again, around)
             if node.step:
                 self.assign(node.step)
-            if node.condition is not None and not node.again:
+            if not node.again:
                 self.leave_unless(node.condition, around)
         if self.dead is None:
             end.moves = [(phi, local.value) for local, phi in phis if local.value is not None]

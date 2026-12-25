@@ -1,9 +1,9 @@
 # Proposal: Arrays with a shape, and loops without counting
 
 Issue: ISS-057.
-Status: the user decided the direction on 2026-12-25 (section 9). Steps 1 to 5 are built: arrays with a
-shape (DEC-110), loops over ranges and arrays (DEC-114), `share` (DEC-115), records (DEC-111), and the check of each access
-in the simulator (DEC-116).
+Status: closed. The user decided the direction on 2026-12-25 (section 9), and all six steps are built: arrays with a shape
+(DEC-110), records (DEC-111), loops over ranges and arrays (DEC-114), `share` (DEC-115), the check of each access in the
+simulator, as an option (DEC-116), and the removal of `*` and the `for` of C (DEC-117).
 Section 2 counts the kernels as they were before it.
 
 **Goal:** a kernel says once how large its arrays are. The compiler then computes the offsets, runs the loops and finds

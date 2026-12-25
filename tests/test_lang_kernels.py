@@ -24,13 +24,13 @@ THREADS = 64
 
 
 def kernel(
-    body: str, parameters: str = "global u32 *out", before: str = "", size: str = ""
+    body: str, parameters: str = "global u32 out[]", before: str = "", size: str = ""
 ) -> CompiledKernel:
     text = f"{before}\nkernel{size} void test({parameters}) {{ {body} }}"
     return CompiledKernel(Source("test.pcc", text), "test")
 
 
-def error(body: str, parameters: str = "global u32 *out", before: str = "", size: str = "") -> str:
+def error(body: str, parameters: str = "global u32 out[]", before: str = "", size: str = "") -> str:
     with pytest.raises(CompileError) as e:
         kernel(body, parameters, before, size).program()
     return str(e.value)
@@ -43,7 +43,7 @@ def output(
     body: str, *data: np.ndarray, parameters: str = "", before: str = "", size: str = ""
 ) -> list[int]:
     """What 64 threads write into `out`. The program and the tree must agree about all memory."""
-    k = kernel(f"{INDEX} {body}", "global u32 *out" + parameters, before, size)
+    k = kernel(f"{INDEX} {body}", "global u32 out[]" + parameters, before, size)
     every_access_has_its_array(k)
 
     def buffers(memory: Memory) -> list[int]:
@@ -123,7 +123,7 @@ def test_elements(element, dtype, value):
         data &= 0x3FFF  # no NaN
     copy = np.zeros(THREADS, dtype)
     body = f"{value} a = data[i]; copy[63 - i] = a; out[i] = u32.bits(a);"
-    parameters = f", global {element} *data, global {element} *copy"
+    parameters = f", global {element} data[], global {element} copy[]"
     found = output(body, data, copy, parameters=parameters)
     assert found == [int(n) & 0xFFFFFFFF for n in data]
 
@@ -131,11 +131,12 @@ def test_elements(element, dtype, value):
 def test_every_part_of_an_address():
     """Uniform, varying, constant, negative, beyond 16 bits, and moving with a loop."""
     data = np.arange(40000, dtype=np.uint32)
-    before = "u32 at(global u32 *a, i32 n) { return a[n + 1]; }"
+    before = "u32 at(global u32 a[], i32 n) { return a[n + 1]; }"
     body = """
         u32 total = data[7] + data[39999 - i] + data[i * 3 + 20000] + at(data, i * 2);
-        for (i32 n = 0; n < 20; n++) total += data[(n + i) * 5 + workgroup_x] ^ data[100 - n * 2];
-        for (i32 n = 40; n > i; n -= 3) total = total * 3 + data[n * workgroup_width + n - 5];
+        for (n in 0..20) total += data[(n + i) * 5 + workgroup_x] ^ data[100 - n * 2];
+        i32 n = 40;
+        while (n > i) { total = total * 3 + data[n * workgroup_width + n - 5]; n -= 3; }
         out[i] = total;"""
     wanted = []
     for i in range(THREADS):
@@ -145,24 +146,24 @@ def test_every_part_of_an_address():
         for n in range(40, i, -3):
             total = total * 3 + n * 8 + n - 5 & 0xFFFFFFFF
         wanted.append(total)
-    assert output(body, data, parameters=", global u32 *data", before=before) == wanted
+    assert output(body, data, parameters=", global u32 data[]", before=before) == wanted
 
 
 @pytest.mark.parametrize(
     "loop, sums",
     [
-        ("for (i32 k = 0; k < workgroup_x - 1; k++)", (0, 0)),  # limits -1 and 0
-        ("for (u32 k = 0; k < u32(workgroup_x * 20); k++)", (0, 210)),
-        ("for (i32 k = 3; k < workgroup_x * 12; k++)", (0, 72)),
-        ("for (i32 k = 0; k <= workgroup_x * 12 - 1; k++)", (0, 78)),
-        ("for (i32 k = workgroup_x * 12 - 1; k >= 0; k--)", (0, 78)),
+        ("for (k in 0..workgroup_x - 1) {}", (0, 0)),  # limits -1 and 0
+        ("for (u32 k in 0..u32(workgroup_x * 20)) {}", (0, 210)),
+        ("for (k in 3..workgroup_x * 12) {}", (0, 72)),
+        ("i32 k = 0; while (k <= workgroup_x * 12 - 1) {{ {} k++; }}", (0, 78)),
+        ("i32 k = workgroup_x * 12 - 1; while (k >= 0) {{ {} k--; }}", (0, 78)),
     ],
 )
 def test_loops_whose_limit_is_known_only_at_run_time(loop, sums):
     """Such a loop may have no round, also when its counter counts down to 0."""
     data = np.arange(1, 41, dtype=np.uint32)
-    body = f"u32 total = 0; {loop} total += data[k]; out[i] = total;"
-    found = output(body, data, parameters=", global u32 *data")
+    body = f"u32 total = 0; {loop.format('total += data[k];')} out[i] = total;"
+    found = output(body, data, parameters=", global u32 data[]")
     assert found == [sums[i // 16 % 2] for i in range(THREADS)]
 
 
@@ -177,15 +178,15 @@ def test_no_load_if_no_thread_needs_it():
     body = """
         u32 a = 5;
         if (i > 99) a = data[4000000];
-        for (i32 k = 0; k < 20; k++) if (i > 99) a += data[4000000 + k];
+        for (k in 0..20) if (i > 99) a += data[4000000 + k];
         out[i] = a;"""
-    assert output(body, data, parameters=", global u32 *data") == [5] * THREADS
+    assert output(body, data, parameters=", global u32 data[]") == [5] * THREADS
 
 
 def test_the_right_side_loads_only_if_it_decides():
     """`i < n && a[i]` is a common way to stay in range, so it must not load out of range."""
     data = np.arange(10, dtype=np.uint32)
-    parameters = ", global u32 *data"
+    parameters = ", global u32 data[]"
     body = "out[i] = i < 10 && data[i] > 4 ? 1 : 0;"
     assert output(body, data, parameters=parameters) == [int(4 < i < 10) for i in range(THREADS)]
     body = "out[i] = i >= 10 || data[i] > 4 ? 1 : 0;"
@@ -194,7 +195,7 @@ def test_the_right_side_loads_only_if_it_decides():
     assert output(body, data, parameters=parameters) == [*range(10), *[99] * 54]
     body = "u32 a = 5; if (i < 10) a = data[i]; out[i] = a;"
     assert output(body, data, parameters=parameters) == [*range(10), *[5] * 54]
-    body = "u32 a = 0; for (i32 n = i; n < 10; n++) a += data[n]; out[i] = a;"
+    body = "u32 a = 0; for (n in i..10) a += data[n]; out[i] = a;"
     assert output(body, data, parameters=parameters) == [sum(range(i, 10)) for i in range(THREADS)]
     with pytest.raises(MemoryFault):
         output("u32 a = data[i]; out[i] = i < 10 ? a : 99;", data, parameters=parameters)
@@ -203,7 +204,7 @@ def test_the_right_side_loads_only_if_it_decides():
 def test_loads_stay_between_the_stores():
     body = """
         out[i] = 1; u32 a = out[i]; out[i] = a + 1; u32 b = out[i]; out[i] += a * 10 + b;
-        for (u32 n = 0; n < 12; n++) { u32 c = out[i]; out[i] = c + n; }"""
+        for (u32 n in 0..12) { u32 c = out[i]; out[i] = c + n; }"""
     assert output(body) == [2 + 10 + 2 + 66] * THREADS
 
 
@@ -222,7 +223,7 @@ def test_a_new_value_does_not_overtake_who_reads_the_old_one():
         }
         out[i] = total;"""
     wanted = [(i ^ 3) * i + sum(((i + n) ^ 3) * 5 for n in range(1, 12)) for i in range(THREADS)]
-    assert output(body, data, parameters=", global u32 *data") == wanted
+    assert output(body, data, parameters=", global u32 data[]") == wanted
 
 
 def test_a_load_does_not_move_in_front_of_a_store():
@@ -235,7 +236,7 @@ def test_a_load_does_not_move_in_front_of_a_store():
         f16 b = small[i] * 4.0 + 5.0;
         b = max(b, 7.0);
         out[i] = u32(a + b);"""
-    found = output(body, small.view(np.uint16), parameters=", global f16 *small")
+    found = output(body, small.view(np.uint16), parameters=", global f16 small[]")
     assert found == [max(2 * i + 1, 3) + max(4 * i + 5, 7) for i in range(THREADS)]
 
 
@@ -243,7 +244,7 @@ def test_colors_and_halves():
     """Packing is exact for all bytes, and an alpha may be computed (ISA-063, ISA-064)."""
     words = np.arange(64, dtype=np.uint32) * 0x04010203 + 0x80FF0001
     body = "out[i] = {};"
-    data = ", global u32 *data"
+    data = ", global u32 data[]"
     same = "vec4 c = unpack_rgba8(data[i]); " + body.format("rgba8(c.r, c.g, c.b, c.a)")
     assert output(same, words, parameters=data) == words.tolist()
     opaque = "vec3 c = unpack_rgb8(data[i]); " + body.format("rgb8(c.r, c.g, c.b)")
@@ -281,7 +282,7 @@ def test_masks_and_shifts():
 
     for _ in range(60):
         sums = " + ".join(f"{n} * ({term(5)} & {rng.choice(masks)})" for n in (1, 3))
-        output(f"out[i] = {sums};", data, parameters=", global u32 *a")
+        output(f"out[i] = {sums};", data, parameters=", global u32 a[]")
 
 
 def test_atomics_and_barriers():
@@ -303,7 +304,7 @@ def test_atomics_and_barriers():
 
 def test_functions_take_arrays_and_give_nothing():
     before = """
-        void put(global u32 *to, shared u32 *from, i32 n) { if (n > 40) return; to[n] = from[0]; }
+        void put(global u32 to[], shared u32 from[], i32 n) { if (n > 40) return; to[n] = from[0]; }
         void nothing() { }"""
     body = "shared u32 one[1]; if (thread == 0) one[0] = 7; barrier(); nothing(); out[i] = 1;"
     found = output(body + " put(out, one, i);", before=before)
@@ -325,7 +326,7 @@ def test_functions_take_arrays_and_give_nothing():
         ("if (thread > 3) barrier();", "some threads may not get to this barrier"),
         ("if (thread > 3) return; barrier();", "some threads may not get to this barrier"),
         (
-            "for (i32 n = 0; n < 99; n++) { if (n > thread) break; barrier(); }",
+            "for (n in 0..99) { if (n > thread) break; barrier(); }",
             "some threads may not get to this barrier",
         ),
         ("return 1;", "`return` in a void function has none"),
@@ -360,8 +361,8 @@ def test_arrays_with_rows():
         mine[0, thread] = 1;
         barrier();
         u32 total = a[i & 3, 2, i >> 1] + third(a[1, i & 3]) + corner(a[2], i & 3) + a[3, 5, 31];
-        for (i32 n = 0; n < a[0].length; n++) total += a[1, n, u32(i) & 31];
-        for (i32 n = 0; n < 23; n++) total += b[n + 1, i >> 2] ^ b[n, i & 31];
+        for (n in 0..a[0].length) total += a[1, n, u32(i) & 31];
+        for (n in 0..23) total += b[n + 1, i >> 2] ^ b[n, i & 31];
         out[i] = total + mine[1, thread] + mine[0, 2] + u32(mine[0].length);"""
     a, b = data.reshape(4, 6, 32), data.reshape(24, 32)
     wanted = []
@@ -390,7 +391,7 @@ def test_an_image_takes_a_position():
         ivec2 q = min(p + ivec2(1, 2), ivec2(9, 7));
         p.x += 3;
         ivec2 step = i > 9 ? ivec2(1, 0) : ivec2(0, 1);
-        for (i32 n = 0; n < 11; n++) q += step;
+        for (n in 0..11) q += step;
         u32 total = a[p] ^ at(a, q) ^ a[turned(pixel)] ^ a[(p & 3) * 2 - ivec2(0, p.y & 1)];
         out[i] = total + mine[ivec2(7, 1) - thread_pixel] + tiles[thread_y].colors[ivec2(2, 1)];"""
     parameters = ", global u32 a[ivec2(SIZE.x, SIZE.y)], global Tile tiles[]"
@@ -438,6 +439,11 @@ def test_an_image_takes_a_position():
         ("shared u32 b[ivec2(_, 4)];", "only the height may be unknown"),
         ("shared u32 b[ivec2(4, 4)][2];", "share one pair of brackets: [ivec2(width, height)]"),
         ("pixel = ivec2(0, 0);", "expected a statement"),
+        ("shared u32 b[ivec2(8, 4)]; b[ivec2(7, 3)] = 1;", None),
+        ("shared u32 b[ivec2(8, 4)]; b[ivec2(9, 0)] = 1;", "9 is too large: the length is 8"),
+        ("shared u32 b[ivec2(8, 4)]; b[ivec2(column, 4)] = 1;", "4 is too large: the length is 4"),
+        ("shared u32 b[ivec2(8, 4)]; b[ivec2(5)] = 1;", "5 is too large: the length is 4"),
+        ("shared u32 b[ivec2(8, 4)]; b[ivec2(0, -1)] = 1;", "-1 is in front of the array"),
     ],
 )
 def test_mistakes_with_positions(body, message):
@@ -580,22 +586,23 @@ def test_loops_over_arrays():
 
 
 @pytest.mark.parametrize(
-    "new, old",
+    "loop, start, end, step",
     [
-        ("for (n in 0..count)", "for (i32 n = 0; n < count; n++)"),
-        ("for (n in 0..4)", "for (i32 n = 0; n < 4; n++)"),
-        ("for (n in 0..99 step 3)", "for (i32 n = 0; n < 99; n += 3)"),
-        ("for (n in i..count)", "for (i32 n = i; n < count; n++)"),
-        ("for (n in i..400 step 64)", "for (i32 n = i; n < 400; n += 64)"),
-        ("for (n, x in a)", "for (i32 n = 0; n < count; n++)"),
+        ("n in 0..count", "0", "count", 1),
+        ("n in 0..4", "0", "4", 1),
+        ("n in 0..99 step 3", "0", "99", 3),
+        ("n in i..count", "i", "count", 1),
+        ("n in i..400 step 64", "i", "400", 64),
+        ("n, x in a", "0", "count", 1),
     ],
 )
-def test_the_new_loops_cost_nothing(new, old):
+def test_a_loop_costs_the_same_as_by_hand(loop, start, end, step):
     parameters = "global u32 out[], global u32 a[count], i32 count"
-    body = "{} total += a[n] * u32(n + 3); out[i] = total;"
+    add = "total += a[n] * u32(n + 3);"
+    by_hand = f"i32 n = {start}; while (n < {end}) {{ {add} n += {step}; }}"
     words = [
-        kernel(f"{INDEX} u32 total = 0; {body.format(loop)}", parameters).program().words()
-        for loop in (new, old)
+        kernel(f"{INDEX} u32 total = 0; {text} out[i] = total;", parameters).program().words()
+        for text in (f"for ({loop}) {add}", by_hand)
     ]
     assert words[0] == words[1]
 
@@ -603,6 +610,9 @@ def test_the_new_loops_cost_nothing(new, old):
 @pytest.mark.parametrize(
     "body, message",
     [
+        ("for (i32 n = 0; n < 9; n++) { }", "a loop is `for (n in 0..count)`"),
+        ("i32 n; for (n = 0; n < 9; n++) { }", "a loop is `for (n in 0..count)`"),
+        ("for (;;) { }", "`while` does the rest"),
         ("for (n in 0..3) n = 1;", "`n` counts the rounds of its loop and cannot be changed"),
         ("for (n in 0..3) n++;", "`n` counts the rounds of its loop and cannot be changed"),
         ("for (n, x in a) n += 1;", "`n` counts the rounds of its loop"),
@@ -894,17 +904,17 @@ def test_every_memory_instruction_knows_its_array():
 
 def test_rows_cost_the_same_as_by_hand():
     def names(body: str, parameters: str) -> list[str]:
-        parameters = f"global u32 *out, {parameters}, i32 width"
+        parameters = f"global u32 out[], {parameters}, i32 width"
         return sorted(i.name for i in kernel(f"{INDEX} {body}", parameters).program().instrs)
 
     sum_of = "out[i] = {} + {} + {};"
     rows = sum_of.format("a[row + 1, column]", "a[row, column]", "a[row, column + 1]")
     by_hand = "a[at + width]", "a[at]", "a[at + 1]"
     flat = "i32 at = row * width + column; " + sum_of.format(*by_hand)
-    assert names(rows, "global u32 a[_, width]") == names(flat, "global u32 *a")
-    rows = "for (i32 n = 0; n < 4; n++) a[thread_y + 2 * n, thread_x] = 5;"
-    flat = "i32 at = 16 * thread_y + thread_x; for (i32 n = 0; n < 4; n++) a[at + 32 * n] = 5;"
-    assert names(rows, "global u32 a[_, 16]") == names(flat, "global u32 *a")
+    assert names(rows, "global u32 a[_, width]") == names(flat, "global u32 a[]")
+    rows = "for (n in 0..4) a[thread_y + 2 * n, thread_x] = 5;"
+    flat = "i32 at = 16 * thread_y + thread_x; for (n in 0..4) a[at + 32 * n] = 5;"
+    assert names(rows, "global u32 a[_, 16]") == names(flat, "global u32 a[]")
 
 
 @pytest.mark.parametrize(
@@ -1003,7 +1013,7 @@ def test_records_lie_in_memory_as_in_c():
         i32 total = i32(a[i].kind) + i32.bits(a[i].place) + a[i].last + i32(a[i].small);
         total += both(a[i].pairs[1]) + all(a[i].pairs, 2) + a[i].pairs[i & 1].b;
         total += i32(a[i].table[1, 2]) + i32(a[i].table[i & 1, i >> 5]) + a[5].last;
-        for (i32 k = 0; k < a[i].pairs.length; k++) total += a[k].pairs[k].b;
+        for (k in 0..a[i].pairs.length) total += a[k].pairs[k].b;
         out[i] = u32(total);"""
     wanted = []
     for i, item in enumerate(data):
@@ -1085,7 +1095,7 @@ def test_fields_far_from_the_start():
 def test_records_cost_the_same_as_by_hand():
     def names(body: str, parameters: str) -> list[str]:
         before = "struct Edge { i32 a, b; }; struct Shape { Edge edges[3]; u32 color, kind; };"
-        parameters = f"global u32 *out, {parameters}"
+        parameters = f"global u32 out[], {parameters}"
         k = kernel(f"{INDEX} {body}", parameters, before)
         return sorted(i.name for i in k.program().instrs)
 
@@ -1115,7 +1125,7 @@ def test_records_cost_the_same_as_by_hand():
         ("take(a[0]);", "`pair` must be global Pair but is global Item"),
         ("take(a[0].pairs);", "`pair` must be global Pair but is global Pair []"),
         ("one = 1;", "a record cannot be changed, only its fields"),
-        ("one.a = 1; one.b += 2; one.b++; for (i32 n = 0; n < 99; n++) one.a = u32(n);", None),
+        ("one.a = 1; one.b += 2; one.b++; for (n in 0..99) one.a = u32(n);", None),
     ],
 )
 def test_mistakes_with_records(body, message):
@@ -1149,7 +1159,7 @@ def test_mistakes_in_records(before, message):
 
 
 def test_a_counter_may_be_outside_where_nothing_runs():
-    body = "u32 t = 0; for (i32 n = 0; n < 4; n++) if (n > 0) t += a[n - 1]; out[i] = t;"
+    body = "u32 t = 0; for (n in 0..4) if (n > 0) t += a[n - 1]; out[i] = t;"
     data = np.array([5, 6, 7], np.uint32)
     assert output(body, data, parameters=", global u32 a[3]") == [18] * THREADS
 
@@ -1165,8 +1175,9 @@ def test_mistakes_in_a_file():
     assert "must be declared in a kernel" in error("f();", before="void f() { shared u32 a[4]; }")
     assert "`f` gives no value" in error("u32 a = f();", before="void f() { }")
     assert "needs a value" in error("u32 a = f();", before="u32 f() { return; }")
-    assert "must be global u8 []" in error("f(out);", before="void f(global u8 *a) { }")
-    assert "the host cannot pass" in error("", "shared u32 *a")
+    assert "must be global u8 []" in error("f(out);", before="void f(global u8 a[]) { }")
+    assert "the host cannot pass" in error("", "shared u32 a[]")
+    assert "there are no pointers; an array is `global u8 name[]`" in error("", "global u8 *a")
     names = kernel_names(Source("t", (ROOT / "stress/histogram.pcc").read_text(encoding="utf-8")))
     assert names == ["count", "pack"]
     with pytest.raises(CompileError, match="not exactly one kernel, but: count, pack"):
@@ -1177,7 +1188,7 @@ def test_a_barrier_in_a_loop_of_all_threads():
     body = """
         shared u32 ring[16];
         ring[thread] = u32(thread);
-        for (i32 n = 0; n < 11; n++) {
+        for (n in 0..11) {
             barrier();
             u32 next = ring[(thread + 1) & 15];
             barrier();
@@ -1197,12 +1208,12 @@ def test_the_listing_of_a_kernel():
 # What the compiler makes of loops and conditions -------------------------------------------------
 
 
-ONE_ARRAY = ", global q16 *a"
+ONE_ARRAY = ", global q16 a[]"
 
 
 def names_in_the_loop(body: str) -> list[str]:
     """The instructions from the start of the last loop to its end."""
-    program = kernel(f"{INDEX} {body}", "global u32 *out" + ONE_ARRAY).program()
+    program = kernel(f"{INDEX} {body}", "global u32 out[]" + ONE_ARRAY).program()
     end = max(n for n, i in enumerate(program.instrs) if i.name == "BRA")
     return [i.name for i in program.instrs[end + 1 + program.instrs[end].imm : end + 1]]
 
@@ -1220,7 +1231,7 @@ def names_in_the_loop(body: str) -> list[str]:
 )
 def test_a_value_that_follows_the_counter_is_one_addition(value):
     data = (np.arange(THREADS) * 99_999 - 5_000).astype(np.int32)
-    body = f"q16 s = 0.0; for (i32 n = 0; n < 20; n++) {{ q16 y = {value}; s ^= y; }}"
+    body = f"q16 s = 0.0; for (n in 0..20) {{ q16 y = {value}; s ^= y; }}"
     body = body.replace("s ^= y", "s = max(s * 0.5, y)") + " out[i] = u32.bits(s);"
     output(body, data, parameters=ONE_ARRAY)
     names = names_in_the_loop(body)
@@ -1230,7 +1241,7 @@ def test_a_value_that_follows_the_counter_is_one_addition(value):
 
 def test_arrays_with_the_same_index_share_a_pointer():
     body = """shared u32 b[1024]; shared u32 c[1024];
-        for (i32 n = 0; n < 16; n++) { b[i + 64 * n] = u32(i); c[i + 64 * n] = u32(n); }
+        for (n in 0..16) { b[i + 64 * n] = u32(i); c[i + 64 * n] = u32(n); }
         out[i] = b[i] + c[i + 64 * 15];"""
     output(body)
     assert names_in_the_loop(body).count("ADD") <= 3  # the pointer, `n` and its count
@@ -1249,7 +1260,7 @@ def test_a_chain_of_conditions_needs_one_instruction_for_each(op):
     body = f"{loads} out[i] = {condition} ? 5 : 7;"
     found = output(body, data, parameters=ONE_ARRAY)
     assert {5, 7} == set(found)
-    program = kernel(f"{INDEX} {body}", "global u32 *out" + ONE_ARRAY).program()
+    program = kernel(f"{INDEX} {body}", "global u32 out[]" + ONE_ARRAY).program()
     names = [i.name for i in program.instrs]
     assert names.count("CMP") == 4 and "PLOG" not in names
 
@@ -1350,13 +1361,10 @@ class RandomKernel(RandomVectors):
                 part = rng.choice(["share", "share_x", "share_y"])
                 return f"for ({k} in {part}({start}..{limit}{step})) {body}"
             return f"for ({rng.choice(['', 'i32 '])}{k} in {start}..{limit}{step}) {body}"
-        return rng.choice(
-            [
-                f"for (i32 {k} = {start}; {k} < {limit}; {k}++) {body}",
-                f"for (i32 {k} = {start}; {k} < {limit}; {k} += {rng.randrange(2, 4)}) {body}",
-                f"for (i32 {k} = {limit}; {k} > 0; {k}--) {body}",
-            ]
-        )
+        if rng.random() < 0.5:  # the step comes first, or `continue` would leave it out
+            step = rng.randrange(1, 4)
+            return f"i32 {k} = {start}; while ({k} < {limit}) {{ {k} += {step}; {body} }}"
+        return f"i32 {k} = {limit}; while ({k} > 0) {{ {k}--; {body} }}"
 
     def value(self, type_: str, depth: int) -> str:
         if type_ == "u32" and self.counters and self.rng.random() < 0.5:
@@ -1393,7 +1401,7 @@ class RandomKernel(RandomVectors):
     def body(self) -> str:
         start = "f16 h = f16(i) * 0.25 - 3.0; f16 g = f16(thread) * -0.5;"
         start += " q24 q = -1.625; q16 s = 2.5; u32 p = 0x12345678;"
-        start += " for (i32 n = 0; n < 4; n++) mine[i * 4 + n] = u32(n);"
+        start += " for (n in 0..4) mine[i * 4 + n] = u32(n);"
         if self.shaped:
             start = start.replace("mine[i * 4 + n]", "mine[i, n]")
         first = " ".join(self.statement(0, 0) for _ in range(3))
@@ -1419,13 +1427,13 @@ def check_random(seed: int) -> None:
     mine, bins = np.zeros(4 * THREADS, np.uint32), np.zeros(8, np.uint32)
     wide = np.arange(21 * THREADS, dtype=np.uint32)
     small = (np.arange(4 * THREADS) / 8 - 9).astype(np.float16).view(np.uint16)
-    parameters = ", global u32 *data, global u32 *mine, global u32 *bins, global u32 *wide"
-    parameters += ", global f16 *small"
+    parameters = ", global u32 data[], global u32 mine[], global u32 bins[], global u32 wide[]"
+    parameters += ", global f16 small[]"
     random, arrays = RandomKernel(seed), [data, mine, bins, wide, small]
     random.sized = seed % 4 < 2
     if seed % 2:
         random.shaped = True
-        parameters = parameters.replace("*mine", "mine[64, 4]").replace("*wide", "wide[_, 64]")
+        parameters = parameters.replace("mine[]", "mine[64, 4]").replace("wide[]", "wide[_, 64]")
         parameters += ", global u32 grid[_, workgroup_width + 1], global u32 table[64, 5]"
         parameters += ", global Shape shapes[], global u32 picture[ivec2(workgroup_width + 5, _)]"
         arrays += [data[::-1].copy(), data ^ 99, data + 1, data * 3]

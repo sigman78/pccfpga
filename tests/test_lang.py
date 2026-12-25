@@ -165,11 +165,10 @@ def test_constants(constants, text, type_, wanted):
 
 def test_a_constant_costs_as_much_as_its_literal():
     named = shader(
-        "f16 a = x; for (i32 n = 0; n < N; n++) { const STEP = 0.5; a = a * STEP + W; }"
-        "return rainbow(a);",
+        "f16 a = x; for (n in 0..N) { const STEP = 0.5; a = a * STEP + W; }return rainbow(a);",
         "const N = 20; const W = width / 4;",
     )
-    plain = shader("f16 a = x; for (i32 n = 0; n < 20; n++) a = a * 0.5 + 4; return rainbow(a);")
+    plain = shader("f16 a = x; for (n in 0..20) a = a * 0.5 + 4; return rainbow(a);")
     assert named.program(16, 8).words() == plain.program(16, 8).words()
 
 
@@ -591,15 +590,13 @@ def test_loops():
     assert image(body) == [max(3, -(-n // 3) * 3) for n in range(16)]
     body = """
         u32 total = 0;
-        for (i32 i = 0; i < column; i++) {
+        for (i in 0..column) {
             if ((i & 1) == 1) continue;
             if (i > 9) break;
             total += u32(i);
         }
         return total;"""
     assert image(body) == [sum(i for i in range(n) if i % 2 == 0 and i <= 9) for n in range(16)]
-    ranges = body.replace("i32 i = 0; i < column; i++", "i in 0..column")
-    assert ranges != body and image(ranges) == image(body)
     body = "f16 a = 0.0; for (n in 1..4) a += f16(n * column); return u32(a);"
     assert image(body) == [6 * n for n in range(16)]
 
@@ -607,8 +604,8 @@ def test_loops():
 def test_lanes_return_from_inside_two_loops():
     before = """
         u32 find(u32 wanted) {
-            for (u32 a = 0; a < 5; a++)
-                for (u32 b = 0; b < 4; b++) {
+            for (u32 a in 0..5)
+                for (u32 b in 0..4) {
                     if (a * b == wanted) return a << 4 | b;
                     if (b > a) break;
                 }
@@ -628,30 +625,31 @@ def test_lanes_return_from_inside_two_loops():
 
 
 def test_a_counter_is_varying_after_lanes_left_at_different_times():
-    body = "u32 n; for (n = 0; n < 9; n++) if (n > u32(column)) break; return n;"
+    body = "u32 n = 0; while (n < 9) { if (n > u32(column)) break; n++; } return n;"
     assert image(body) == [min(n + 1, 9) for n in range(16)]
 
 
 @pytest.mark.parametrize(
-    "loop, rounds",
+    "start, condition, step, rounds",
     [
-        ("u32 i = 0; i < 6; i++", 6),
-        ("u32 i = 0; i <= 6; i++", 7),
-        ("u32 i = 0; i < 7; i += 2", 4),
-        ("u32 i = 0; i <= 7; i += 2", 4),
-        ("i32 i = 5; i > 0; i--", 5),
-        ("i32 i = 5; i >= 0; i--", 6),
-        ("i32 i = -3; 3 > i; i += 3", 2),
-        ("u32 i = 9; i < 6; i++", 0),
-        ("u32 i = 4294967290; i <= 4294967294; i++", 5),
+        ("u32 i = 0", "i < 6", "i++", 6),
+        ("u32 i = 0", "i <= 6", "i++", 7),
+        ("u32 i = 0", "i < 7", "i += 2", 4),
+        ("u32 i = 0", "i <= 7", "i += 2", 4),
+        ("i32 i = 5", "i > 0", "i--", 5),
+        ("i32 i = 5", "i >= 0", "i--", 6),
+        ("i32 i = -3", "3 > i", "i += 3", 2),
+        ("u32 i = 9", "i < 6", "i++", 0),
+        ("u32 i = 4294967290", "i <= 4294967294", "i++", 5),
     ],
 )
-def test_counted_loops(loop, rounds):
-    assert set(image(f"u32 n = 0; for ({loop}) n += 1; return n;")) == {rounds}
+def test_counted_loops(start, condition, step, rounds):
+    body = f"u32 n = 0; {start}; while ({condition}) {{ n += 1; {step}; }} return n;"
+    assert set(image(body)) == {rounds}
 
 
 def test_a_simple_loop_counter_counts_down_to_zero():
-    body = "f16 a = x; for (u32 i = 0; i < 60; i++) a = sin(a); return u32.bits(q16(a));"
+    body = "f16 a = x; for (u32 i in 0..60) a = sin(a); return u32.bits(q16(a));"
     program = shader(body).program(16, 8)
     assert "MAX" not in names(program)
     first = names(program).index("BRA")
@@ -679,7 +677,7 @@ def test_a_counter_that_is_read_after_its_loop_counts_down_as_well():
            if ((r & 31) == 7) break; if ((r & 15) == 2) break; n++; }
            return u32(n + 4) * 100 + u32.bits(n) + r;""",
         # In another loop, which goes on with the result
-        """u32 sum = 0; for (u32 k = 0; k < 10; k++) { u32 n = 0; u32 r = u32(column) + sum;
+        """u32 sum = 0; for (u32 k in 0..10) { u32 n = 0; u32 r = u32(column) + sum;
            while (n < 11) { if ((r & 7) == 3) break; r = r * 3 + k; n++; } sum += n * k + 1; }
            return sum;""",
         # All lanes leave together, or none does
@@ -691,7 +689,7 @@ def test_a_counter_that_is_read_after_its_loop_counts_down_as_well():
            return u32.bits(n);""",
         "i32 n = 20; while (n > 0) { if (n < i32(column)) break; n--; } return u32.bits(n);",
         # After `return` from the loop
-        "for (u32 n = 0; n < 13; n++) { if (n * n > u32(column)) return n; } return 99;",
+        "for (u32 n in 0..13) { if (n * n > u32(column)) return n; } return 99;",
     ],
 )
 def test_counters_that_are_read_after_their_loop(body):
@@ -700,7 +698,7 @@ def test_counters_that_are_read_after_their_loop(body):
 
 def test_short_loops_are_written_out():
     def branches(rounds: int) -> int:
-        body = f"f16 a = x; for (u32 i = 0; i < {rounds}; i++) a = sin(a); return u32.bits(a);"
+        body = f"f16 a = x; for (u32 i in 0..{rounds}) a = sin(a); return u32.bits(a);"
         return names(shader(body).program(16, 8)).count("BRA")
 
     assert (branches(8), branches(9)) == (1, 2)
@@ -725,9 +723,7 @@ def test_scalars_of_one_side_survive_the_other_side():
 
 
 def test_values_that_swap_in_a_loop():
-    body = (
-        "u32 a = 1; u32 b = u32(column); for (u32 i = 0; i < 3; i++) { u32 c = a; a = b; b = c; }"
-    )
+    body = "u32 a = 1; u32 b = u32(column); for (u32 i in 0..3) { u32 c = a; a = b; b = c; }"
     assert image(body + " return a * 100 + b;") == [100 * n + 1 for n in range(16)]
 
 
@@ -741,12 +737,12 @@ def test_a_choice_between_constants_gets_its_type_from_its_context():
 
 def test_every_bit_of_an_f16_is_copied():
     """A subnormal number stays what it is, also in a scalar register."""
-    body = "f16 a = 0.0; for (u32 i = 0; i < 5; i++) a = f16.bits(i + 1); return u32.bits(a);"
+    body = "f16 a = 0.0; for (u32 i in 0..5) a = f16.bits(i + 1); return u32.bits(a);"
     assert set(image(body)) == {5}
 
 
 def test_a_constant_condition_costs_nothing():
-    body = "if (width > 8) return frame; for (u32 i = 0; i < 9; i++) if (x > y) return i; return 1;"
+    body = "if (width > 8) return frame; for (u32 i in 0..9) if (x > y) return i; return 1;"
     assert set(image(body)) == {0}
     assert names(shader(body).program(16, 8)) == names(shader("return frame;").program(16, 8))
 
@@ -756,7 +752,7 @@ def test_a_uniform_condition_for_single_lanes():
     body = """
         bool a = row > 5;
         u32 r = 0;
-        for (u32 i = 0; i < 3; i++) {
+        for (u32 i in 0..3) {
             if (a && column > 3) r++;
             a = frame == i + 1;
         }
@@ -768,7 +764,7 @@ def test_more_conditions_than_predicates():
     """There are 7 predicates, so the others wait in vector registers."""
     body = " ".join(f"bool b{n} = (u32(column) >> {n} & 1) == 1;" for n in range(4))
     body += " ".join(f"bool c{n} = column > {n};" for n in range(8))
-    body += "u32 r = 0; for (u32 i = 0; i < 2; i++) {"
+    body += "u32 r = 0; for (u32 i in 0..2) {"
     body += " ".join(f"if (b{n}) r += {1 << n}; b{n} = !b{n};" for n in range(4))
     body += " ".join(f"r += c{n} ? 16 : 0;" for n in range(8)) + "} return r;"
     assert image(body) == [15 + 32 * min(n, 8) for n in range(16)]
@@ -808,7 +804,7 @@ def test_vectors(text, wanted):
         param vec3 w = vec3(4.0, 5.0, 6.0);
         vec3 turned(vec3 a) { return a.zxy; }
         vec3 changed(vec3 a) { a.y += 10.0; a.xz *= 1.0; return a; }
-        vec3 powers(vec3 a) { for (u32 i = 0; i < 2; i++) a *= a; return a; }"""
+        vec3 powers(vec3 a) { for (u32 i in 0..2) a *= a; return a; }"""
     assert one(text, "f16", before) == f16_word(wanted)
 
 
@@ -1117,11 +1113,8 @@ class RandomFlow(Random):
         self.names["u32"].remove(name)
         form = rng.randrange(3)
         if form == 0:
-            if rng.random() < 0.5:
-                step = rng.choice(["", " step 2", " step 3"])
-                return f"for (u32 {name} in 0..{limit}{step}) {body}"
-            step = rng.choice(["++", " += 2"])
-            return f"for (u32 {name} = 0; {name} < {limit}; {name}{step}) {body}"
+            step = rng.choice(["", " step 2", " step 3"])
+            return f"for (u32 {name} in 0..{limit}{step}) {body}"
         start = f"u32 {name} = 0;"
         more = rng.choice(["", f" && {self.condition(0)}"])
         body = f"{{ {name}++; {body} }}"

@@ -227,11 +227,14 @@ class Step(Assign):
 
 @dataclass(frozen=True)
 class Repeat:
-    """`for`, `while` and `do`. `first` tells if the condition is tested before the first round."""
+    """`while` and `do`, and what becomes of a `for`. Only that one has a `step`.
+
+    `first` tells if the condition is tested before the first round.
+    """
 
     at: Position
-    condition: Expression | None
-    step: Assign | None
+    condition: Expression
+    step: Step | None
     body: Block
     first: bool = True
     again: Expression | None = None  # tested in front of `step`, in place of the condition behind
@@ -398,20 +401,18 @@ class Parser:
         return self.advance()
 
     def parameter(self) -> Variable:
-        """Also `global u8 a[]`, `shared u32 a[ROWS, COLUMNS]`, and `global Edge edge`.
-
-        `global u8 *a` is the older form of the first.
-        """
+        """Also `global u8 a[]`, `shared u32 a[ROWS, COLUMNS]`, and `global Edge edge`."""
         uniform = bool(self.accept("uniform"))
         if not (space := self.accept(*SPACES)):
             kind, name = self.type(), self.name("a name")
             return Variable(name.at, uniform, kind, name.text)
-        element, pointer = self.element(), self.accept("*")
+        element = self.element()
+        if self.next.text == "*":
+            message = f"there are no pointers; an array is `{space.text} {element} name[]`"
+            raise CompileError(message, self.next.at)
         name = self.name("a name")
         single = element not in (*TYPES, *SMALL) and self.next.text != "["  # one record
-        lengths, image = ((None,) if pointer else ()), False
-        if not pointer and not single:
-            lengths, image = self.lengths()
+        lengths, image = ((), False) if single else self.lengths()
         kind = place_type(space.text, element, len(lengths), image)
         return Variable(name.at, uniform, kind, name.text, None, lengths, image)
 
@@ -593,22 +594,14 @@ class Parser:
         self.expect(";")
         return Repeat(at, condition, None, body, first=False)
 
-    def for_(self, at: Position) -> Statement:
+    def for_(self, at: Position) -> Each:
+        """`in`, `step` and `share` are ordinary names everywhere else."""
         self.expect("(")
         typed = self.next.text in ("bool", *TYPES, *VECTORS)
         name, after = self.tokens[self.index + typed :][:2]
-        if name.kind == "name" and after.text in ("in", ","):
-            return self.each(at)
-        start = () if self.next.text == ";" else (self.simple(),)
-        self.expect(";")
-        condition = None if self.next.text == ";" else self.expression()
-        self.expect(";")
-        step = None if self.next.text == ")" else self.assignment()
-        self.expect(")")
-        return Block(at, (*start, Repeat(at, condition, step, self.branch())))
-
-    def each(self, at: Position) -> Each:
-        """`in`, `step` and `share` are ordinary names everywhere else."""
+        if name.kind != "name" or after.text not in ("in", ","):
+            message = "a loop is `for (n in 0..count)` or `for (x in array)`; `while` does the rest"
+            raise CompileError(message, self.next.at)
         start = self.next.at
         kind = None if self.tokens[self.index + 1].text in ("in", ",") else self.type()
         names = [self.name("a name")]

@@ -102,7 +102,8 @@ for (value in matrix[row]) { }       // the elements of a row
   `keys[n]`. A record or a row is a place, so `shape.x = 1` writes to memory.
 - **An array needs a known length,** and one that takes positions has no loop of its own.
 - **They cost nothing:** the instructions are those of the same loop by hand.
-- **`while` and `do`** work as in C. The `for` of C still works too, but will go away (ISS-057).
+- **`while` and `do`** work as in C, and do what a range cannot: `i32 n = 9; while (n >= 0) { ...; n--; }` counts down. There
+  is no `for (...; ...; ...)`. `continue` in a `while` goes straight to the condition, so it leaves out a step at the end.
 
 ### Sharing a loop
 ```c
@@ -136,7 +137,7 @@ kernel void multiply(global q24 a[rows, columns], global q16 b[_, columns], glob
   constant too. Any other index may still leave its row inside of the array: `a[y, columns]` is the start of the next row.
 - **A function may declare lengths too.** The lengths of rows must be those of the array that it gets, and so must the
   length of a single row. For a whole array, only two constants are compared. Then the function goes on with its own.
-- **`global T *name`** is an older form of `global T name[]`. It will go away (ISS-057).
+- **There are no pointers.** `global T *name` is an error, and `global T name[]` says the same.
 
 ### Images
 ```c
@@ -208,8 +209,8 @@ color.r += 0.5;
 - **They cost nothing.** Each element is a value of its own, and those that nobody reads are not computed.
 
 ## Control flow
-`if`, `else`, `for`, `while`, `do`, `break`, `continue` and `return` work as in C, also when neighboring pixels go
-different ways:
+`if`, `else`, `while`, `do`, `break`, `continue` and `return` work as in C, and `for` runs over ranges and arrays. All of
+them work when neighboring pixels go different ways:
 
 ```c
 u32 count = 0;
