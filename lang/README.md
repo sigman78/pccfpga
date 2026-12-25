@@ -37,12 +37,12 @@ const BINS = 256;
 const THREADS = 64;   // of a workgroup
 const PIXELS = 1024;  // for each workgroup
 
-kernel void count(global u8 *pixels, global u32 *bins) {
+kernel void count(global u8 pixels[][PIXELS], global u32 bins[BINS]) {
     shared u32 mine[BINS];
     for (i32 n = 0; n < BINS / THREADS; n++) mine[thread + THREADS * n] = 0;
     barrier();
     for (i32 n = 0; n < PIXELS / THREADS; n++)
-        atomic_add(mine[pixels[workgroup_x * PIXELS + THREADS * n + thread]], 1);
+        atomic_add(mine[pixels[workgroup_x][THREADS * n + thread]], 1);
     barrier();
     for (i32 n = 0; n < BINS / THREADS; n++)
         atomic_add(bins[thread + THREADS * n], mine[thread + THREADS * n]);
@@ -50,17 +50,17 @@ kernel void count(global u8 *pixels, global u32 *bins) {
 ```
 
 - **A file** holds one or more functions `kernel void name(...)`, and other functions as above. Those may be `void` too.
-- **Parameters** are the words that the host passes, in this order: arrays as `global T *name`, and single numbers. A
-  number is the same for all threads.
-- **`shared T name[N];`** is an array in `LDS` that a workgroup shares. It stands in the kernel itself, and `N` is a
-  constant. It holds nothing at the start.
+- **Parameters** are the words that the host passes, in this order: arrays as `global T name[...]`, and single numbers.
+  A number is the same for all threads.
+- **`shared T name[N];`** is an array in `LDS` that a workgroup shares. It stands in the kernel itself, and its lengths
+  are constants. It holds nothing at the start.
 - **Elements** are `u32`, `i32`, `q16`, `q24`, `f16`, and `u16`, `i16`, `u8`, `i8`. The last four are read as `u32`
   or `i32`, and only their low bits are written.
 - **An array is no value.** It can be passed to a function, but there is no arithmetic with pointers.
 - **`atomic_add(a[i], b)`** adds to a `u32` or `i32`, and gives the old value.
 - **`barrier()`** waits for all threads of the workgroup. All of them must get there, so it is an error below a varying
   condition, or after some threads may have left with `return` or `break`.
-- **The compiler does not check an index.** The simulator stops at an access outside of all buffers. The hardware
+- **The compiler checks only an index that is a number or a constant without a type.** The simulator stops at an access outside of all buffers. The hardware
   notices it only for `shared` arrays, at the end of the workgroup's `LDS` (ARCH-052).
 
 | Values that every function can read | Meaning |
@@ -76,6 +76,25 @@ All of them are `i32`. Python launches a kernel like one written by hand:
 count = CompiledKernel.load(Path("stress/histogram.pcc"), "count")
 host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 ```
+
+### Lengths and rows
+```c
+kernel void blur(global u32 before[height][width], global u32 after[height][width],
+                 global q16 weights[5], global u16 list[], i32 width, i32 height)
+```
+
+- **The lengths stand in the declaration.** Each is an expression of constants and of any parameters of the same function,
+  with the values that they have at its start. It cannot read memory.
+- **`[]` is an unknown length.** Only the first one can be unknown, because the others say where a row starts.
+- **`a[y][x]` is an element,** and the compiler computes `y * width + x`. That costs no more than by hand: rows next to each
+  other share the product. `a[y]` is a row. It can be passed to a function that takes an array with one length less.
+- **`a.length`** is the first length, and `a[0].length` that of a row.
+- **A declared length is a promise of the host.** Nothing compares it with the buffer. An index that is a number,
+  or a constant without a type, must not be negative, and must fit if the length is constant too. All others are not
+  checked, so `a[y][width]` is the start of the next row.
+- **A function may declare lengths too.** The lengths of rows must be those of the array that it gets, and so must the
+  length of a single row. For a whole array, only two constants are compared. Then the function goes on with its own.
+- **`global T *name`** is an older form of `global T name[]`. It will go away (ISS-057).
 
 ## Types
 `u32`, `i32`, `f16`, fixed-point `q16` and `q24` with 16 and 24 bits behind the point, and `bool`. The hardware knows no fixed-point (DEC-095): the
@@ -161,7 +180,7 @@ const vec3 TO_LIGHT = vec3(-0.48, 0.74, -0.47);
 
 q16 half_of(q16 a) { return a * 0.5; }
 
-kernel void draw(global u32 *image, global u32 *bricks) {
+kernel void draw(global u32 image[], global u32 bricks[]) {
     image[column] = bilinear(bricks, 0, 32, half_of(q16(column)), 0.25);
 }
 ```

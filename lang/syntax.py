@@ -123,14 +123,23 @@ class Elements:
 
 @dataclass(frozen=True)
 class Index:
-    """`array[index]`"""
+    """`array[index]`: an element, or a row if the array has more than one length."""
 
     at: Position
     array: "Expression"
     index: "Expression"
 
 
-Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements | Index
+@dataclass(frozen=True)
+class Length:
+    """`array.length`"""
+
+    at: Position
+    array: "Expression"
+
+
+Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements | Index | Length
+Lengths = tuple[Expression | None, ...]  # of an array and its rows. None is unknown
 
 
 @dataclass(frozen=True)
@@ -142,6 +151,7 @@ class Variable:
     type: str
     name: str
     value: Expression | None = None
+    lengths: Lengths = ()  # of an array, whose type is such as `global u32 [][]`
 
 
 @dataclass(frozen=True)
@@ -176,12 +186,12 @@ class Store:
 
 @dataclass(frozen=True)
 class Array:
-    """`shared u32 name[count];`"""
+    """`shared u32 name[count];`, or with more lengths"""
 
     at: Position
     element: str
     name: str
-    count: Expression
+    lengths: Lengths
 
 
 @dataclass(frozen=True)
@@ -322,13 +332,28 @@ class Parser:
             raise self.error(what)
         return self.advance()
 
-    def parameter_type(self) -> str:
-        """Also `global u8 *` and `shared u32 *`."""
+    def parameter(self) -> Variable:
+        """Also `global u8 a[]`, `shared u32 a[ROWS][COLUMNS]`, and `global u8 *a` for the first."""
+        uniform = bool(self.accept("uniform"))
         if not (space := self.accept(*SPACES)):
-            return self.type()
-        element = self.element()
-        self.expect("*")
-        return f"{space.text} {element} *"
+            kind, name = self.type(), self.name("a name")
+            return Variable(name.at, uniform, kind, name.text)
+        element, pointer = self.element(), self.accept("*")
+        name = self.name("a name")
+        lengths = (None,) if pointer else self.lengths()
+        kind = f"{space.text} {element} {'[]' * len(lengths)}"
+        return Variable(name.at, uniform, kind, name.text, lengths=lengths)
+
+    def lengths(self) -> Lengths:
+        """`[]`, `[count]`, `[][width]` and so on."""
+        found: list[Expression | None] = []
+        while not found or self.next.text == "[":
+            at = self.expect("[").at
+            if self.next.text == "]" and found:
+                raise CompileError("only the first length may be unknown", at)
+            found.append(None if self.next.text == "]" else self.expression())
+            self.expect("]")
+        return tuple(found)
 
     def element(self) -> str:
         if token := self.accept(*TYPES, *SMALL):
@@ -375,9 +400,7 @@ class Parser:
         while not self.accept(")"):
             if parameters:
                 self.expect(",")
-            uniform = bool(self.accept("uniform"))
-            of, called = self.parameter_type(), self.name("a name")
-            parameters.append(Variable(called.at, uniform, of, called.text))
+            parameters.append(self.parameter())
         role = special.text if special else ""
         return Function(name.at, role, kind, name.text, tuple(parameters), self.block())
 
@@ -400,9 +423,7 @@ class Parser:
             found = self.constant()
         elif self.accept("shared"):
             element, name = self.element(), self.name("a name")
-            self.expect("[")
-            found = Array(name.at, element, name.text, self.expression())
-            self.expect("]")
+            found = Array(name.at, element, name.text, self.lengths())
         elif self.next.kind == "name" and self.tokens[self.index + 1].text == "(":
             found = self.primary()
         else:
@@ -461,11 +482,15 @@ class Parser:
         which: tuple[int, ...] = ()
         if self.next.text == ".":
             old = self.elements(old)
+            if isinstance(old, Length):
+                raise CompileError("the length of an array cannot be changed", old.at)
             which = old.which
             if len(set(which)) < len(which):
                 raise CompileError("an element can only be changed once", old.at)
         if self.next.text == "[":
             target = self.index_of(old)
+            while self.next.text == "[":
+                target = self.index_of(target)
             if step := self.accept("++", "--"):
                 return Store(name.at, target, step.text[0], _one(step.at))
             if self.next.text not in ASSIGN:
@@ -515,9 +540,11 @@ class Parser:
         self.expect("]")
         return Index(at, array, index)
 
-    def elements(self, value: Expression) -> Elements:
+    def elements(self, value: Expression) -> Elements | Length:
         self.expect(".")
         name = self.name("elements, such as .xy")
+        if name.text == "length":
+            return Length(name.at, value)
         for letters in ("xyzw", "rgba"):
             if len(name.text) <= 4 and set(name.text) <= set(letters):
                 return Elements(name.at, value, tuple(map(letters.index, name.text)))

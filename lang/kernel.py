@@ -93,7 +93,8 @@ class CompiledKernel:
             if space == "shared" or p.type in ("vec2", "vec3", "vec4"):
                 raise CompileError(f"the host cannot pass a {p.type}", p.at)
             if rest:
-                values.append(Buffer(space, rest[0], g.word(n, "u32")))
+                lengths = (None,) * len(p.lengths)  # the kernel itself says what they are
+                values.append(Buffer(space, rest[0], g.word(n, "u32"), lengths=lengths))
             elif p.type == "bool":
                 values.append(g.compare("ne", g.word(n, "u32"), g.constant("u32", 0)))
             else:

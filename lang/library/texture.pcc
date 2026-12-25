@@ -11,7 +11,7 @@ u32 mix_colors(u32 a, u32 b, u32 part) {
 
 // The color at (u, v), where 1 is the size of the image. It has `size` x `size` pixels, a power of
 // 2. The result is mixed from the four pixels around that point.
-u32 bilinear(global u32 *image, i32 first, uniform i32 size, q16 u, q16 v) {
+u32 bilinear(global u32 image[], i32 first, uniform i32 size, q16 u, q16 v) {
     q16 x = u * size - 0.5;
     q16 y = v * size - 0.5;
     i32 left = i32(x) & size - 1;
@@ -27,7 +27,7 @@ u32 bilinear(global u32 *image, i32 first, uniform i32 size, q16 u, q16 v) {
 }
 
 // The pixel at (u, v), without mixing.
-u32 nearest(global u32 *image, i32 first, uniform i32 size, q16 u, q16 v) {
+u32 nearest(global u32 image[], i32 first, uniform i32 size, q16 u, q16 v) {
     return image[first + (i32(v * size) & size - 1) * size + (i32(u * size) & size - 1)];
 }
 

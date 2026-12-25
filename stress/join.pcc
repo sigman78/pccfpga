@@ -13,16 +13,16 @@ u32 mixed(u32 h) {
     return h ^ h >> 16;
 }
 
-kernel void join(global u32 *keys, global u32 *table, u32 mask, global u32 *found,
-                 global u32 *totals) {
+kernel void join(global u32 keys[], global u32 table[mask + 1][2], u32 mask, global u32 found[],
+                 global u32 totals[3]) {
     u32 key = keys[column];
     u32 at = mixed(key) & mask;
     u32 number = 0;
     u32 steps = 1;
     while (true) {
-        u32 there = table[2 * at];
+        u32 there = table[at][0];
         if (there == key) {
-            number = table[2 * at + 1];
+            number = table[at][1];
             break;
         }
         if (there == EMPTY) {

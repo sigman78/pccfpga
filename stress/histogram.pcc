@@ -5,18 +5,18 @@ const THREADS = 64;   // of a workgroup
 const PIXELS = 1024;  // for each workgroup
 
 // Each thread counts every 64th pixel of its workgroup, and then adds up every 64th bin.
-kernel void count(global u8 *pixels, global u32 *bins) {
+kernel void count(global u8 pixels[][PIXELS], global u32 bins[BINS]) {
     shared u32 mine[BINS];
     for (i32 n = 0; n < BINS / THREADS; n++) mine[thread + THREADS * n] = 0;
     barrier();
     for (i32 n = 0; n < PIXELS / THREADS; n++)
-        atomic_add(mine[pixels[workgroup_x * PIXELS + THREADS * n + thread]], 1);
+        atomic_add(mine[pixels[workgroup_x][THREADS * n + thread]], 1);
     barrier();
     for (i32 n = 0; n < BINS / THREADS; n++)
         atomic_add(bins[thread + THREADS * n], mine[thread + THREADS * n]);
 }
 
 // Bins stop at 255, so that they fit into a byte.
-kernel void pack(global u32 *bins, global u8 *bytes) {
+kernel void pack(global u32 bins[BINS], global u8 bytes[BINS]) {
     bytes[column] = min(bins[column], 255);
 }

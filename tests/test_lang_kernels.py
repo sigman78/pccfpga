@@ -315,11 +315,109 @@ def test_the_size_of_a_shared_array_can_be_a_constant():
     assert "`out` is a variable" in error("const A = out[0];")
 
 
+def test_arrays_with_rows():
+    """The elements must be where Python has them, for each way to give an index and a length."""
+    data = np.arange(4 * 6 * 32, dtype=np.uint32) * 7919
+    before = """
+        const ROWS = 6; const COLUMNS = 32;
+        u32 third(global u32 row[COLUMNS]) { return row[3]; }
+        u32 corner(global u32 table[][COLUMNS], i32 n) { return table[n + 1][n + 2]; }"""
+    parameters = ", global u32 a[][ROWS][COLUMNS], global u32 b[][workgroup_width * 4]"
+    body = """
+        shared u16 mine[2][16];
+        mine[1][thread] = u32(thread * 3);
+        mine[0][thread] = 1;
+        barrier();
+        u32 total = a[i & 3][2][i >> 1] + third(a[1][i & 3]) + corner(a[2], i & 3) + a[3][5][31];
+        for (i32 n = 0; n < a[0].length; n++) total += a[1][n][u32(i) & 31];
+        for (i32 n = 0; n < 23; n++) total += b[n + 1][i >> 2] ^ b[n][i & 31];
+        out[i] = total + mine[1][thread] + mine[0][2] + u32(mine[0].length);"""
+    a, b = data.reshape(4, 6, 32), data.reshape(24, 32)
+    wanted = []
+    for i in range(THREADS):
+        total = int(a[i & 3, 2, i >> 1]) + int(a[1, i & 3, 3])
+        total += int(a[2, (i & 3) + 1, (i & 3) + 2]) + int(a[3, 5, 31]) + int(a[1, :, i & 31].sum())
+        total += sum(int(b[n + 1, i >> 2] ^ b[n, i & 31]) for n in range(23))
+        wanted.append(total + i % 16 * 3 + 1 + 16 & 0xFFFFFFFF)
+    assert BLOCK[0] * 4 == 32
+    assert output(body, data, data, parameters=parameters, before=before) == wanted
+
+
+def test_rows_cost_the_same_as_by_hand():
+    def names(body: str, parameters: str) -> list[str]:
+        parameters = f"global u32 *out, {parameters}, i32 width"
+        return sorted(i.name for i in kernel(f"{INDEX} {body}", parameters).program().instrs)
+
+    sum_of = "out[i] = {} + {} + {};"
+    rows = sum_of.format("a[row + 1][column]", "a[row][column]", "a[row][column + 1]")
+    by_hand = "a[at + width]", "a[at]", "a[at + 1]"
+    flat = "i32 at = row * width + column; " + sum_of.format(*by_hand)
+    assert names(rows, "global u32 a[][width]") == names(flat, "global u32 *a")
+    rows = "for (i32 n = 0; n < 4; n++) a[thread_y + 2 * n][thread_x] = 5;"
+    flat = "i32 at = 16 * thread_y + thread_x; for (i32 n = 0; n < 4; n++) a[at + 32 * n] = 5;"
+    assert names(rows, "global u32 a[][16]") == names(flat, "global u32 *a")
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ("a[1][4] = 1;", "the index 4 is too large: the length is 4"),
+        ("a[3][0] = 1;", "the index 3 is too large: the length is 3"),
+        ("a[-1][0] = 1;", "the index -1 is in front of the array"),
+        ("a[thread > 0 ? 1 : 3][0] = 1;", "the index 3 is too large"),
+        ("a[1] = 1;", "this is a whole row"),
+        ("u32 b = a[1];", "an array is no value"),
+        ("a[1][2][0] = 1;", "only an array has elements"),
+        ("a[1][0.5] = 1;", "0.5 is not an integer"),
+        ("atomic_add(a[1], 1);", "this is a whole row"),
+        ("i32 n = out.length;", "nothing says how long this array is"),
+        ("u32 b = 1; i32 n = b.length;", "only an array has a length"),
+        ("a.length = 1;", "the length of an array cannot be changed"),
+        ("shared u32 b[2][];", "only the first length may be unknown"),
+        ("shared u32 b[];", "the size must be a constant integer"),
+        ("shared u32 b[2][thread];", "the size must be a constant integer"),
+        ("shared u32 b[0];", "a length must be an integer above 0"),
+        ("five(a[1]);", "`row` needs the length 5, but this array has 4"),
+        ("rows(a);", "`table` needs the length 5, but the rows of this array have 4"),
+        ("five(a);", "must be global u32 [] but is global u32 [][]"),
+        ("two(a[1], 4);", None),
+        (
+            "two(a[1], i32(out[0]));",
+            "`row` needs the length that it declares, but this array has 4",
+        ),
+        ("five(out);", None),
+    ],
+)
+def test_mistakes_with_lengths(body, message):
+    before = """
+        void five(global u32 row[5]) { row[0] = 1; }
+        void two(global u32 row[n], i32 n) { row[0] = 1; }
+        void rows(global u32 table[][5]) { table[0][0] = 1; }"""
+    parameters = "global u32 out[], global u32 a[3][4]"
+    if message is None:
+        kernel(body, parameters, before).program()
+    else:
+        assert message in error(body, parameters, before)
+
+
+def test_a_counter_may_be_outside_where_nothing_runs():
+    body = "u32 t = 0; for (i32 n = 0; n < 4; n++) if (n > 0) t += a[n - 1]; out[i] = t;"
+    data = np.array([5, 6, 7], np.uint32)
+    assert output(body, data, parameters=", global u32 a[3]") == [18] * THREADS
+
+
+def test_mistakes_in_the_lengths_of_parameters():
+    assert "cannot come from memory" in error("", "global u32 a[], global u32 b[a[0]]")
+    assert "a length must be u32 or i32" in error("", "global u32 a[x], f16 x")
+    assert "a length must be an integer above 0" in error("", "global u32 a[1.5]")
+    assert "unknown name `n`" in error("", "global u32 a[n]")
+
+
 def test_mistakes_in_a_file():
     assert "must be declared in a kernel" in error("f();", before="void f() { shared u32 a[4]; }")
     assert "`f` gives no value" in error("u32 a = f();", before="void f() { }")
     assert "needs a value" in error("u32 a = f();", before="u32 f() { return; }")
-    assert "must be global u8 *" in error("f(out);", before="void f(global u8 *a) { }")
+    assert "must be global u8 []" in error("f(out);", before="void f(global u8 *a) { }")
     assert "the host cannot pass" in error("", "shared u32 *a")
     names = kernel_names(Source("t", (ROOT / "stress/histogram.pcc").read_text(encoding="utf-8")))
     assert names == ["count", "pack"]
@@ -415,6 +513,7 @@ class RandomKernel(RandomVectors):
     """Adds loads, stores and atomics to random control flow. Each thread has its own 4 words."""
 
     known = "g"  # an f16 that is there from the start
+    shaped = False  # whether the arrays have rows
 
     def __init__(self, seed: int):
         super().__init__(seed)
@@ -426,6 +525,10 @@ class RandomKernel(RandomVectors):
         """An element that this thread may write, in the forms that the address pass looks for."""
         a = self.rng.choice(self.names["u32"])
         n = self.rng.randrange(4)
+        if self.shaped:
+            if self.counters and self.rng.random() < 0.5:
+                return f"wide[{self.rng.choice(self.counters)}][i]"
+            return self.rng.choice([f"mine[i][{n}]", f"mine[i + 1 - 1][{n}]", f"mine[i][{a} & 3]"])
         if self.counters and self.rng.random() < 0.5:
             return f"wide[{self.rng.choice(self.counters)} * 64 + i]"
         return self.rng.choice([f"mine[i * 4 + {n}]", f"mine[(i + 1) * 4 - {4 - n}]"] * 2 + [
@@ -437,6 +540,12 @@ class RandomKernel(RandomVectors):
         rng, k, other = self.rng, *(self.rng.choice(self.counters) for _ in range(2))
         by = rng.choice(["1", "3", "16", "workgroup_width", "(workgroup_x + 2)"])
         n = rng.randrange(40)
+        if self.shaped and rng.random() < 0.7:
+            row = rng.choice(
+                [k, f"({k} + {n & 7})", f"(thread_y + {n & 7})", f"({n + 20} - {k})", "2"]
+            )
+            place = rng.choice([other, "thread_x", f"({other} + 1)", "3"])
+            return rng.choice(["grid", "table"]) + f"[{row}][{place}]"
         return rng.choice(
             [
                 f"data[{k} * {by} + {n}]",
@@ -518,6 +627,8 @@ class RandomKernel(RandomVectors):
         start = "f16 h = f16(i) * 0.25 - 3.0; f16 g = f16(thread) * -0.5;"
         start += " q24 q = -1.625; q16 s = 2.5; u32 p = 0x12345678;"
         start += " for (i32 n = 0; n < 4; n++) mine[i * 4 + n] = u32(n);"
+        if self.shaped:
+            start = start.replace("mine[i * 4 + n]", "mine[i][n]")
         first = " ".join(self.statement(0, 0) for _ in range(3))
         text = f"{start} {first} {self.block(3, 0, False)} out[i] = {self.everything()};"
         return text.replace("return " + "u32", "out[i] = u32")
@@ -543,5 +654,10 @@ def check_random(seed: int) -> None:
     small = (np.arange(4 * THREADS) / 8 - 9).astype(np.float16).view(np.uint16)
     parameters = ", global u32 *data, global u32 *mine, global u32 *bins, global u32 *wide"
     parameters += ", global f16 *small"
-    body = f"out[i] = 0; {RandomKernel(seed).body()}"
-    output(body, data, mine, bins, wide, small, parameters=parameters)
+    random, arrays = RandomKernel(seed), [data, mine, bins, wide, small]
+    if seed % 2:
+        random.shaped = True
+        parameters = parameters.replace("*mine", "mine[64][4]").replace("*wide", "wide[][64]")
+        parameters += ", global u32 grid[][workgroup_width + 1], global u32 table[64][5]"
+        arrays += [data[::-1].copy(), data ^ 99]
+    output(f"out[i] = 0; {random.body()}", *arrays, parameters=parameters)

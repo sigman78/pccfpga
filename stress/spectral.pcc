@@ -69,7 +69,7 @@ q24 root(q24 a) {
 
 // Adds a line to the film, from (x, y) into the direction (dx, dy). Each column, or row if the line
 // is steep, gets the length of its part of the line, in two pixels.
-void draw(global u32 *film, i32 width, q16 scale, q24 x, q24 y, q24 dx, q24 dy, q24 t,
+void draw(global u32 film[], i32 width, q16 scale, q24 x, q24 y, q24 dx, q24 dy, q24 t,
           u32 color, u32 random) {
     bool steep = abs(dy) > abs(dx);
     q24 along = steep ? dy : dx;
@@ -114,19 +114,20 @@ bool on_arc(q24 t, q24 nearest, q24 x, q24 y, q24 dx, q24 dy, uniform q24 axis_x
 
 // Goes on with the path of each thread by up to `bounces` lines. A thread without a path starts its
 // next one, until it has started `starts`. `waiting` counts the threads that are not done then.
-kernel void trace(global q24 *shapes, global u32 *kinds, global q24 *lamp, global u32 *spectrum,
-                  global q24 *rays, global u32 *paths, global u32 *film, global u32 *waiting,
+kernel void trace(global q24 shapes[count][SHAPE], global u32 kinds[count], global q24 lamp[6],
+                  global u32 spectrum[][2], global q24 rays[threads][4],
+                  global u32 paths[threads][4], global u32 film[], global u32 waiting[1],
                   i32 count, i32 width, q16 scale, i32 threads, u32 seed, u32 starts,
                   i32 bounces) {
     i32 i = column;
-    q24 x = rays[4*i];
-    q24 y = rays[4*i + 1];
-    q24 dx = rays[4*i + 2];
-    q24 dy = rays[4*i + 3];
-    u32 random = paths[4*i];
-    u32 band = paths[4*i + 1];      // of the spectrum, or NO_PATH
-    i32 last = i32.bits(paths[4*i + 2]);  // the shape where the ray starts
-    u32 started = paths[4*i + 3];
+    q24 x = rays[i][0];
+    q24 y = rays[i][1];
+    q24 dx = rays[i][2];
+    q24 dy = rays[i][3];
+    u32 random = paths[i][0];
+    u32 band = paths[i][1];      // of the spectrum, or NO_PATH
+    i32 last = i32.bits(paths[i][2]);  // the shape where the ray starts
+    u32 started = paths[i][3];
     uniform u32 key = mixed(seed);
 
     for (i32 bounce = 0; bounce < bounces; bounce++) {
@@ -158,11 +159,11 @@ kernel void trace(global q24 *shapes, global u32 *kinds, global q24 *lamp, globa
         q24 t = FURTHEST;
         i32 hit = -1;
         for (i32 n = 0; n < count; n++) {
-            uniform q24 axis_x = shapes[SHAPE*n + AXIS_X];
-            uniform q24 axis_y = shapes[SHAPE*n + AXIS_Y];
-            uniform q24 size = shapes[SHAPE*n + SIZE];
-            q24 to_x = shapes[SHAPE*n + POINT_X] - x;
-            q24 to_y = shapes[SHAPE*n + POINT_Y] - y;
+            uniform q24 axis_x = shapes[n][AXIS_X];
+            uniform q24 axis_y = shapes[n][AXIS_Y];
+            uniform q24 size = shapes[n][SIZE];
+            q24 to_x = shapes[n][POINT_X] - x;
+            q24 to_y = shapes[n][POINT_Y] - y;
             q24 beside = to_x * dy - to_y * dx;
             if ((kinds[n] & ARC) == 0) {
                 q24 facing = dx * axis_y - dy * axis_x;
@@ -178,7 +179,7 @@ kernel void trace(global q24 *shapes, global u32 *kinds, global q24 *lamp, globa
                     hit = n;
                 }
             } else {
-                uniform q24 limit = shapes[SHAPE*n + LIMIT];
+                uniform q24 limit = shapes[n][LIMIT];
                 q24 square = size * size - beside * beside;
                 if (square > 0.0) {
                     q24 middle = to_x * dx + to_y * dy;
@@ -200,7 +201,7 @@ kernel void trace(global q24 *shapes, global u32 *kinds, global q24 *lamp, globa
         if (hit < 0) {
             band = NO_PATH;  // slipped through a corner: possible, but none of 37 million lines did
         } else {
-            draw(film, width, scale, x, y, dx, dy, t, spectrum[2 * band], mixed(random));
+            draw(film, width, scale, x, y, dx, dy, t, spectrum[band][0], mixed(random));
             x += dx * t;
             y += dy * t;
             last = hit;
@@ -210,12 +211,12 @@ kernel void trace(global q24 *shapes, global u32 *kinds, global q24 *lamp, globa
                 band = NO_PATH;  // absorbed
             } else {
                 // The normal, on the side where the ray comes from
-                q24 normal_x = shapes[SHAPE*hit + AXIS_Y];
-                q24 normal_y = -shapes[SHAPE*hit + AXIS_X];
+                q24 normal_x = shapes[hit][AXIS_Y];
+                q24 normal_y = -shapes[hit][AXIS_X];
                 if ((kind & ARC) != 0) {
-                    q24 inverse = q24(rcp(f16(shapes[SHAPE*hit + SIZE])));
-                    normal_x = (x - shapes[SHAPE*hit + POINT_X]) * inverse;
-                    normal_y = (y - shapes[SHAPE*hit + POINT_Y]) * inverse;
+                    q24 inverse = q24(rcp(f16(shapes[hit][SIZE])));
+                    normal_x = (x - shapes[hit][POINT_X]) * inverse;
+                    normal_y = (y - shapes[hit][POINT_Y]) * inverse;
                     q24 unit = 1.5 - (normal_x * normal_x + normal_y * normal_y) * 0.5;
                     normal_x = normal_x * unit;
                     normal_y = normal_y * unit;
@@ -241,9 +242,9 @@ kernel void trace(global q24 *shapes, global u32 *kinds, global q24 *lamp, globa
                     q24 out = 0.0;
                     bool through = false;
                     if ((kind & MATERIAL) == GLASS) {
-                        q24 bend = q24.bits(spectrum[2 * band + 1]);
-                        q24 index = shapes[SHAPE*hit + INDEX_A]
-                                  + shapes[SHAPE*hit + INDEX_B] * bend;
+                        q24 bend = q24.bits(spectrum[band][1]);
+                        q24 index = shapes[hit][INDEX_A]
+                                  + shapes[hit][INDEX_B] * bend;
                         ratio = inside ? index : quotient(1.0, index);
                         q24 square = 1.0 - ratio * ratio * (1.0 - cosine * cosine);
                         if (square > 0.0) {
@@ -271,14 +272,14 @@ kernel void trace(global q24 *shapes, global u32 *kinds, global q24 *lamp, globa
         }
     }
 
-    rays[4*i] = x;
-    rays[4*i + 1] = y;
-    rays[4*i + 2] = dx;
-    rays[4*i + 3] = dy;
-    paths[4*i] = random;
-    paths[4*i + 1] = band;
-    paths[4*i + 2] = u32.bits(last);
-    paths[4*i + 3] = started;
+    rays[i][0] = x;
+    rays[i][1] = y;
+    rays[i][2] = dx;
+    rays[i][3] = dy;
+    paths[i][0] = random;
+    paths[i][1] = band;
+    paths[i][2] = u32.bits(last);
+    paths[i][3] = started;
     if (band != NO_PATH || started < starts) atomic_add(waiting[0], 1);
 }
 
@@ -296,12 +297,13 @@ f16 exposed(f16 light, f16 line) {
 
 // Turns the film into an image, with the outlines of all shapes, and lets the film fade. `unit` is
 // the size of a pixel in the world.
-kernel void show(global u32 *film, global u32 *image, global q24 *shapes, global u32 *kinds,
+kernel void show(global u32 film[][width][3], global u32 image[][width],
+                 global q24 shapes[count][SHAPE], global u32 kinds[count],
                  i32 count, i32 width, q24 unit, q16 exposure, u32 fade, u32 seed) {
     i32 i = row * width + column;
-    u32 first = film[3*i];
-    u32 second = film[3*i + 1];
-    u32 third = film[3*i + 2];
+    u32 first = film[row][column][0];
+    u32 second = film[row][column][1];
+    u32 third = film[row][column][2];
     f16 a = f16(q16.mul.rnd(q24.bits(first), exposure));
     f16 b = f16(q16.mul.rnd(q24.bits(second), exposure));
     f16 c = f16(q16.mul.rnd(q24.bits(third), exposure));
@@ -310,18 +312,18 @@ kernel void show(global u32 *film, global u32 *image, global q24 *shapes, global
     q24 y = unit * row + unit * 0.5;
     f16 line = 0.0;
     for (i32 n = 0; n < count; n++) {
-        uniform q24 axis_x = shapes[SHAPE*n + AXIS_X];
-        uniform q24 axis_y = shapes[SHAPE*n + AXIS_Y];
-        uniform q24 size = shapes[SHAPE*n + SIZE];
-        q24 from_x = x - shapes[SHAPE*n + POINT_X];
-        q24 from_y = y - shapes[SHAPE*n + POINT_Y];
+        uniform q24 axis_x = shapes[n][AXIS_X];
+        uniform q24 axis_y = shapes[n][AXIS_Y];
+        uniform q24 size = shapes[n][SIZE];
+        q24 from_x = x - shapes[n][POINT_X];
+        q24 from_y = y - shapes[n][POINT_Y];
         q24 along = from_x * axis_x + from_y * axis_y;
         if ((kinds[n] & ARC) == 0) {
             q24 beside = from_x * axis_y - from_y * axis_x;
             if (abs(beside) < unit * 0.5 && along >= 0.0 && along <= size) line = OUTLINE;
         } else {
             q24 square = from_x * from_x + from_y * from_y - size * size;
-            if (abs(square) < unit * size && along >= shapes[SHAPE*n + LIMIT]) line = OUTLINE;
+            if (abs(square) < unit * size && along >= shapes[n][LIMIT]) line = OUTLINE;
         }
     }
 
@@ -329,10 +331,10 @@ kernel void show(global u32 *film, global u32 *image, global q24 *shapes, global
     f16 red = fma(a, 3.2406, fma(b, -1.5372, c * -0.4986));
     f16 green = fma(a, -0.9689, fma(b, 1.8758, c * 0.0415));
     f16 blue = fma(a, 0.0557, fma(b, -0.204, c * 1.057));
-    image[i] = rgb8(exposed(red, line), exposed(green, line), exposed(blue, line));
+    image[row][column] = rgb8(exposed(red, line), exposed(green, line), exposed(blue, line));
 
     u32 chance = mixed(u32(i) ^ mixed(seed));
-    film[3*i] = faded(first, fade, chance);
-    film[3*i + 1] = faded(second, fade, chance >> 8);
-    film[3*i + 2] = faded(third, fade, chance >> 16);
+    film[row][column][0] = faded(first, fade, chance);
+    film[row][column][1] = faded(second, fade, chance >> 8);
+    film[row][column][2] = faded(third, fade, chance >> 16);
 }

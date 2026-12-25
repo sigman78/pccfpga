@@ -238,23 +238,32 @@ class _Sum:
     terms: list[tuple[int, Value]]
 
 
-def _sum(v: Value, in_loop: bool) -> _Sum:
+def _sum(v: Value, in_loop: bool, graph: Graph) -> _Sum:
     inner = v
     while inner.op == "BITS" and inner.args[0].type != "f16":
         inner = inner.args[0]
     if inner.op == "CONST":
         return _Sum(inner.imm, [])
     if inner.type in INTEGERS and inner.op in ("ADD", "SUB"):
-        a, b = (_sum(arg, in_loop) for arg in inner.args)
+        a, b = (_sum(arg, in_loop, graph) for arg in inner.args)
         sign = 1 if inner.op == "ADD" else -1
         return _Sum(a.constant + sign * b.constant, a.terms + [(sign * f, t) for f, t in b.terms])
     if inner.op in ("MUL", "SHL") and inner.args[1].op == "CONST":
-        a, factor = _sum(inner.args[0], in_loop), inner.args[1].imm
+        a, factor = _sum(inner.args[0], in_loop, graph), inner.args[1].imm
         factor = factor if inner.op == "MUL" else 1 << (factor & 31)
         # More multiplications are worth it only if some of them can move out of a loop.
         mixed = in_loop and len({t.varying for _, t in a.terms}) == 2
         if a.constant and len(a.terms) == 1 or mixed:
             return _Sum(a.constant * factor, [(f * factor, t) for f, t in a.terms])
+    elif inner.op == "MUL" and inner.type in INTEGERS and inner.varying:
+        # `(row + 1) * width` shares its product with `row * width`, and the rest is uniform.
+        row, width = sorted(inner.args, key=lambda v: not v.varying)
+        constant = 0
+        while not width.varying and row.op in ("ADD", "SUB") and row.args[1].op == "CONST":
+            constant += _number(row.args[1]) * (1 if row.op == "ADD" else -1)
+            row = row.args[0]
+        if constant:
+            return _Sum(0, [(1, graph.binary("MUL", row, width)), (constant, width)])
     return _Sum(0, [(1, inner)])
 
 
@@ -363,7 +372,7 @@ def split_addresses(program: Block, graph: Graph) -> None:
         shift, index = 0, offset
         if offset.op == "SHL" and offset.args[1].op == "CONST":
             index, shift = offset.args[0], offset.args[1].imm
-        found = _sum(index, bool(loops))
+        found = _sum(index, bool(loops), graph)
         uniform = [t for t in found.terms if not t[1].varying]
         varying = [t for t in found.terms if t[1].varying]
         constant = item.imm + (found.constant << shift) & 0xFFFFFFFF

@@ -17,7 +17,7 @@ i32 level(q16 strength) {
     return i32.mul.rnd(strength, 0.8_q16);
 }
 
-kernel void sobel(global u32 *source, global u32 *result) {
+kernel void sobel(global u32 source[SIZE][SIZE], global u32 result[SIZE][SIZE]) {
     shared q16 tile[SPAN * SPAN];
     uniform i32 left = workgroup_x * TILE;
     uniform i32 top = workgroup_y * TILE;
@@ -26,7 +26,7 @@ kernel void sobel(global u32 *source, global u32 *result) {
         i32 x = i32(n) - y * SPAN;
         x = clamp(x + left - 1, 0, SIZE - 1);
         y = clamp(y + top - 1, 0, SIZE - 1);
-        tile[n] = brightness(source[y * SIZE + x]);
+        tile[n] = brightness(source[y][x]);
     }
     barrier();
 
@@ -36,7 +36,7 @@ kernel void sobel(global u32 *source, global u32 *result) {
         q16 rising = tile[at + 2] - tile[at + 2*SPAN];
         q16 gx = abs((tile[at + SPAN + 2] - tile[at + SPAN]) * 2_i32 + falling + rising);
         q16 gy = abs((tile[at + 2*SPAN + 1] - tile[at + 1]) * 2_i32 + falling - rising);
-        result[(top + thread_y + line) * SIZE + left + thread_x]
+        result[top + thread_y + line][left + thread_x]
             = rgb8(level(gx + gy), level(gx), level(gy));
     }
 }

@@ -23,6 +23,13 @@ first two.
   `histogram` took the same cycles with one and with two cores. The other programs were not measured.
 - **Nothing else changed** in the 34 compiled examples: 29 words had the two fields exchanged, and all others were equal.
 
+**Two more changes wait for the same measurements.** They came up with arrays that have rows (DEC-109):
+
+- **Compute rows always in `i32`** (`Checker.flat` in `lang/check.py`). Now they have the type of the index, so an equal
+  product may be there twice. `join` and the kernel `trace` of `spectral` get one instruction shorter.
+- **Declare `codes[][length >> 1]` in `adpcm`.** Its rows are still computed by hand. With the declaration, one shift
+  moves in front of the loop's first test, and the program is as long as before.
+
 ## 4. What it costs
 Saved measurements belong to a hash of the words of a program (`tools/measure.py`). These five get another one:
 

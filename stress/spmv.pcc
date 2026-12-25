@@ -1,7 +1,7 @@
 // Multiplies a sparse matrix with a vector. The numbers of row n are `value[k]` in `place[k]`,
 // for k from first[n] up to first[n + 1].
-kernel void spmv(global u32 *first, global u16 *place, global q16 *value, global q16 *x,
-                 global q16 *y) {
+kernel void spmv(global u32 first[], global u16 place[], global q16 value[], global q16 x[],
+                 global q16 y[]) {
     u32 k = first[column];
     u32 end = first[column + 1];
     q16 sum = 0.0;
