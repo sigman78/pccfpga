@@ -2,7 +2,7 @@
 
 How the RTL is built, for work on its speed. The code is the source, and this page follows it: what the parts must do is
 in `docs/architecture.md`, and what they cost on the chip in `docs/targets/ecp5/README.md`. Numbers are those of the
-shader unit on the ULX3S: two cores at 75 MHz, with 4 physical lanes each.
+shader unit on the ULX3S: two cores at 80 MHz, with 4 physical lanes each.
 
 The pictures come from `docs/diagrams/*.mmd` (Mermaid). After a change, `just diagrams` draws them again. All of them
 use the same signs:
@@ -97,7 +97,7 @@ Which of them memory accesses reach is in `docs/targets/ecp5/memory.md`. What th
 `docs/targets/ecp5/bottlenecks.md`, and what a larger limit would gain in `docs/targets/ecp5/limits.md`.
 
 ## Several cores
-The bitstream for the ULX3S has two cores (DEC-091), and `just bitstream --cores 1` builds it with one. `CORES` of
+The bitstream for the ULX3S has two cores (DEC-091), and `just bitstream --mhz 75 --cores 1` builds it with one. `CORES` of
 `shader_unit` sets their number. Both run the same launch (DEC-090):
 
 - **The next workgroup goes to the core that has room for it.** Both dispatchers count through the same workgroups in

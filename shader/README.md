@@ -44,30 +44,32 @@ computed inside `with t.setup():` go before the loop. They run once per row, mos
 take 1 cycle and not one for each group of lanes. So put everything there that does not depend on x.
 
 ## Speed
-Measured on the board on 2026-12-24 with version 2 of the ISA, each shader for 10 s and `julia` for 40 s: 75 MHz with 4 physical lanes for each core, 320 × 240
+Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.
-*Compiled* is the same shader in the kernel language, from `shader/NAME.pcc`.
+*Compiled* is the same shader in the kernel language, from `shader/NAME.pcc`. Two cores ran at 80 MHz (2026-12-25), and one
+core at 75 MHz (2026-12-24).
 
 | Shader | Images per second, two cores | Cycles per image | Fastest possible, at the slowest image | Images per second, one core | Cycles per image | Shows |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| `gradient` | 59.6 | 173,000 to 184,000 | 406 | 59.6 | 177,000 to 186,000 | Integers only. A quarter of the time goes into memory |
-| compiled | 59.5 | 182,000 to 199,000 | 377 | 59.5 | 185,000 to 197,000 | |
-| `plasma` | 59.5 | 198,000 to 212,000 | 354 | 59.5 | 391,000 to 398,000 | Sines and a square root |
-| compiled | 59.5 | 197,000 to 210,000 | 356 | 59.6 | 330,000 to 337,000 | |
-| `blobs` | 59.6 | 228,000 to 236,000 | 317 | 59.6 | 456,000 to 461,000 | Reciprocals |
-| compiled | 59.5 | 203,000 to 217,000 | 346 | 59.5 | 350,000 to 359,000 | |
-| `ball` | 59.6 | 376,000 to 397,000 | 188 | 59.6 | 744,000 to 790,000 | A reflecting ball with shadow, solved exactly |
-| compiled | 59.5 | 238,000 to 257,000 | 291 | 59.5 | 440,000 to 469,000 | |
-| `julia` | 59.5 | 427,000 to 1,003,000 | 74 | 53.1 | 849,000 to 2,005,000 | A fractal with 24 fraction bits, up to 32 rounds, that lanes leave at different times. Its cost changes with its shape |
-| compiled | 59.5 | 405,000 to 930,000 | 80 | 54.6 | 805,000 to 1,860,000 | |
-| `lattice` | 20.4 | 3,471,000 to 3,904,000 | 19 | 10.2 | 6,926,000 to 7,791,000 | A ray that takes up to 20 steps, through endless balls |
-| compiled | 29.9 | 2,368,000 to 2,656,000 | 28 | 15.0 | 4,719,000 to 5,304,000 | |
+| `gradient` | 59.5 | 192,000 to 203,000 | 394 | 59.6 | 177,000 to 186,000 | Integers only. A quarter of the time goes into memory |
+| compiled | 59.6 | 201,000 to 215,000 | 372 | 59.5 | 185,000 to 197,000 | |
+| `plasma` | 59.5 | 210,000 to 225,000 | 354 | 59.5 | 391,000 to 398,000 | Sines and a square root |
+| compiled | 59.5 | 210,000 to 222,000 | 359 | 59.6 | 330,000 to 337,000 | |
+| `blobs` | 59.5 | 227,000 to 236,000 | 339 | 59.6 | 456,000 to 461,000 | Reciprocals |
+| compiled | 59.5 | 216,000 to 226,000 | 353 | 59.5 | 350,000 to 359,000 | |
+| `ball` | 59.6 | 379,000 to 403,000 | 198 | 59.6 | 744,000 to 790,000 | A reflecting ball with shadow, solved exactly |
+| compiled | 59.5 | 246,000 to 263,000 | 304 | 59.5 | 440,000 to 469,000 | |
+| `julia` | 59.5 | 428,000 to 1,003,000 | 79 | 53.1 | 849,000 to 2,005,000 | A fractal with 24 fraction bits, up to 32 rounds, that lanes leave at different times. Its cost changes with its shape |
+| compiled | 59.5 | 406,000 to 929,000 | 86 | 54.6 | 805,000 to 1,860,000 | |
+| `lattice` | 21.7 | 3,474,000 to 3,904,000 | 20 | 10.2 | 6,926,000 to 7,791,000 | A ray that takes up to 20 steps, through endless balls |
+| compiled | 31.9 | 2,368,000 to 2,657,000 | 30 | 15.0 | 4,719,000 to 5,304,000 | |
 
-`just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --cores 1 --seeds 24 --need 1 --load`
+`just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1 --load`
 puts one core on the board. Few placements of one core reach 75 MHz (`docs/targets/ecp5/README.md`), so it needs many
 seeds. The cycles of an animated shader depend on the part of the animation that was seen.
 
-With two cores, an image takes about half the cycles. The compiled `plasma` and `blobs` take 60% to 62% of them, and
+With two cores, an image takes about half the cycles. At 75 MHz for both, the compiled `plasma` and `blobs` took 60% to 62%
+of them, and
 `gradient` gains nothing, because the SDRAM is then busy for 93% of the time and opens nearly twice as many rows (small
 image in simulation, `docs/targets/ecp5/counters.md`).
 
@@ -82,10 +84,10 @@ faster clock would help, and faster memory would not.
 - **`frame_sequencer`** writes the uniforms of an image, launches the kernel, waits, and hands the image to the display.
   Three framebuffers are used in turn.
 - **`memory_port`** joins the requests of host, sequencer and cores. Answers come in order.
-- **Two cores** share each launch. `just bitstream --cores 1` builds the unit with one, see
+- **Two cores** share each launch. `just bitstream --mhz 75 --cores 1` builds the unit with one, see
   [`docs/microarchitecture.md`](../docs/microarchitecture.md#several-cores).
 - **`sdram_port`** gives the display priority and makes two 16-bit accesses out of one.
-- **Clocks:** the core has its own, `--mhz`. Memory runs at 100 MHz and the display at 25 MHz.
+- **Clocks:** the core has its own, 80 MHz or what `--mhz` says. Memory runs at 100 MHz and the display at 25 MHz.
 - **`rtl/pvrfpga/`** has the parts from the project pvrfpga: SDRAM controller, display output, serial port and clock
   crossings.
 

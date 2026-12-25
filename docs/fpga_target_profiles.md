@@ -105,7 +105,7 @@ Where the original proposal gave a choice, the profile uses the first value. (DE
 Lattice ECP5 devices feature **4-input LUTs**, **18 Kb EBRs** (`512 x 36` SDP), and **`sysDSP` slices** (each packing two `18x18` multipliers and a 54-bit ALU), with realistic open-source (`yosys` + `nextpnr-ecp5`) core clocks of **60–90 MHz**.
 
 To fit cleanly without routing congestion, `ecp5_85f` has these choices:
-1. **4 physical lanes (2 beats per warp):** Two such cores fill 84% of the LUTs and still reach 75 MHz. With half the lanes, a core of version 1 still took 62% of the LUTs (DEC-106).
+1. **4 physical lanes (2 beats per warp):** Two such cores fill 84% of the LUTs and still reach 80 MHz (DEC-109). With half the lanes, a core of version 1 still took 62% of the LUTs (DEC-106).
 2. **Match 18 Kb EBRs (`VGPR_POOL_PER_LANE = 512`):** Still provides 8 warps $\times$ 64 vGPRs (or 4 warps $\times$ 128 vGPRs) using half the memory.
 3. **Register EBR outputs & pipeline `FMA`:** A register behind each block RAM and 7 execute stages for all arithmetic (DEC-084) keep logic depth short for 4-LUT timing closure.
 4. **Leave out `FP32`:** Rely on `f16`, and on integers with fraction bits (`FMA` with a shift).

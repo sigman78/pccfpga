@@ -16,7 +16,7 @@ Kernels of this repository drew these pictures in the simulator, at 320 × 240, 
 [`shader/`](shader/README.md). The picture of `spectral` adds up many images.
 
 ## The hardware
-The default build is for the ULX3S board with a Lattice ECP5-85F. It has **two cores at 75 MHz**. With the memory
+The default build is for the ULX3S board with a Lattice ECP5-85F. It has **two cores at 80 MHz**. With the memory
 controller and the display, they use 84% of the LUTs.
 
 - **Threads:** each core holds 8 warps of 8 threads. It issues one instruction per cycle at most, in order within a warp,
@@ -24,7 +24,7 @@ controller and the display, they use 84% of the LUTs.
 - **Lanes:** 4 physical lanes per core run a warp in 2 beats. `f16` additions,
   multiply-adds and lookups take only 1.
 - **Arithmetic:** 32-bit integers with a multiply-add that shifts, for fixed-point, and 16-bit floats (`f16`). `rcp`,
-  `rsq`, `sin` and `cos` come from tables. Together, the cores reach at most 1.2 billion `f16` multiply-adds per second.
+  `rsq`, `sin` and `cos` come from tables. Together, the cores reach at most 1.28 billion `f16` multiply-adds per second.
 - **Registers:** 512 vector registers of 32 bits per lane, shared by the warps (64 for each of 8, or 128 for each of 4).
   Each warp also has 64 scalar registers and 8 predicates. If threads take different ways at a branch, the program
   switches some of them off with a mask.
@@ -36,13 +36,13 @@ What this gives, measured on the board with both cores:
 
 | Task | Speed |
 | :--- | :--- |
-| Compiled pixel shaders at 320 × 240: `plasma`, `ball`, `julia` | Fast enough for 356, 291 and 80 images/s at the slowest image. The display shows 59.5 |
-| 288 textured triangles at 320 × 240 | 19.8 images/s. The cores could do 32, but wait for the host |
-| 1024 particles with trails at 320 × 240 | 28.8 images/s. The cores could do 41 |
-| Edge filter (Sobel), 64 × 64 image | 0.53 ms |
+| Compiled pixel shaders at 320 × 240: `plasma`, `ball`, `julia` | Fast enough for 359, 304 and 86 images/s at the slowest image. The display shows 59.5 |
+| 288 textured triangles at 320 × 240 | 19.8 images/s at 75 MHz. The cores could do 32, but wait for the host |
+| 1024 particles with trails at 320 × 240 | 28.8 images/s at 75 MHz. The cores could do 41 |
+| Edge filter (Sobel), 64 × 64 image | 0.52 ms |
 | Histogram with 256 bins, 64 × 64 image | 0.19 ms |
-| Sort of two blocks of 128 keys with a payload | 0.19 ms |
-| Motion search, 32 × 32 image | 0.45 ms |
+| Sort of two blocks of 128 keys with a payload | 0.18 ms |
+| Motion search, 32 × 32 image | 0.44 ms |
 
 More is in [`shader/README.md`](shader/README.md#speed) for the shaders and in
 [`docs/targets/ecp5/counters.md`](docs/targets/ecp5/counters.md) for all kernels, with what limits each.

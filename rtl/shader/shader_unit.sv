@@ -12,7 +12,7 @@ module shader_unit
   import core_pkg::*, target_pkg::*;
 #(
     parameter target_t T = DEFAULT_TARGET,
-    parameter int unsigned CORE_HZ = 75_000_000,
+    parameter int unsigned CORE_HZ = 80_000_000,
     parameter int unsigned MEMORY_HZ = 100_000_000,
     parameter int unsigned BAUD = 3_000_000,
     parameter int unsigned READ_DELAY = 6,

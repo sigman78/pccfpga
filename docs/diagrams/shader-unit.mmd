@@ -1,6 +1,6 @@
 flowchart TB
   pc["Host computer"]
-  subgraph core_clock["Core clock, 75 MHz"]
+  subgraph core_clock["Core clock, 80 MHz"]
     host["host_port<br/>serial port, 3 Mbaud"]
     sequencer["frame_sequencer<br/>1 launch for each image,<br/>3 framebuffers in turn"]
     subgraph cores["Two cores share each launch"]
