@@ -37,12 +37,12 @@ const BINS = 256;
 const THREADS = 64;   // of a workgroup
 const PIXELS = 1024;  // for each workgroup
 
-kernel void count(global u8 pixels[][PIXELS], global u32 bins[BINS]) {
+kernel void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
     shared u32 mine[BINS];
     for (i32 n = 0; n < BINS / THREADS; n++) mine[thread + THREADS * n] = 0;
     barrier();
     for (i32 n = 0; n < PIXELS / THREADS; n++)
-        atomic_add(mine[pixels[workgroup_x][THREADS * n + thread]], 1);
+        atomic_add(mine[pixels[workgroup_x, THREADS * n + thread]], 1);
     barrier();
     for (i32 n = 0; n < BINS / THREADS; n++)
         atomic_add(bins[thread + THREADS * n], mine[thread + THREADS * n]);
@@ -79,19 +79,20 @@ host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 
 ### Lengths and rows
 ```c
-kernel void blur(global u32 before[height][width], global u32 after[height][width],
+kernel void blur(global u32 before[height, width], global u32 after[height, width],
                  global q16 weights[5], global u16 list[], i32 width, i32 height)
 ```
 
 - **The lengths stand in the declaration.** Each is an expression of constants and of any parameters of the same function,
   with the values that they have at its start. It cannot read memory.
-- **`[]` is an unknown length.** Only the first one can be unknown, because the others say where a row starts.
-- **`a[y][x]` is an element,** and the compiler computes `y * width + x`. That costs no more than by hand: rows next to each
+- **`[]` is an unknown length,** and `[_, width]` an unknown number of rows. Only the first length can be unknown, because
+  the others say where a row starts.
+- **`a[y, x]` is an element,** and the compiler computes `y * width + x`. That costs no more than by hand: rows next to each
   other share the product. `a[y]` is a row. It can be passed to a function that takes an array with one length less.
 - **`a.length`** is the first length, and `a[0].length` that of a row.
 - **A declared length is a promise of the host.** Nothing compares it with the buffer. An index that is a number,
   or a constant without a type, must not be negative, and must fit if the length is constant too. All others are not
-  checked, so `a[y][width]` is the start of the next row.
+  checked, so `a[y, width]` is the start of the next row.
 - **A function may declare lengths too.** The lengths of rows must be those of the array that it gets, and so must the
   length of a single row. For a whole array, only two constants are compared. Then the function goes on with its own.
 - **`global T *name`** is an older form of `global T name[]`. It will go away (ISS-057).

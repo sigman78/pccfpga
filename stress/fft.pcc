@@ -18,7 +18,7 @@ u32 level(f16 a) { return u32.bits(a) >> 7; }
 // Each workgroup transforms two pieces of the sound at once, as the real and the
 // imaginary part. `turns[n]` is exp(-2 pi i n / PIECE).
 kernel void spectrum(global i16 samples[], global u32 turns[PIECE],
-                     global u8 levels[][HALF]) {
+                     global u8 levels[_, HALF]) {
     shared u32 points[2 * PIECE];  // the numbers before and after a pass, which take turns
     i32 piece = 2 * workgroup_x;
     for (i32 n = thread; n < PIECE; n += THREADS) {
@@ -57,19 +57,19 @@ kernel void spectrum(global i16 samples[], global u32 turns[PIECE],
     for (i32 n = thread; n < HALF; n += THREADS) {
         vec2 a = unpack_f16(points[n]);
         vec2 b = unpack_f16(points[(PIECE - n) & (PIECE - 1)]);
-        levels[piece][n] = level(power(a.x + b.x, a.y - b.y));
-        levels[piece + 1][n] = level(power(a.y + b.y, a.x - b.x));
+        levels[piece, n] = level(power(a.x + b.x, a.y - b.y));
+        levels[piece + 1, n] = level(power(a.y + b.y, a.x - b.x));
     }
 }
 
 const CLOSE = 32;  // levels: a factor of 16
 
 // For each piece: the loudest frequency, its level, and how many come close to it.
-kernel void loudest(global u8 levels[][HALF], global u32 found[]) {
+kernel void loudest(global u8 levels[_, HALF], global u32 found[]) {
     u32 best = 0;
     i32 place = 0;
     for (i32 n = 1; n < HALF; n++) {
-        u32 now = levels[column][n];
+        u32 now = levels[column, n];
         if (now > best) {
             best = now;
             place = n;
@@ -77,6 +77,6 @@ kernel void loudest(global u8 levels[][HALF], global u32 found[]) {
     }
     i32 close = 0;
     for (i32 n = 1; n < HALF; n++)
-        if (levels[column][n] + CLOSE > best) close++;
+        if (levels[column, n] + CLOSE > best) close++;
     found[column] = u32.bits(place) | best << 8 | u32.bits(close) << 16;
 }

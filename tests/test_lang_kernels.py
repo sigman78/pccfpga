@@ -321,17 +321,17 @@ def test_arrays_with_rows():
     before = """
         const ROWS = 6; const COLUMNS = 32;
         u32 third(global u32 row[COLUMNS]) { return row[3]; }
-        u32 corner(global u32 table[][COLUMNS], i32 n) { return table[n + 1][n + 2]; }"""
-    parameters = ", global u32 a[][ROWS][COLUMNS], global u32 b[][workgroup_width * 4]"
+        u32 corner(global u32 table[_, COLUMNS], i32 n) { return table[n + 1, n + 2]; }"""
+    parameters = ", global u32 a[_, ROWS, COLUMNS], global u32 b[_, workgroup_width * 4]"
     body = """
-        shared u16 mine[2][16];
-        mine[1][thread] = u32(thread * 3);
-        mine[0][thread] = 1;
+        shared u16 mine[2, 16];
+        mine[1, thread] = u32(thread * 3);
+        mine[0, thread] = 1;
         barrier();
-        u32 total = a[i & 3][2][i >> 1] + third(a[1][i & 3]) + corner(a[2], i & 3) + a[3][5][31];
-        for (i32 n = 0; n < a[0].length; n++) total += a[1][n][u32(i) & 31];
-        for (i32 n = 0; n < 23; n++) total += b[n + 1][i >> 2] ^ b[n][i & 31];
-        out[i] = total + mine[1][thread] + mine[0][2] + u32(mine[0].length);"""
+        u32 total = a[i & 3, 2, i >> 1] + third(a[1, i & 3]) + corner(a[2], i & 3) + a[3, 5, 31];
+        for (i32 n = 0; n < a[0].length; n++) total += a[1, n, u32(i) & 31];
+        for (i32 n = 0; n < 23; n++) total += b[n + 1, i >> 2] ^ b[n, i & 31];
+        out[i] = total + mine[1, thread] + mine[0, 2] + u32(mine[0].length);"""
     a, b = data.reshape(4, 6, 32), data.reshape(24, 32)
     wanted = []
     for i in range(THREADS):
@@ -349,37 +349,44 @@ def test_rows_cost_the_same_as_by_hand():
         return sorted(i.name for i in kernel(f"{INDEX} {body}", parameters).program().instrs)
 
     sum_of = "out[i] = {} + {} + {};"
-    rows = sum_of.format("a[row + 1][column]", "a[row][column]", "a[row][column + 1]")
+    rows = sum_of.format("a[row + 1, column]", "a[row, column]", "a[row, column + 1]")
     by_hand = "a[at + width]", "a[at]", "a[at + 1]"
     flat = "i32 at = row * width + column; " + sum_of.format(*by_hand)
-    assert names(rows, "global u32 a[][width]") == names(flat, "global u32 *a")
-    rows = "for (i32 n = 0; n < 4; n++) a[thread_y + 2 * n][thread_x] = 5;"
+    assert names(rows, "global u32 a[_, width]") == names(flat, "global u32 *a")
+    rows = "for (i32 n = 0; n < 4; n++) a[thread_y + 2 * n, thread_x] = 5;"
     flat = "i32 at = 16 * thread_y + thread_x; for (i32 n = 0; n < 4; n++) a[at + 32 * n] = 5;"
-    assert names(rows, "global u32 a[][16]") == names(flat, "global u32 *a")
+    assert names(rows, "global u32 a[_, 16]") == names(flat, "global u32 *a")
 
 
 @pytest.mark.parametrize(
     "body, message",
     [
-        ("a[1][4] = 1;", "the index 4 is too large: the length is 4"),
-        ("a[3][0] = 1;", "the index 3 is too large: the length is 3"),
-        ("a[-1][0] = 1;", "the index -1 is in front of the array"),
-        ("a[thread > 0 ? 1 : 3][0] = 1;", "the index 3 is too large"),
+        ("a[1, 4] = 1;", "the index 4 is too large: the length is 4"),
+        ("a[3, 0] = 1;", "the index 3 is too large: the length is 3"),
+        ("a[-1, 0] = 1;", "the index -1 is in front of the array"),
+        ("a[thread > 0 ? 1 : 3, 0] = 1;", "the index 3 is too large"),
         ("a[1] = 1;", "this is a whole row"),
         ("u32 b = a[1];", "an array is no value"),
-        ("a[1][2][0] = 1;", "only an array has elements"),
-        ("a[1][0.5] = 1;", "0.5 is not an integer"),
+        ("a[1, 2, 0] = 1;", "only an array has elements"),
+        ("a[1, 0.5] = 1;", "0.5 is not an integer"),
         ("atomic_add(a[1], 1);", "this is a whole row"),
         ("i32 n = out.length;", "nothing says how long this array is"),
         ("u32 b = 1; i32 n = b.length;", "only an array has a length"),
         ("a.length = 1;", "the length of an array cannot be changed"),
-        ("shared u32 b[2][];", "only the first length may be unknown"),
+        ("shared u32 b[2, _];", "only the first length may be unknown"),
+        ("a[1][2] = 1;", "share one pair of brackets: a[y, x]"),
+        ("u32 b = a[1][2];", "share one pair of brackets: a[y, x]"),
+        ("shared u32 b[2][3];", "share one pair of brackets: [height, width]"),
+        ("shared u32 b[][3];", "share one pair of brackets: [_, width]"),
+        ("shared u32 b[_];", "write [] for one unknown length"),
+        ("shared u32 b[_, 3];", "the size must be a constant integer"),
+        ("a[_, 1] = 1;", "unknown name `_`"),
         ("shared u32 b[];", "the size must be a constant integer"),
-        ("shared u32 b[2][thread];", "the size must be a constant integer"),
+        ("shared u32 b[2, thread];", "the size must be a constant integer"),
         ("shared u32 b[0];", "a length must be an integer above 0"),
         ("five(a[1]);", "`row` needs the length 5, but this array has 4"),
         ("rows(a);", "`table` needs the length 5, but the rows of this array have 4"),
-        ("five(a);", "must be global u32 [] but is global u32 [][]"),
+        ("five(a);", "must be global u32 [] but is global u32 [_, _]"),
         ("two(a[1], 4);", None),
         (
             "two(a[1], i32(out[0]));",
@@ -392,8 +399,8 @@ def test_mistakes_with_lengths(body, message):
     before = """
         void five(global u32 row[5]) { row[0] = 1; }
         void two(global u32 row[n], i32 n) { row[0] = 1; }
-        void rows(global u32 table[][5]) { table[0][0] = 1; }"""
-    parameters = "global u32 out[], global u32 a[3][4]"
+        void rows(global u32 table[_, 5]) { table[0, 0] = 1; }"""
+    parameters = "global u32 out[], global u32 a[3, 4]"
     if message is None:
         kernel(body, parameters, before).program()
     else:
@@ -407,7 +414,7 @@ RECORDS = """
         u16 kind;
         q16 place;
         Pair pairs[COUNT];
-        f16 small, table[2][COUNT];
+        f16 small, table[2, COUNT];
         i8 last;
     };"""
 PAIR = np.dtype([("a", "u1"), ("b", "<i2")], align=True)
@@ -446,7 +453,7 @@ def test_records_lie_in_memory_as_in_c():
     body = """
         i32 total = i32(a[i].kind) + i32.bits(a[i].place) + a[i].last + i32(a[i].small);
         total += both(a[i].pairs[1]) + all(a[i].pairs, 2) + a[i].pairs[i & 1].b;
-        total += i32(a[i].table[1][2]) + i32(a[i].table[i & 1][i >> 5]) + a[5].last;
+        total += i32(a[i].table[1, 2]) + i32(a[i].table[i & 1, i >> 5]) + a[5].last;
         for (i32 k = 0; k < a[i].pairs.length; k++) total += a[k].pairs[k].b;
         out[i] = u32(total);"""
     wanted = []
@@ -470,17 +477,17 @@ def test_records_are_written_field_by_field():
         void set(global Pair pair, i32 n) { pair.a = u32(n); pair.b = -n; pair.b *= 2; }"""
     )
     body = """
-        shared Pair mine[2][16];
+        shared Pair mine[2, 16];
         shared u32 after[1];
-        mine[1][thread].b = thread * 3;
+        mine[1, thread].b = thread * 3;
         if (thread == 0) after[0] = 7;
         barrier();
         set(a[i].pairs[2], i);
-        a[i].table[1][0] += 1.5;
+        a[i].table[1, 0] += 1.5;
         a[i].kind++;
         atomic_add(sum.total, u32(i));
         if (i == 0) sum.least = -5;
-        out[i] = u32(mine[1][15 - thread].b) + after[0];"""
+        out[i] = u32(mine[1, 15 - thread].b) + after[0];"""
     parameters = ", global Item a[], global Sum sum"
     sums = np.zeros(1, [("total", "<u4"), ("least", "<i4")])
     found = output(body, items(THREADS), sums, parameters=parameters, before=before)
@@ -494,7 +501,7 @@ def test_global_records_get_the_right_bytes():
     before = RECORDS + "struct Sum { u32 total; i32 least; };"
     body = """
         a[i].pairs[2].b = -i;
-        a[i].table[1][0] += 1.5;
+        a[i].table[1, 0] += 1.5;
         a[i].last = i;
         atomic_add(sum.total, u32(i));
         if (i == 0) sum.least = -5;"""
@@ -719,8 +726,8 @@ class RandomKernel(RandomVectors):
         n = self.rng.randrange(4)
         if self.shaped:
             if self.counters and self.rng.random() < 0.5:
-                return f"wide[{self.rng.choice(self.counters)}][i]"
-            return self.rng.choice([f"mine[i][{n}]", f"mine[i + 1 - 1][{n}]", f"mine[i][{a} & 3]"])
+                return f"wide[{self.rng.choice(self.counters)}, i]"
+            return self.rng.choice([f"mine[i, {n}]", f"mine[i + 1 - 1, {n}]", f"mine[i, {a} & 3]"])
         if self.counters and self.rng.random() < 0.5:
             return f"wide[{self.rng.choice(self.counters)} * 64 + i]"
         return self.rng.choice([f"mine[i * 4 + {n}]", f"mine[(i + 1) * 4 - {4 - n}]"] * 2 + [
@@ -742,7 +749,7 @@ class RandomKernel(RandomVectors):
                 [k, f"({k} + {n & 7})", f"(thread_y + {n & 7})", f"({n + 20} - {k})", "2"]
             )
             place = rng.choice([other, "thread_x", f"({other} + 1)", "3"])
-            return rng.choice(["grid", "table"]) + f"[{row}][{place}]"
+            return rng.choice(["grid", "table"]) + f"[{row}, {place}]"
         return rng.choice(
             [
                 f"data[{k} * {by} + {n}]",
@@ -825,7 +832,7 @@ class RandomKernel(RandomVectors):
         start += " q24 q = -1.625; q16 s = 2.5; u32 p = 0x12345678;"
         start += " for (i32 n = 0; n < 4; n++) mine[i * 4 + n] = u32(n);"
         if self.shaped:
-            start = start.replace("mine[i * 4 + n]", "mine[i][n]")
+            start = start.replace("mine[i * 4 + n]", "mine[i, n]")
         first = " ".join(self.statement(0, 0) for _ in range(3))
         text = f"{start} {first} {self.block(3, 0, False)} out[i] = {self.everything()};"
         return text.replace("return " + "u32", "out[i] = u32")
@@ -854,8 +861,8 @@ def check_random(seed: int) -> None:
     random, arrays = RandomKernel(seed), [data, mine, bins, wide, small]
     if seed % 2:
         random.shaped = True
-        parameters = parameters.replace("*mine", "mine[64][4]").replace("*wide", "wide[][64]")
-        parameters += ", global u32 grid[][workgroup_width + 1], global u32 table[64][5]"
+        parameters = parameters.replace("*mine", "mine[64, 4]").replace("*wide", "wide[_, 64]")
+        parameters += ", global u32 grid[_, workgroup_width + 1], global u32 table[64, 5]"
         parameters += ", global Shape shapes[]"
         arrays += [data[::-1].copy(), data ^ 99, data + 1]
     before = """

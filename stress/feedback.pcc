@@ -7,7 +7,7 @@ const LIGHT = 20;             // square of the radius of the light
 // Two of the four channels, in the bytes 0 and 2, so that one product scales both.
 u32 blend(u32 a, u32 b, u32 part) { return (a * (256 - part) + b * part) >> 8 & EVEN; }
 
-kernel void feedback(global u32 before[size][size], global u32 after[size][size], i32 size,
+kernel void feedback(global u32 before[size, size], global u32 after[size, size], i32 size,
                      q16 along, q16 across, u32 keep, i32 light_x, i32 light_y, u32 light) {
     // Where this pixel was in the last image
     i32 middle = size >> 1;
@@ -23,10 +23,10 @@ kernel void feedback(global u32 before[size][size], global u32 after[size][size]
     u32 even = 0;
     u32 odd = 0;
     if (left >= 0 && top >= 0 && left < size - 1 && top < size - 1) {
-        u32 a = before[top][left];
-        u32 b = before[top][left + 1];
-        u32 c = before[top + 1][left];
-        u32 d = before[top + 1][left + 1];
+        u32 a = before[top, left];
+        u32 b = before[top, left + 1];
+        u32 c = before[top + 1, left];
+        u32 d = before[top + 1, left + 1];
         u32 upper = blend(a & EVEN, b & EVEN, part_x);
         u32 lower = blend(c & EVEN, d & EVEN, part_x);
         even = blend(upper, lower, part_y) * keep >> 8 & EVEN;
@@ -40,5 +40,5 @@ kernel void feedback(global u32 before[size][size], global u32 after[size][size]
         even = light & EVEN;
         odd = light >> 8 & EVEN;
     }
-    after[row][column] = even | odd << 8 | OPAQUE;
+    after[row, column] = even | odd << 8 | OPAQUE;
 }

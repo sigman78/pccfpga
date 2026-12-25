@@ -5,7 +5,7 @@ struct Header { i16 sample, step; };  // where a block starts
 // Decodes sound in the format IMA ADPCM. Each thread decodes a block of its own: a header with the
 // first sample and the index of the first step, and then two samples in each byte.
 kernel void adpcm(global Header headers[], global u8 codes[], global i16 steps[LAST_STEP + 1],
-                  global i8 changes[8], global i16 samples[][length], i32 length) {
+                  global i8 changes[8], global i16 samples[_, length], i32 length) {
     i32 value = headers[column].sample;
     i32 index = headers[column].step;
     for (i32 n = 0; n < length; n++) {
@@ -22,6 +22,6 @@ kernel void adpcm(global Header headers[], global u8 codes[], global i16 steps[L
             value = min(value + difference, 32767);
         }
         index = clamp(index + changes[code & 7], 0, LAST_STEP);
-        samples[column][n] = value;
+        samples[column, n] = value;
     }
 }

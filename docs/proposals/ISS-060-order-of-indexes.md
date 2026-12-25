@@ -1,7 +1,8 @@
 # Proposal: Indexes that cannot change places
 
 Issue: ISS-060.
-Status: proposed. Nothing here is built. The user prefers `[y, x]` to `[y][x]`, and calls names for dimensions a band-aid.
+Status: steps 1 and 2 are built (DEC-111, DEC-112), and step 3 is decided (section 7).
+The user prefers `[y, x]` to `[y][x]`, and calls names for dimensions a band-aid.
 
 **Goal:** nobody has to remember in which order an array wants its indexes.
 

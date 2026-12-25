@@ -132,7 +132,7 @@ class Elements:
 
 @dataclass(frozen=True)
 class Index:
-    """`array[index]`: an element, or a row if the array has more than one length."""
+    """`array[index]`: an element, or a row if the array has more lengths. `a[y, x]` is two."""
 
     at: Position
     array: "Expression"
@@ -152,7 +152,7 @@ class Variable:
     type: str
     name: str
     value: Expression | None = None
-    lengths: Lengths = ()  # of an array, whose type is such as `global u32 [][]`
+    lengths: Lengths = ()  # of an array, whose type is such as `global u32 [_, _]`
 
 
 @dataclass(frozen=True)
@@ -285,6 +285,12 @@ class Module:
     structs: tuple[Struct, ...] = ()
 
 
+def place_type(space: str, element: str, lengths: int) -> str:
+    """The name of a type in memory: `global Edge`, `global u32 []` or `global u32 [_, _]`."""
+    brackets = f" [{', '.join('_' * lengths)}]" if lengths > 1 else " []" * lengths
+    return f"{space} {element}{brackets}"
+
+
 def tokens(source: Source) -> list[Token]:
     found, offset, text = [], 0, source.text
     while offset < len(text):
@@ -354,7 +360,7 @@ class Parser:
         return self.advance()
 
     def parameter(self) -> Variable:
-        """Also `global u8 a[]`, `shared u32 a[ROWS][COLUMNS]`, and `global Edge edge`.
+        """Also `global u8 a[]`, `shared u32 a[ROWS, COLUMNS]`, and `global Edge edge`.
 
         `global u8 *a` is the older form of the first.
         """
@@ -366,19 +372,32 @@ class Parser:
         name = self.name("a name")
         single = element not in (*TYPES, *SMALL) and self.next.text != "["  # one record
         lengths = (None,) if pointer else () if single else self.lengths()
-        kind = f"{space.text} {element} {'[]' * len(lengths)}".rstrip()
+        kind = place_type(space.text, element, len(lengths))
         return Variable(name.at, uniform, kind, name.text, lengths=lengths)
 
     def lengths(self) -> Lengths:
-        """`[]`, `[count]`, `[][width]` and so on."""
-        found: list[Expression | None] = []
-        while not found or self.next.text == "[":
-            at = self.expect("[").at
-            if self.next.text == "]" and found:
-                raise CompileError("only the first length may be unknown", at)
-            found.append(None if self.next.text == "]" else self.expression())
-            self.expect("]")
+        """`[]`, `[count]`, `[_, width]` and so on."""
+        self.expect("[")
+        if self.accept("]"):
+            self.no_more_brackets("[_, width]")
+            return (None,)
+        first = self.accept("_")
+        found = [None if first else self.expression()]
+        if first and self.next.text == "]":
+            raise CompileError("write [] for one unknown length", first.at)
+        while self.accept(","):
+            if self.next.text == "_":
+                raise CompileError("only the first length may be unknown", self.next.at)
+            found.append(self.expression())
+        self.expect("]")
+        self.no_more_brackets("[height, width]")
         return tuple(found)
+
+    def no_more_brackets(self, form: str) -> None:
+        if self.next.text == "[":
+            raise CompileError(
+                f"all lengths and indexes share one pair of brackets: {form}", self.next.at
+            )
 
     def element(self) -> str:
         """The type of an element, or the name of a record."""
@@ -580,10 +599,14 @@ class Parser:
         return value
 
     def index_of(self, array: Expression) -> Index:
+        """`a[y, x]` is the element `x` of the row `a[y]`."""
         at = self.expect("[").at
-        index = self.expression()
+        found = Index(at, array, self.expression())
+        while self.accept(","):
+            found = Index(at, found, self.expression())
         self.expect("]")
-        return Index(at, array, index)
+        self.no_more_brackets("a[y, x]")
+        return found
 
     def primary(self) -> Expression:
         token = self.next

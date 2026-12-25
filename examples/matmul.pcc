@@ -1,26 +1,26 @@
 // The kernels of examples/matmul.py in the kernel language.
 
 // c = a x b for n x n matrices, one thread for each element of c.
-kernel void multiply_left(global q24 a[n][n], global q16 b[n][n], global q16 c[n][n],
+kernel void multiply_left(global q24 a[n, n], global q16 b[n, n], global q16 c[n, n],
                           i32 n) {
     q16 total = 0.0;
     for (i32 i = 0; i < n; i++)
-        total = q16.fma.rnd(a[row][i], b[i][column], total);
-    c[row][column] = total;
+        total = q16.fma.rnd(a[row, i], b[i, column], total);
+    c[row, column] = total;
 }
 
 // The same with the formats of a and b exchanged.
-kernel void multiply_right(global q16 a[n][n], global q24 b[n][n], global q16 c[n][n],
+kernel void multiply_right(global q16 a[n, n], global q24 b[n, n], global q16 c[n, n],
                            i32 n) {
     q16 total = 0.0;
     for (i32 i = 0; i < n; i++)
-        total = q16.fma.rnd(a[row][i], b[i][column], total);
-    c[row][column] = total;
+        total = q16.fma.rnd(a[row, i], b[i, column], total);
+    c[row, column] = total;
 }
 
 // Colors for values from 0 to 1: black, red, yellow, white.
-kernel void show(global q16 matrix[n][n], i32 n, global u32 image[n][n]) {
-    q16 value = matrix[row][column];
+kernel void show(global q16 matrix[n, n], i32 n, global u32 image[n, n]) {
+    q16 value = matrix[row, column];
     i32 red = i32.mul.rnd(value, 765_i32);
-    image[row][column] = rgb8(red, red - 255, red - 510);
+    image[row, column] = rgb8(red, red - 255, red - 510);
 }

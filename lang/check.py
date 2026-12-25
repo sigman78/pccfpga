@@ -156,7 +156,7 @@ class Buffer:
 
     @property
     def type(self) -> str:
-        return f"{self.space} {self.element} {'[]' * len(self.lengths)}".rstrip()
+        return syntax.place_type(self.space, self.element, len(self.lengths))
 
 
 @dataclass(frozen=True)
@@ -482,7 +482,8 @@ class Checker:
     def part_of(self, place: Buffer) -> str:
         """What to write in place of a whole array or record."""
         if place.lengths:
-            return "take an element, such as [0]"
+            more = place.row is not None or len(place.lengths) > 1
+            return "take an element, such as " + ("[y, x]" if more else "[0]")
         return f"take a field, such as .{next(iter(self.records[place.element].fields))}"
 
     # Arrays -------------------------------------------------------------------------------------

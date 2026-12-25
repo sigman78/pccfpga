@@ -106,13 +106,13 @@ f16 exposed(u32 light, uniform f16 darkest) {
 u32 faded(u32 light) { return min(light * 7 >> 3, 40000); }
 
 // Turns light into colors, marks the centers, and lets the light fade, which leaves trails.
-kernel void show(global Light light[][width], global u32 image[][width],
+kernel void show(global Light light[_, width], global u32 image[_, width],
                  global Point center[centers], global f16 strength[centers], i32 centers,
                  i32 width) {
-    u32 first = light[row][column].red_green;
+    u32 first = light[row, column].red_green;
     u32 red = first & 0xFFFF;
     u32 green = first >> 16;
-    u32 blue = light[row][column].blue;
+    u32 blue = light[row, column].blue;
     u32 color = rgb8(exposed(red, 0.03), exposed(green, 0.03), exposed(blue, 0.08));
     for (i32 n = 0; n < centers; n++) {
         uniform q16 center_x = center[n].x;
@@ -120,7 +120,7 @@ kernel void show(global Light light[][width], global u32 image[][width],
         i32 away = max(abs(i32(center_x) - column), abs(i32(center_y) - row));
         if (away == 1) color = strength[n] > 0.0 ? ATTRACTS : REPELS;  // a small ring
     }
-    image[row][column] = color;
-    light[row][column].red_green = faded(red) | faded(green) << 16;
-    light[row][column].blue = faded(blue);
+    image[row, column] = color;
+    light[row, column].red_green = faded(red) | faded(green) << 16;
+    light[row, column].blue = faded(blue);
 }

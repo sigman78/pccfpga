@@ -24,7 +24,7 @@ const NOTHING = 0xFFFFFFFF;  // the key of a pixel without a triangle
 
 // Lists each triangle in the tiles that its box touches.
 kernel void binning(global Box boxes[], global u32 counts[TILES * TILES],
-                    global u32 bins[TILES * TILES][capacity], i32 capacity) {
+                    global u32 bins[TILES * TILES, capacity], i32 capacity) {
     i32 t = column;
     if (t >= capacity) return;
     i32 left = i32(boxes[t].left >> TILE_BITS);
@@ -34,7 +34,7 @@ kernel void binning(global Box boxes[], global u32 counts[TILES * TILES],
     for (i32 y = top; y <= bottom; y++) {
         for (i32 x = left; x <= right; x++) {
             i32 bin = TILES*y + x;
-            bins[bin][i32(atomic_add(counts[bin], 1))] = u32(t);
+            bins[bin, i32(atomic_add(counts[bin], 1))] = u32(t);
         }
     }
 }
@@ -46,13 +46,13 @@ q16 along(global Plane plane, q16 x) {
 
 // Each thread draws some pixels of a column.
 kernel void tile(global Triangle triangles[], global u32 counts[TILES * TILES],
-                 global u32 bins[TILES * TILES][capacity], i32 capacity,
-                 global u32 image[WIDTH][WIDTH], global u32 keys[WIDTH][WIDTH]) {
-    shared u32 colors[TILE][TILE];
-    shared u32 nearest_key[TILE][TILE];  // depth in the upper half, then the triangle
+                 global u32 bins[TILES * TILES, capacity], i32 capacity,
+                 global u32 image[WIDTH, WIDTH], global u32 keys[WIDTH, WIDTH]) {
+    shared u32 colors[TILE, TILE];
+    shared u32 nearest_key[TILE, TILE];  // depth in the upper half, then the triangle
     for (i32 n = 0; n < ROUNDS; n++) {
-        colors[thread_y + THREAD_ROWS*n][thread_x] = BACKGROUND;
-        nearest_key[thread_y + THREAD_ROWS*n][thread_x] = NOTHING;
+        colors[thread_y + THREAD_ROWS*n, thread_x] = BACKGROUND;
+        nearest_key[thread_y + THREAD_ROWS*n, thread_x] = NOTHING;
     }
     uniform i32 bin = TILES * workgroup_y + workgroup_x;
     uniform i32 listed = i32(counts[bin]);
@@ -60,7 +60,7 @@ kernel void tile(global Triangle triangles[], global u32 counts[TILES * TILES],
     i32 first_row = TILE * workgroup_y + thread_y;
     q16 first_y = q16(first_row) + 0.5;
     for (i32 n = 0; n < listed; n++) {
-        uniform i32 t = i32(bins[bin][n]);
+        uniform i32 t = i32(bins[bin, n]);
         q16 edge0 = along(triangles[t].edges[0], x);
         q16 edge1 = along(triangles[t].edges[1], x);
         q16 edge2 = along(triangles[t].edges[2], x);
@@ -78,10 +78,10 @@ kernel void tile(global Triangle triangles[], global u32 counts[TILES * TILES],
                 && q16.fma(down2, y, edge2) >= 0.0) {
                 u32 far = u32(i32(max(q16.fma(down_depth, y, depth), 0.0)));
                 u32 key = far << 16 | u32(t);
-                if (key < nearest_key[thread_y + THREAD_ROWS*line][thread_x]) {
-                    nearest_key[thread_y + THREAD_ROWS*line][thread_x] = key;
+                if (key < nearest_key[thread_y + THREAD_ROWS*line, thread_x]) {
+                    nearest_key[thread_y + THREAD_ROWS*line, thread_x] = key;
                     q16 bright = q16.fma(down_light, y, light);
-                    colors[thread_y + THREAD_ROWS*line][thread_x] = rgb8(
+                    colors[thread_y + THREAD_ROWS*line, thread_x] = rgb8(
                         i32.mul.rnd(i32(color & 255), bright),
                         i32.mul.rnd(i32(color >> 8 & 255), bright),
                         i32.mul.rnd(i32(color >> 16 & 255), bright));
@@ -90,8 +90,8 @@ kernel void tile(global Triangle triangles[], global u32 counts[TILES * TILES],
         }
     }
     for (i32 n = 0; n < ROUNDS; n++) {
-        image[first_row + THREAD_ROWS*n][column] = colors[thread_y + THREAD_ROWS*n][thread_x];
+        image[first_row + THREAD_ROWS*n, column] = colors[thread_y + THREAD_ROWS*n, thread_x];
     }
     for (i32 n = 0; n < ROUNDS; n++)
-        keys[first_row + THREAD_ROWS*n][column] = nearest_key[thread_y + THREAD_ROWS*n][thread_x];
+        keys[first_row + THREAD_ROWS*n, column] = nearest_key[thread_y + THREAD_ROWS*n, thread_x];
 }

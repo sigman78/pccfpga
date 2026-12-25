@@ -76,7 +76,7 @@ f16 facing(vec3 normal, global Point direction) {
 
 // Moves the corners from `first` on to the screen, and lights them.
 kernel void transform(global Corner corners[], global Object object,
-                      global Pixel screen[], global q24 values[][VALUES], i32 first, i32 count) {
+                      global Pixel screen[], global q24 values[_, VALUES], i32 first, i32 count) {
     if (column >= count) return;
     i32 i = first + column;
     q16 x = corners[i].place.x;
@@ -93,13 +93,13 @@ kernel void transform(global Corner corners[], global Object object,
     shine = shine * shine;
     shine = shine * shine;
     shine = shine * shine;
-    values[i][INVERSE] = inverse;
-    values[i][U] = q24.mul.rnd(corners[i].u, inverse);
-    values[i][V] = q24.mul.rnd(corners[i].v, inverse);
+    values[i, INVERSE] = inverse;
+    values[i, U] = q24.mul.rnd(corners[i].u, inverse);
+    values[i, V] = q24.mul.rnd(corners[i].v, inverse);
     // Warm light, cold shadows
-    values[i][RED] = q24(fma(shine, 0.7, fma(light, 1.0, 0.15))) * inverse;
-    values[i][GREEN] = q24(fma(shine, 0.7, fma(light, 0.9, 0.2))) * inverse;
-    values[i][BLUE] = q24(fma(shine, 0.7, fma(light, 0.7, 0.35))) * inverse;
+    values[i, RED] = q24(fma(shine, 0.7, fma(light, 1.0, 0.15))) * inverse;
+    values[i, GREEN] = q24(fma(shine, 0.7, fma(light, 0.9, 0.2))) * inverse;
+    values[i, BLUE] = q24(fma(shine, 0.7, fma(light, 0.7, 0.35))) * inverse;
 }
 
 i32 least(i32 a, i32 b, i32 c) { return min(min(a, b), c); }
@@ -117,15 +117,15 @@ void set_edge(global Edge edge, i32 a, i32 b, i32 x, i32 y) {
 q16 pixels(i32 sixteenths) { return q16.bits(sixteenths << 16 - PIXEL_BITS); }
 
 // Makes a record of each triangle that can be seen, and lists it in the tiles that its box touches.
-kernel void setup(global u16 indices[count][3], global Pixel screen[],
-                  global q24 values[][VALUES], global Triangle triangles[count],
-                  global u32 counts[], global u16 bins[][capacity],
+kernel void setup(global u16 indices[count, 3], global Pixel screen[],
+                  global q24 values[_, VALUES], global Triangle triangles[count],
+                  global u32 counts[], global u16 bins[_, capacity],
                   i32 count, i32 width, i32 height, i32 capacity) {
     i32 t = column;
     if (t >= count) return;
-    i32 i0 = i32(indices[t][0]);
-    i32 i1 = i32(indices[t][1]);
-    i32 i2 = i32(indices[t][2]);
+    i32 i0 = i32(indices[t, 0]);
+    i32 i1 = i32(indices[t, 1]);
+    i32 i2 = i32(indices[t, 2]);
     i32 x0 = screen[i0].x;
     i32 y0 = screen[i0].y;
     i32 x1 = screen[i1].x;
@@ -145,9 +145,9 @@ kernel void setup(global u16 indices[count][3], global Pixel screen[],
     set_edge(triangles[t].edges[2], y0 - y1, x1 - x0, x0, y0);
     f16 inverse = rcp(f16(q16.bits(area << 8)));
     for (i32 n = 0; n < VALUES; n++) {
-        q24 start = values[i0][n];
-        q24 to1 = values[i1][n] - start;
-        q24 to2 = values[i2][n] - start;
+        q24 start = values[i0, n];
+        q24 to1 = values[i1, n] - start;
+        q24 to2 = values[i2, n] - start;
         q16 along = q16.mul.rnd(to1, pixels(y2 - y0)) + q16.mul.rnd(to2, pixels(y0 - y1));
         q16 across = q16.mul.rnd(to1, pixels(x0 - x2)) + q16.mul.rnd(to2, pixels(x1 - x0));
         q24 slope_x = q24(f16(along) * inverse);
@@ -164,7 +164,7 @@ kernel void setup(global u16 indices[count][3], global Pixel screen[],
         for (i32 tile_x = left >> TILE_BITS; tile_x <= right >> TILE_BITS; tile_x++) {
             i32 bin = tile_y * (width >> TILE_BITS) + tile_x;
             i32 slot = i32(atomic_add(counts[bin], 1));
-            if (slot < capacity) bins[bin][slot] = u32(t);
+            if (slot < capacity) bins[bin, slot] = u32(t);
         }
     }
 }
@@ -179,22 +179,22 @@ q24 value_at(global Slope slope, i32 x, i32 y) {
 
 // Each workgroup draws a tile, and each thread some pixels of a column. The triangles after
 // the first `split` use the second texture.
-kernel void tile(global Triangle triangles[], global u32 counts[], global u16 bins[][capacity],
+kernel void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, capacity],
                  global u32 textures[2 * TEXTURE * TEXTURE],
-                 global u32 image[][width], global u32 keys[][width], i32 width, i32 capacity,
+                 global u32 image[_, width], global u32 keys[_, width], i32 width, i32 capacity,
                  i32 split) {
-    shared u32 colors[TILE][TILE];
-    shared u32 nearest_key[TILE][TILE];  // 1/w in the upper half, then see LAST_KEY
+    shared u32 colors[TILE, TILE];
+    shared u32 nearest_key[TILE, TILE];  // 1/w in the upper half, then see LAST_KEY
     for (i32 n = 0; n < ROUNDS; n++) {
-        colors[thread_y + THREAD_ROWS*n][thread_x] = BACKGROUND;
-        nearest_key[thread_y + THREAD_ROWS*n][thread_x] = 0;
+        colors[thread_y + THREAD_ROWS*n, thread_x] = BACKGROUND;
+        nearest_key[thread_y + THREAD_ROWS*n, thread_x] = 0;
     }
     uniform i32 bin = workgroup_y * (width >> TILE_BITS) + workgroup_x;
     uniform i32 listed = min(i32(counts[bin]), capacity);
     i32 x = TILE * workgroup_x + thread_x;
     i32 first_y = TILE * workgroup_y + thread_y;
     for (i32 n = 0; n < listed; n++) {
-        uniform i32 t = i32(bins[bin][n]);
+        uniform i32 t = i32(bins[bin, n]);
         i32 e0 = triangles[t].edges[0].a * x
                + (triangles[t].edges[0].b * first_y + triangles[t].edges[0].c);
         i32 e1 = triangles[t].edges[1].a * x
@@ -209,14 +209,14 @@ kernel void tile(global Triangle triangles[], global u32 counts[], global u16 bi
             if ((e0 | e1 | e2) >= 0) {
                 q24 inverse = value_at(triangles[t].slopes[INVERSE], x, y);
                 u32 key = u32.bits(inverse) >> 8 << 16 | u32(LAST_KEY - t);
-                if (key > nearest_key[thread_y + THREAD_ROWS*line][thread_x]) {
-                    nearest_key[thread_y + THREAD_ROWS*line][thread_x] = key;
+                if (key > nearest_key[thread_y + THREAD_ROWS*line, thread_x]) {
+                    nearest_key[thread_y + THREAD_ROWS*line, thread_x] = key;
                     q16 w = rcp_q16(inverse);
                     q16 u = q16.mul.rnd(value_at(triangles[t].slopes[U], x, y), w);
                     q16 v = q16.mul.rnd(value_at(triangles[t].slopes[V], x, y), w);
                     i32 first = t < split ? 0 : TEXTURE * TEXTURE;
                     u32 color = bilinear(textures, first, TEXTURE, u, v);
-                    colors[thread_y + THREAD_ROWS*line][thread_x] = lit(color,
+                    colors[thread_y + THREAD_ROWS*line, thread_x] = lit(color,
                         q16.mul.rnd(value_at(triangles[t].slopes[RED], x, y), w),
                         q16.mul.rnd(value_at(triangles[t].slopes[GREEN], x, y), w),
                         q16.mul.rnd(value_at(triangles[t].slopes[BLUE], x, y), w));
@@ -228,7 +228,7 @@ kernel void tile(global Triangle triangles[], global u32 counts[], global u16 bi
         }
     }
     for (i32 n = 0; n < ROUNDS; n++) {
-        image[first_y + THREAD_ROWS*n][x] = colors[thread_y + THREAD_ROWS*n][thread_x];
-        keys[first_y + THREAD_ROWS*n][x] = nearest_key[thread_y + THREAD_ROWS*n][thread_x];
+        image[first_y + THREAD_ROWS*n, x] = colors[thread_y + THREAD_ROWS*n, thread_x];
+        keys[first_y + THREAD_ROWS*n, x] = nearest_key[thread_y + THREAD_ROWS*n, thread_x];
     }
 }
