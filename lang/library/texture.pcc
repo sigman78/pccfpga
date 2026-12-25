@@ -1,12 +1,18 @@
 // Textures: square images of u32 colors in the byte order of `rgb8`. They repeat in both directions.
 // `first` is the index of their first pixel, so one array can hold several.
 
-// Mixes two colors, two channels at a time. `part` goes from 0 for `a` to 256 for `b`.
-u32 mix_colors(u32 a, u32 b, u32 part) {
-    const EVEN = 0x00FF00FF;  // the channels in the bytes 0 and 2
-    u32 even = (a & EVEN) * (256 - part) + (b & EVEN) * part;
-    u32 odd = (a >> 8 & EVEN) * (256 - part) + (b >> 8 & EVEN) * part;
-    return (even >> 8 & EVEN) | (odd & 0xFF00FF00);
+// Mixes two colors: `a` for a weight of 0.0, `b` for 1.0, and what is between them for others. Of the
+// weight, 8 bits behind the point count.
+u32 mix_colors(u32 a, u32 b, q16 weight) {
+    // One product scales two channels, with 8 bits of room above each. More bits of the weight would
+    // reach from the upper channel into the lower one.
+    const PAIR = 0x00FF00FF;
+    q16 w = q16.bits(u32.bits(weight) & 0x1FF00);
+    i32 red_blue = i32(a & PAIR);
+    i32 green_alpha = i32(a >> 8 & PAIR);
+    red_blue = i32.fma(i32(b & PAIR) - red_blue, w, red_blue);
+    green_alpha = i32.fma(i32(b >> 8 & PAIR) - green_alpha, w, green_alpha);
+    return u32(red_blue) & PAIR | (u32(green_alpha) & PAIR) << 8;
 }
 
 // The color at (u, v), where 1 is the size of the image. It has `size` x `size` pixels, a power of
@@ -19,11 +25,9 @@ u32 bilinear(global u32 *image, i32 first, uniform i32 size, q16 u, q16 v) {
     i32 line = (i32(y) & size - 1) * size;
     i32 top = first + line;
     i32 bottom = first + (line + size & size * size - 1);
-    u32 along = u32.bits(x) >> 8 & 255;
-    u32 across = u32.bits(y) >> 8 & 255;
-    u32 upper = mix_colors(image[top + left], image[top + right], along);
-    u32 lower = mix_colors(image[bottom + left], image[bottom + right], along);
-    return mix_colors(upper, lower, across);
+    u32 upper = mix_colors(image[top + left], image[top + right], fract(x));
+    u32 lower = mix_colors(image[bottom + left], image[bottom + right], fract(x));
+    return mix_colors(upper, lower, fract(y));
 }
 
 // The pixel at (u, v), without mixing.

@@ -1293,7 +1293,12 @@ def _fract(c: Checker, node: Call, values: list[Result]) -> Result:
     whole = _floor(c, node, values)
     if isinstance(whole, Fraction):
         return values[0] - whole
-    return c.graph.binary("SUB", values[0], whole)
+    value = c.need_type(values[0], node.at)
+    if value.type == "f16":
+        return c.graph.binary("SUB", value, whole)
+    return c.graph.binary(
+        "AND", value, c.graph.constant(value.type, (1 << FRACTIONS[value.type]) - 1)
+    )
 
 
 def _mix(c: Checker, node: Call, values: list[Result]) -> Result:

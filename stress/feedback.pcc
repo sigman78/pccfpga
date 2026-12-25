@@ -1,14 +1,13 @@
 // Each image is the last one, turned, a little larger and darker, with new light in the middle.
 
-const EVEN = 0x00FF00FF_u32;  // the channels in the bytes 0 and 2
-const OPAQUE = 0xFF000000_u32;
-const LIGHT = 20;             // square of the radius of the light
+#include <texture.pcc>
 
-// Two of the four channels, in the bytes 0 and 2, so that one product scales both.
-u32 blend(u32 a, u32 b, u32 part) { return (a * (256 - part) + b * part) >> 8 & EVEN; }
+const BLACK = 0_u32;
+const OPAQUE = 0xFF000000_u32;
+const LIGHT = 20;  // square of the radius of the light
 
 kernel void feedback(global u32 *before, global u32 *after, i32 size, q16 along, q16 across,
-                     u32 keep, i32 light_x, i32 light_y, u32 light) {
+                     q16 keep, i32 light_x, i32 light_y, u32 light) {
     // Where this pixel was in the last image
     i32 middle = size >> 1;
     q16 x = q16(column - middle);
@@ -17,29 +16,16 @@ kernel void feedback(global u32 *before, global u32 *after, i32 size, q16 along,
     q16 from_y = x * across + y * along + q16(middle);
     i32 left = i32(from_x);
     i32 top = i32(from_y);
-    u32 part_x = u32.bits(from_x) >> 8 & 255;
-    u32 part_y = u32.bits(from_y) >> 8 & 255;
 
-    u32 even = 0;
-    u32 odd = 0;
+    u32 color = BLACK;
     if (left >= 0 && top >= 0 && left < size - 1 && top < size - 1) {
         i32 at = top * size + left;
-        u32 a = before[at];
-        u32 b = before[at + 1];
-        u32 c = before[at + size];
-        u32 d = before[at + size + 1];
-        u32 upper = blend(a & EVEN, b & EVEN, part_x);
-        u32 lower = blend(c & EVEN, d & EVEN, part_x);
-        even = blend(upper, lower, part_y) * keep >> 8 & EVEN;
-        upper = blend(a >> 8 & EVEN, b >> 8 & EVEN, part_x);
-        lower = blend(c >> 8 & EVEN, d >> 8 & EVEN, part_x);
-        odd = blend(upper, lower, part_y) * keep >> 8 & EVEN;
+        u32 upper = mix_colors(before[at], before[at + 1], fract(from_x));
+        u32 lower = mix_colors(before[at + size], before[at + size + 1], fract(from_x));
+        color = mix_colors(BLACK, mix_colors(upper, lower, fract(from_y)), keep);
     }
     i32 dx = column - light_x;
     i32 dy = row - light_y;
-    if (dx * dx + dy * dy < LIGHT) {
-        even = light & EVEN;
-        odd = light >> 8 & EVEN;
-    }
-    after[row * size + column] = even | odd << 8 | OPAQUE;
+    if (dx * dx + dy * dy < LIGHT) { color = light; }
+    after[row * size + column] = color | OPAQUE;
 }
