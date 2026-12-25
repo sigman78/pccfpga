@@ -7,13 +7,13 @@ small language like C for writing kernels are included.
 
 | ![A brick ring over a checkered floor](docs/images/mesh.png) | ![Light through a prism and a lens](docs/images/spectral.png) | ![A mirror ball over a checkered floor](docs/images/ball.png) |
 | :---: | :---: | :---: |
-| 288 textured triangles, drawn in tiles | Paths of light through a prism and a lens | A mirror ball with a shadow |
+| `mesh` | `spectral` | `ball` |
 | ![A Julia set](docs/images/julia.png) | ![Particles with trails](docs/images/particles.png) | ![Plasma](docs/images/plasma.png) |
-| A Julia set | 1024 particles, pulled and pushed | Plasma, from three sines |
+| `julia` | `particles` | `plasma` |
 
-Kernels of this repository drew these pictures in the simulator, at 320 × 240, and all of them run on the board too. The
-triangles, the light and the particles are from [`stress/`](stress/README.md), and the other three are pixel shaders from
-[`shader/`](shader/README.md). The picture of the light adds up many images.
+Kernels of this repository drew these pictures in the simulator, at 320 × 240, and all of them run on the board too. `mesh`,
+`spectral` and `particles` are from [`stress/`](stress/README.md), and the other three are pixel shaders from
+[`shader/`](shader/README.md). The picture of `spectral` adds up many images.
 
 ## The hardware
 The default build is for the ULX3S board with a Lattice ECP5-85F. It has **two cores at 75 MHz**. With the memory
