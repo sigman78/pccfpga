@@ -80,6 +80,11 @@ sim *args:
 measure *args:
     @uv run python -m tools.measure {{args}}
 
+# See whether a load of the bitstream has damaged the SFU tables: just check-sfu /dev/ttyUSB0
+[no-exit-message]
+check-sfu *args:
+    @uv run python -m tools.check_sfu {{args}}
+
 # Run kernels or shaders on the RTL and save traces with real times: just rtl-trace shader-ball. Alone: all kernels
 [no-exit-message]
 rtl-trace *args:
