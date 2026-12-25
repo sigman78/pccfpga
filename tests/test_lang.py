@@ -67,9 +67,10 @@ def in_the_loop(program: Program) -> list[str]:
 # These are the pixels of 3072 that may differ by more than 4 of 255. In `ball` they are at the
 # edges of the squares in the mirror, and in both shaders others differ a little.
 EDGES = {"ball": 40, "lattice": 10}
+BY_HAND = [path for path in FILES if path.stem in SHADERS]
 
 
-@pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("path", BY_HAND, ids=lambda p: p.stem)
 @pytest.mark.parametrize("frame, at", [(0, 0), (61, 1), (1234, 20)])
 def test_shaders_equal_those_written_by_hand(path, frame, at):
     compiled = CompiledShader.load(path)

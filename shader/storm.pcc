@@ -1,0 +1,72 @@
+// A storm at sea from above: waves that break into foam, and gusts that roughen the water.
+//
+// 16 waves run roughly with the wind. None of them runs along x or y, and big ones never cross at a right
+// angle, because both would show as a grid.
+
+#include "parts/sea.pcc"
+
+const PACE = 0.30;
+const PULL = 0.088;
+const SMALL_PULL = 0.06;
+const MIDDLE = 0.13;       // height from which on light comes through the crests
+const FOAM_FROM = 0.235;   // and from which on they break
+const vec3 WATER = vec3(0.012, 0.085, 0.115);
+const vec3 IN_CRESTS = vec3(0.15, 1.30, 1.10);
+const vec3 FOAM = vec3(0.80, 0.80, 0.78);
+const vec3 SKY = vec3(0.27, 0.32, 0.42);
+const vec3 GLOW = vec3(0.34, 0.33, 0.32);
+
+pixel u32 storm(f16 x, f16 y) {
+    // From -1.25 to 1.25, in wide patches that wander.
+    f16 gust = sin(x * 0.45 + (y * 0.30 - phase(0.047))) * sin(x * -0.35 + (y * 0.60 + phase(0.031)))
+             + wave(0.02, 0.25, 0.0, 0.0);
+
+    // Bend the whole sea a little, so that no crest is a straight line.
+    vec2 at = vec2(sin(x * 0.85 - (y * 0.5 + phase(0.023))) * 0.03 + (wave(0.017, 0.05, 0.0, y * 0.62) + x),
+                   sin(x * 0.70 + (y * 0.35 + phase(0.013))) * 0.055);
+
+    vec4 sea = vec4(0.0);   // the big waves
+    vec4 chop = vec4(0.0);  // and the small ones, which depend on the gusts
+    sea = add_wave(sea, at, y, -65.0, 1.65, PACE, 0.175, swell(0.031, 0.0));
+    at = pulled(at, sea, -65.0, 1.65, PULL);
+    sea = add_wave(sea, at, y, -31.0, 2.13, PACE, 0.172, swell(0.043, 0.37));
+    at = pulled(at, sea, -31.0, 2.13, PULL);
+    sea = add_wave(sea, at, y, -57.0, 2.33, PACE, 0.170, swell(0.023, 0.74));
+    at = pulled(at, sea, -57.0, 2.33, PULL);
+    sea = add_wave(sea, at, y, -26.0, 3.09, PACE, 0.167, swell(0.055, 0.11));
+    at = pulled(at, sea, -26.0, 3.09, PULL);
+    sea = add_wave(sea, at, y, -50.0, 3.55, PACE, 0.165, swell(0.037, 0.48));
+    at = pulled(at, sea, -50.0, 3.55, PULL);
+    sea = add_wave(sea, at, y, -66.0, 4.46, PACE, 0.162, 1.0);
+    at = pulled(at, sea, -66.0, 4.46, PULL);
+    sea = add_wave(sea, at, y, -38.0, 5.77, PACE, 0.160, 1.0);
+    at = pulled(at, sea, -38.0, 5.77, SMALL_PULL);
+
+    chop = add_wave(chop, at, y, -64.0, 6.31, PACE, 0.157, 1.0);
+    at = pulled(at, chop, -64.0, 6.31, SMALL_PULL);
+    chop = add_wave(chop, at, y, -29.0, 8.34, PACE, 0.155, 1.0);
+    at = pulled(at, chop, -29.0, 8.34, SMALL_PULL);
+    chop = add_wave(chop, at, y, -50.0, 9.58, PACE, 0.153, 1.0);
+    at = pulled(at, chop, -50.0, 9.58, SMALL_PULL);
+    chop = add_wave(chop, at, y, -58.0, 12.05, PACE, 0.150, 1.0);
+    at = pulled(at, chop, -58.0, 12.05, SMALL_PULL);
+    chop = add_wave(chop, at, y, -34.0, 15.59, PACE, 0.148, 1.0);
+    at = pulled(at, chop, -34.0, 15.59, SMALL_PULL);
+    chop = add_wave(chop, at, y, -55.0, 17.04, PACE, 0.146, 1.0);
+    at = pulled(at, chop, -55.0, 17.04, SMALL_PULL);
+    chop = add_wave(chop, at, y, -26.0, 22.54, PACE, 0.144, 1.0);
+    at = pulled(at, chop, -26.0, 22.54, SMALL_PULL);
+    chop = add_wave(chop, at, y, -42.0, 25.90, PACE, 0.142, 1.0);
+    chop = add_wave(chop, at, y, -62.0, 32.57, PACE, 0.140, 1.0);
+
+    vec2 slope = chop.xy * (gust * 0.55 + 1.0) + sea.xy;
+    f16 height = sea.z + chop.z;
+
+    vec3 color = IN_CRESTS * max(height - MIDDLE, 0.0) + WATER;
+    color = reflect_sky(color, slope, 0.9, SKY, GLOW);
+    f16 fleck = sin(at.x * 9.0 + at.y * 5.0 + slope.x + phase(0.09))
+              * sin(at.y * 11.0 - at.x * 4.0 + slope.y - phase(0.07));
+    f16 foam = clamp((height - FOAM_FROM) * 7.0 + gust * 0.55 + fleck * 0.35 - 0.1, 0.0, 0.85);
+    vec3 lit = shaded(mix(color, FOAM, foam), slope, 0.8);
+    return rgb8(lit.r, lit.g, lit.b);
+}

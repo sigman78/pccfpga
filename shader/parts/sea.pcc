@@ -1,0 +1,56 @@
+// The surface of a sea from above, as a sum of waves. For `storm.pcc` and `lagoon.pcc`.
+//
+// Each wave pulls the water below it along, so the next ones are closer together at its top. That makes
+// sharp crests and wide valleys out of plain sines. Long waves are faster than short ones, as in deep water.
+//
+// The sum is a vec4: the slope along x and y, the height, and how strongly the last wave pulls.
+// A point is a vec2 whose y is measured from the row, because the row itself is known more exactly.
+
+const vec2 TO_SUN = vec2(0.84, -0.54);
+
+vec2 direction(f16 degrees) { return vec2(cos(degrees / 360.0), sin(degrees / 360.0)); }
+
+// The part of the phase that is the same for a whole row, from 0 to 1 turn. In q16, because y * per_height
+// may be many turns, and f16 would leave steps.
+f16 row_phase(uniform q16 y, uniform q16 per_height, uniform q16 speed) {
+    return f16(fract(per_height * y - q16(phase(speed))));
+}
+
+// Adds a wave that runs in a direction, `count` times over the height of the image. `pace` is the speed of
+// a wave with a count of 1. `size` changes the slope and the height.
+vec4 add_wave(vec4 sea, vec2 at, uniform f16 y, f16 degrees, f16 count, f16 pace, f16 slope, f16 size) {
+    vec2 to = direction(degrees);
+    f16 turns = at.x * (to.x * count)
+              + (at.y * (to.y * count) + row_phase(q16(y), q16(to.y * count), q16(pace * sqrt(count))));
+    f16 up = sin(turns) * 0.5 + 0.5;
+    f16 pull = cos(turns) * up * size;
+    return vec4(pull * (to * slope) + sea.xy, up * up * size * (slope / count) + sea.z, pull);
+}
+
+// Where the water of a point comes from, after a wave with this direction and count.
+vec2 pulled(vec2 at, vec4 sea, f16 degrees, f16 count, f16 strength) {
+    return at - sea.w * (direction(degrees) * (strength / count));
+}
+
+// Big waves grow and fade again, each at its own speed.
+f16 swell(uniform q16 speed, uniform f16 turn) { return wave(speed, 0.55, 0.85, turn); }
+
+// Things below the water lose their color with the depth. `loss` is for each channel.
+vec3 through_water(vec3 color, f16 depth, vec3 loss, vec3 water) {
+    vec3 left = max(1.0 - loss * depth, 0.0);
+    left *= left;
+    left *= left;
+    return mix(water, color, left);
+}
+
+// The sky in the water: more of it where the surface is steep, and `glow` on the side of the sun.
+vec3 reflect_sky(vec3 color, vec2 slope, f16 strength, vec3 sky, vec3 glow) {
+    f16 mirror = min(dot(slope, slope) * strength + 0.03, 0.75);
+    f16 bright = clamp(dot(slope, TO_SUN) * 1.6 + 0.2, 0.0, 1.0);
+    return mix(color, glow * (bright * bright) + sky, mirror);
+}
+
+// Slopes away from the sun are in the shade.
+vec3 shaded(vec3 color, vec2 slope, f16 strength) {
+    return color * clamp(dot(slope, TO_SUN) * strength + 0.95, 0.35, 1.3);
+}

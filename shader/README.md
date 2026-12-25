@@ -63,6 +63,12 @@ core at 75 MHz (2026-12-24).
 | compiled | 59.5 | 406,000 to 929,000 | 86 | 54.6 | 805,000 to 1,860,000 | |
 | `lattice` | 21.7 | 3,474,000 to 3,904,000 | 20 | 10.2 | 6,926,000 to 7,791,000 | A ray that takes up to 20 steps, through endless balls |
 | compiled | 31.9 | 2,368,000 to 2,657,000 | 30 | 15.0 | 4,719,000 to 5,304,000 | |
+| `storm`, compiled only | 39.3 | 2,032,000 to 2,037,000 | 39 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
+| `lagoon`, compiled only | 40.0 | 1,995,000 to 2,003,000 | 39 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
+
+`storm` and `lagoon` exist only in the kernel language, so name their files: `just shader shader/storm.pcc`. They share
+[`parts/sea.pcc`](parts/sea.pcc). Their pixels have no `if`, so every image takes about the same time. They were not measured
+with one core.
 
 `just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1 --load`
 puts one core on the board. Few placements of one core reach 75 MHz (`docs/targets/ecp5/README.md`), so it needs many
