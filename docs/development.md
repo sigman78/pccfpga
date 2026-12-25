@@ -72,7 +72,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `synth/`, `tools/synth.py` | Places and routes the core alone for the ULX3S and reports its size and clock |
 | `synth/ulx3s_shader.sv`, `tools/bitstream.py` | The shader unit on the board, and its bitstream |
 | `synth/floorplan.py` | Where its block RAMs go. A renamed RAM stops the build until its name is changed here too |
-| `shader/` | Shaders in Python (`gallery.py`) and in the kernel language (`*.pcc`), the DSL around them, and the host of the board. `shader/README.md` |
+| `shader/` | Shaders in Python (`gallery.py`) and in the kernel language (`*.pcc`), whole scenes (`scenes/`), the DSL around them, and the host of the board. `shader/README.md` |
 | `tb/shader_tb.sv`, `tb/shader_sim.py`, `tb/shader_bench.py`, `tb/sdram_model.sv` | The whole shader unit in simulation, driven by a list of host steps |
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
 | `tb/core_probe.sv` | Notes when each instruction passes the stages of the core. It reaches into `rtl/gpu_core.sv` and `rtl/lsu.sv` by name, so renaming a signal there breaks the build |
@@ -102,7 +102,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just example NAME` | Draw an example into `build/`; `all` draws every one. See `examples/README.md` |
 | `just stress` | Run small real workloads that stress the ISA. See `stress/README.md` |
 | `just shader NAME` | Draw a pixel shader with the simulator or on a ULX3S board. See `shader/README.md` |
-| `just shader FILE.pcc` | The same for a shader in the kernel language. See `lang/README.md` |
+| `just shader FILE.pcc` | The same for a shader or a scene in the kernel language. See `lang/README.md` |
 | `just compile FILE.pcc` | Show the instructions of such a shader, or of kernels in this language, next to their source lines |
 | `just sim FILE` | Run a `.s` or `.hex` kernel. `--trace` records it in `build/trace` |
 | `just trace [COMMAND NAME]` | List or analyze traces. See `tools/trace/README.md` |
