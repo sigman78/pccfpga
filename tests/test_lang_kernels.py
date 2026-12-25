@@ -400,6 +400,198 @@ def test_mistakes_with_lengths(body, message):
         assert message in error(body, parameters, before)
 
 
+RECORDS = """
+    struct Pair { u8 a; i16 b; };
+    const COUNT = 3;
+    struct Item {
+        u16 kind;
+        q16 place;
+        Pair pairs[COUNT];
+        f16 small, table[2][COUNT];
+        i8 last;
+    };"""
+PAIR = np.dtype([("a", "u1"), ("b", "<i2")], align=True)
+ITEM = np.dtype(
+    [
+        ("kind", "<u2"),
+        ("place", "<i4"),
+        ("pairs", PAIR, 3),
+        ("small", "<f2"),
+        ("table", "<f2", (2, 3)),
+        ("last", "i1"),
+    ],
+    align=True,
+)
+
+
+def items(count: int) -> np.ndarray:
+    """Records with numbers everywhere, and none in the gaps."""
+    rng, found = np.random.default_rng(4), np.zeros(count, ITEM)
+    found["kind"], found["place"] = rng.integers(0, 9999, (2, count))
+    found["pairs"]["a"] = rng.integers(0, 256, (count, 3))
+    found["pairs"]["b"] = rng.integers(-9999, 9999, (count, 3))
+    found["small"], found["last"] = rng.integers(0, 99, count), rng.integers(-99, 99, count)
+    found["table"] = rng.integers(0, 99, (count, 2, 3))
+    return found
+
+
+def test_records_lie_in_memory_as_in_c():
+    data = items(THREADS)
+    before = (
+        RECORDS
+        + """
+        i32 both(global Pair pair) { return i32(pair.a) + pair.b; }
+        i32 all(global Pair pairs[], uniform i32 n) { return pairs[n].b + both(pairs[0]); }"""
+    )
+    body = """
+        i32 total = i32(a[i].kind) + i32.bits(a[i].place) + a[i].last + i32(a[i].small);
+        total += both(a[i].pairs[1]) + all(a[i].pairs, 2) + a[i].pairs[i & 1].b;
+        total += i32(a[i].table[1][2]) + i32(a[i].table[i & 1][i >> 5]) + a[5].last;
+        for (i32 k = 0; k < a[i].pairs.length; k++) total += a[k].pairs[k].b;
+        out[i] = u32(total);"""
+    wanted = []
+    for i, item in enumerate(data):
+        a, b = (item["pairs"][k].astype(int) for k in "ab")
+        table = item["table"].astype(int)
+        total = int(item["kind"]) + int(item["place"]) + int(item["last"]) + int(item["small"])
+        total += a[1] + b[1] + b[2] + a[0] + b[0] + b[i & 1]
+        total += table[1, 2] + table[i & 1, i >> 5] + int(data[5]["last"])
+        total += sum(int(data[k]["pairs"][k]["b"]) for k in range(3))
+        wanted.append(int(total) & 0xFFFFFFFF)
+    assert output(body, data, parameters=", global Item a[64]", before=before) == wanted
+
+
+def test_records_are_written_field_by_field():
+    """`output` compares all of memory. Here the gaps between the fields stay as they were."""
+    before = (
+        RECORDS
+        + """
+        struct Sum { u32 total; i32 least; };
+        void set(global Pair pair, i32 n) { pair.a = u32(n); pair.b = -n; pair.b *= 2; }"""
+    )
+    body = """
+        shared Pair mine[2][16];
+        shared u32 after[1];
+        mine[1][thread].b = thread * 3;
+        if (thread == 0) after[0] = 7;
+        barrier();
+        set(a[i].pairs[2], i);
+        a[i].table[1][0] += 1.5;
+        a[i].kind++;
+        atomic_add(sum.total, u32(i));
+        if (i == 0) sum.least = -5;
+        out[i] = u32(mine[1][15 - thread].b) + after[0];"""
+    parameters = ", global Item a[], global Sum sum"
+    sums = np.zeros(1, [("total", "<u4"), ("least", "<i4")])
+    found = output(body, items(THREADS), sums, parameters=parameters, before=before)
+    assert found == [(15 - i % 16) * 3 + 7 for i in range(THREADS)]
+    assert kernel(body, "global u32 out[], i32 i" + parameters, before).lds_bytes == 32 * 4 + 4
+
+
+def test_global_records_get_the_right_bytes():
+    """Python reads what the kernel wrote, by the names of the fields."""
+    data, sums = items(THREADS), np.zeros(1, [("total", "<u4"), ("least", "<i4")])
+    before = RECORDS + "struct Sum { u32 total; i32 least; };"
+    body = """
+        a[i].pairs[2].b = -i;
+        a[i].table[1][0] += 1.5;
+        a[i].last = i;
+        atomic_add(sum.total, u32(i));
+        if (i == 0) sum.least = -5;"""
+    k = kernel(f"{INDEX} {body}", "global Item a[], global Sum sum", before)
+    host = Host()
+    addresses = [host.memory.alloc(array.nbytes) for array in (data, sums)]
+    for address, array in zip(addresses, (data, sums), strict=True):
+        host.memory.write(address, array.tobytes())
+    host.launch(k, addresses, BLOCK, GRID)
+    found = np.frombuffer(host.memory.read(addresses[0], data.nbytes), ITEM)
+    data["pairs"]["b"][:, 2] = -np.arange(THREADS)
+    data["table"][:, 1, 0] += 1.5
+    data["last"] = np.arange(THREADS)
+    assert found.tobytes() == data.tobytes()
+    total, least = np.frombuffer(host.memory.read(addresses[1], sums.nbytes), sums.dtype)[0]
+    assert (total, least) == (sum(range(THREADS)), -5)
+
+
+def test_fields_far_from_the_start():
+    """An instruction has 16 bits for the constant part of an address (ISA-080)."""
+    data = np.arange(30000, dtype=np.uint32) * 7
+    before = "struct Far { u32 near; u32 gap[9000]; u32 far; u32 more[998]; };"
+    body = "out[i] = a[0].far + a[1].far + a[i & 1].far + a[thread_y & 1].gap[8999] + a[2].more[i];"
+    far, wanted = data.reshape(3, 10000), []
+    for i in range(THREADS):
+        y = i % 16 // BLOCK[0]
+        total = far[0, 9001] + far[1, 9001] + far[i & 1, 9001] + far[y & 1, 9000]
+        wanted.append(int(total + far[2, 9002 + i]))
+    assert output(body, data, parameters=", global Far a[]", before=before) == wanted
+
+
+def test_records_cost_the_same_as_by_hand():
+    def names(body: str, parameters: str) -> list[str]:
+        before = "struct Edge { i32 a, b; }; struct Shape { Edge edges[3]; u32 color, kind; };"
+        parameters = f"global u32 *out, {parameters}"
+        k = kernel(f"{INDEX} {body}", parameters, before)
+        return sorted(i.name for i in k.program().instrs)
+
+    body = "out[i] = {} + u32({}) + u32({});"
+    records = body.format("a[i].color", "a[i].edges[1].b", "a[i + 1].edges[0].a")
+    by_hand = body.format("a[8*i + 6]", "a[8*i + 3]", "a[8*i + 8]")
+    assert names(records, "global Shape a[]") == names(by_hand, "global u32 a[]")
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ("a[0].size = 1;", "a `Item` has no field `size`, but: kind, place, pairs"),
+        ("a[0] = 1;", "this is a whole record; take a field of it, such as .kind"),
+        ("u32 b = a[0];", "a record is no value; take a field, such as .kind"),
+        ("a[0].pairs = 1;", "this is a whole row; take an element"),
+        ("a.kind = 1;", "an array cannot be changed, only its elements"),
+        ("u32 b = a.kind;", "an array has no `.kind`; take an element, such as [0]"),
+        ("a[0].kind.x = 1;", "only an element or a field can be changed here"),
+        ("u32 b = a[0].kind.x;", "only a vector has elements"),
+        ("a[0].place = 1_i32;", "this element must be q16 but is i32"),
+        ("a[0].pairs[3].a = 1;", "the index 3 is too large: the length is 3"),
+        ("a[0].pairs.length = 1;", "the length of an array cannot be changed"),
+        ("atomic_add(a[0].kind, 1);", "needs u32 or i32 elements, not u16"),
+        ("Item b = a[0];", "`Item` is no type of a variable; a record stays in memory"),
+        ("shared Thing b[4];", "unknown type `Thing`"),
+        ("take(a[0]);", "`pair` must be global Pair but is global Item"),
+        ("take(a[0].pairs);", "`pair` must be global Pair but is global Pair []"),
+        ("one = 1;", "a record cannot be changed, only its fields"),
+        ("one.a = 1; one.b += 2; one.b++; for (i32 n = 0; n < 99; n++) one.a = u32(n);", None),
+    ],
+)
+def test_mistakes_with_records(body, message):
+    before = RECORDS + "void take(global Pair pair) { pair.a = 1; }"
+    parameters = "global Item a[], global Pair one"
+    if message is None:
+        kernel(body, parameters, before).program()
+    else:
+        assert message in error(body, parameters, before)
+
+
+@pytest.mark.parametrize(
+    "before, message",
+    [
+        ("struct A { A a; };", "a `A` cannot be a part of itself"),
+        ("struct A { B b[2]; }; struct B { A a; };", "cannot be a part of itself"),
+        ("struct A { };", "`A` has no fields"),
+        ("struct A { u32 a, a; };", "there already is a field `a`"),
+        ("struct A { u32 a; }; struct A { u32 b; };", "there already is a record `A`"),
+        ("struct A { Thing a; };", "unknown type `Thing`"),
+        ("struct A { vec2 a; };", "the type of an element"),
+        ("struct A { u32 a[]; };", "the size must be a constant integer"),
+        ("struct A { u32 a[column]; };", "is not constant"),
+        ("struct A { u32 a[0]; };", "a length must be an integer above 0"),
+        ("struct A { u32 a; }", "expected `;`"),
+        ("void f(global Thing a) { }", "unknown type `Thing`"),
+    ],
+)
+def test_mistakes_in_records(before, message):
+    assert message in error("", before=before)
+
+
 def test_a_counter_may_be_outside_where_nothing_runs():
     body = "u32 t = 0; for (i32 n = 0; n < 4; n++) if (n > 0) t += a[n - 1]; out[i] = t;"
     data = np.array([5, 6, 7], np.uint32)
@@ -540,6 +732,11 @@ class RandomKernel(RandomVectors):
         rng, k, other = self.rng, *(self.rng.choice(self.counters) for _ in range(2))
         by = rng.choice(["1", "3", "16", "workgroup_width", "(workgroup_x + 2)"])
         n = rng.randrange(40)
+        if self.shaped and rng.random() < 0.3:
+            row = rng.choice([k, "i", f"({k} + i)", f"({k} * 2 + {n & 7})", "3"])
+            edge = rng.choice([f"({other} & 3)", "(i & 3)", "1", "3"])
+            field = rng.choice([f"edges[{edge}].a", f"edges[{edge}].b[{k} & 1]", "color", "kind"])
+            return f"shapes[{row}].{field}"
         if self.shaped and rng.random() < 0.7:
             row = rng.choice(
                 [k, f"({k} + {n & 7})", f"(thread_y + {n & 7})", f"({n + 20} - {k})", "2"]
@@ -659,5 +856,9 @@ def check_random(seed: int) -> None:
         random.shaped = True
         parameters = parameters.replace("*mine", "mine[64][4]").replace("*wide", "wide[][64]")
         parameters += ", global u32 grid[][workgroup_width + 1], global u32 table[64][5]"
-        arrays += [data[::-1].copy(), data ^ 99]
-    output(f"out[i] = 0; {random.body()}", *arrays, parameters=parameters)
+        parameters += ", global Shape shapes[]"
+        arrays += [data[::-1].copy(), data ^ 99, data + 1]
+    before = """
+        struct Edge { u32 a; u16 b[2]; };
+        struct Shape { u8 kind; Edge edges[4]; u32 color; };"""
+    output(f"out[i] = 0; {random.body()}", *arrays, parameters=parameters, before=before)

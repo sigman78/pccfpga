@@ -18,104 +18,120 @@ const ROUNDS = TILE / THREAD_ROWS;  // pixels for each thread
 const PIXEL_BITS = 4;
 const PIXEL = 1 << PIXEL_BITS;  // on the screen, positions count sixteenths of a pixel
 
-// A corner of the object: position, normal, u and v
-const CORNER = 8;
-const NORMAL = 3;
-const U = 6;
-const V = 7;
+struct Point { q16 x, y, z; };
 
-// What the host computes for the object: a matrix to the screen, with rows for x * w, y * w and w,
-// then the way to the light and the way halfway to the eye
-const ROW = 4;
-const TO_LIGHT = 3 * ROW;
-const HALFWAY = TO_LIGHT + 3;
-const OBJECT = HALFWAY + 3;
+struct Corner {
+    Point place, normal;
+    q16 u, v;
+};
 
-// What changes across a triangle: 1/w, u/w, v/w, and red, green and blue divided by w
+// A row of a matrix. The last number is added.
+struct Row { q16 x, y, z, more; };
+
+// What the host computes for the object. `x`, `y` and `w` give x * w, y * w and w on the screen.
+struct Object {
+    Row x, y, w;
+    Point to_light, halfway;  // the second is between the ways to the light and to the eye
+};
+
+struct Pixel { i32 x, y; };  // in sixteenths
+
+// What changes across a triangle: 1/w, and all others divided by w
+const INVERSE = 0;
+const U = 1;
+const V = 2;
+const RED = 3;
+const GREEN = 4;
+const BLUE = 5;
 const VALUES = 6;
 
-// A record of a triangle: A, B and C of 3 edges, then a slope along x, one along y and the start of
-// each value
-const RECORD = 32;
-const EDGE = 3;
-const SLOPES = 3 * EDGE;
+// a * column + b * row + c, which is at least 0 inside
+struct Edge { i32 a, b, c; };
+
+struct Slope { q24 x, y, start; };
+
+struct Triangle {
+    Edge edges[3];
+    Slope slopes[VALUES];
+    u32 unused[5];  // so that a triangle has 32 words
+};
 
 const TEXTURE = 32;  // width and height
 const BACKGROUND = 0xFF402818;
 const LAST_KEY = 0xFFFF;  // the lower half of a key is this minus the number of the triangle
 
-// A row of a matrix with 4 columns, times (x, y, z, 1).
-q16 row_times(global q16 matrix[], uniform i32 at, q16 x, q16 y, q16 z) {
-    q16 sum = q16.fma.rnd(matrix[at], x, matrix[at + 3]);
-    sum = q16.fma.rnd(matrix[at + 1], y, sum);
-    return q16.fma.rnd(matrix[at + 2], z, sum);
+// A row times (x, y, z, 1).
+q16 row_times(global Row row, q16 x, q16 y, q16 z) {
+    q16 sum = q16.fma.rnd(row.x, x, row.more);
+    sum = q16.fma.rnd(row.y, y, sum);
+    return q16.fma.rnd(row.z, z, sum);
 }
 
 // How much a surface with this normal faces a direction, from 0 to 1.
-f16 facing(vec3 normal, global q16 directions[], uniform i32 at) {
-    f16 sum = normal.x * f16(directions[at]);
-    sum = fma(normal.y, f16(directions[at + 1]), sum);
-    return max(fma(normal.z, f16(directions[at + 2]), sum), 0.0);
+f16 facing(vec3 normal, global Point direction) {
+    f16 sum = normal.x * f16(direction.x);
+    sum = fma(normal.y, f16(direction.y), sum);
+    return max(fma(normal.z, f16(direction.z), sum), 0.0);
 }
 
 // Moves the corners from `first` on to the screen, and lights them.
-kernel void transform(global q16 corners[][CORNER], global q16 object[OBJECT],
-                      global i32 screen[][2], global q24 values[][VALUES], i32 first, i32 count) {
+kernel void transform(global Corner corners[], global Object object,
+                      global Pixel screen[], global q24 values[][VALUES], i32 first, i32 count) {
     if (column >= count) return;
     i32 i = first + column;
-    q16 x = corners[i][0];
-    q16 y = corners[i][1];
-    q16 z = corners[i][2];
-    q24 inverse = rcp_q24(row_times(object, 2 * ROW, x, y, z));
-    screen[i][0] = i32.rnd(q16.mul.rnd(row_times(object, 0, x, y, z), inverse) * i32(PIXEL));
-    screen[i][1] = i32.rnd(q16.mul.rnd(row_times(object, ROW, x, y, z), inverse) * i32(PIXEL));
+    q16 x = corners[i].place.x;
+    q16 y = corners[i].place.y;
+    q16 z = corners[i].place.z;
+    q24 inverse = rcp_q24(row_times(object.w, x, y, z));
+    screen[i].x = i32.rnd(q16.mul.rnd(row_times(object.x, x, y, z), inverse) * i32(PIXEL));
+    screen[i].y = i32.rnd(q16.mul.rnd(row_times(object.y, x, y, z), inverse) * i32(PIXEL));
 
-    vec3 normal = vec3(f16(corners[i][NORMAL]), f16(corners[i][NORMAL + 1]),
-                       f16(corners[i][NORMAL + 2]));
-    f16 light = facing(normal, object, TO_LIGHT);
-    f16 shine = facing(normal, object, HALFWAY);
+    vec3 normal = vec3(f16(corners[i].normal.x), f16(corners[i].normal.y),
+                       f16(corners[i].normal.z));
+    f16 light = facing(normal, object.to_light);
+    f16 shine = facing(normal, object.halfway);
     shine = shine * shine;
     shine = shine * shine;
     shine = shine * shine;
-    values[i][0] = inverse;
-    values[i][1] = q24.mul.rnd(corners[i][U], inverse);
-    values[i][2] = q24.mul.rnd(corners[i][V], inverse);
+    values[i][INVERSE] = inverse;
+    values[i][U] = q24.mul.rnd(corners[i].u, inverse);
+    values[i][V] = q24.mul.rnd(corners[i].v, inverse);
     // Warm light, cold shadows
-    values[i][3] = q24(fma(shine, 0.7, fma(light, 1.0, 0.15))) * inverse;
-    values[i][4] = q24(fma(shine, 0.7, fma(light, 0.9, 0.2))) * inverse;
-    values[i][5] = q24(fma(shine, 0.7, fma(light, 0.7, 0.35))) * inverse;
+    values[i][RED] = q24(fma(shine, 0.7, fma(light, 1.0, 0.15))) * inverse;
+    values[i][GREEN] = q24(fma(shine, 0.7, fma(light, 0.9, 0.2))) * inverse;
+    values[i][BLUE] = q24(fma(shine, 0.7, fma(light, 0.7, 0.35))) * inverse;
 }
 
 i32 least(i32 a, i32 b, i32 c) { return min(min(a, b), c); }
 i32 most(i32 a, i32 b, i32 c) { return max(max(a, b), c); }
 
-// An edge is a * column + b * row + c, and at least 0 inside. A pixel right on the edge between two
-// triangles belongs to only one of them: the edge must be on the left or on top.
-void edge(global i32 record[RECORD], i32 at, i32 a, i32 b, i32 x, i32 y) {
-    record[at] = a * PIXEL;
-    record[at + 1] = b * PIXEL;
-    record[at + 2] = a * (PIXEL/2 - x) + b * (PIXEL/2 - y) - (a > 0 || a == 0 && b > 0 ? 0 : 1);
+// Makes the edge through (x, y). A pixel right on the edge between two triangles belongs to only
+// one of them: the edge must be on the left or on top.
+void set_edge(global Edge edge, i32 a, i32 b, i32 x, i32 y) {
+    edge.a = a * PIXEL;
+    edge.b = b * PIXEL;
+    edge.c = a * (PIXEL/2 - x) + b * (PIXEL/2 - y) - (a > 0 || a == 0 && b > 0 ? 0 : 1);
 }
 
 // Pixels in q16 from sixteenths
 q16 pixels(i32 sixteenths) { return q16.bits(sixteenths << 16 - PIXEL_BITS); }
 
 // Makes a record of each triangle that can be seen, and lists it in the tiles that its box touches.
-kernel void setup(global u16 indices[triangles][3], global i32 screen[][2],
-                  global q24 values[][VALUES], global i32 records[triangles][RECORD],
+kernel void setup(global u16 indices[count][3], global Pixel screen[],
+                  global q24 values[][VALUES], global Triangle triangles[count],
                   global u32 counts[], global u16 bins[][capacity],
-                  i32 triangles, i32 width, i32 height, i32 capacity) {
+                  i32 count, i32 width, i32 height, i32 capacity) {
     i32 t = column;
-    if (t >= triangles) return;
+    if (t >= count) return;
     i32 i0 = i32(indices[t][0]);
     i32 i1 = i32(indices[t][1]);
     i32 i2 = i32(indices[t][2]);
-    i32 x0 = screen[i0][0];
-    i32 y0 = screen[i0][1];
-    i32 x1 = screen[i1][0];
-    i32 y1 = screen[i1][1];
-    i32 x2 = screen[i2][0];
-    i32 y2 = screen[i2][1];
+    i32 x0 = screen[i0].x;
+    i32 y0 = screen[i0].y;
+    i32 x1 = screen[i1].x;
+    i32 y1 = screen[i1].y;
+    i32 x2 = screen[i2].x;
+    i32 y2 = screen[i2].y;
     i32 area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);  // twice, in 1/256 of a pixel
     if (area <= 0) return;  // seen from behind
     i32 left = max(least(x0, x1, x2) >> PIXEL_BITS, 0);
@@ -124,9 +140,9 @@ kernel void setup(global u16 indices[triangles][3], global i32 screen[][2],
     i32 bottom = min(most(y0, y1, y2) >> PIXEL_BITS, height - 1);
     if (left > right || top > bottom) return;
 
-    edge(records[t], 0, y1 - y2, x2 - x1, x1, y1);
-    edge(records[t], EDGE, y2 - y0, x0 - x2, x2, y2);
-    edge(records[t], 2*EDGE, y0 - y1, x1 - x0, x0, y0);
+    set_edge(triangles[t].edges[0], y1 - y2, x2 - x1, x1, y1);
+    set_edge(triangles[t].edges[1], y2 - y0, x0 - x2, x2, y2);
+    set_edge(triangles[t].edges[2], y0 - y1, x1 - x0, x0, y0);
     f16 inverse = rcp(f16(q16.bits(area << 8)));
     for (i32 n = 0; n < VALUES; n++) {
         q24 start = values[i0][n];
@@ -139,9 +155,9 @@ kernel void setup(global u16 indices[triangles][3], global i32 screen[][2],
         // The start may wrap around, as the pixels inside wrap back.
         start -= q24.mul.rnd(slope_x, pixels(x0 - PIXEL/2))
                + q24.mul.rnd(slope_y, pixels(y0 - PIXEL/2));
-        records[t][SLOPES + 3*n] = i32.bits(slope_x);
-        records[t][SLOPES + 3*n + 1] = i32.bits(slope_y);
-        records[t][SLOPES + 3*n + 2] = i32.bits(start);
+        triangles[t].slopes[n].x = slope_x;
+        triangles[t].slopes[n].y = slope_y;
+        triangles[t].slopes[n].start = start;
     }
 
     for (i32 tile_y = top >> TILE_BITS; tile_y <= bottom >> TILE_BITS; tile_y++) {
@@ -153,17 +169,17 @@ kernel void setup(global u16 indices[triangles][3], global i32 screen[][2],
     }
 }
 
-// The value number `n` of a triangle at a pixel.
-q24 value_at(global i32 record[RECORD], uniform i32 n, i32 x, i32 y) {
-    uniform q24 slope_x = q24.bits(record[SLOPES + 3*n]);
-    uniform q24 slope_y = q24.bits(record[SLOPES + 3*n + 1]);
-    uniform q24 start = q24.bits(record[SLOPES + 3*n + 2]);
+// A value of a triangle at a pixel.
+q24 value_at(global Slope slope, i32 x, i32 y) {
+    uniform q24 slope_x = slope.x;
+    uniform q24 slope_y = slope.y;
+    uniform q24 start = slope.start;
     return slope_x * x + start + slope_y * y;
 }
 
 // Each workgroup draws a tile, and each thread some pixels of a column. The triangles after
 // the first `split` use the second texture.
-kernel void tile(global i32 records[][RECORD], global u32 counts[], global u16 bins[][capacity],
+kernel void tile(global Triangle triangles[], global u32 counts[], global u16 bins[][capacity],
                  global u32 textures[2 * TEXTURE * TEXTURE],
                  global u32 image[][width], global u32 keys[][width], i32 width, i32 capacity,
                  i32 split) {
@@ -179,30 +195,31 @@ kernel void tile(global i32 records[][RECORD], global u32 counts[], global u16 b
     i32 first_y = TILE * workgroup_y + thread_y;
     for (i32 n = 0; n < listed; n++) {
         uniform i32 t = i32(bins[bin][n]);
-        i32 e0 = records[t][0] * x + (records[t][1] * first_y + records[t][2]);
-        i32 e1 = records[t][EDGE] * x
-               + (records[t][EDGE + 1] * first_y + records[t][EDGE + 2]);
-        i32 e2 = records[t][2*EDGE] * x
-               + (records[t][2*EDGE + 1] * first_y + records[t][2*EDGE + 2]);
-        uniform i32 down0 = records[t][1] * THREAD_ROWS;
-        uniform i32 down1 = records[t][EDGE + 1] * THREAD_ROWS;
-        uniform i32 down2 = records[t][2*EDGE + 1] * THREAD_ROWS;
+        i32 e0 = triangles[t].edges[0].a * x
+               + (triangles[t].edges[0].b * first_y + triangles[t].edges[0].c);
+        i32 e1 = triangles[t].edges[1].a * x
+               + (triangles[t].edges[1].b * first_y + triangles[t].edges[1].c);
+        i32 e2 = triangles[t].edges[2].a * x
+               + (triangles[t].edges[2].b * first_y + triangles[t].edges[2].c);
+        uniform i32 down0 = triangles[t].edges[0].b * THREAD_ROWS;
+        uniform i32 down1 = triangles[t].edges[1].b * THREAD_ROWS;
+        uniform i32 down2 = triangles[t].edges[2].b * THREAD_ROWS;
         for (i32 line = 0; line < ROUNDS; line++) {
             i32 y = first_y + THREAD_ROWS * line;
             if ((e0 | e1 | e2) >= 0) {
-                q24 inverse = value_at(records[t], 0, x, y);
+                q24 inverse = value_at(triangles[t].slopes[INVERSE], x, y);
                 u32 key = u32.bits(inverse) >> 8 << 16 | u32(LAST_KEY - t);
                 if (key > nearest_key[thread_y + THREAD_ROWS*line][thread_x]) {
                     nearest_key[thread_y + THREAD_ROWS*line][thread_x] = key;
                     q16 w = rcp_q16(inverse);
-                    q16 u = q16.mul.rnd(value_at(records[t], 1, x, y), w);
-                    q16 v = q16.mul.rnd(value_at(records[t], 2, x, y), w);
+                    q16 u = q16.mul.rnd(value_at(triangles[t].slopes[U], x, y), w);
+                    q16 v = q16.mul.rnd(value_at(triangles[t].slopes[V], x, y), w);
                     i32 first = t < split ? 0 : TEXTURE * TEXTURE;
                     u32 color = bilinear(textures, first, TEXTURE, u, v);
                     colors[thread_y + THREAD_ROWS*line][thread_x] = lit(color,
-                        q16.mul.rnd(value_at(records[t], 3, x, y), w),
-                        q16.mul.rnd(value_at(records[t], 4, x, y), w),
-                        q16.mul.rnd(value_at(records[t], 5, x, y), w));
+                        q16.mul.rnd(value_at(triangles[t].slopes[RED], x, y), w),
+                        q16.mul.rnd(value_at(triangles[t].slopes[GREEN], x, y), w),
+                        q16.mul.rnd(value_at(triangles[t].slopes[BLUE], x, y), w));
                 }
             }
             e0 += down0;

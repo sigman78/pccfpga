@@ -96,6 +96,32 @@ kernel void blur(global u32 before[height][width], global u32 after[height][widt
   length of a single row. For a whole array, only two constants are compared. Then the function goes on with its own.
 - **`global T *name`** is an older form of `global T name[]`. It will go away (ISS-057).
 
+### Records
+```c
+struct Edge { i32 a, b, c; };
+
+struct Triangle {
+    Edge edges[3];
+    u32 color;
+};
+
+i32 distance(global Edge edge, i32 x, i32 y) { return edge.a * x + edge.b * y + edge.c; }
+
+kernel void draw(global Triangle triangles[count], global u32 image[], i32 count) {
+    i32 n = column;
+    if (n < count && distance(triangles[n].edges[0], n, 0) >= 0) image[n] = triangles[n].color;
+}
+```
+
+- **`struct`** names the fields of a record. It stands outside of functions, also in an included file. A field has the type
+  of an element or is a record itself, and it may be an array whose lengths are constants.
+- **A record is a place in memory and no value.** No variable or result can be one. Its fields are read and written on
+  their own.
+- **A parameter without `[]`** takes a single record, such as `triangles[n].edges[0]`. From the host it is an address.
+- **In memory,** the fields follow each other in their order, as in C. Each starts at a multiple of its own size, and the
+  size of a record is a multiple of its largest element's. In Python, `np.dtype([...], align=True)` is the same.
+- **A path costs no more than an offset by hand.** Fields and constant indexes become a part of the instruction.
+
 ## Types
 `u32`, `i32`, `f16`, fixed-point `q16` and `q24` with 16 and 24 bits behind the point, and `bool`. The hardware knows no fixed-point (DEC-095): the
 compiler turns these two into `i32` and chooses the shifts. Nothing is converted by itself: write `a != 0` for a
@@ -189,8 +215,9 @@ kernel void draw(global u32 image[], global u32 bricks[]) {
   `uniform` in front of a parameter demands a value that is the same for all threads.
 - **There is no call at run time.** The compiler puts the body of a function in the place of each call. So a small function
   costs nothing, a large one that is called often makes the program long, and a function must not call itself.
-- **An included file** has only functions and constants, and may include others. Each file counts once, however often it is included.
-- **Two functions must not have the same name,** in whatever files they are. Nor must two constants.
+- **An included file** has only functions, constants and records, and may include others. Each file counts once, however
+  often it is included.
+- **Two functions must not have the same name,** in whatever files they are. Nor must two constants or two records.
 - **Only what is called** ends up in the program. The compiler reports syntax errors in all of an included file, but other
   mistakes only in the functions that are used.
 - **There is no other preprocessor:** no `#if`, and `const` instead of `#define`.

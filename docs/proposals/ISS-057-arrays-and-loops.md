@@ -1,7 +1,8 @@
 # Proposal: Arrays with a shape, and loops without counting
 
 Issue: ISS-057.
-Status: the user decided the direction on 2026-12-25 (section 9). Step 1, arrays with a shape, is built (DEC-110).
+Status: the user decided the direction on 2026-12-25 (section 9). Steps 1 and 4 are built: arrays with
+a shape (DEC-110) and records (DEC-111).
 Section 2 counts the kernels as they were before it.
 
 **Goal:** a kernel says once how large its arrays are. The compiler then computes the offsets, runs the loops and finds

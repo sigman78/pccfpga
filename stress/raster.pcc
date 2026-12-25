@@ -9,28 +9,28 @@ const TILES = WIDTH / TILE;       // in a row of the image
 const THREAD_ROWS = 4;            // of a workgroup, which is as wide as a tile
 const ROUNDS = TILE / THREAD_ROWS;  // pixels for each thread
 
-const BOX = 4;  // bytes: left, top, right and bottom, in pixels
+struct Box { u8 left, top, right, bottom; };  // in pixels
 
-// A record has A, B and C of five planes, which are three edges, the depth and the brightness, and
-// then a color.
-const RECORD = 16;
-const PLANE = 3;
-const DEPTH = 3 * PLANE;
-const LIGHT = 4 * PLANE;
-const COLOR = 5 * PLANE;
+// a * x + b * y + c for a pixel
+struct Plane { q24 a, b; q16 c; };
+
+struct Triangle {
+    Plane edges[3], depth, light;
+    u32 color;
+};
 
 const BACKGROUND = 0xFF281C14;
 const NOTHING = 0xFFFFFFFF;  // the key of a pixel without a triangle
 
 // Lists each triangle in the tiles that its box touches.
-kernel void binning(global u8 boxes[][BOX], global u32 counts[TILES * TILES],
+kernel void binning(global Box boxes[], global u32 counts[TILES * TILES],
                     global u32 bins[TILES * TILES][capacity], i32 capacity) {
     i32 t = column;
     if (t >= capacity) return;
-    i32 left = i32(boxes[t][0] >> TILE_BITS);
-    i32 top = i32(boxes[t][1] >> TILE_BITS);
-    i32 right = i32(boxes[t][2] >> TILE_BITS);
-    i32 bottom = i32(boxes[t][3] >> TILE_BITS);
+    i32 left = i32(boxes[t].left >> TILE_BITS);
+    i32 top = i32(boxes[t].top >> TILE_BITS);
+    i32 right = i32(boxes[t].right >> TILE_BITS);
+    i32 bottom = i32(boxes[t].bottom >> TILE_BITS);
     for (i32 y = top; y <= bottom; y++) {
         for (i32 x = left; x <= right; x++) {
             i32 bin = TILES*y + x;
@@ -39,13 +39,13 @@ kernel void binning(global u8 boxes[][BOX], global u32 counts[TILES * TILES],
     }
 }
 
-// A * x + C of a plane, which holds for all rows. All products here round down, not to nearest.
-q16 along(global i32 record[RECORD], uniform i32 at, q16 x) {
-    return q16.fma(q24.bits(record[at]), x, q16.bits(record[at + 2]));
+// a * x + c of a plane, which holds for all rows. All products here round down, not to nearest.
+q16 along(global Plane plane, q16 x) {
+    return q16.fma(plane.a, x, plane.c);
 }
 
 // Each thread draws some pixels of a column.
-kernel void tile(global i32 records[][RECORD], global u32 counts[TILES * TILES],
+kernel void tile(global Triangle triangles[], global u32 counts[TILES * TILES],
                  global u32 bins[TILES * TILES][capacity], i32 capacity,
                  global u32 image[WIDTH][WIDTH], global u32 keys[WIDTH][WIDTH]) {
     shared u32 colors[TILE][TILE];
@@ -61,17 +61,17 @@ kernel void tile(global i32 records[][RECORD], global u32 counts[TILES * TILES],
     q16 first_y = q16(first_row) + 0.5;
     for (i32 n = 0; n < listed; n++) {
         uniform i32 t = i32(bins[bin][n]);
-        q16 edge0 = along(records[t], 0, x);
-        q16 edge1 = along(records[t], PLANE, x);
-        q16 edge2 = along(records[t], 2*PLANE, x);
-        q16 depth = along(records[t], DEPTH, x);
-        q16 light = along(records[t], LIGHT, x);
-        uniform q24 down0 = q24.bits(records[t][1]);
-        uniform q24 down1 = q24.bits(records[t][PLANE + 1]);
-        uniform q24 down2 = q24.bits(records[t][2*PLANE + 1]);
-        uniform q24 down_depth = q24.bits(records[t][DEPTH + 1]);
-        uniform q24 down_light = q24.bits(records[t][LIGHT + 1]);
-        uniform u32 color = u32.bits(records[t][COLOR]);
+        q16 edge0 = along(triangles[t].edges[0], x);
+        q16 edge1 = along(triangles[t].edges[1], x);
+        q16 edge2 = along(triangles[t].edges[2], x);
+        q16 depth = along(triangles[t].depth, x);
+        q16 light = along(triangles[t].light, x);
+        uniform q24 down0 = triangles[t].edges[0].b;
+        uniform q24 down1 = triangles[t].edges[1].b;
+        uniform q24 down2 = triangles[t].edges[2].b;
+        uniform q24 down_depth = triangles[t].depth.b;
+        uniform q24 down_light = triangles[t].light.b;
+        uniform u32 color = triangles[t].color;
         for (i32 line = 0; line < ROUNDS; line++) {
             q16 y = first_y + q16(THREAD_ROWS * line);
             if (q16.fma(down0, y, edge0) >= 0.0 && q16.fma(down1, y, edge1) >= 0.0

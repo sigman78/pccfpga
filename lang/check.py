@@ -142,18 +142,30 @@ class Buffer:
     """An array in memory. `base` is the address of its first element, plus `offset`.
 
     A row of an array is one as well. Its number is `row`, and rows have `lengths[0]` elements.
+    So is a record, without lengths. For what is inside of one, `outer` has the numbers of the
+    records around it, each with its size in bytes.
     """
 
     space: str  # global or shared
-    element: str
+    element: str  # also the name of a record
     base: Value
     offset: int = 0
     lengths: tuple["Value | Fraction | None", ...] = (None,)  # None is unknown
     row: "Value | Fraction | None" = None
+    outer: tuple[tuple[Value, int], ...] = ()
 
     @property
     def type(self) -> str:
-        return f"{self.space} {self.element} {'[]' * len(self.lengths)}"
+        return f"{self.space} {self.element} {'[]' * len(self.lengths)}".rstrip()
+
+
+@dataclass(frozen=True)
+class Record:
+    """Where the fields of a `struct` are, in bytes, and what they hold."""
+
+    fields: dict[str, tuple[int, str, tuple[Fraction, ...]]]  # offset, element and lengths
+    size: int
+    align: int
 
 
 Exact = Fraction | Either  # what adapts to the type that is needed
@@ -184,6 +196,13 @@ class Checker:
             if constant.name in self.source_constants or constant.name in built_in:
                 raise self.error(f"there already is a `{constant.name}`", constant.at)
             self.source_constants[constant.name] = constant
+        self.structs: dict[str, syntax.Struct] = {}
+        self.records: dict[str, Record] = {}  # those that were needed so far
+        self.placing: list[str] = []  # records whose fields are being placed
+        for struct in module.structs:
+            if struct.name in self.structs:
+                raise self.error(f"there already is a record `{struct.name}`", struct.at)
+            self.structs[struct.name] = struct
         for function in module.functions:
             if function.name in self.functions or function.name in BUILT_IN:
                 known = self.functions.get(function.name)
@@ -251,7 +270,7 @@ class Checker:
         if type_ in VECTORS and (isinstance(value, Exact) or value.type != type_):
             kind = "a number" if isinstance(value, Exact) else value.type
             raise self.error(f"{what} must be {type_} but is {kind}; write {type_}(...)", at)
-        if isinstance(value, Exact) and is_array(type_):
+        if isinstance(value, Exact) and in_memory(type_):
             raise self.error(f"{what} must be {type_} but is a number", at)
         if isinstance(value, Either) and type_ != "bool":
             a, b = (self.typed(v, type_, at, what) for v in (value.first, value.second))
@@ -264,11 +283,11 @@ class Checker:
             hint = f"convert it with {type_}(...)"
             if isinstance(value, Vector):
                 hint = "take an element, such as .x"
-            if isinstance(value, Buffer) and is_array(type_):
+            if isinstance(value, Buffer) and in_memory(type_):
                 hint = "the number of lengths and the type of the elements must be the same"
             elif isinstance(value, Buffer):
-                hint = "take an element, such as [0]"
-            elif is_array(type_):
+                hint = self.part_of(value)
+            elif in_memory(type_):
                 hint = "only a parameter or a shared array can be used here"
             if "bool" in (type_, value.type):
                 hint = "compare it, such as a != 0" if type_ == "bool" else "write a ? 1 : 0"
@@ -308,7 +327,8 @@ class Checker:
         if value is None:
             raise self.error(f"`{node.name}` gives no value", node.at)
         if isinstance(value, Buffer):
-            raise self.error("an array is no value; take an element, such as [0]", node.at)
+            what = "an array" if value.lengths else "a record"
+            raise self.error(f"{what} is no value; {self.part_of(value)}", node.at)
         return value
 
     def anything(self, node: syntax.Expression) -> Result | None:
@@ -332,10 +352,7 @@ class Checker:
             case syntax.Elements():
                 return self.elements(node)
             case syntax.Index():
-                array = self.row(node)
-                return array if array.lengths else self.load(self.address(array, node), node.at)
-            case syntax.Length():
-                return self.length(node)
+                return self.value_at(self.row(node), node.at)
             case syntax.Truth():
                 return self.graph.constant("bool", node.value)
 
@@ -397,7 +414,94 @@ class Checker:
             end.append(Set([(phi, both[n]) for phi, both in zip(phis, pairs, strict=True)]))
         return Vector(phis) if isinstance(a, Vector) else phis[0]
 
+    # Records ------------------------------------------------------------------------------------
+
+    def record(self, name: str, at: Position) -> Record:
+        """The places of the fields. Each is at a multiple of its own size, as in C."""
+        if name in self.records:
+            return self.records[name]
+        if name not in self.structs:
+            raise self.error(f"unknown type `{name}`", at)
+        if name in self.placing:
+            raise self.error(f"a `{name}` cannot be a part of itself", at)
+        self.placing.append(name)
+        fields, end, most = {}, 0, 1
+        for field in self.structs[name].fields:
+            if field.name in fields:
+                raise self.error(f"there already is a field `{field.name}`", field.at)
+            size, align = self.size(field.type, field.at)
+            lengths = tuple(self.constant_length(n, field.at) for n in field.lengths)
+            offset = -(-end // align) * align
+            fields[field.name] = offset, field.type, lengths
+            end, most = offset + size * int(prod(lengths)), max(most, align)
+        if not fields:
+            raise self.error(f"`{name}` has no fields", self.structs[name].at)
+        self.placing.pop()
+        self.records[name] = Record(fields, -(-end // most) * most, most)
+        return self.records[name]
+
+    def size(self, element: str, at: Position) -> tuple[int, int]:
+        """The size of an element or a record in bytes, and what its address is a multiple of."""
+        if element in ELEMENTS:
+            return (1 << ELEMENTS[element][1],) * 2
+        record = self.record(element, at)
+        return record.size, record.align
+
+    def constant_length(self, node: syntax.Expression | None, at: Position) -> Fraction:
+        """A length outside of functions, where only constants have a name."""
+        outer, self.names = self.names, []
+        constant = syntax.Constant(at, None, "a length", node) if node else None
+        value = constant and self.checked_length(self.constant(constant), node.at)
+        self.names = outer
+        if value is None:
+            raise self.error("the size must be a constant integer above 0", at)
+        return value
+
+    def field(self, record: Buffer, node: syntax.Elements) -> Buffer:
+        fields = self.record(record.element, node.at).fields
+        if node.name not in fields:
+            known = ", ".join(fields)
+            message = f"a `{record.element}` has no field `{node.name}`, but: {known}"
+            raise self.error(message, node.at)
+        offset, element, lengths = fields[node.name]
+        size, _ = self.size(record.element, node.at)
+        outer = record.outer
+        if isinstance(record.row, Fraction):
+            offset += int(record.row) * size
+        elif record.row is not None:
+            outer += ((record.row, size),)
+        return replace(
+            record,
+            element=element,
+            offset=record.offset + offset,
+            lengths=lengths,
+            row=None,
+            outer=outer,
+        )
+
+    def part_of(self, place: Buffer) -> str:
+        """What to write in place of a whole array or record."""
+        if place.lengths:
+            return "take an element, such as [0]"
+        return f"take a field, such as .{next(iter(self.records[place.element].fields))}"
+
     # Arrays -------------------------------------------------------------------------------------
+
+    def place(self, node: syntax.Expression) -> Buffer | None:
+        """What an expression names in memory, if it does. It is not read."""
+        if isinstance(node, syntax.Index):
+            return self.row(node)
+        if isinstance(node, syntax.Elements):
+            value = self.anything(node.value)
+            if isinstance(value, Buffer) and not value.lengths:
+                return self.field(value, node)
+        return None
+
+    def value_at(self, place: Buffer, at: Position) -> "Value | Buffer":
+        """Reads an element. An array, a row and a record stay places."""
+        if place.lengths or place.element not in ELEMENTS:
+            return place
+        return self.load(self.address(place, at), at)
 
     def row(self, node: syntax.Index) -> Buffer:
         """What `array[index]` names. Without lengths it is an element, whose number is `row`."""
@@ -453,22 +557,23 @@ class Checker:
         self.for_rows |= {id(v): v for v in g.block.items[first:]}
         return found
 
-    def address(self, element: Buffer, node: syntax.Index) -> tuple[Buffer, Value]:
+    def address(self, element: Buffer, at: Position) -> tuple[Buffer, Value]:
         """The array and the distance of the element from its start, in bytes."""
-        if element.lengths:
-            raise self.error("this is a whole row; take an element of it, such as [0]", node.at)
+        if element.lengths or element.element not in ELEMENTS:
+            what = "row" if element.lengths else "record"
+            part = self.part_of(element).replace(",", " of it,", 1)
+            raise self.error(f"this is a whole {what}; {part}", at)
         g, shift = self.graph, ELEMENTS[element.element][1]
-        g.at, index = node.at, element.row
-        if isinstance(index, Fraction):
-            index = self.typed(index, "i32", node.at)
+        g.at, index = at, element.row
+        for number, size in reversed(element.outer):  # each size is a multiple of the element's
+            index = self.flat(number, Fraction(size >> shift), index or Fraction(0), at)
+        if index is None or isinstance(index, Fraction):
+            index = self.typed(index or Fraction(0), "i32", at)
         return element, g.binary("SHL", g.bits(index, "u32"), g.constant("u32", shift))
 
-    def length(self, node: syntax.Length) -> Result:
-        array = self.anything(node.array)
-        if not isinstance(array, Buffer):
-            raise self.error("only an array has a length; that of a vector is length(a)", node.at)
+    def length(self, array: Buffer, at: Position) -> Result:
         if array.lengths[0] is None:
-            raise self.error("nothing says how long this array is; write it in its [ ]", node.at)
+            raise self.error("nothing says how long this array is; write it in its [ ]", at)
         return array.lengths[0]
 
     def shape(self, p: syntax.Variable, array: Buffer) -> Buffer:
@@ -522,7 +627,12 @@ class Checker:
         return self.memory("LD", type_, place)
 
     def store(self, node: syntax.Store) -> None:
-        place = self.address(self.row(node.target), node.target)
+        if isinstance(node.target, syntax.Elements) and node.target.name == "length":
+            if isinstance(array := self.anything(node.target.value), Buffer) and array.lengths:
+                raise self.error("the length of an array cannot be changed", node.target.at)
+        if (target := self.place(node.target)) is None:
+            raise self.error("only an element or a field can be changed here", node.target.at)
+        place = self.address(target, node.target.at)
         type_ = ELEMENTS[place[0].element][2]
         value = self.expression(node.value)
         if node.op:
@@ -536,9 +646,9 @@ class Checker:
         """`atomic_add(array[index], value)` gives the old value."""
         self.count(node, 2)
         target, addend = node.arguments
-        if not isinstance(target, syntax.Index):
+        if (found := self.place(target)) is None:
             raise self.error("the first value must be an element, such as a[i]", target.at)
-        place = self.address(self.row(target), target)
+        place = self.address(found, target.at)
         element = place[0].element
         if element not in INTEGERS:
             raise self.error(f"`atomic_add` needs u32 or i32 elements, not {element}", target.at)
@@ -561,7 +671,7 @@ class Checker:
             lengths.append(value)
         base = self.graph.constant("u32", 0)
         buffer = Buffer("shared", node.element, base, self.shared_bytes, tuple(lengths))
-        self.shared_bytes += (int(prod(lengths)) << ELEMENTS[node.element][1]) + 3 & ~3
+        self.shared_bytes += int(prod(lengths)) * self.size(node.element, node.at)[0] + 3 & ~3
         self.names[-1][node.name] = Local(node.name, buffer.type, False, buffer)
 
     def select(self, condition: Value, a: Value, b: Value) -> Value:
@@ -590,6 +700,7 @@ class Checker:
         raise self.error(f"unknown name `{node.name}`", node.at)
 
     def elements(self, node: syntax.Elements) -> Result:
+        """Of a vector. Also a field of a record, or the length of an array."""
         local = self.find(node.value.name) if isinstance(node.value, Name) else None
         if local and local.parts and not self.finding:  # the other elements may have no value yet
             self.count_elements(node, len(local.parts))
@@ -598,15 +709,28 @@ class Checker:
                 name = local.parts[node.which[values.index(None)]].name
                 raise self.error(f"`{name}` has no value yet on some way here", node.at)
         else:
-            whole = self.expression(node.value)
+            whole = self.anything(node.value)
+            if isinstance(whole, Buffer) and not whole.lengths:
+                return self.value_at(self.field(whole, node), node.at)
+            if node.name == "length":
+                if isinstance(whole, Buffer):
+                    return self.length(whole, node.at)
+                message = "only an array has a length; that of a vector is length(a)"
+                raise self.error(message, node.at)
+            if isinstance(whole, Buffer):
+                message = f"an array has no `.{node.name}`; {self.part_of(whole)}"
+                raise self.error(message, node.at)
             if not isinstance(whole, Vector):
                 raise self.error("only a vector has elements", node.at)
             self.count_elements(node, len(whole.values))
             values = [whole.values[n] for n in node.which]
         return values[0] if len(values) == 1 else Vector(tuple(values))
 
-    def count_elements(self, node: syntax.Elements | Assign, count: int) -> None:
-        if node.which and max(node.which) >= count:
+    def count_elements(self, node: syntax.Elements, count: int) -> None:
+        if not node.which:
+            message = f"`.{node.name}` are no elements; write such as .x, .xy or .rgb"
+            raise self.error(message, node.at)
+        if max(node.which) >= count:
             raise self.error(f"a vec{count} has only {count} elements", node.at)
 
     def unary(self, node: Unary) -> Result:
@@ -849,7 +973,7 @@ class Checker:
         function = self.functions[node.name]
         self.count(node, len(function.parameters))
         values = [
-            self.anything(a) if is_array(p.type) else self.expression(a)
+            self.anything(a) if in_memory(p.type) else self.expression(a)
             for a, p in zip(node.arguments, function.parameters, strict=True)
         ]
         self.calls.append(node.at)
@@ -899,6 +1023,8 @@ class Checker:
         for p, value, place in zip(function.parameters, values, at, strict=True):
             if p.name in names:
                 raise self.error(f"there already is a `{p.name}`", p.at)
+            if in_memory(p.type):
+                self.size(p.type.split()[1], p.at)  # a record must exist
             value = self.typed(value, p.type, place, f"`{p.name}`")
             names[p.name] = Local.new(p.name, p.type, p.uniform)
             self.change(names[p.name], value, place)
@@ -1146,7 +1272,7 @@ class Checker:
         for name in sorted(changed_names(node)):
             found = self.find(name)
             for local in found.single if found else ():
-                if local.value is None:
+                if local.value is None or in_memory(local.type):
                     continue
                 phi = self.graph.phi(local.type)
                 start.moves.append((phi, local.value))
@@ -1211,17 +1337,25 @@ class Checker:
             raise self.error(f"`{node.name}` {why}", node.at)
         if local.constant:
             raise self.error(f"`{node.name}` is constant and cannot be changed", node.at)
-        if is_array(local.type):
-            raise self.error("an array cannot be changed, only its elements", node.at)
+        if in_memory(local.type):
+            if node.elements and (not local.value.lengths or node.elements.name == "length"):
+                self.store(syntax.Store(node.at, node.elements, None, node.value))
+                return
+            what = "an array" if local.value.lengths else "a record"
+            parts = "elements" if local.value.lengths else "fields"
+            raise self.error(f"{what} cannot be changed, only its {parts}", node.at)
         at = node.value.at
         value = self.expression(node.value)
-        if not node.which:
+        if not node.elements:
             self.change(local, self.typed(value, local.type, at, f"`{node.name}`"), at)
             return
         if not local.parts:
             raise self.error("only a vector has elements", node.at)
-        self.count_elements(node, len(local.parts))
-        parts = [local.parts[n] for n in node.which]
+        self.count_elements(node.elements, len(local.parts))
+        which = node.elements.which
+        if len(set(which)) < len(which):
+            raise self.error("an element can only be changed once", node.elements.at)
+        parts = [local.parts[n] for n in which]
         type_ = "f16" if len(parts) == 1 else f"vec{len(parts)}"
         value = self.typed(value, type_, at, "this")
         for part, element in zip(parts, getattr(value, "values", (value,)), strict=True):
@@ -1289,13 +1423,16 @@ class Checker:
         for constant in self.source_constants.values():
             if constant.at.source in sources:
                 self.source_constant(constant.name)
+        for struct in self.structs.values():
+            if struct.at.source in sources:
+                self.record(struct.name, struct.at)
         for function in self.functions.values():
             own = function.at.source in sources
             if own and function.name not in self.used and not function.role:
                 values = []
                 for n, p in enumerate(function.parameters):
-                    if p.lengths:
-                        space, element, _ = p.type.split()
+                    if in_memory(p.type):
+                        space, element, *_ = p.type.split()
                         base = self.graph.argument(4 * n, "u32", False)
                         some = self.graph.argument(4 * n + 1, "i32", False)  # for `.length`
                         lengths = [None if length else some for length in p.lengths]
@@ -1310,8 +1447,9 @@ class Checker:
                 self.apart(partial(self.inline, function, values, places))
 
 
-def is_array(type_: str) -> bool:
-    return type_.endswith("]")
+def in_memory(type_: str) -> bool:
+    """Is this an array or a record, and not a value?"""
+    return type_.startswith(syntax.SPACES)
 
 
 def _same_length(a: Value | Fraction, b: Value | Fraction) -> bool:

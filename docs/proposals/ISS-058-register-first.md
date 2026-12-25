@@ -23,12 +23,14 @@ first two.
   `histogram` took the same cycles with one and with two cores. The other programs were not measured.
 - **Nothing else changed** in the 34 compiled examples: 29 words had the two fields exchanged, and all others were equal.
 
-**Two more changes wait for the same measurements.** They came up with arrays that have rows (DEC-110):
+**One more change waits for the same measurements.** It came up with arrays that have rows (DEC-110):
 
-- **Compute rows always in `i32`** (`Checker.flat` in `lang/check.py`). Now they have the type of the index, so an equal
-  product may be there twice. `join` and the kernel `trace` of `spectral` get one instruction shorter.
 - **Declare `codes[][length >> 1]` in `adpcm`.** Its rows are still computed by hand. With the declaration, one shift
   moves in front of the loop's first test, and the program is as long as before.
+
+**Two saved results are already out of date.** Since DEC-111, `stress/raster.pcc` and `spectral` have other instructions, and
+`test_the_baseline_is_current` does not look at them. The user decided on 2026-12-25 to measure once, when the changes of
+ISS-057 and ISS-060 are done. The board then needs a bitstream with 75 MHz (`just bitstream --mhz 75`), like the baseline.
 
 ## 4. What it costs
 Saved measurements belong to a hash of the words of a program (`tools/measure.py`). These five get another one:

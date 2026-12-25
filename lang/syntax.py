@@ -11,9 +11,10 @@ VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4}  # and how many f16 they have
 SMALL = ("u8", "i8", "u16", "i16")  # elements of an array only
 SPACES = ("global", "shared")
 FLOW = {"if", "else", "for", "while", "do", "break", "continue", "return"}
-NEVER = {"goto", "switch", "struct", "float", "double", "int", "unsigned"}
+NEVER = {"goto", "switch", "float", "double", "int", "unsigned"}
 KEYWORDS = {
     "const",
+    "struct",
     "uniform",
     "varying",
     "param",
@@ -114,11 +115,19 @@ class Truth:
 
 @dataclass(frozen=True)
 class Elements:
-    """`value.x`, `value.zy` and so on. `which` has their numbers."""
+    """`value.name`: elements of a vector, a field of a record, or the length of an array."""
 
     at: Position
     value: "Expression"
-    which: tuple[int, ...]
+    name: str
+
+    @property
+    def which(self) -> tuple[int, ...]:
+        """The numbers of the elements of a vector. Empty if the name is none of them."""
+        for letters in ("xyzw", "rgba"):
+            if len(self.name) <= 4 and set(self.name) <= set(letters):
+                return tuple(map(letters.index, self.name))
+        return ()
 
 
 @dataclass(frozen=True)
@@ -130,15 +139,7 @@ class Index:
     index: "Expression"
 
 
-@dataclass(frozen=True)
-class Length:
-    """`array.length`"""
-
-    at: Position
-    array: "Expression"
-
-
-Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements | Index | Length
+Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements | Index
 Lengths = tuple[Expression | None, ...]  # of an array and its rows. None is unknown
 
 
@@ -166,20 +167,20 @@ class Constant:
 
 @dataclass(frozen=True)
 class Assign:
-    """`name = value`. `which` has the numbers of the elements, if not all of a vector change."""
+    """`name = value`, or `name.xy = value` with `elements`."""
 
     at: Position
     name: str
     value: Expression
-    which: tuple[int, ...] = ()
+    elements: Elements | None = None
 
 
 @dataclass(frozen=True)
 class Store:
-    """`array[index] = value`, or with an operator: `array[index] += value`."""
+    """`array[index] = value`, or with an operator: `array[index].field += value`."""
 
     at: Position
-    target: Index
+    target: Index | Elements
     op: str | None
     value: Expression
 
@@ -238,6 +239,25 @@ Statement |= Condition | Repeat | Jump
 
 
 @dataclass(frozen=True)
+class Field:
+    """`q24 name;` or `Edge name[3];` of a record. `type` is an element or the name of a record."""
+
+    at: Position
+    type: str
+    name: str
+    lengths: Lengths
+
+
+@dataclass(frozen=True)
+class Struct:
+    """`struct name { fields };`"""
+
+    at: Position
+    name: str
+    fields: tuple[Field, ...]
+
+
+@dataclass(frozen=True)
 class Function:
     at: Position
     role: str  # pixel, kernel or nothing
@@ -262,6 +282,7 @@ class Module:
     parameters: tuple[Variable, ...]
     includes: tuple[Include, ...] = ()
     constants: tuple[Constant, ...] = ()
+    structs: tuple[Struct, ...] = ()
 
 
 def tokens(source: Source) -> list[Token]:
@@ -333,15 +354,19 @@ class Parser:
         return self.advance()
 
     def parameter(self) -> Variable:
-        """Also `global u8 a[]`, `shared u32 a[ROWS][COLUMNS]`, and `global u8 *a` for the first."""
+        """Also `global u8 a[]`, `shared u32 a[ROWS][COLUMNS]`, and `global Edge edge`.
+
+        `global u8 *a` is the older form of the first.
+        """
         uniform = bool(self.accept("uniform"))
         if not (space := self.accept(*SPACES)):
             kind, name = self.type(), self.name("a name")
             return Variable(name.at, uniform, kind, name.text)
         element, pointer = self.element(), self.accept("*")
         name = self.name("a name")
-        lengths = (None,) if pointer else self.lengths()
-        kind = f"{space.text} {element} {'[]' * len(lengths)}"
+        single = element not in (*TYPES, *SMALL) and self.next.text != "["  # one record
+        lengths = (None,) if pointer else () if single else self.lengths()
+        kind = f"{space.text} {element} {'[]' * len(lengths)}".rstrip()
         return Variable(name.at, uniform, kind, name.text, lengths=lengths)
 
     def lengths(self) -> Lengths:
@@ -356,9 +381,10 @@ class Parser:
         return tuple(found)
 
     def element(self) -> str:
+        """The type of an element, or the name of a record."""
         if token := self.accept(*TYPES, *SMALL):
             return token.text
-        raise self.error("the type of an element")
+        return self.name("the type of an element").text
 
     def type(self) -> str:
         if token := self.accept(*TYPES, "bool", *VECTORS):
@@ -368,13 +394,15 @@ class Parser:
     # Declarations -------------------------------------------------------------------------------
 
     def module(self) -> Module:
-        functions, parameters, includes, constants = [], [], [], []
+        functions, parameters, includes, constants, structs = [], [], [], [], []
         while self.next.kind != "end":
             if self.next.kind == "include":
                 includes.append(_include(self.advance()))
             elif self.accept("const"):
                 constants.append(self.constant())
                 self.expect(";")
+            elif self.accept("struct"):
+                structs.append(self.struct())
             elif self.accept("param"):
                 kind, name = self.type(), self.name("a name")
                 self.expect("=")
@@ -382,7 +410,23 @@ class Parser:
                 self.expect(";")
             else:
                 functions.append(self.function())
-        return Module(tuple(functions), tuple(parameters), tuple(includes), tuple(constants))
+        return Module(*map(tuple, (functions, parameters, includes, constants, structs)))
+
+    def struct(self) -> Struct:
+        """What follows `struct`."""
+        name, fields = self.name("the name of a record"), []
+        self.expect("{")
+        while not self.accept("}"):
+            kind = self.element()
+            while True:
+                field = self.name("the name of a field")
+                lengths = self.lengths() if self.next.text == "[" else ()
+                fields.append(Field(field.at, kind, field.text, lengths))
+                if not self.accept(","):
+                    break
+            self.expect(";")
+        self.expect(";")
+        return Struct(name.at, name.text, tuple(fields))
 
     def constant(self) -> Constant:
         """What follows `const`. Without a type, it has that of its value."""
@@ -434,6 +478,10 @@ class Parser:
     def simple(self) -> Statement:
         """A declaration or an assignment."""
         if self.next.text not in ("uniform", "bool", *TYPES, *VECTORS):
+            known = self.next.text in KEYWORDS
+            if not known and self.next.kind == self.tokens[self.index + 1].kind == "name":
+                message = f"`{self.next.text}` is no type of a variable; a record stays in memory"
+                raise CompileError(message, self.next.at)
             return self.assignment()
         uniform = bool(self.accept("uniform"))
         kind, name = self.type(), self.name("a name")
@@ -478,35 +526,25 @@ class Parser:
 
     def assignment(self) -> Assign | Store:
         name = self.name("a statement")
-        old: Expression = Name(name.at, name.text)
-        which: tuple[int, ...] = ()
-        if self.next.text == ".":
-            old = self.elements(old)
-            if isinstance(old, Length):
-                raise CompileError("the length of an array cannot be changed", old.at)
-            which = old.which
-            if len(set(which)) < len(which):
-                raise CompileError("an element can only be changed once", old.at)
-        if self.next.text == "[":
-            target = self.index_of(old)
-            while self.next.text == "[":
-                target = self.index_of(target)
+        old = self.places(Name(name.at, name.text))
+        elements = old if isinstance(old, Elements) and isinstance(old.value, Name) else None
+        if not isinstance(old, Name) and not elements:
             if step := self.accept("++", "--"):
-                return Store(name.at, target, step.text[0], _one(step.at))
+                return Store(name.at, old, step.text[0], _one(step.at))
             if self.next.text not in ASSIGN:
                 raise self.error("`=`")
             op = self.advance().text[:-1]
-            return Store(name.at, target, op or None, self.expression())
+            return Store(name.at, old, op or None, self.expression())
         if step := self.accept("++", "--"):
             value = Binary(step.at, step.text[0], old, _one(step.at))
-            return Assign(name.at, name.text, value, which)
+            return Assign(name.at, name.text, value, elements)
         if self.next.text not in ASSIGN:
             raise self.error("`=`")
         op = self.advance()
         value = self.expression()
         if op.text != "=":
             value = Binary(op.at, op.text[:-1], old, value)
-        return Assign(name.at, name.text, value, which)
+        return Assign(name.at, name.text, value, elements)
 
     # Expressions --------------------------------------------------------------------------------
 
@@ -529,28 +567,23 @@ class Parser:
     def unary(self) -> Expression:
         if op := self.accept("-", "~", "+", "!"):
             return Unary(op.at, op.text, self.unary())
-        found = self.primary()
+        return self.places(self.primary())
+
+    def places(self, value: Expression) -> Expression:
+        """The `[index]` and `.name` behind a value."""
         while self.next.text in (".", "["):
-            found = self.elements(found) if self.next.text == "." else self.index_of(found)
-        return found
+            if self.accept("."):
+                name = self.name("elements, such as .xy")
+                value = Elements(name.at, value, name.text)
+            else:
+                value = self.index_of(value)
+        return value
 
     def index_of(self, array: Expression) -> Index:
         at = self.expect("[").at
         index = self.expression()
         self.expect("]")
         return Index(at, array, index)
-
-    def elements(self, value: Expression) -> Elements | Length:
-        self.expect(".")
-        name = self.name("elements, such as .xy")
-        if name.text == "length":
-            return Length(name.at, value)
-        for letters in ("xyzw", "rgba"):
-            if len(name.text) <= 4 and set(name.text) <= set(letters):
-                return Elements(name.at, value, tuple(map(letters.index, name.text)))
-        raise CompileError(
-            f"`.{name.text}` are no elements; write such as .x, .xy or .rgb", name.at
-        )
 
     def primary(self) -> Expression:
         token = self.next

@@ -85,6 +85,10 @@ kernels would be full of conversions.
 
 Loops over arrays (ISS-057) remove more indexes, because `for (shape in shapes)` has none.
 
-## 7. Open questions
-1. Is `ivec2` the right name? The scalar type is `i32`, but `vec2` has no `f16` in its name either.
-2. Should an array of positions accept only positions, as proposed, or `[y, x]` too?
+## 7. Decisions
+By the user, on 2026-12-25:
+
+1. **The type is `ivec2`.**
+2. **An array of positions accepts only positions.** `[y, x]` is an error there.
+
+They move to `docs/decisions.md` when they are built.

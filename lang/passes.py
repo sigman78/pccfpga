@@ -238,6 +238,15 @@ class _Sum:
     terms: list[tuple[int, Value]]
 
 
+def _without_constant(v: Value) -> tuple[Value, int]:
+    """`v` as another value and a constant that is added to it."""
+    constant = 0
+    while v.type in INTEGERS and v.op in ("ADD", "SUB") and v.args[1].op == "CONST":
+        constant += _number(v.args[1]) * (1 if v.op == "ADD" else -1)
+        v = v.args[0]
+    return v, constant
+
+
 def _sum(v: Value, in_loop: bool, graph: Graph) -> _Sum:
     inner = v
     while inner.op == "BITS" and inner.args[0].type != "f16":
@@ -255,13 +264,14 @@ def _sum(v: Value, in_loop: bool, graph: Graph) -> _Sum:
         mixed = in_loop and len({t.varying for _, t in a.terms}) == 2
         if a.constant and len(a.terms) == 1 or mixed:
             return _Sum(a.constant * factor, [(f * factor, t) for f, t in a.terms])
+        if a.constant and inner.varying:  # `(n + 1) * 8` shares its product with `n * 8`
+            alone, constant = _without_constant(inner.args[0])
+            if constant:
+                return _Sum(constant * factor, [(factor, alone)])
     elif inner.op == "MUL" and inner.type in INTEGERS and inner.varying:
         # `(row + 1) * width` shares its product with `row * width`, and the rest is uniform.
         row, width = sorted(inner.args, key=lambda v: not v.varying)
-        constant = 0
-        while not width.varying and row.op in ("ADD", "SUB") and row.args[1].op == "CONST":
-            constant += _number(row.args[1]) * (1 if row.op == "ADD" else -1)
-            row = row.args[0]
+        row, constant = _without_constant(row) if not width.varying else (row, 0)
         if constant:
             return _Sum(0, [(1, graph.binary("MUL", row, width)), (constant, width)])
     return _Sum(0, [(1, inner)])
@@ -377,14 +387,15 @@ def split_addresses(program: Block, graph: Graph) -> None:
         varying = [t for t in found.terms if t[1].varying]
         constant = item.imm + (found.constant << shift) & 0xFFFFFFFF
         constant -= constant >> 31 << 32
-        if not found.constant and not uniform and varying:
+        fits = -(1 << 15) <= constant < 1 << 15
+        if fits and not found.constant and not uniform and varying:
             return
         graph.at = item.at
         if loops and (moving := pointer(base, uniform, shift)):
             base = moving
         elif part := build(uniform, shift):
             base = graph.binary("ADD", base, part)
-        if not -(1 << 15) <= constant < 1 << 15:
+        if not fits:
             base = graph.binary("ADD", base, graph.constant("u32", constant))
             constant = 0
         item.args = (base, build(varying, shift) or graph.constant("u32", 0), *data)

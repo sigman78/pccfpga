@@ -53,6 +53,15 @@ def test_an_included_function_is_like_one_in_the_file(files):
     assert [f.name for f in whole(read(split)).functions] == ["triple", "double_", "test"]
 
 
+def test_records_of_an_included_file(files):
+    use = "kernel void test(global Edge a[], global u32 out[]) { out[column] = a[column].b[1]; }"
+    edge = "const N = 2; struct Edge { u32 a, b[N]; };"
+    path = files(main=f'#include "a.pcc"\n{use}', a=edge)
+    assert words(path) == words(files(alone=f"{edge} {use}"))
+    files(main=f'#include "a.pcc"\nstruct Edge {{ u32 c; }};\n{use}')
+    assert "main.pcc:2:8: there already is a record `Edge`" in error(path)
+
+
 def test_constants_of_an_included_file(files):
     path = files(main=f'#include "a.pcc"\nconst B = 2 * A;\n{MAIN % "B"}', a="const A = 3;")
     assert words(path) == words(files(alone=MAIN % "6"))
@@ -96,8 +105,14 @@ def test_what_nobody_uses_of_an_included_file_costs_nothing(files):
         ("#include <none.pcc>", "the library has no `none.pcc`, but: reciprocal.pcc, texture.pcc"),
         ("#include none.pcc", 'write #include "file.pcc"'),
         ("#define A 1", "unknown sign"),
-        ('#include "entry.pcc"', "an included file has only functions and constants, no `kernel`"),
-        ('#include "value.pcc"', "an included file has only functions and constants, no `param`"),
+        (
+            '#include "entry.pcc"',
+            "an included file has only functions, constants and records, no `kernel`",
+        ),
+        (
+            '#include "value.pcc"',
+            "an included file has only functions, constants and records, no `param`",
+        ),
         ("kernel void a() { #include <texture.pcc>\n }", "but found"),
     ],
 )

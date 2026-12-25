@@ -86,7 +86,7 @@ class CompiledKernel:
         }
         functions = (*prelude().functions, *self.module.functions)
         constants = (*prelude().constants, *self.module.constants)
-        checker = Checker(Module(functions, (), (), constants), g, built_in)
+        checker = Checker(Module(functions, (), (), constants, self.module.structs), g, built_in)
         values: list[Result] = []
         for n, p in enumerate(entry.parameters):
             space, *rest = p.type.split()
