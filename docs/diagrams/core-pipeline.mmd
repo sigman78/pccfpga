@@ -1,31 +1,48 @@
 flowchart TB
-  other["dispatcher of the other core"]
-  dispatch["dispatcher<br/>takes the next workgroup if it has room and it is its turn,<br/>puts it into 8 warp slots, counts warps at barriers"]
-  subgraph front["Fetch and decode: one instruction of each warp at a time"]
+  subgraph dispatch["Dispatch: whole workgroups"]
     direction LR
-    select["select<br/>a warp,<br/>round robin"] --> fetch["fetch<br/>at its pc"] --> word["word<br/>instruction memory,<br/>1024 words"] --> raw["(register)"] --> decode["decode<br/>next pc, BRA"]
+    dispatcher["dispatcher<br/>8 warp slots,<br/>barriers"] <-. "workgroup<br/>is taken" .-> other["dispatcher of<br/>the other core"]
   end
-  subgraph issue["Issue"]
+  subgraph front["Fetch: 1 instruction of each warp at a time"]
     direction LR
-    enter["enter<br/>scoreboard, 4<br/>entries per warp"] --> choose["choose<br/>a ready warp,<br/>round robin"] --> load["load<br/>from its<br/>buffer"] --> beat["beat<br/>scalar 1, vector 2,<br/>vector f16 and SFU 1,<br/>third vGPR +1"]
+    select["select<br/>a warp"] --> fetch[("fetch<br/>program memory,<br/>1024 x 64 bits")] --> word["word<br/>register"] --> decode["decode"]
   end
-  subgraph operands["Operands"]
+  subgraph issue["Issue: 1 instruction at a time, of any warp"]
     direction LR
-    read1["read1<br/>vGPRs of 2 beats,<br/>and sGPRs,<br/>2 read ports"] --> read2["read2<br/>predicates,<br/>choose the source"]
+    enter["enter<br/>scoreboard,<br/>4 entries per warp"] --> choose["choose<br/>a ready<br/>warp"] --> load["load<br/>its<br/>instruction"] --> beat["beat<br/>2 for a vector,<br/>1 for scalar, SFU,<br/>ADD/SUB/FMA.f16"]
   end
-  subgraph execute["Execute: 7 stages, the same for all arithmetic"]
-    direction LR
-    x1["x1<br/>integer, branch,<br/>address"] --> x2["x2<br/>memory<br/>leaves here"] --> x35["x3 to x5<br/>rest of multiply,<br/>2 f16 and 2 SFU<br/>in each lane, SHFL"] --> x6["x6<br/>round,<br/>saturate"] --> x7["x7<br/>choose the<br/>result"]
+  read1[("read1<br/>vGPRs and sGPRs,<br/>2 read ports")]
+  this["read2<br/>operands of this beat,<br/>32 bits"]
+  next["read2<br/>operands of the next<br/>beat, 16 bits"]
+  subgraph execute["Execute: x1 to x7, the same for all arithmetic"]
+    branch["branch<br/>x1"]
+    shuffle["SHFL<br/>x1, x6"]
+    subgraph lane["One of 4 physical lanes"]
+      integer["integer,<br/>address<br/>x1 to x3"]
+      multiplier["multiplier<br/><br/>x1 to x6"]
+      half1["f16 unit<br/><br/>x1 to x6"]
+      sfu[("SFU table,<br/>2 lookups<br/>x1 to x5")]
+      half2["second<br/>f16 unit<br/>x1 to x6"]
+    end
+    last["last<br/>beat<br/>x5"]
   end
-  memory["lsu<br/>8 memory instructions of all warps together"]
-  write["write<br/>registers and predicates; commit, for the test bench"]
+  lsu["lsu<br/>LD, ST, ATOM_ADD"]
+  write["write<br/>registers, predicates"]
 
-  other <-. "workgroup is taken" .-> dispatch
-  dispatch --> front --> issue --> operands --> execute
-  execute -- "after x7" --> write
-  execute -- "at x2: LD, ST, ATOM_ADD" --> memory
-  memory -- "results: in a free cycle,<br/>or after 8 cycles:<br/>hold stops load" --> write
-  execute -. "at x1: pc, EXEC.<br/>Next instruction of the<br/>warp after 12 cycles" .-> front
-  execute -. "at x5: done.<br/>Result can be used<br/>after 10 cycles" .-> issue
-  memory -. "done" .-> issue
-  write -. "EXIT" .-> dispatch
+  branch -. "pc, EXEC:<br/>12 cycles" .-> front
+  dispatch --> front --> issue --> read1
+  read1 --> this & next
+  this --> branch & shuffle & integer & multiplier & half1 & sfu
+  next --> sfu & half2
+  execute -- "x7: choose<br/>the results" --> write
+  execute == "x2: 8 memory<br/>instructions" ==> lsu
+  lsu -- "in a free cycle,<br/>or after 8 cycles" --> write
+  last -. "done:<br/>10 cycles" .-> issue
+  lsu -. "done" .-> issue
+
+  classDef this fill:#fff2cc,stroke:#b8963e
+  classDef next fill:#f8cfa8,stroke:#b8692e
+  classDef ram fill:#dae8fc,stroke:#6c8ebf
+  class this,integer,multiplier,half1 this
+  class next,half2 next
+  class fetch,read1,sfu ram

@@ -4,31 +4,58 @@ How the RTL is built, for work on its speed. The code is the source, and this pa
 in `docs/architecture.md`, and what they cost on the chip in `docs/targets/ecp5/README.md`. Numbers are those of the
 shader unit on the ULX3S: two cores at 75 MHz, with 4 physical lanes each.
 
-The pictures come from `docs/diagrams/*.mmd` (Mermaid). After a change, `just diagrams` draws them again. In all of them,
-a thick line is a queue with its size, and a dotted line is a signal back.
+The pictures come from `docs/diagrams/*.mmd` (Mermaid). After a change, `just diagrams` draws them again. All of them
+use the same signs:
+
+- **A thin line** carries instructions or data, **a thick line** is a queue or buffer with its size, and **a dotted
+  line** is a control signal, mostly one that goes back.
+- **Blue** is block RAM, or the SDRAM chip. In pictures with arrows it is also a cylinder. Small memories in LUTs, such
+  as the tags of the cache and the predicates, are not marked.
+- **Yellow** works for the thread of this beat, and **orange** for the thread of the next beat (DEC-100).
+- **The first line of a box** names a module of the RTL, its stages, or a unit.
 
 ## Shader unit
-`rtl/shader/shader_unit.sv`. Three clocks without a fixed relation.
+`rtl/shader/shader_unit.sv`. Three clocks without a fixed relation. `scanout` is in two of them: it fetches a line with
+the memory clock, and shows the one before with the pixel clock.
 
 ![Blocks of the shader unit in three clock domains](diagrams/shader-unit.svg)
 
 ## Core
 `rtl/gpu_core.sv`. Every instruction passes the same stages, and only memory instructions leave them. The
-picture shows one of the two cores.
+picture shows one of the two cores, and one of its 4 physical lanes.
 
 ![Pipeline of the core](diagrams/core-pipeline.svg)
 
 - **Fetch** has one instruction of each warp at a time. The next one can start when decode knows the next `pc`.
 - **Issue** starts one instruction at a time, from any warp. It then has the lanes for its beats.
-- **`ADD.f16`, `SUB.f16`, `FMA.f16` and `SFU`** need half the beats, because each lane has two units for them (DEC-100). The
-  second one works on the thread of the next beat. The vGPRs of even and odd beats are in different block RAMs, so both
-  can be read and written at once.
+- **A vector instruction** has 2 beats, and a scalar one has 1. If `rs1`, `rs2` and `rs3` need three read ports, it
+  takes one more cycle (TGT-004).
+- **`ADD.f16`, `SUB.f16`, `FMA.f16` and `SFU`** need half the beats, because each physical lane has two units for them
+  (DEC-100). The second one works on the thread of the next beat. The vGPRs of even and odd beats are in different block
+  RAMs, so both can be read and written at once.
 - **A result** can be used 10 cycles after the last beat, whatever computed it. The scoreboard learns of it at x5, early
   enough for the next reader to find it in the register.
 - **A branch**, or an instruction that writes `EXEC`, stops fetch for its warp until x1.
 - **Memory results** have no write port of their own. They wait for a cycle in which no other instruction writes, and
   after 8 cycles they stop the pipeline to get one. A store, or an `ATOM_ADD` without a destination, writes nothing
   and does not wait (DEC-088).
+- **`EXIT`** frees its warp slot at write, and the dispatcher can use it for the next workgroup.
+
+### One physical lane
+`rtl/execute_lane.sv`, with `rtl/multiply_add.sv`, `rtl/f16_fma.sv`, `rtl/sfu.sv` and `rtl/shuffle.sv`. Each column is a
+stage, and each row a unit. Where a row is empty, the unit has nothing to do, or its value only waits in registers.
+
+![Units of a physical lane and what they do in each stage](diagrams/physical-lane.svg)
+
+- **All units start in x1**, and all results are written after x7. So results leave in the order of issue, and no two
+  of them need the write port at once.
+- **The two `f16` units** are the same circuit, but only the first can take a whole word. So `ITOF` and `UNPACK.unorm8`
+  use that one alone, and need all beats.
+- **Other units do some work for `f16`:** the integer unit does `MIN`, `MAX` and `CMP`, and the multiplier `FTOI`.
+  They need all beats, too.
+- **The two `SFU` lookups** share one table, because a block RAM has two ports.
+- **`SHFL`** is one unit for all physical lanes. It stores the beats in x1. In x6 the last one is there, and each lane
+  reads the one it wants.
 
 ## Memory path
 `rtl/lsu.sv`, then `rtl/shader/memory_port.sv` and `rtl/shader/sdram_port.sv`.
@@ -83,8 +110,9 @@ The bitstream for the ULX3S has two cores (DEC-091), and `just bitstream --cores
 - **`memory_port` does the atomic additions**, because those of all cores count (ARCH-044). The request is a read. When
   its answer comes, the port adds and writes the sum, and until then no core gets to this word. The core gets the old
   value, and updates its cache. Up to 8 can be on their way, so nothing behind them waits as it does in a single core.
-- **The cores take turns at the memory port**, of up to 16 requests. The SDRAM has one open row, and takes 8 of its
-  cycles to open another. With turns of one request, the shader `gradient` took 3 times as long.
+- **The cores take turns at the memory port**, of up to 16 requests. The SDRAM has one open row. The first access to
+  another one comes 7 or 8 clocks of the SDRAM after the last access, and not 1. With turns of one request, the shader
+  `gradient` took 3 times as long.
 
 How much faster two cores are, and how much they disturb each other at the SDRAM, is in
 [`docs/targets/ecp5/counters.md`](targets/ecp5/counters.md#one-core-and-two).

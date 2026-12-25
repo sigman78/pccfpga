@@ -37,7 +37,17 @@ SETTINGS = {
     "securityLevel": "strict",
     "theme": "neutral",
     "htmlLabels": False,
-    "flowchart": {"htmlLabels": False, "curve": "basis", "wrappingWidth": 400},
+    "flowchart": {
+        "htmlLabels": False,
+        "curve": "rounded",
+        "wrappingWidth": 400,
+        # Small boxes near each other, because GitHub scales wide pictures and their text down.
+        "minNodeWidth": 40,
+        "padding": 9,
+        "nodeSpacing": 28,
+        "rankSpacing": 38,
+        "groupTitlePosition": "auto",  # where no arrow crosses the title
+    },
     "fontFamily": "Helvetica, Arial, sans-serif",
     "deterministicIds": True,
 }

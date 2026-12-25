@@ -1,0 +1,25 @@
+block-beta
+  columns 8
+  h0["stage"] h1["x1"] h2["x2"] h3["x3"] h4["x4"] h5["x5"] h6["x6"] h7["x7"]
+
+  a0["address"] a1["add"] a2["to the lsu"] space:5
+  i0["integer"] i1["add, shift,<br/>logic"] i2["min, max,<br/>compare"] i3["PACK of<br/>f16 colors"] space:4
+  m0["multiplier"] m1["choose<br/>factors"] m2["4 products"] m3["join"] m4["add"] m5["shift"] m6["round, add"] space
+  f0["f16 unit"] f1["take apart"] f2["multiply"] f3["align"] f4["add"] f5["normalize"] f6["round"] space
+  s0["SFU lookup"] s1["angle"] s2["address"] space s4["exponent"] space:3
+  t0["SFU table"] space t2["4096 x 16 bits, 2 reads"]:2 space:4
+  u0["second<br/>SFU lookup"] u1["angle"] u2["address"] space u4["exponent"] space:3
+  g0["second<br/>f16 unit"] g1["take apart"] g2["multiply"] g3["align"] g4["add"] g5["normalize"] g6["round"] space
+  c0["SHFL,<br/>all lanes"] c1["store"] space:4 c6["read any<br/>lane"] space
+  r0["result,<br/>this beat"] space:5 r6["all but f16"] r7["or f16"]
+  q0["result,<br/>next beat"] space:5 q6["SFU"] q7["or f16"]
+
+  space:8
+  l0["colors"] l1["thread of this beat"]:2 l2["thread of the next beat"]:2 l3["block RAM"]:2 space
+
+  classDef this fill:#fff2cc,stroke:#b8963e
+  classDef next fill:#f8cfa8,stroke:#b8692e
+  classDef ram fill:#dae8fc,stroke:#6c8ebf
+  class l1,a0,a1,a2,i0,i1,i2,i3,m0,m1,m2,m3,m4,m5,m6,f0,f1,f2,f3,f4,f5,f6,s0,s1,s2,s4,r0,r6,r7 this
+  class l2,u0,u1,u2,u4,g0,g1,g2,g3,g4,g5,g6,q0,q6,q7 next
+  class l3,t0,t2 ram

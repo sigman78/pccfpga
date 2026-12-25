@@ -1,31 +1,41 @@
 flowchart TB
   x2["gpu_core, x2"]
-  subgraph front["lsu: one step per cycle, in order"]
-    direction LR
-    lane["lane<br/>next lane, or lanes in<br/>different banks of LDS"] --> check["check<br/>alignment,<br/>limits"] --> wait["wait<br/>queue of<br/>8 steps"] --> tag["tag, compare<br/>GLOB: 2 ways, CONST: 1,<br/>lines of 32 bytes"] --> act["act<br/>load that misses: 8 requests,<br/>GLOB store or ATOM_ADD:<br/>1 for each lane"]
+  subgraph lsu["lsu: all accesses in order"]
+    lane["lane, check<br/>1 lane per cycle, or<br/>lanes in different banks of LDS"]
+    tag["tag, compare<br/>GLOB: 2 ways, CONST: 1"]
+    act["act<br/>load that misses: 8 requests,<br/>GLOB store or ATOM_ADD:<br/>1 for each lane"]
+    data["data<br/>copy a line: 8 cycles,<br/>read or store: 1"]
+    cache[("cache<br/>GLOB 4 KB, CONST 2 KB,<br/>lines of 32 bytes")]
+    lds[("LDS<br/>4 banks<br/>of 4 KB")]
+    align["read1, read2, align"]
   end
-  subgraph back["lsu: data"]
+  write["gpu_core, write<br/>in a free cycle, or after 8"]
+  other["lsu of the<br/>other core"]
+  first["host_port,<br/>frame_sequencer"]
+  port["memory_port<br/>host and sequencer first, then<br/>the cores in turns of 16 requests,<br/>adds for ATOM_ADD, 8 at a time,<br/>up to 64 without an answer"]
+  subgraph memory["Memory clock, 100 MHz"]
     direction LR
-    data["data<br/>copy a line: 8 cycles,<br/>read, store or add: 1 step"] --> align["read1, read2,<br/>align"] -. "sums of<br/>ATOM_ADD to LDS" .-> data
-    align --> results["results<br/>of 8<br/>instructions"]
+    halves["sdram_port<br/>2 halves of a word"]
+    scanout["scanout"]
+    arbiter["mem_arbiter<br/>display first"]
+    control["sdram_ctrl<br/>1 open row,<br/>another one: 7 or 8 clocks,<br/>refresh: every 7.8 us"]
   end
-  arrays[("cache: 4 KB GLOB, 2 KB CONST<br/>LDS: 4 banks of 4 KB")]
-  write["gpu_core, write"]
-  other["lsu of the other core"]
-  shared["memory_port<br/>host and sequencer go first, then the cores<br/>in turns of up to 16 requests<br/>ATOM_ADD: reads, adds and writes, 8 at a time<br/>up to 64 requests without an answer"]
-  subgraph memory["Memory clock"]
-    direction LR
-    halves["sdram_port<br/>two halves<br/>of a word"] --> arbiter["mem_arbiter<br/>display first"] --> control["sdram_ctrl<br/>another row: 8 cycles,<br/>refresh every 7.8 us"]
-  end
-  sdram[("SDRAM<br/>16 bits, at most 200 MB/s")]
+  sdram[("SDRAM<br/>16 bits,<br/>at most 200 MB/s")]
 
-  x2 == "8 instructions" ==> front
-  front == "queue,<br/>16 steps" ==> back
-  back <--> arrays
-  back == "in a free cycle,<br/>or with hold" ==> write
-  front == "16 requests,<br/>32 without an answer" ==> shared
-  other ==> shared
-  shared == "4 lines or<br/>old values of ATOM_ADD" ==> back
-  shared == "async FIFO, 16" ==> memory
-  memory == "async FIFO, 64" ==> shared
+  x2 == "8 instructions" ==> lsu
+  lane == "8 steps" ==> tag --> act
+  act == "16 steps" ==> data
+  data --> cache & lds --> align
+  align == "results of<br/>8 instructions" ==> write
+  act == "16 requests,<br/>32 without an answer" ==> port
+  first --> port
+  other ==> port
+  port == "4 lines,<br/>or old values" ==> data
+  port == "16 requests" ==> memory
+  memory == "64 words" ==> port
+  halves <--> arbiter
+  scanout <--> arbiter
+  arbiter <--> control
   memory <--> sdram
+  classDef ram fill:#dae8fc,stroke:#6c8ebf
+  class cache,lds,sdram ram
