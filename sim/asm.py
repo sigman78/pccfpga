@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from sim import f16
 from sim.disasm import format_instr
 from sim.isa import (
     ADDRESS,
@@ -365,6 +366,7 @@ LABEL = re.compile(r"\.(\w+)\s*:\s*")
 STATEMENT = re.compile(r"(?:@(\S+)\s+)?([A-Z_]+)((?:\.\w+)*)(?::([\w.]+))?(?:\s+(.*))?")
 PRED = re.compile(r"(~?)p([0-7])")
 NUMBERED = re.compile(r"([vs])(\d{1,3})")
+F16_NUMBER = re.compile(r"(-?\d+(?:\.\d*)?(?:e[+-]?\d+)?)_f16")
 BRACKETS = re.compile(r"\[([^\[\]]+)\]")
 
 
@@ -448,6 +450,14 @@ def _parse_statement(isa: Isa, text: str, where: str) -> Line:
     if not operands:
         raise AsmError(f"{name} operands must look like: {template or '(none)'}{hint}")
     found = operands.groupdict()
+    if name == "MOVI" and (number := F16_NUMBER.fullmatch(found["imm32"])):
+        if annotation not in (None, "f16"):
+            raise AsmError(f"{number[0]} is no {annotation}")
+        annotation = "f16"
+        try:
+            found["imm32"] = str(f16.from_text(number[1]))
+        except ValueError as e:
+            raise AsmError(str(e)) from None
     values = [_parse_operand(isa, op.operands[n], found[n]) for n in order if n in found]
     return build_line(
         isa, name, mods, values, _parse_pred(guard) if guard else P0, annotation, where

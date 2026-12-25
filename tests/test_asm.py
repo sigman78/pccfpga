@@ -6,9 +6,9 @@ from dataclasses import replace
 import pytest
 from test_encoding import ISA, VARIANTS, random_instr
 
-from sim import asm
+from sim import asm, f16
 from sim.asm import AsmError, C, Kernel, parse
-from sim.disasm import disasm
+from sim.disasm import disasm, format_instr
 
 
 def words(source):
@@ -38,6 +38,11 @@ EQUIVALENT = [
     ("FMA.i32 v0,v1,v2,v3,0x10", "FMA.i32 v0, v1, v2, v3, 16"),
     ("MOVI v0, -1", "MOVI v0, 0xffffffff"),
     ("MOVI:i32 v0, 65536", "MOVI v0, 0x00010000"),
+    ("MOVI v0, 1.5_f16", "MOVI v0, 0x00003e00"),
+    ("MOVI:f16 v0, -0.0_f16", "MOVI v0, 0x00008000"),
+    ("MOVI v0, 1e3_f16", "MOVI v0, 0x000063d0"),
+    ("MOVI v0, 1_f16", "MOVI v0, 0x00003c00"),
+    ("MOVI:f16 v0, 1", "MOVI v0, 0x00000001"),  # without the suffix, a number is the bits
     ("LD.b32.glob:f16 v2, [s0 + v0 + 0]", "LD.b32.glob v2, [s0 + v0]"),
     ("LD.b32.const s0, [sr_zero + sr_zero + 0]", "LD.b32.const s0, [0]"),
     ("LD.b32.const s0, [sr_zero + sr_zero + 8]", "LD.b32.const s0, [8]"),
@@ -54,6 +59,19 @@ EQUIVALENT = [
     ("ADD.f16 v0,v1:f16,v2", "ADD.f16 v0, v1, v2"),
     ("CMP.f16.gt p1, v0, v1", "CMP.f16.lt p1, v1, v0"),
 ]
+
+
+def test_every_f16_has_a_decimal_text():
+    """ISA-083: also subnormal numbers. Infinity and NaN stay bits."""
+    for bits in range(1 << 16):
+        movi = parse(f"MOVI v0, {bits}").instrs[0]
+        text = format_instr(ISA, movi, "f16")
+        assert text.endswith("_f16") == (bits & 0x7FFF < 0x7C00)
+        if bits % 7 == 0 or bits & 0x3FF in (0, 1, 0x3FF):
+            assert words(text) == words(f"MOVI v0, {bits}")
+        elif text.endswith("_f16"):
+            assert f16.from_text(text.split()[-1].removesuffix("_f16")) == bits
+    assert format_instr(ISA, movi, "u32") == format_instr(ISA, movi) == "MOVI v0, 0x0000ffff"
 
 
 @pytest.mark.parametrize(("source", "canonical"), EQUIVALENT)

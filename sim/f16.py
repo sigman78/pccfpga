@@ -4,6 +4,7 @@ Every finite f16 is a whole number of units of 2**-24, so Python integers hold a
 results exactly. `encode` is the only place that rounds.
 """
 
+import struct
 from functools import cache
 from math import isqrt
 
@@ -40,6 +41,26 @@ def encode(n: int, scale: int, negative_zero: bool = False) -> int:
 
 def is_nan(a: int) -> bool:
     return a & 0x7FFF > INFINITY
+
+
+def from_text(text: str) -> int:
+    """The bits of the f16 nearest to a decimal number. ValueError if there is none."""
+    try:
+        return int.from_bytes(struct.pack("<e", float(text)), "little")
+    except OverflowError:
+        raise ValueError(f"{text} is too large for an f16") from None
+
+
+def to_text(a: int) -> str | None:
+    """The shortest decimal number that gives these bits, with a point. None if it is not finite."""
+    if a & 0x7FFF >= INFINITY:
+        return None
+    value = struct.unpack("<e", a.to_bytes(2, "little"))[0]
+    numbers = (float(f"{value:.{n}g}") for n in range(1, 6))
+    # Fewer digits may round the largest numbers up, out of the range.
+    return next(
+        (repr(n) for n in numbers if abs(n) < 65520 and from_text(repr(n)) == a), repr(value)
+    )
 
 
 def _flush(a: int) -> int:

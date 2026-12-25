@@ -889,6 +889,12 @@ def test_the_listing_shows_each_line_and_what_runs_per_row():
     assert text.endswith("-- once per row --\n" + text.split("\n")[-2] + "\n")
 
 
+def test_the_listing_shows_the_constants_of_an_f16_as_numbers():
+    text = listing(shader("return u32.bits(x * 20.25 - 0.15) + 12345;"), 16, 8)
+    assert ", 20.25_f16" in text and ", -0.15_f16" in text
+    assert "0x00003039" in text  # an integer stays as it is
+
+
 def test_nothing_waits_for_a_load_if_something_else_can_run():
     body = "return p * 3 + frame * 5 + buttons;"
     program = shader(body, "param u32 p = 1;").program(16, 8)
