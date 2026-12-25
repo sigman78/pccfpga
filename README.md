@@ -1,11 +1,10 @@
 # pccfpga
 
-A multithreaded, single-issue SIMT GPU core for consumer-grade FPGAs. It runs compute tasks and 3D rasterization. It is
-a clean-sheet design with a fixed 64-bit ISA, shaped around block RAM and hardware multipliers. There is a functional
-simulator in Python, and the core itself in SystemVerilog, which Verilator simulates cycle by cycle. An assembler and a
-small language like C for writing kernels are included.
+A multithreaded, single-issue SIMT GPU core for study - runs on smallish FPGAs doing compute tasks and rasterization. It is
+a clean-sheet design with a fixed 64-bit ISA, shaped around block RAM and hardware multipliers. Simulator is in Python, core itself 
+in SystemVerilog, which Verilator simulates cycle by cycle. An assembler and a small language for writing kernels are included.
 
-| ![A brick ring over a checkered floor](docs/images/mesh.png) | ![Light through a prism and a lens](docs/images/spectral.png) | ![A mirror ball over a checkered floor](docs/images/ball.png) |
+| ![Mesh](docs/images/mesh.png) | ![Lens](docs/images/spectral.png) | ![Ball](docs/images/ball.png) |
 | :---: | :---: | :---: |
 | `mesh` | `spectral` | `ball` |
 | ![A Julia set](docs/images/julia.png) | ![Particles with trails](docs/images/particles.png) | ![Plasma](docs/images/plasma.png) |
@@ -23,14 +22,14 @@ controller and the display, they use 84% of the LUTs.
   and picks among the ready warps round robin, so that other warps fill the time one waits for a result or memory.
 - **Lanes:** 4 physical lanes per core run a warp in 2 beats. `f16` additions,
   multiply-adds and lookups take only 1.
-- **Arithmetic:** 32-bit integers with a multiply-add that shifts, for fixed-point, and 16-bit floats (`f16`). `rcp`,
+- **ALU:** 32-bit integers with a multiply-add that shifts, for fixed-point, and 16-bit floats (`f16`). `rcp`,
   `rsq`, `sin` and `cos` come from tables. Together, the cores reach at most 1.28 billion `f16` multiply-adds per second.
 - **Registers:** 512 vector registers of 32 bits per lane, shared by the warps (64 for each of 8, or 128 for each of 4).
   Each warp also has 64 scalar registers and 8 predicates. If threads take different ways at a branch, the program
   switches some of them off with a mask.
-- **Memory on the chip,** per core: 16 KB of shared memory in 4 banks, 1024 instructions, a 4 KB cache with 2 ways for
-  global memory and a 2 KB direct-mapped one for constants. Lines have 32 bytes, and writes go through to memory.
-- **Memory on the board:** 32 MB of SDRAM with at most 200 MB/s, for both cores and the display.
+- **Local mem** per core: 16 KB of shared memory in 4 banks, 1024 instructions, a 4 KB cache with 2 ways for
+  global memory and a 2 KB direct-mapped constants.
+- **Ext mem:** 32 MB of SDRAM, for both cores and the display.
 
 What this gives, measured on the board with both cores:
 
