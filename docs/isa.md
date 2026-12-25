@@ -1,7 +1,7 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 2.0
-Last changed: 2026.12.24
+Rev: 2.1
+Last changed: 2026.12.25
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
 
@@ -141,7 +141,7 @@ Some things that `FMA` does:
 | Product of two numbers with 16 fraction bits | `FMA.i32.rnd rd, a, b, sr_zero, 16` |
 | 24 fraction bits times 16, as a number with 16 | `FMA.i32.rnd rd, a, b, sr_zero, 24` |
 | High word of a product | `FMA.u32 rd, a, b, sr_zero, 32` |
-| Address of an element in a row | `FMA.u32 rd, row, width, column, 0` |
+| Address of an element in a row | `FMA.u32 rd, row, width, column` |
 | Round a number with 16 fraction bits to an integer | `FMA.i32.rnd rd, a, c_one, sr_zero, 16` |
 
 ### 3.3 Conversion
@@ -302,9 +302,9 @@ ADD.i32 v0, v0, v1
 | `0x12` | `MUL` | `rd, rs1, rs2` | `u32`, `i32` | — | Low 32 bits of `rs1 * rs2` |
 | `0x14` | `MIN` | `rd, rs1, rs2` | `u32`, `i32`, `f16` | — | Smaller of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
 | `0x15` | `MAX` | `rd, rs1, rs2` | `u32`, `i32`, `f16` | — | Larger of `rs1` and `rs2`; unsigned for `u32`, otherwise signed; ISA-072 for `f16` |
-| `0x16` | `FMA` | `rd, rs1, rs2, rs3, imm16` | `u32`, `i32`, `f16` | `00` `plain`, `01` `rnd` (`u32`, `i32` only) | `((rs1 * rs2 + round) >> S) + rs3` with `S = imm16`, see ISA-061; `rs1 * rs2 + rs3` for `f16`, see ISA-072 |
-| `0x17` | `ITOF` | `rd, rs1, imm16` | `u32`, `i32` | — | The `f16` nearest to `rs1 / 2^F` with `F = imm16`; see ISA-073 |
-| `0x1F` | `FTOI` | `rd, rs1, imm16` | `u32`, `i32` | `00` `plain`, `01` `rnd` | The `f16` `rs1 * 2^F` with `F = imm16` as an integer, rounded down or half up, and clamped; see ISA-073 |
+| `0x16` | `FMA` | `rd, rs1, rs2, rs3[, imm16]` | `u32`, `i32`, `f16` | `00` `plain`, `01` `rnd` (`u32`, `i32` only) | `((rs1 * rs2 + round) >> S) + rs3` with `S = imm16`, see ISA-061; `rs1 * rs2 + rs3` for `f16`, see ISA-072 |
+| `0x17` | `ITOF` | `rd, rs1[, imm16]` | `u32`, `i32` | — | The `f16` nearest to `rs1 / 2^F` with `F = imm16`; see ISA-073 |
+| `0x1F` | `FTOI` | `rd, rs1[, imm16]` | `u32`, `i32` | `00` `plain`, `01` `rnd` | The `f16` `rs1 * 2^F` with `F = imm16` as an integer, rounded down or half up, and clamped; see ISA-073 |
 | `0x18` | `AND` | `rd, rs1, rs2` | `u32` | — | `rs1 & rs2` |
 | `0x19` | `OR` | `rd, rs1, rs2` | `u32` | — | `rs1 \| rs2` |
 | `0x1A` | `XOR` | `rd, rs1, rs2` | `u32` | — | `rs1 ^ rs2` |
@@ -339,7 +339,9 @@ ADD.i32 v0, v0, v1
 
 @~p1 ADD.i32 v2, v0, v1
 LD.b32.glob v2, [s0 + v0 + 16]
-ST.b32.glob [s0 + v0 + 0], v3
+LD.b32.lds v2, [v0]
+LD.b32.const s0, [4]
+ST.b32.glob [s0 + v0], v3
 CMP.i32.lt p1, v0, v1
 PLOG.and p3, p1, ~p2
 SEL.u32 v2, v0, v1, ~p1
@@ -354,7 +356,9 @@ UNPACK.unorm8 v0, v4, 1
 ```
 
 - Opcodes are upper case. Types and sub-ops are lower case.
-- Addresses always show all three terms. `MOVI` immediates are 8-digit hex and all others are decimal.
+- An address is `rs1 + rs2 + imm16`, and the text leaves out what adds nothing: an offset of 0, `sr_zero` in `rs2`, and `sr_zero` in both. At least one part stays, so address 0 is `[0]`. `[sr_zero + v0]` keeps its `sr_zero`, because `[v0]` is another word. The assembler also accepts all three parts. (DEC-107)
+- `S` of `FMA` and `F` of `ITOF` and `FTOI` are left out if they are 0. The assembler also accepts a written 0. (DEC-107)
+- `MOVI` immediates are 8-digit hex and all others are decimal.
 - An instruction without a guard has no `@p0`. `BRA.always` is written `BRA`, and `SETEXEC.set` is written `SETEXEC`.
 - The branch offset of `SAVEXEC` and `SETEXEC` is left out if it is 0. The assembler also accepts a written 0. (DEC-068)
 
@@ -364,7 +368,7 @@ UNPACK.unorm8 v0, v4, 1
 The assembler tracks the type of every register value. Types are not encoded, so a program that fails these checks still has a well-defined encoding. (DEC-029)
 
 - **ISA-082** **Known results:** A typed instruction yields its own type. `LD.u8` and `LD.u16` yield `u32`. `LD.i8` and `LD.i16` yield `i32`, and `LD.f16` yields `f16`. `CALL`, `SAVEXEC` and `VOTE` yield `u32`. (DEC-039)
-- **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:f16 v0, 0x00003E00` or `LD.b32.glob:i32 v1, [s0 + v0 + 0]`. A typed register declared in the Python DSL does the same.
+- **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:f16 v0, 0x00003E00` or `LD.b32.glob:i32 v1, [s0 + v0]`. A typed register declared in the Python DSL does the same.
 - **ISA-084** **Bitcast:** `v0:u32` on a source operand reads the bits as that type, for that use only. It emits no instruction. (DEC-039)
 - **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. `EXEC` counts as fully restored only by `SETEXEC`, not `SETEXEC.xor`, from a register that `SAVEXEC` filled at full `EXEC`. `RET` may return to any `CALL`. (DEC-040)
 - **ISA-086** **`FMA` operands:** All three have the type of the instruction. The assembler does not know the fraction bits of a value, so it cannot check `S`. The kernel language does. (DEC-095)
@@ -375,6 +379,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
+- **2.1** (2026.12.25): Applied DEC-107: a shorter canonical text in ISA-080. No encoding changed.
 - **2.0** (2026.12.24): Version 2 (ISS-054). Applied DEC-094 to DEC-099. Withdrew ISA-005, ISA-062, ISA-088 and ISA-089. Changed ISA-012, ISA-020 to ISA-022, ISA-051, ISA-060, ISA-061, ISA-063, ISA-064, ISA-070, ISA-072, ISA-073, ISA-075 and ISA-086.
 - **0.11** (2026.12.23): Applied DEC-071: the opcode numbers are final. No encoding changed.
 - **0.10** (2026.12.23): Applied DEC-068: added ISA-044. Encoded branch targets on `SAVEXEC` and `SETEXEC`, and `SETEXEC.xor`. Older encodings keep their meaning.

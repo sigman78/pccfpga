@@ -3,12 +3,22 @@
 Aliases, labels and type annotations are not encoded, so they never appear here.
 """
 
-from sim.isa import Instr, Isa
+from sim.isa import ADDRESS, Instr, Isa
 
 
 def pred_name(pred: int) -> str:
     """Name of a 4-bit predicate operand, where bit 3 inverts."""
     return f"{'~' if pred & 8 else ''}p{pred & 7}"
+
+
+def address(isa: Isa, i: Instr) -> str:
+    """The parts of an address that add something. `sr_zero` stays only in front of a register."""
+    parts = [isa.reg_name(i.rs1), isa.reg_name(i.rs2)]
+    while parts and parts[-1] == "sr_zero":
+        parts.pop()
+    if i.imm or not parts:
+        parts.append(str(i.imm))
+    return " + ".join(parts)
 
 
 def format_instr(isa: Isa, i: Instr) -> str:
@@ -26,7 +36,8 @@ def format_instr(isa: Isa, i: Instr) -> str:
 
     space = i.space if i.space and not op.spaces[i.space].implicit else None
     mnemonic = ".".join(part for part in (i.name, i.type, space) if part)
-    operands = op.template(i.space, i.type, short=i.imm == 0).format(**text)
+    template = op.template(i.space, i.type, short=i.imm == 0)
+    operands = template.replace(ADDRESS, address(isa, i)).format(**text)
     guard = f"@{pred_name(i.pred)} " if i.pred else ""
     return f"{guard}{mnemonic} {operands}".rstrip()
 

@@ -14,7 +14,9 @@ SPEC_PATH = Path(__file__).resolve().parent.parent / "spec" / "isa.yaml"
 PRED_NEVER = 0b1000  # inverted p0
 
 REGISTER_KINDS = {"dst", "vdst", "sdst", "src"}
-BRANCH_KINDS = {"rel16", "opt_rel16"}  # the text may leave out an `opt_rel16` of 0 (ISA-044)
+BRANCH_KINDS = {"rel16", "opt_rel16"}
+OPTIONAL_KINDS = {"opt_rel16", "shift", "fraction"}  # the text leaves out a 0 (ISA-080)
+ADDRESS = "{rs1} + {rs2} + {imm16}"  # in `syntax`. The text leaves out what adds nothing
 IMMEDIATE_KINDS = BRANCH_KINDS | {"s16", "shift", "fraction", "alpha", "byte", "lane", "u32"}
 OPERAND_KINDS = REGISTER_KINDS | IMMEDIATE_KINDS | {"pdst", "psrc"}
 EXEC_CLASSES = {"by_rd", "vector", "control"}
@@ -123,10 +125,10 @@ class Op:
     def template(self, space: str | None, type_: str | None = None, short: bool = False) -> str:
         """Operand text of the given sub-op and type, with a {field} placeholder per operand.
 
-        `short` leaves out an optional branch target.
+        `short` leaves out an operand at the end that may be missing if it is 0.
         """
         operands = self.used_operands(space, type_).items()
-        shown = [name for name, kind in operands if not (short and kind == "opt_rel16")]
+        shown = [name for name, kind in operands if not (short and kind in OPTIONAL_KINDS)]
         return self.syntax or ", ".join(f"{{{name}}}" for name in shown)
 
 

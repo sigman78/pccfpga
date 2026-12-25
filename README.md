@@ -61,15 +61,15 @@ Saved as `saxpy.pcc`, `just compile saxpy.pcc` shows the instructions that it be
 [assembly](docs/isa.md):
 
 ```text
-    LD.b32.const s0, [sr_zero + sr_zero + 0]            // address of x
-    LD.b32.const s1, [sr_zero + sr_zero + 4]            // address of y
-    LD.b32.const s2, [sr_zero + sr_zero + 8]            // a
-    FMA.u32 v0, sr_bid_x, sr_bdim_x, sr_tid_x, 0        // number of the thread in the whole launch
-    SHL.u32 v0, v0, c_one                               // an f16 has 2 bytes
-    LD.f16.glob v1, [s0 + v0 + 0]
-    LD.f16.glob v2, [s1 + v0 + 0]
+    LD.b32.const s0, [0]                         // address of x
+    LD.b32.const s1, [4]                         // address of y
+    LD.b32.const s2, [8]                         // a
+    FMA.u32 v0, sr_bid_x, sr_bdim_x, sr_tid_x    // number of the thread in the whole launch
+    SHL.u32 v0, v0, c_one                        // an f16 has 2 bytes
+    LD.f16.glob v1, [s0 + v0]
+    LD.f16.glob v2, [s1 + v0]
     FMA.f16 v2, s2, v1, v2
-    ST.f16.glob [s1 + v0 + 0], v2
+    ST.f16.glob [s1 + v0], v2
     EXIT
 ```
 
@@ -92,7 +92,7 @@ its lane number:
     MOVI s0, 0x1000                      // the first buffer starts here
     SHL.u32 v0, sr_lane_id, c_two        // byte offset: lane * 4
     MUL.u32 v1, sr_lane_id, sr_lane_id
-    ST.b32.glob [s0 + v0 + 0], v1
+    ST.b32.glob [s0 + v0], v1
     EXIT
 ```
 

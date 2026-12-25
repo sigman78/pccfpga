@@ -24,8 +24,10 @@ from pathlib import Path
 
 from sim.disasm import format_instr
 from sim.isa import (
+    ADDRESS,
     BRANCH_KINDS,
     IMMEDIATE_KINDS,
+    OPTIONAL_KINDS,
     AsmError,
     IllegalInstruction,
     Instr,
@@ -140,7 +142,7 @@ def build_line(
         raise AsmError(f"unknown instruction {name}")
     type_, space = _split_modifiers(op, mods)
     order = _operand_order(op, space, type_)
-    if len(operands) == len(order) - 1 and op.operands[order[-1]] == "opt_rel16":
+    if len(operands) == len(order) - 1 and op.operands[order[-1]] in OPTIONAL_KINDS:
         order.pop()
     if len(operands) != len(order):
         raise AsmError(f"{name} takes {len(order)} operands ({', '.join(order)})")
@@ -363,6 +365,7 @@ LABEL = re.compile(r"\.(\w+)\s*:\s*")
 STATEMENT = re.compile(r"(?:@(\S+)\s+)?([A-Z_]+)((?:\.\w+)*)(?::([\w.]+))?(?:\s+(.*))?")
 PRED = re.compile(r"(~?)p([0-7])")
 NUMBERED = re.compile(r"([vs])(\d{1,3})")
+BRACKETS = re.compile(r"\[([^\[\]]+)\]")
 
 
 def _parse_pred(text: str) -> Pred:
@@ -399,6 +402,15 @@ def _parse_operand(isa: Isa, kind: str, text: str) -> Reg | Pred | int | str:
     return _parse_reg(isa, text)
 
 
+def _whole_address(m: re.Match) -> str:
+    """`[s0]`, `[s0 + 4]`, `[s0 + v0]` or `[4]` with all three parts (ISA-080)."""
+    parts = [part.strip() for part in m[1].split("+")]
+    offset = parts.pop() if re.match(r"-?\d", parts[-1]) else "0"
+    if len(parts) > 2:
+        return m[0]
+    return f"[{' + '.join([*parts, 'sr_zero', 'sr_zero'][:2])} + {offset}]"
+
+
 def _parse_statement(isa: Isa, text: str, where: str) -> Line:
     m = STATEMENT.fullmatch(text)
     if not m:
@@ -412,9 +424,14 @@ def _parse_statement(isa: Isa, text: str, where: str) -> Line:
     order = _operand_order(op, space, type_)
 
     alias = op.aliases.get(space)
-    template = op.template(alias.space if alias else space, type_)
+    real = alias.space if alias else space
+    template = op.template(real, type_)
     if alias and alias.fixed:
         template = ", ".join(f"{{{n}}}" for n in order)
+
+    rest = (rest or "").strip()
+    if ADDRESS in template:
+        rest = BRACKETS.sub(_whole_address, rest)
 
     # Punctuation must match; the spaces around it are optional.
     def match(template: str) -> re.Match | None:
@@ -422,12 +439,12 @@ def _parse_statement(isa: Isa, text: str, where: str) -> Line:
             rf"(?P<{token[1:-1]}>[^\s,+\[\]]+)" if len(token) > 1 else re.escape(token)
             for token in re.findall(r"{\w+}|\S", template)
         )
-        return re.fullmatch(pattern, (rest or "").strip())
+        return re.fullmatch(pattern, rest)
 
     operands, hint = match(template), ""
-    if "opt_rel16" in op.operands.values():
-        operands = operands or match(op.template(space, type_, short=True))
-        hint = "; the branch target is optional"
+    if last := OPTIONAL_KINDS & set(op.used_operands(real, type_).values()):
+        operands = operands or match(op.template(real, type_, short=True))
+        hint = f"; the {'branch target' if 'opt_rel16' in last else 'last number'} is optional"
     if not operands:
         raise AsmError(f"{name} operands must look like: {template or '(none)'}{hint}")
     found = operands.groupdict()

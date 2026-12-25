@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from sim.isa import Isa, Op, load
+from sim.isa import OPTIONAL_KINDS, Isa, Op, load
 from sim.target import read_spec
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
@@ -40,7 +40,7 @@ def operand_text(op: Op) -> str:
 
     text = {n: n if n.startswith("imm") else label(n, k) for n, k in op.operands.items()}
     rendered = op.template(None, short=True).format(**text)
-    if "opt_rel16" in op.operands.values():
+    if OPTIONAL_KINDS & set(op.operands.values()):
         rendered += "[, imm16]"
     return f"`{rendered}`" if rendered else "—"
 

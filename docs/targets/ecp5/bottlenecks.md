@@ -172,36 +172,36 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | Kernel | Instructions |
 | :--- | :--- |
 | sad | - |
-| histogram-1 | 13: `LD.u8.glob v2, [s2 + v0 + 0]` 15%<br>27: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 10%<br>21: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 0], v2` 9% |
-| histogram-2 | 6: `MIN.u32 v2, v2, s2` 18%<br>4: `LD.b32.glob v2, [s0 + v1 + 0]` 18%<br>7: `ST.u8.glob [s1 + v0 + 0], v2` 12% |
-| bfs-1 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 15%<br>27: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 10%<br>21: `LD.b32.glob v4, [s1 + v2 + 0]` 9% |
-| bfs-2 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 18%<br>21: `LD.b32.glob v4, [s1 + v2 + 0]` 15%<br>27: `ATOM_ADD.u32.glob v6, [s6 + sr_zero + 0], c_one` 11% |
-| bfs-3 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 14%<br>21: `LD.b32.glob v4, [s1 + v2 + 0]` 10%<br>25: `SAVEXEC s11, p3, 4` 5% |
-| bfs-4 | 21: `LD.b32.glob v4, [s1 + v2 + 0]` 12%<br>23: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 12%<br>30: `SETEXEC s11` 5% |
-| bfs-5 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1 + 0], c_one` 23%<br>21: `LD.b32.glob v4, [s1 + v2 + 0]` 15%<br>20: `SAVEXEC s10, p2, 12` 7% |
-| scan | 23: `BRA.nz s5, -14` 7%<br>6: `LD.b32.glob v3, [s0 + v0 + 0]` 5%<br>44: `BRA.nz s4, -16` 4% |
-| scan_shuffle | 4: `LD.b32.glob v1, [s0 + v0 + 0]` 10%<br>35: `ST.b32.glob [s1 + v0 + 0], v2` 5%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 3% |
-| bitonic | 31: `LD.b32.lds v1, [v7 + sr_zero + 0]` 3%<br>32: `LD.b32.lds v2, [v8 + sr_zero + 0]` 3%<br>46: `BRA.nz s8, -23` 2% |
-| bitonic_shuffle | 64: `LD.b32.lds v4, [v5 + sr_zero + 0]` 5%<br>47: `ST.b32.glob [s1 + v0 + 0], v3` 3%<br>63: `BAR` 2% |
-| sobel | 30: `LD.b32.glob v7, [s0 + v8 + 0]` 4% |
-| raster-1 | 21: `ATOM_ADD.u32.glob v7, [s1 + v8 + 0], c_one` 25%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 6%<br>17: `SAVEXEC s5, p1, 12` 5% |
-| raster-2 | 109: `ST.b32.glob [s5 + v7 + 3072], v16` 2%<br>108: `LD.b32.lds v16, [v6 + sr_zero + 1792]` 1%<br>33: `LD.b32.glob s13, [s8 + sr_zero + 0]` 1% |
+| histogram-1 | 13: `LD.u8.glob v2, [s2 + v0]` 15%<br>27: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 10%<br>21: `ATOM_ADD.u32.glob sr_zero, [s1 + v1], v2` 9% |
+| histogram-2 | 6: `MIN.u32 v2, v2, s2` 18%<br>4: `LD.b32.glob v2, [s0 + v1]` 18%<br>7: `ST.u8.glob [s1 + v0], v2` 12% |
+| bfs-1 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1], c_one` 15%<br>27: `ATOM_ADD.u32.glob v6, [s6], c_one` 10%<br>21: `LD.b32.glob v4, [s1 + v2]` 9% |
+| bfs-2 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1], c_one` 18%<br>21: `LD.b32.glob v4, [s1 + v2]` 15%<br>27: `ATOM_ADD.u32.glob v6, [s6], c_one` 11% |
+| bfs-3 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1], c_one` 14%<br>21: `LD.b32.glob v4, [s1 + v2]` 10%<br>25: `SAVEXEC s11, p3, 4` 5% |
+| bfs-4 | 21: `LD.b32.glob v4, [s1 + v2]` 12%<br>23: `ATOM_ADD.u32.glob v5, [s2 + v1], c_one` 12%<br>30: `SETEXEC s11` 5% |
+| bfs-5 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1], c_one` 23%<br>21: `LD.b32.glob v4, [s1 + v2]` 15%<br>20: `SAVEXEC s10, p2, 12` 7% |
+| scan | 23: `BRA.nz s5, -14` 7%<br>6: `LD.b32.glob v3, [s0 + v0]` 5%<br>44: `BRA.nz s4, -16` 4% |
+| scan_shuffle | 4: `LD.b32.glob v1, [s0 + v0]` 10%<br>35: `ST.b32.glob [s1 + v0], v2` 5%<br>0: `LD.b32.const s0, [0]` 3% |
+| bitonic | 31: `LD.b32.lds v1, [v7]` 3%<br>32: `LD.b32.lds v2, [v8]` 3%<br>46: `BRA.nz s8, -23` 2% |
+| bitonic_shuffle | 64: `LD.b32.lds v4, [v5]` 5%<br>47: `ST.b32.glob [s1 + v0], v3` 3%<br>63: `BAR` 2% |
+| sobel | 30: `LD.b32.glob v7, [s0 + v8]` 4% |
+| raster-1 | 21: `ATOM_ADD.u32.glob v7, [s1 + v8], c_one` 25%<br>0: `LD.b32.const s0, [0]` 6%<br>17: `SAVEXEC s5, p1, 12` 5% |
+| raster-2 | 109: `ST.b32.glob [s5 + v7 + 3072], v16` 2%<br>108: `LD.b32.lds v16, [v6 + 1792]` 1%<br>33: `LD.b32.glob s13, [s8]` 1% |
 | sphere_trace | 62: `SUB.u32 s14, s14, c_one` 2%<br>51: `FMA.f16 v9, v11, v11, sr_zero` 2%<br>60: `SAVEXEC s13, p3, 3` 2% |
-| particles-1 | 24: `LD.b32.glob v12, [s25 + v15 + 0]` 2%<br>26: `LD.b32.glob v8, [s24 + v15 + 0]` 2%<br>45: `LD.f16.glob s0, [s3 + sr_zero + 0]` 1% |
-| particles-2 | 61: `ATOM_ADD.u32.glob sr_zero, [s0 + v8 + 0], v5` 48%<br>63: `ATOM_ADD.u32.glob sr_zero, [s0 + v8 + 4], v6` 10%<br>65: `BRA.nz s0, -24` 3% |
-| particles-3 | 9: `LD.b32.glob v14, [s8 + v18 + 0]` 9%<br>80: `ST.b32.glob [s8 + v18 + 4], v13` 6%<br>39: `LD.b32.glob s0, [s3 + sr_zero + 4]` 3% |
-| mesh-1 | 20: `LD.b32.glob v9, [s7 + v13 + 0]` 25%<br>23: `LD.b32.glob v8, [s7 + v13 + 4]` 1%<br>64: `LD.b32.glob v5, [s7 + v13 + 20]` 1% |
-| mesh-3 | 134: `LD.b32.glob v7, [s0 + v30 + 0]` 3%<br>19: `LD.u16.glob v26, [s9 + v21 + 0]` 2%<br>28: `LD.b32.glob v19, [s8 + v23 + 0]` 2% |
+| particles-1 | 24: `LD.b32.glob v12, [s25 + v15]` 2%<br>26: `LD.b32.glob v8, [s24 + v15]` 2%<br>45: `LD.f16.glob s0, [s3]` 1% |
+| particles-2 | 61: `ATOM_ADD.u32.glob sr_zero, [s0 + v8], v5` 48%<br>63: `ATOM_ADD.u32.glob sr_zero, [s0 + v8 + 4], v6` 10%<br>65: `BRA.nz s0, -24` 3% |
+| particles-3 | 9: `LD.b32.glob v14, [s8 + v18]` 9%<br>80: `ST.b32.glob [s8 + v18 + 4], v13` 6%<br>39: `LD.b32.glob s0, [s3 + 4]` 3% |
+| mesh-1 | 20: `LD.b32.glob v9, [s7 + v13]` 25%<br>23: `LD.b32.glob v8, [s7 + v13 + 4]` 1%<br>64: `LD.b32.glob v5, [s7 + v13 + 20]` 1% |
+| mesh-3 | 134: `LD.b32.glob v7, [s0 + v30]` 3%<br>19: `LD.u16.glob v26, [s9 + v21]` 2%<br>28: `LD.b32.glob v19, [s8 + v23]` 2% |
 | mesh-4 | - |
-| spectral-1 | 344: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 8], v26` 3%<br>341: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 4], v26` 3%<br>338: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 0], v27` 3% |
-| spectral-4 | 9: `LD.b32.glob v18, [s27 + v24 + 0]` 5%<br>53: `LD.b32.glob s0, [s7 + sr_zero + 24]` 2%<br>52: `LD.b32.glob s1, [s6 + sr_zero + 0]` 1% |
-| gradient | 20: `ST.b32.glob [s4 + v7 + 0], v5` 14%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 5%<br>1: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 3% |
-| matmul-1 | 16: `LD.b32.glob v9, [s1 + v5 + 0]` 13%<br>15: `LD.b32.glob v8, [s0 + v3 + 0]` 9%<br>20: `SUB.i32 s5, s5, c_one` 4% |
-| matmul-3 | 6: `LD.b32.glob v2, [s0 + v5 + 0]` 12%<br>18: `ST.b32.glob [s6 + v10 + 0], v3` 9%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 5% |
-| matmul_tuned-1 | 18: `ADD.i32 s6, s6, c_four` 18%<br>15: `LD.b32.glob v5, [v2 + s6 + 0]` 14%<br>16: `LD.b32.glob v6, [v3 + s7 + 0]` 11% |
-| matmul_tuned-3 | 6: `LD.b32.glob v2, [s0 + v5 + 0]` 12%<br>18: `ST.b32.glob [s6 + v10 + 0], v3` 9%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 5% |
+| spectral-1 | 344: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 8], v26` 3%<br>341: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 4], v26` 3%<br>338: `ATOM_ADD.u32.glob sr_zero, [s21 + v28], v27` 3% |
+| spectral-4 | 9: `LD.b32.glob v18, [s27 + v24]` 5%<br>53: `LD.b32.glob s0, [s7 + 24]` 2%<br>52: `LD.b32.glob s1, [s6]` 1% |
+| gradient | 20: `ST.b32.glob [s4 + v7], v5` 14%<br>0: `LD.b32.const s0, [0]` 5%<br>1: `LD.b32.const s1, [4]` 3% |
+| matmul-1 | 16: `LD.b32.glob v9, [s1 + v5]` 13%<br>15: `LD.b32.glob v8, [s0 + v3]` 9%<br>20: `SUB.i32 s5, s5, c_one` 4% |
+| matmul-3 | 6: `LD.b32.glob v2, [s0 + v5]` 12%<br>18: `ST.b32.glob [s6 + v10], v3` 9%<br>0: `LD.b32.const s0, [0]` 5% |
+| matmul_tuned-1 | 18: `ADD.i32 s6, s6, c_four` 18%<br>15: `LD.b32.glob v5, [v2 + s6]` 14%<br>16: `LD.b32.glob v6, [v3 + s7]` 11% |
+| matmul_tuned-3 | 6: `LD.b32.glob v2, [s0 + v5]` 12%<br>18: `ST.b32.glob [s6 + v10], v3` 9%<br>0: `LD.b32.const s0, [0]` 5% |
 | mandelbrot | 19: `SAVEXEC s8, p1, 7` 3%<br>16: `FMA.i32.rnd v7, v5, v5, sr_zero, 24` 2%<br>18: `CMP.i32.le p1, v8, s5` 2% |
-| plasma | 44: `ST.b32.glob [s10 + v15 + 0], v13` 10%<br>0: `LD.b32.const s0, [sr_zero + sr_zero + 0]` 3%<br>4: `LD.b32.const s1, [sr_zero + sr_zero + 4]` 2% |
+| plasma | 44: `ST.b32.glob [s10 + v15], v13` 10%<br>0: `LD.b32.const s0, [0]` 3%<br>4: `LD.b32.const s1, [4]` 2% |
 | shader-gradient | 30: `EXIT` 2%<br>25: `OR.u32 v2, v2, s5` 2%<br>22: `ADD.i32 v3, s12, v1` 1% |
 | shader-plasma | 64: `SFU.f16.cos v7, v7` 1%<br>49: `ADD.i32 v2, s17, v1` 1% |
 | shader-blobs | - |
