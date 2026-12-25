@@ -21,7 +21,7 @@ kernel void sobel(global u32 source[ivec2(SIZE, SIZE)],
                   global u32 result[ivec2(SIZE, SIZE)]) {
     shared q16 tile[SPAN * SPAN];
     uniform ivec2 corner = ivec2(workgroup_x, workgroup_y) * TILE;
-    for (u32 n = u32(thread); n < SPAN * SPAN; n += THREADS) {
+    for (n in u32(thread)..SPAN * SPAN step THREADS) {
         i32 y = i32(n / SPAN);
         i32 x = i32(n) - y * SPAN;
         ivec2 p = clamp(ivec2(x, y) + corner - 1, 0, SIZE - 1);
@@ -29,7 +29,7 @@ kernel void sobel(global u32 source[ivec2(SIZE, SIZE)],
     }
     barrier();
 
-    for (i32 line = 0; line < TILE; line += THREAD_ROWS) {
+    for (line in 0..TILE step THREAD_ROWS) {
         i32 at = (thread_y + line) * SPAN + thread_x;
         q16 falling = tile[at + 2*SPAN + 2] - tile[at];
         q16 rising = tile[at + 2] - tile[at + 2*SPAN];

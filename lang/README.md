@@ -39,12 +39,12 @@ const PIXELS = 1024;  // for each workgroup
 
 kernel void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
     shared u32 mine[BINS];
-    for (i32 n = 0; n < BINS / THREADS; n++) mine[thread + THREADS * n] = 0;
+    for (n in 0..BINS / THREADS) mine[thread + THREADS * n] = 0;
     barrier();
-    for (i32 n = 0; n < PIXELS / THREADS; n++)
+    for (n in 0..PIXELS / THREADS)
         atomic_add(mine[pixels[workgroup_x, THREADS * n + thread]], 1);
     barrier();
-    for (i32 n = 0; n < BINS / THREADS; n++)
+    for (n in 0..BINS / THREADS)
         atomic_add(bins[thread + THREADS * n], mine[thread + THREADS * n]);
 }
 ```
@@ -60,8 +60,8 @@ kernel void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
 - **`atomic_add(a[i], b)`** adds to a `u32` or `i32`, and gives the old value.
 - **`barrier()`** waits for all threads of the workgroup. All of them must get there, so it is an error below a varying
   condition, or after some threads may have left with `return` or `break`.
-- **The compiler checks only an index that is a number or a constant without a type.** The simulator stops at an access outside of all buffers. The hardware
-  notices it only for `shared` arrays, at the end of the workgroup's `LDS` (ARCH-052).
+- **The compiler checks only an index that is a number or a constant without a type.** The simulator stops at an access
+  outside of all buffers. The hardware notices it only for `shared` arrays, at the end of the workgroup's `LDS` (ARCH-052).
 
 | Values that every function can read | Meaning |
 | :--- | :--- |
@@ -77,6 +77,29 @@ All others are `i32`. Python launches a kernel like one written by hand:
 count = CompiledKernel.load(Path("stress/histogram.pcc"), "count")
 host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 ```
+
+### Loops
+```c
+for (n in 0..count) { }              // 0 to count - 1, and nothing if count is 0 or less
+for (u32 n in 0..count) { }          // the same with a type
+for (bits in 0..8 step 2) { }        // 0, 2, 4, 6
+for (key in keys) { }                // the elements of an array
+for (n, key in keys) { }             // with their numbers
+for (value in matrix[row]) { }       // the elements of a row
+```
+
+- **The end is never part of a range.** `first..last + 1` includes `last`. A range only counts up, so `5..3` is an
+  error, and its step is a constant above 0. `>>` binds less than `+`, so write `(a >> 4)..(b >> 4) + 1`.
+- **The type is optional.** Without it, a counter has the type of the limits, or `i32` if they are constants without one.
+- **The limits and the array are found once,** before the first round. Nothing can assign to the counter, which ends with the
+  loop.
+- **A counter never wraps around,** not even close to the largest number. If a step above 1 meets an end that is unknown or that
+  close, each round takes one more instruction for it.
+- **An element that is a number is a copy,** read once at the start of a round. It cannot be changed: a write goes to
+  `keys[n]`. A record or a row is a place, so `shape.x = 1` writes to memory.
+- **An array needs a known length,** and one that takes positions has no loop of its own.
+- **They cost nothing:** the instructions are those of the same loop by hand.
+- **`while` and `do`** work as in C. The `for` of C still works too, but will go away (ISS-057).
 
 ### Lengths and rows
 ```c

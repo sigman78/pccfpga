@@ -68,6 +68,7 @@ class Local:
     value: Value | None = None
     parts: tuple["Local", ...] = ()  # one for each element of a vector, which has no value itself
     constant: bool = False  # its value may also be a Fraction or a whole vector
+    fixed: str = ""  # why nothing can be assigned to the name of a loop
 
     @classmethod
     def new(cls, name: str, type_: str, uniform: bool) -> "Local":
@@ -1213,6 +1214,12 @@ class Checker:
                 self.if_(node)
             case syntax.Repeat():
                 self.repeat(node)
+            case syntax.Each():
+                self.names.append({})
+                self.repeat(self.over_array(node) if node.end is None else self.over_range(node))
+                self.names.pop()
+            case syntax.Element():
+                self.element(node)
             case syntax.Jump():
                 if not self.breaks:
                     raise self.error(f"`{node.kind}` is not in a loop", node.at)
@@ -1235,6 +1242,98 @@ class Checker:
         self.dead = dead
         self.join(item, exits, before)
 
+    def over_range(self, node: syntax.Each) -> syntax.Repeat:
+        """Declares the counter, and gives the loop to repeat. The limits are computed only here."""
+        start, end = self.expression(node.start), self.expression(node.end)
+        known = (v.type for v in (start, end) if not isinstance(v, Exact))
+        type_ = node.type or next(known, "i32")
+        for value, at in ((start, node.start.at), (end, node.end.at)):
+            wrong = type_ if type_ not in INTEGERS else getattr(value, "type", type_)
+            if wrong not in INTEGERS:
+                raise self.error(f"a range counts in i32 or u32, not {wrong}", at)
+        if isinstance(start, Fraction) and isinstance(end, Fraction) and start > end:
+            message = f"a range only counts up, but this is {show(start)}..{show(end)}"
+            raise self.error(message, node.end.at)
+        step = Fraction(1)
+        if node.step:
+            step = self.expression(node.step)
+            if isinstance(step, Value) and step.op == "CONST" and step.type in INTEGERS:
+                step = Fraction(step.imm)
+            if not isinstance(step, Fraction) or step.denominator > 1 or not 0 < step < 1 << 31:
+                raise self.error("the step must be a constant integer above 0", node.step.at)
+        name = node.names[0].name
+        first = self.typed(start, type_, node.start.at, "the start of the range")
+        last = self.typed(end, type_, node.end.at, "the end of the range")
+        fixed = "counts the rounds of its loop and cannot be changed"
+        self.names[-1][name] = Local(name, type_, False, first, fixed=fixed)
+        return self.counted(node, name, end if isinstance(end, Fraction) else last, step, node.body)
+
+    def counted(
+        self, node: syntax.Each, name: str, end: Value | Fraction, step: Fraction, body: Block
+    ) -> syntax.Repeat:
+        """A loop from the value of a counter to `end`. Its shape is that of `for (...; n < end;)`.
+
+        The counter could wrap around if it steps over an end that is close to the largest number.
+        If that is not known to be impossible, the distance to the end is tested instead.
+        """
+        at, counter, hidden = node.at, Name(node.at, name), f"end of {name}"
+        exact = isinstance(end, Fraction)
+        self.names[-1][hidden] = Local(
+            hidden, "" if exact else end.type, exact, end, constant=exact
+        )
+        limit, by = Name(at, hidden), Number(at, step, None)
+        type_ = self.names[-1][name].type
+        again, largest = None, (1 << 32 if type_ == "u32" else 1 << 31) - 1
+        if not exact and end.op == "CONST":
+            end = Fraction(end.imm - (end.imm >> 31 << 32 if type_ == "i32" else 0))
+        if step > 1 and not (isinstance(end, Fraction) and end - 1 + step <= largest):
+            distance = Call(at, "u32", ("bits",), (Binary(at, "-", limit, counter),))
+            if exact:
+                typed = self.typed(end, type_, at)
+                self.names[-1][hidden] = Local(hidden, type_, False, typed)
+            again = Binary(at, ">", distance, by)
+        return syntax.Repeat(
+            at,
+            Binary(at, "<", counter, limit),
+            syntax.Step(at, name, Binary(at, "+", counter, by)),
+            body,
+            again=again,
+        )
+
+    def over_array(self, node: syntax.Each) -> syntax.Repeat:
+        """The same for the elements of an array."""
+        at, array = node.start.at, self.anything(node.start)
+        if not isinstance(array, Buffer) or not array.lengths:
+            raise self.error("a loop needs an array, or a range such as 0..count", at)
+        if array.image:
+            raise self.error("this loop needs a list, but the array takes positions", at)
+        end, element = self.length(array, at), node.names[-1]
+        named = len(node.names) > 1
+        name = node.names[0].name if named else f"number of {element.name}"
+        hidden = f"array of {element.name}"
+        if name == element.name:
+            raise self.error(f"there already is a `{name}`", element.at)
+        type_ = "i32" if isinstance(end, Fraction) else end.type
+        fixed = "counts the rounds of its loop and cannot be changed"
+        first = self.graph.constant(type_, 0)
+        self.names[-1][name] = Local(name, type_, False, first, fixed=fixed)
+        self.names[-1][hidden] = Local(hidden, array.type, False, array)
+        value = syntax.Index(element.at, Name(at, hidden), Name(at, name))
+        found = syntax.Element(element.at, node.type, element.name, value)
+        return self.counted(node, name, end, Fraction(1), syntax.Block(node.at, (found, node.body)))
+
+    def element(self, node: syntax.Element) -> None:
+        value = self.anything(node.value)
+        if isinstance(value, Buffer) and node.type:
+            what = "a row" if value.lengths else "a record"
+            raise self.error(f"`{node.name}` is {what} and takes no type", node.at)
+        if not isinstance(value, Buffer):
+            value = self.typed(value, node.type or value.type, node.at, f"`{node.name}`")
+        fixed = f"is only a copy; write to the array itself, with `for (n, {node.name} in ...)`"
+        if isinstance(value, Buffer):
+            fixed = ""
+        self.names[-1][node.name] = Local(node.name, value.type, False, value, fixed=fixed)
+
     def repeat(self, node: syntax.Repeat) -> None:
         """A loop. The condition is tested at the end of each round, and once before the first."""
         if self.graph.fast and self.unroll(node):
@@ -1252,7 +1351,7 @@ class Checker:
 
     def unroll(self, node: syntax.Repeat) -> bool:
         """Write the rounds one after the other, if they are few and small. Else change nothing."""
-        if node.condition is None:
+        if node.condition is None or node.again:
             return False
         block, state, count = self.graph.block, self.state(), len(self.graph.block.items)
         exits = [len(s.exits) for s in self.opened()]
@@ -1321,9 +1420,11 @@ class Checker:
         self.breaks.pop()
         self.close(body)
         if self.dead is None:
+            if node.again:
+                self.leave_unless(node.again, around)
             if node.step:
                 self.assign(node.step)
-            if node.condition is not None:
+            if node.condition is not None and not node.again:
                 self.leave_unless(node.condition, around)
         if self.dead is None:
             end.moves = [(phi, local.value) for local, phi in phis if local.value is not None]
@@ -1368,6 +1469,8 @@ class Checker:
             raise self.error(f"`{node.name}` {why}", node.at)
         if local.constant:
             raise self.error(f"`{node.name}` is constant and cannot be changed", node.at)
+        if local.fixed and not isinstance(node, syntax.Step):
+            raise self.error(f"`{node.name}` {local.fixed}", node.at)
         if in_memory(local.type):
             if node.elements and (not local.value.lengths or node.elements.name == "length"):
                 self.store(syntax.Store(node.at, node.elements, None, node.value))
@@ -1516,6 +1619,8 @@ def changed_names(node: object) -> set[str]:
             return changed_names((node.then, node.other))
         case syntax.Repeat():
             return changed_names((node.step, node.body))
+        case syntax.Each():
+            return changed_names(node.body)
     return set()
 
 

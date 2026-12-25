@@ -45,10 +45,10 @@ ASSIGN = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
 TOKEN = re.compile(
     r"(?P<space>\s+|//[^\n]*|/\*.*?\*/)"
     r"|(?P<include>\#[ \t]*include\b[^\n]*)"
-    r"|(?P<number>(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"|(?P<number>(?:0[xX][0-9a-fA-F]+|(?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
     r"(?:_(?P<suffix>[A-Za-z]\w*(?:\.\d+)?))?)"
     r"|(?P<name>[A-Za-z_]\w*)"
-    r"|(?P<symbol><<=|>>=|\+\+|--|&&|\|\||<<|>>|[-+*/%&|^=!<>]=|[-+*/%&|^~!<>=?:;,.(){}\[\]])",
+    r"|(?P<symbol><<=|>>=|\+\+|--|\.\.|&&|\|\||<<|>>|[-+*/%&|^=!<>]=|[-+*/%&|^~!<>=?:;,.(){}\[\]])",
     re.DOTALL,
 )
 
@@ -220,6 +220,10 @@ class Condition:
     other: Block
 
 
+class Step(Assign):
+    """Changes the counter of a range, which nothing else can."""
+
+
 @dataclass(frozen=True)
 class Repeat:
     """`for`, `while` and `do`. `first` tells if the condition is tested before the first round."""
@@ -229,6 +233,30 @@ class Repeat:
     step: Assign | None
     body: Block
     first: bool = True
+    again: Expression | None = None  # tested in front of `step`, in place of the condition behind
+
+
+@dataclass(frozen=True)
+class Each:
+    """`for (n in start..end step 2)`, or `for (n, element in array)` with no end."""
+
+    at: Position
+    type: str | None
+    names: tuple[Name, ...]
+    start: Expression  # or the array
+    end: Expression | None
+    step: Expression | None
+    body: Block
+
+
+@dataclass(frozen=True)
+class Element:
+    """The name for an element of an array in a round of a loop."""
+
+    at: Position
+    type: str | None
+    name: str
+    value: Index
 
 
 @dataclass(frozen=True)
@@ -238,7 +266,7 @@ class Jump:
 
 
 Statement = Call | Store | Array | Variable | Constant | Assign | Return | Block
-Statement |= Condition | Repeat | Jump
+Statement |= Condition | Repeat | Each | Element | Jump
 
 
 @dataclass(frozen=True)
@@ -558,6 +586,10 @@ class Parser:
 
     def for_(self, at: Position) -> Statement:
         self.expect("(")
+        typed = self.next.text in ("bool", *TYPES, *VECTORS)
+        name, after = self.tokens[self.index + typed :][:2]
+        if name.kind == "name" and after.text in ("in", ","):
+            return self.each(at)
         start = () if self.next.text == ";" else (self.simple(),)
         self.expect(";")
         condition = None if self.next.text == ";" else self.expression()
@@ -565,6 +597,26 @@ class Parser:
         step = None if self.next.text == ")" else self.assignment()
         self.expect(")")
         return Block(at, (*start, Repeat(at, condition, step, self.branch())))
+
+    def each(self, at: Position) -> Each:
+        """`in` and `step` are ordinary names everywhere else."""
+        start = self.next.at
+        kind = None if self.tokens[self.index + 1].text in ("in", ",") else self.type()
+        names = [self.name("a name")]
+        if self.accept(","):
+            if kind:
+                raise CompileError("two names take no type", start)
+            names.append(self.name("a name"))
+        self.expect("in")
+        first, end, step = self.expression(), None, None
+        if dots := self.accept(".."):
+            if len(names) > 1:
+                raise CompileError("a range has only one name, an array may have two", dots.at)
+            end = self.expression()
+            step = self.expression() if self.accept("step") else None
+        self.expect(")")
+        found = tuple(Name(n.at, n.text) for n in names)
+        return Each(at, kind, found, first, end, step, self.branch())
 
     def assignment(self) -> Assign | Store:
         name = self.name("a statement")

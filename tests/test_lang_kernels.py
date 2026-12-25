@@ -421,6 +421,205 @@ def test_mistakes_with_positions(body, message):
         assert message in error(body, parameters, before)
 
 
+TOP, BOTTOM = 2**31 - 1, -(2**31)
+LIMITS = [0, 7, -5, 12, TOP - 30, TOP, BOTTOM, BOTTOM + 9]
+
+
+@pytest.mark.parametrize(
+    "written, numbers",
+    [
+        ("0..i", lambda i: range(i)),
+        ("i..9", lambda i: range(i, 9)),
+        ("i - 40..i - 30", lambda i: range(i - 40, i - 30)),
+        ("0..5", lambda i: range(5)),
+        ("0..0", lambda i: range(0)),
+        ("0..20 step 3", lambda i: range(0, 20, 3)),
+        ("-7..20 step 9", lambda i: range(-7, 20, 9)),
+        ("i..70 step 7", lambda i: range(i, 70, 7)),
+        ("0..i step 4", lambda i: range(0, i, 4)),
+        ("i * 3..i * 4 + 1 step 5", lambda i: range(i * 3, i * 4 + 1, 5)),
+        (
+            "a[(i & 3) * 2]..a[(i & 3) * 2 + 1] step 2",
+            lambda i: range(*LIMITS[(i & 3) * 2 :][:2], 2),
+        ),
+        ("a[4]..a[5]", lambda i: range(TOP - 30, TOP)),
+        ("a[4]..a[5] step 7", lambda i: range(TOP - 30, TOP, 7)),
+        ("a[4]..a[5] step 2147483647", lambda i: range(TOP - 30, TOP, TOP)),
+        ("a[6]..a[5] step 1000000000", lambda i: range(BOTTOM, TOP, 10**9)),
+        ("2147483600..2147483647 step 10", lambda i: range(TOP - 47, TOP, 10)),
+        ("2147483640..2147483647", lambda i: range(TOP - 7, TOP)),
+        ("TOP - i..2147483647 step 9", lambda i: range(TOP - i, TOP, 9)),
+        ("TOP - i..2147483638 step 9", lambda i: range(TOP - i, TOP - 9, 9)),
+        ("4294967200_u32..4294967295 step 11", lambda i: range(2**32 - 96, 2**32 - 1, 11)),
+        ("u32.bits(-1 - i)..4294967295 step 4", lambda i: range(2**32 - 1 - i, 2**32 - 1, 4)),
+        ("4294967290_u32..4294967295", lambda i: range(2**32 - 6, 2**32 - 1)),
+        ("u32(i)..64 step 5_u32", lambda i: range(i, 64, 5)),
+    ],
+)
+def test_a_range_counts_like_that_of_python(written, numbers):
+    """Also up to the largest number, where one more step would wrap around."""
+    body = f"""
+        u32 total = 7;
+        u32 rounds = 0;
+        for (n in {written}) {{
+            total = total * 31 + u32.bits(n);
+            rounds++;
+        }}
+        out[i] = total ^ rounds << 24;"""
+    wanted = []
+    for i in range(THREADS):
+        total, found = 7, numbers(i)
+        for n in found:
+            total = (total * 31 + n) & 0xFFFFFFFF
+        wanted.append((total ^ len(found) << 24) & 0xFFFFFFFF)
+    data = np.array(LIMITS, np.int32)
+    assert (
+        output(body, data, parameters=", global i32 a[8]", before="const TOP = 2147483647;")
+        == wanted
+    )
+
+
+def test_a_range_is_fixed_before_its_first_round():
+    body = """
+        i32 end = 5;
+        i32 total = 0;
+        for (n in 0..end) { end += n; total += 1; }
+        for (n in end..end + 3) {
+            for (n in n..n + 2) total += n;
+            if (n == end + 1) continue;
+            for (step in 0..9 step 4) {
+                i32 in = step;
+                if (in > i) break;
+                total += in * 1000;
+            }
+        }
+        out[i] = u32(total);"""
+    wanted = []
+    for i in range(THREADS):
+        total, end = 5, 15
+        for n in range(end, end + 3):
+            total += n + n + 1
+            if n != end + 1:
+                total += sum(1000 * k for k in range(0, 9, 4) if k <= i)
+        wanted.append(total)
+    assert output(body) == wanted
+
+
+def test_loops_over_arrays():
+    """An element is read once in a round, and a row or a record is a place."""
+    before = """
+        struct Pair { i16 a; u8 b[2]; };
+        u32 sum(global u32 list[count], i32 count) {
+            u32 total = 0;
+            for (x in list) total += x;
+            return total;
+        }"""
+    body = """
+        shared u32 mine[16];
+        for (n in thread..16 step 16) mine[n] = u32(n * i);
+        barrier();
+        u32 total = sum(grid[1], 6);
+        for (n, x in mine) total = total * 3 + x * u32(n);
+        for (n, row in grid) for (x in row) { if (n == 2) continue; total ^= x + u32(n); }
+        i32 at = 1;
+        for (u32 x in grid[at]) { at = 0; total += x; }
+        for (pair in pairs) {
+            total += u32(pair.a * 5);
+            for (u32 b in pair.b) total += b;
+        }
+        for (n, own in wide[i]) { own.a = i + n; own.b[1] = 200; total += u32(own.a); }
+        out[i] = total;"""
+    pair = np.dtype([("a", np.int16), ("b", np.uint8, 2)])
+    grid = np.arange(24, dtype=np.uint32) * 9973 % 1009
+    pairs, wide = np.zeros(5, pair), np.zeros(THREADS * 3, pair)
+    pairs["a"], pairs["b"] = [3, -4, 500, 6, -7], np.arange(10).reshape(5, 2)
+    parameters = ", global u32 grid[4, 6], global Pair pairs[5], global Pair wide[64, 3]"
+    wanted, rows = [], grid.reshape(4, 6).tolist()
+    for i in range(THREADS):
+        total = sum(rows[1])
+        for n in range(16):
+            total = total * 3 + n * (i // 16 * 16 + n) * n
+        total &= 0xFFFFFFFF
+        for n in (0, 1, 3):
+            for x in rows[n]:
+                total ^= x + n
+        total += sum(rows[1]) + int(pairs["a"].sum()) * 5 + 45 + 3 * i + 3
+        wanted.append(total & 0xFFFFFFFF)
+    assert output(body, grid, pairs, wide, parameters=parameters, before=before) == wanted
+
+
+@pytest.mark.parametrize(
+    "new, old",
+    [
+        ("for (n in 0..count)", "for (i32 n = 0; n < count; n++)"),
+        ("for (n in 0..4)", "for (i32 n = 0; n < 4; n++)"),
+        ("for (n in 0..99 step 3)", "for (i32 n = 0; n < 99; n += 3)"),
+        ("for (n in i..count)", "for (i32 n = i; n < count; n++)"),
+        ("for (n in i..400 step 64)", "for (i32 n = i; n < 400; n += 64)"),
+        ("for (n, x in a)", "for (i32 n = 0; n < count; n++)"),
+    ],
+)
+def test_the_new_loops_cost_nothing(new, old):
+    parameters = "global u32 out[], global u32 a[count], i32 count"
+    body = "{} total += a[n] * u32(n + 3); out[i] = total;"
+    words = [
+        kernel(f"{INDEX} u32 total = 0; {body.format(loop)}", parameters).program().words()
+        for loop in (new, old)
+    ]
+    assert words[0] == words[1]
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ("for (n in 0..3) n = 1;", "`n` counts the rounds of its loop and cannot be changed"),
+        ("for (n in 0..3) n++;", "`n` counts the rounds of its loop and cannot be changed"),
+        ("for (n, x in a) n += 1;", "`n` counts the rounds of its loop"),
+        (
+            "for (n, x in a) x = 1;",
+            "`x` is only a copy; write to the array itself, with `for (n, x in ...)`",
+        ),
+        ("for (x in rows[1]) x = 1;", "`x` is only a copy"),
+        ("for (n in 0..3) { } out[0] = u32(n);", "unknown name `n`"),
+        ("for (n in 5..3) { }", "a range only counts up, but this is 5..3"),
+        ("for (n in 0..1.5) { }", "1.5 is not an integer"),
+        ("for (n in 0..1.5_q16) { }", "a range counts in i32 or u32, not q16"),
+        ("for (q16 n in 0..3) { }", "a range counts in i32 or u32, not q16"),
+        ("for (n in pixel..pixel) { }", "a range counts in i32 or u32, not ivec2"),
+        ("for (n in 0..a) { }", "an array is no value"),
+        ("for (n in column..3_u32) { }", "the end of the range must be i32 but is u32"),
+        ("for (u32 n in 0..column) { }", "the end of the range must be u32 but is i32"),
+        ("for (u32 n in -1..3) { }", "-1 does not fit"),
+        ("for (n in 0..9 step 0) { }", "the step must be a constant integer above 0"),
+        ("for (n in 0..9 step -1) { }", "the step must be a constant integer above 0"),
+        ("for (n in 0..9 step column) { }", "the step must be a constant integer above 0"),
+        ("for (n in 0..9 step 1.0_f16) { }", "the step must be a constant integer above 0"),
+        ("for (n in 9) { }", "a loop needs an array, or a range such as 0..count"),
+        ("for (n in column) { }", "a loop needs an array, or a range such as 0..count"),
+        ("for (n in one) { }", "a loop needs an array, or a range such as 0..count"),
+        ("for (x in out) { }", "nothing says how long this array is"),
+        ("for (x in image) { }", "this loop needs a list, but the array takes positions"),
+        ("for (n, x in 0..3) { }", "a range has only one name, an array may have two"),
+        ("for (i32 n, x in a) { }", "two names take no type"),
+        ("for (n, n in a) { }", "there already is a `n`"),
+        ("for (i32 x in a) { }", "`x` must be i32 but is u32"),
+        ("for (u32 r in rows) { }", "`r` is a row and takes no type"),
+        ("for (n in 0..3 { }", "expected `)`"),
+        ("for (n in 0..3) i32 n = 4;", None),
+        ("u32 in = 1; u32 step = 2; for (step in 0..step step 2) out[in] = step;", None),
+        ("for (n in 0..3) { i32 k = n; k++; out[k] = 1; }", None),
+    ],
+)
+def test_mistakes_with_loops(body, message):
+    before = "struct One { u32 a; };"
+    parameters = "global u32 out[], global u32 a[7], global u32 rows[3, 4], global One one"
+    parameters += ", global u32 image[ivec2(4, 4)]"
+    if message is None:
+        kernel(body, parameters, before).program()
+    else:
+        assert message in error(body, parameters, before)
+
+
 def test_rows_cost_the_same_as_by_hand():
     def names(body: str, parameters: str) -> list[str]:
         parameters = f"global u32 *out, {parameters}, i32 width"
@@ -870,6 +1069,11 @@ class RandomKernel(RandomVectors):
         body = self.block(depth - 1, loops + 1, inner=False)
         self.counters.pop()
         start = rng.randrange(3)
+        if rng.random() < 0.5:
+            if self.shaped and rng.random() < 0.3:
+                return f"for ({k}, own{k} in mine[i]) {{ p ^= own{k}; {body} }}"
+            step = rng.choice(["", "", f" step {rng.randrange(2, 5)}"])
+            return f"for ({rng.choice(['', 'i32 '])}{k} in {start}..{limit}{step}) {body}"
         return rng.choice(
             [
                 f"for (i32 {k} = {start}; {k} < {limit}; {k}++) {body}",

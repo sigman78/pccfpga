@@ -21,7 +21,7 @@ kernel void spectrum(global i16 samples[], global u32 turns[PIECE],
                      global u8 levels[_, HALF]) {
     shared u32 points[2 * PIECE];  // the numbers before and after a pass, which take turns
     i32 piece = 2 * workgroup_x;
-    for (i32 n = thread; n < PIECE; n += THREADS) {
+    for (n in thread..PIECE step THREADS) {
         // As q16, a sample is between -0.5 and 0.5.
         f16 window = fma(unpack_f16(turns[n]).x, -0.5, 0.5);
         f16 first = f16(q16.bits(samples[HALF * piece + n]));
@@ -31,7 +31,7 @@ kernel void spectrum(global i16 samples[], global u32 turns[PIECE],
 
     // Four passes. Each thread combines 4 points, which come from transforms of `step` points.
     i32 from = 0;
-    for (i32 bits = 0; bits < PIECE_BITS; bits += 2) {
+    for (bits in 0..PIECE_BITS step 2) {
         barrier();
         i32 step = 1_i32 << bits;
         i32 place = thread & (step - 1);
@@ -54,7 +54,7 @@ kernel void spectrum(global i16 samples[], global u32 turns[PIECE],
     barrier();
 
     // The spectrum of a real signal is symmetric, and this takes the two apart.
-    for (i32 n = thread; n < HALF; n += THREADS) {
+    for (n in thread..HALF step THREADS) {
         vec2 a = unpack_f16(points[n]);
         vec2 b = unpack_f16(points[(PIECE - n) & (PIECE - 1)]);
         levels[piece, n] = level(power(a.x + b.x, a.y - b.y));
@@ -68,7 +68,7 @@ const CLOSE = 32;  // levels: a factor of 16
 kernel void loudest(global u8 levels[_, HALF], global u32 found[]) {
     u32 best = 0;
     i32 place = 0;
-    for (i32 n = 1; n < HALF; n++) {
+    for (n in 1..HALF) {
         u32 now = levels[column, n];
         if (now > best) {
             best = now;
@@ -76,7 +76,7 @@ kernel void loudest(global u8 levels[_, HALF], global u32 found[]) {
         }
     }
     i32 close = 0;
-    for (i32 n = 1; n < HALF; n++)
+    for (n in 1..HALF)
         if (levels[column, n] + CLOSE > best) close++;
     found[column] = u32.bits(place) | best << 8 | u32.bits(close) << 16;
 }

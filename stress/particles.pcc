@@ -30,14 +30,12 @@ kernel void move(global Point position[], global Speed speed[], global f16 inver
     q24 speed_x = speed[i].x;
     q24 speed_y = speed[i].y;
     f16 lightness = inverse_mass[i];
-    for (i32 step = 0; step < steps; step++) {
+    for (step in 0..steps) {
         f16 force_x = 0.0;
         f16 force_y = 0.0;
-        for (i32 n = 0; n < centers; n++) {
-            uniform q16 center_x = center[n].x;
-            uniform q16 center_y = center[n].y;
-            f16 to_x = f16(center_x - x);
-            f16 to_y = f16(center_y - y);
+        for (n, place in center) {
+            f16 to_x = f16(place.x - x);
+            f16 to_y = f16(place.y - y);
             // The force is strength / r^2.
             f16 inverse = rsq(fma(to_x, to_x, fma(to_y, to_y, SOFTENING)));
             f16 force = strength[n] * inverse * inverse;
@@ -89,7 +87,7 @@ kernel void splat(global Point position[], global Speed speed[],
     u32 right = u32.bits(x) >> 12 & 15;  // sixteenths of the light
     u32 lower = u32.bits(y) >> 12 & 15;
     ivec2 corner = ivec2(i32(x), i32(y));
-    for (i32 n = 0; n < 4; n++) {
+    for (n in 0..4) {
         u32 part = ((n & 1) != 0 ? right : 16 - right) * ((n & 2) != 0 ? lower : 16 - lower);
         ivec2 p = corner + ivec2(n & 1, n >> 1);
         atomic_add(light[p].red_green, (red * part >> 4) + ((green * part >> 4) << 16));
@@ -114,10 +112,8 @@ kernel void show(global Light light[ivec2(width, _)], global u32 image[ivec2(wid
     u32 green = first >> 16;
     u32 blue = light[pixel].blue;
     u32 color = rgb8(exposed(red, 0.03), exposed(green, 0.03), exposed(blue, 0.08));
-    for (i32 n = 0; n < centers; n++) {
-        uniform q16 center_x = center[n].x;
-        uniform q16 center_y = center[n].y;
-        i32 away = max(abs(i32(center_x) - column), abs(i32(center_y) - row));
+    for (n, place in center) {
+        i32 away = max(abs(i32(place.x) - column), abs(i32(place.y) - row));
         if (away == 1) color = strength[n] > 0.0 ? ATTRACTS : REPELS;  // a small ring
     }
     image[pixel] = color;

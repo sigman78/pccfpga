@@ -4,8 +4,7 @@
 kernel void multiply_left(global q24 a[n, n], global q16 b[n, n], global q16 c[n, n],
                           i32 n) {
     q16 total = 0.0;
-    for (i32 i = 0; i < n; i++)
-        total = q16.fma.rnd(a[row, i], b[i, column], total);
+    for (i, left in a[row]) total = q16.fma.rnd(left, b[i, column], total);
     c[row, column] = total;
 }
 
@@ -13,8 +12,7 @@ kernel void multiply_left(global q24 a[n, n], global q16 b[n, n], global q16 c[n
 kernel void multiply_right(global q16 a[n, n], global q24 b[n, n], global q16 c[n, n],
                            i32 n) {
     q16 total = 0.0;
-    for (i32 i = 0; i < n; i++)
-        total = q16.fma.rnd(a[row, i], b[i, column], total);
+    for (i, left in a[row]) total = q16.fma.rnd(left, b[i, column], total);
     c[row, column] = total;
 }
 

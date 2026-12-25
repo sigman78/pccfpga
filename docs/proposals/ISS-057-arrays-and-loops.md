@@ -1,8 +1,8 @@
 # Proposal: Arrays with a shape, and loops without counting
 
 Issue: ISS-057.
-Status: the user decided the direction on 2026-12-25 (section 9). Steps 1 and 4 are built: arrays with
-a shape (DEC-110) and records (DEC-111).
+Status: the user decided the direction on 2026-12-25 (section 9). Steps 1, 2 and 4 are built: arrays with
+a shape (DEC-110), loops over ranges and arrays (DEC-114), and records (DEC-111).
 Section 2 counts the kernels as they were before it.
 
 **Goal:** a kernel says once how large its arrays are. The compiler then computes the offsets, runs the loops and finds
@@ -82,8 +82,9 @@ for (n, shape in shapes) { }         // with its number
 - **The limits** are computed once, before the first round. The end is never part of the range. There is no second form
   that includes it, so there is one thing to remember.
 - **`break`, `continue` and `barrier()`** follow the rules of today.
-- **A write needs the number:** `for (n in 0..mine.length) mine[n] = 0;`. A name that writes to memory when something is
-  assigned to it would hide an access.
+- **A write to an element that is a number needs its number:** `for (n in 0..mine.length) mine[n] = 0;`. Its name is only a
+  copy. The name of a record or a row is a place, so `slope.x = 1` writes to memory, as it does for a parameter (user,
+  2026-12-25).
 - **The compiler counts the rounds itself,** so a limit close to 2^31 does not wrap around.
 
 ### The share of a thread
@@ -197,7 +198,6 @@ By the user, on 2026-12-25:
 2. **Records** are part of this: `struct` with named fields.
 3. **The `for` of C** goes away.
 4. **The type** of the name in a `for` is optional.
-5. **The size of the workgroup** in the kernel is welcome. Whether it can be optional, as section 4 proposes, is still to be
-   confirmed. Only step 3 depends on it.
+5. **The size of the workgroup** in the kernel is optional, as section 4 proposes.
 
 They move to `docs/decisions.md` when they are built.

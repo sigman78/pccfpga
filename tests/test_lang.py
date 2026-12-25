@@ -592,6 +592,10 @@ def test_loops():
         }
         return total;"""
     assert image(body) == [sum(i for i in range(n) if i % 2 == 0 and i <= 9) for n in range(16)]
+    ranges = body.replace("i32 i = 0; i < column; i++", "i in 0..column")
+    assert ranges != body and image(ranges) == image(body)
+    body = "f16 a = 0.0; for (n in 1..4) a += f16(n * column); return u32(a);"
+    assert image(body) == [6 * n for n in range(16)]
 
 
 def test_lanes_return_from_inside_two_loops():
@@ -1107,6 +1111,9 @@ class RandomFlow(Random):
         self.names["u32"].remove(name)
         form = rng.randrange(3)
         if form == 0:
+            if rng.random() < 0.5:
+                step = rng.choice(["", " step 2", " step 3"])
+                return f"for (u32 {name} in 0..{limit}{step}) {body}"
             step = rng.choice(["++", " += 2"])
             return f"for (u32 {name} = 0; {name} < {limit}; {name}{step}) {body}"
         start = f"u32 {name} = 0;"
