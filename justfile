@@ -31,6 +31,11 @@ docs:
 diagrams:
     @uv run python -m tools.diagrams
 
+# Draw the pictures of README.md with the simulator, 5 to 8 minutes for all: just pictures spectral
+[no-exit-message]
+pictures *args:
+    @uv run python -m tools.pictures {{args}}
+
 # Regenerate the SystemVerilog packages from spec/isa.yaml and spec/targets.yaml
 rtl:
     uv run python -m tools.gen_sv_pkg

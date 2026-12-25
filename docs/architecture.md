@@ -1,12 +1,12 @@
 # Architecture Specification
 
-Rev: 0.13
+Rev: 0.14
 Last changed: 2026.12.24
 
 IDs follow `docs/conventions.md`.
 
 ## 1. Design Philosophy
-This GPU core is a **narrow, deep, BRAM-native SIMT processor** designed for consumer FPGAs. It targets parts such as Artix-7, Lattice ECP5-85F and mid-range UltraScale+. The ISA is a clean-sheet, fixed 64-bit design shaped around Block RAM and integer DSP slices, rather than a clone of a desktop core or SIMT added to a scalar RISC-V core. Instead of wide 32-lane execution units that cause routing congestion and BRAM port bottlenecks, the core time-shares a few physical execution lanes (**2** on the default target) between **8-thread warps**, and keeps several warps resident (**8** on the default target) to hide memory and DSP pipeline latency.
+This GPU core is a **narrow, deep, BRAM-native SIMT processor** designed for consumer FPGAs. It targets parts such as Artix-7, Lattice ECP5-85F and mid-range UltraScale+. The ISA is a clean-sheet, fixed 64-bit design shaped around Block RAM and integer DSP slices, rather than a clone of a desktop core or SIMT added to a scalar RISC-V core. Instead of wide 32-lane execution units that cause routing congestion and BRAM port bottlenecks, a core time-shares a few physical execution lanes (**4** on the board) between **8-thread warps**, and keeps several warps resident (**8** on the board) to hide memory and DSP pipeline latency.
 
 The ISA and the execution model are fixed. Names in capitals, such as `MAX_WARPS`, are parameters of the target, listed with their profiles in `docs/fpga_target_profiles.md`. (DEC-048, TGT-001)
 
@@ -14,18 +14,40 @@ Graphics rendering is performed via **tile-based compute rasterization** on the 
 
 ---
 
-## 2. Core Topology & Resource Budget (Default Target, `ecp5_85f`)
+## 2. Core Topology & Resource Budget (as it runs on the ULX3S)
+These are the values of the default bitstream for the ULX3S, with a Lattice ECP5-85F. It is the target `ecp5_85f` with two changes in `synth/ulx3s_shader.sv`: 4 physical lanes where the profile has 2, and two cores (DEC-091). The profile with its 2 lanes is what the core alone is synthesized and studied with. No program can tell the difference (TGT-001).
 
-| ID | Parameter | Default Value | FPGA Rationale |
+| ID | Parameter | On the board, for each core | FPGA Rationale |
 | :--- | :--- | :--- | :--- |
-| **ARCH-001** | **Physical Lanes** | `PHYS_LANES = 2` | Keeps the datapath and the BRAM register files compact for timing closure |
+| **ARCH-001** | **Physical Lanes** | `PHYS_LANES = 4` | A warp takes 2 beats. Each lane has one 32-bit integer unit with a multiplier, two `f16` units and two `SFU` lookups, so `ADD`, `SUB` and `FMA` of `f16` and `SFU` take 1 beat as vector instructions (DEC-100) |
 | **ARCH-008** | **Warp Size ($W$)** | `WARP_SIZE = 8` threads on every target | Pumped over `WARP_SIZE / PHYS_LANES` back-to-back beats; amortizes instruction fetch & decode |
 | **ARCH-002** | **Resident warps / core** | `MAX_WARPS = 8` | Interleaving warps hides DSP/BRAM latency and DDR stalls without out-of-order logic |
-| **ARCH-003** | **Vector Register File (`vGPR`)** | `VGPR_POOL_PER_LANE = 512` 32-bit words per lane | 8 $\times$ 18Kb EBR (`512 x 36`) per read port. The 1024-word option uses 8 $\times$ 36Kb BRAM (`1024 x 36`) on Artix-7 and UltraScale+ |
+| **ARCH-003** | **Vector Register File (`vGPR`)** | `VGPR_POOL_PER_LANE = 512` 32-bit words per lane | For 8 warps with 64 registers, or 4 with 128. 8 $\times$ 18Kb EBR (`512 x 36`) per read port. The 1024-word option uses 8 $\times$ 36Kb BRAM (`1024 x 36`) on Artix-7 and UltraScale+ |
 | **ARCH-004** | **Scalar Register File (`sGPR`)** | 64 $\times$ 32-bit / warp | One small file for all lanes, in two BRAM copies (one per read port), for uniform pointers, loop bounds, and saved `EXEC` masks |
 | **ARCH-005** | **Predicate Registers** | 8 $\times$ $W$-bit / warp | `p0` hardwired to all-1s (unconditional); `p1`–`p7` writable per-lane bitmasks |
-| **ARCH-006** | **Shared memory (`LDS`)** | `LDS_BYTES = 16384` | Holds a full $16 \times 16$ pixel tile (color + Z-buffer) on-chip. `LDS_BANKS` memories of 32 bits: lanes of a beat that use different ones are served in one cycle (DEC-093) |
+| **ARCH-006** | **Shared memory (`LDS`)** | `LDS_BYTES = 16384` | Holds a full $16 \times 16$ pixel tile (color + Z-buffer) on-chip. `LDS_BANKS = 4` memories of 32 bits: lanes of a beat that use different ones are served in one cycle (DEC-093) |
 | **ARCH-007** | **Instruction Memory** | `IMEM_DEPTH = 1024` words of 64 bits | Four 18Kb EBRs, or two 36Kb BRAMs in `512 x 72` SDP mode, deliver 1 instruction/cycle |
+
+**Around these, on the board:**
+
+| Part | Value |
+| :--- | :--- |
+| Cores | 2, which share the workgroups of each launch (DEC-090) |
+| Clock | 75 MHz for the cores, 100 MHz for the SDRAM |
+| Issue | At most one instruction per cycle and core, in order within a warp. Round robin among the warps that are ready |
+| Cache for `GLOB`, per core | 4 KB in 2 ways (`L1_MODE = SA_4KB`, DEC-105), lines of 32 bytes, stores write through |
+| Cache for `CONST`, per core | 2 KB, direct-mapped, lines of 32 bytes |
+| Memory instructions on their way, per core | 8 (DEC-088) |
+| SDRAM, for both cores and the display | 32 MB, 16 bits wide, at most 200 MB/s |
+
+| Resource | Whole system on the board | Of the ECP5-85F |
+| :--- | ---: | ---: |
+| LUTs | 69,937 | 84% |
+| Flip-flops | 32,501 | 39% |
+| 18Kb EBRs | 105 | 50% |
+| `18x18` multipliers | 48 | 31% |
+
+A core uses 50 of the EBRs: 16 for vGPRs, 2 for sGPRs, 4 for instructions, 8 for `LDS`, 4 for the caches and 16 for the `SFU` tables. It uses 24 multipliers, 6 in each lane. How these were measured is in `docs/targets/ecp5/README.md`, and how the parts work together in `docs/microarchitecture.md`.
 
 ---
 
@@ -44,7 +66,7 @@ Inspired by AMDGCN/RDNA:
 - **ARCH-022** **Uniform broadcast:** When a vector instruction reads an `sGPR`, a uniform special register or an inline constant, the value is broadcast to all lanes. `sr_lane_id`, `sr_tid_x` and `sr_tid_y` are *varying*: they differ per lane, and scalar instructions reject them. (DEC-012)
 
 ### 3.3 Windowed `vGPR` Addressing
-**ARCH-023** At kernel launch, each warp is assigned a `warp_base` and `warp_vgpr_count` (e.g., 8 warps $\times$ 128 regs, or 16 warps $\times$ 64 regs when `MAX_WARPS = 16`). The address within each lane's pool is:
+**ARCH-023** At kernel launch, each warp is assigned a `warp_base` and `warp_vgpr_count` (on the board, 8 warps $\times$ 64 regs or 4 warps $\times$ 128 regs). The address within each lane's pool is:
 $$\text{phys\_addr} = \text{warp\_base}[\text{warp\_id}] + \text{v\_idx}$$
 Accesses with $\text{v\_idx} \ge \text{warp\_vgpr\_count}$ are illegal and must fault in simulation. The counts of all resident warps must fit in `VGPR_POOL_PER_LANE`. (DEC-010)
 
@@ -109,6 +131,7 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 ---
 
 ## Changelog
+- **0.14** (2026.12.24): Section 2 has the values of the bitstream for the ULX3S, and not of the bare profile: 4 physical lanes, two cores, caches, clock and resources. Nothing changes for programs.
 - **0.13** (2026.12.24): Wording only, for version 2 of the ISA.
 - **0.12** (2026.12.24): Applied DEC-093: `LDS` has banks. In a store with a wrong address, any other lane may have stored already, not only those before the wrong one.
 - **0.11** (2026.12.24): Corrected to match the RTL, without a change to what programs see: scalar instructions use lane 0, `LDS` has no banks (ISS-044), `GLOB` accesses are cached but not coalesced (DEC-078), and the block RAMs of the `sGPR`s and the instruction memory.

@@ -1,6 +1,6 @@
 # Development
 
-How the project is built and where its parts are. `README.md` has the overview and how to run kernels.
+How the project is built and where its parts are. `README.md` has the overview and the first steps.
 
 ## Design rules
 These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
@@ -37,8 +37,8 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 - **Python:** only through uv (`uv run ...`, `uv add`), in the project's `.venv`. Never the system Python
   or `pip`.
 - **Before a commit:** `just check` and `uv run python -m tools.check_ids` must pass.
-- **Where to write things down:** what users of the project need goes into `README.md`, and what its
-  developers need goes here.
+- **Where to write things down:** the overview and the first steps go into `README.md`, and all
+  commands and what developers need go here.
 
 ## Where things are
 | Path | Content |
@@ -86,6 +86,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tools/usage.py` | What all kernels together use of the ISA |
 | `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |
 | `tools/page.py`, `tools/page.css`, `tools/page.js` | Shared parts of the HTML pages, and their counterparts |
+| `tools/pictures.py`, `docs/images/` | The pictures of `README.md`, and what draws them |
 | `tools/toolchain.py` | Installs and runs the hardware tools |
 | `tools/` | Doc table generator, ID checker, exact `f16` reference (`study_f16.py`), and measurements on the RTL: instructions (`study_instructions.py`), memory accesses (`study_memory.py`), loops (`study_timing.py`) and whole kernels (`rtl_trace.py`, `measure.py`, `bottlenecks.py`, `study_limits.py`) |
 | `tests/` | Tests, including the proof kernels (`test_kernels_*.py`) |
@@ -93,8 +94,32 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 `build/` holds generated files and `.tools/` the hardware tools. Neither is in git.
 
 ## Commands
-`README.md` has the commands that run and analyze kernels.
+`just` alone lists all recipes. Each command prints its options with `-h`.
 
+### Run and analyze kernels
+| Command | What it does |
+| :--- | :--- |
+| `just example NAME` | Draw an example into `build/`; `all` draws every one. See `examples/README.md` |
+| `just stress` | Run small real workloads that stress the ISA. See `stress/README.md` |
+| `just shader NAME` | Draw a pixel shader with the simulator or on a ULX3S board. See `shader/README.md` |
+| `just shader FILE.pcc` | The same for a shader in the kernel language. See `lang/README.md` |
+| `just compile FILE.pcc` | Show the instructions of such a shader, or of kernels in this language, next to their source lines |
+| `just sim FILE` | Run a `.s` or `.hex` kernel. `--trace` records it in `build/trace` |
+| `just trace [COMMAND NAME]` | List or analyze traces. See `tools/trace/README.md` |
+| `just bench --open` | Compare all these kernels on one page, with `--measure` or `--board PORT` also what limits them on the hardware: estimated time lines, occupancy, memory and use of the ISA. Also writes `build/bench.md` and `build/bench.json` for scripts and language models |
+| `just usage` | Show which parts of the ISA all these kernels use, and what they are missing |
+| `uv run python -m sim.asm kernel.s -o kernel.hex` | Assemble to `.hex` |
+
+`just measure`, `just rtl-trace` and `just bottlenecks` say what kernels wait for on the hardware. They are in the next
+table.
+
+A larger launch, with a workgroup of 8 threads, local memory, an input file and another target:
+
+```text
+just sim kernel.hex --target reference --block 8 1 --lds 256 --buffer in.bin --dump out.bin
+```
+
+### Work on the project
 | Command | What it does |
 | :--- | :--- |
 | `just check` | Lint and all tests |
@@ -102,6 +127,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `just fmt` | Format, and apply safe lint fixes |
 | `just docs` | Regenerate the tables in the docs from `spec/` |
 | `just diagrams` | Draw `docs/diagrams/*.mmd` as SVG. Needs Firefox, and downloads Mermaid once |
+| `just pictures [NAME ...]` | Draw the pictures of `README.md` again with the simulator, into `docs/images/`. All of them take 5 to 8 minutes. `--out FOLDER` puts them elsewhere |
 | `just rtl` | Regenerate the packages in `rtl/` from `spec/` |
 | `just toolchain` | Install the hardware tools into `.tools/`, or show their versions |
 | `just synth` | Place and route the core for the ULX3S. Writes `report.md` and `report.json` to `build/synth/`. Not part of `just check` |
