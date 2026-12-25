@@ -34,7 +34,7 @@ def start() -> np.ndarray:
 def run(host: Host) -> Arrays:
     before, after = host.upload(start()), host.alloc(SIZE * SIZE)
     for x, y, light in LIGHTS:
-        arguments = [before, after, SIZE, ALONG, ACROSS, KEEP, x, y, light]
+        arguments = [before, after, SIZE, ALONG, ACROSS, KEEP << 8, x, y, light]
         host.launch(kernel(), arguments, (8, 8), (SIZE // 8, SIZE // 8))
         before, after = after, before
     return {"image": host.download(before, SIZE * SIZE).reshape(SIZE, SIZE)}

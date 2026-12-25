@@ -33,7 +33,7 @@ These are the values of the default bitstream for the ULX3S, with a Lattice ECP5
 | Part | Value |
 | :--- | :--- |
 | Cores | 2, which share the workgroups of each launch (DEC-090) |
-| Clock | 75 MHz for the cores, 100 MHz for the SDRAM |
+| Clock | 80 MHz for the cores (DEC-109), 100 MHz for the SDRAM |
 | Issue | At most one instruction per cycle and core, in order within a warp. Round robin among the warps that are ready |
 | Cache for `GLOB`, per core | 4 KB in 2 ways (`L1_MODE = SA_4KB`, DEC-105), lines of 32 bytes, stores write through |
 | Cache for `CONST`, per core | 2 KB, direct-mapped, lines of 32 bytes |

@@ -253,6 +253,31 @@ def test_colors_and_halves():
     assert output(turned, pairs, parameters=data) == expected.tolist()
 
 
+def test_masks_and_shifts():
+    """Bits that a mask drops are not computed. `output` compares this with the source."""
+    rng = np.random.default_rng(11)
+    data = rng.integers(0, 1 << 32, THREADS, np.uint64).astype(np.uint32)
+    masks = ["0x00FF00FF", "0xFF00FF00", "0xFFFF", "0xFF", "0x1FF00", "0xFFFFFFFF", "0x80000001"]
+
+    def term(depth: int) -> str:
+        if not depth:
+            return rng.choice(["a[i]", "a[63 - i]", "u32(i)", "(a[i] >> 8 & 255)"])
+        a, amount = term(depth - 1), rng.choice([1, 8, 8, 16, 24, 31])
+        return {
+            "and": f"({a} & {rng.choice(masks)})",
+            "left": f"({a} << {amount})",
+            "right": f"({a} >> {amount})",
+            "signed": f"u32.bits(i32.bits({a}) >> {amount})",
+            "or": f"({a} | {term(depth - 1)})",
+            "xor": f"({a} ^ {term(depth - 1)})",
+            "add": f"({a} + {term(depth - 1)})",
+        }[rng.choice(["and", "and", "and", "left", "right", "signed", "or", "or", "xor", "add"])]
+
+    for _ in range(60):
+        sums = " + ".join(f"{n} * ({term(5)} & {rng.choice(masks)})" for n in (1, 3))
+        output(f"out[i] = {sums};", data, parameters=", global u32 *a")
+
+
 def test_atomics_and_barriers():
     body = """
         shared u32 count[2];

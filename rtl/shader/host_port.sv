@@ -6,7 +6,7 @@
 // 2**TIMEOUT cycles inside a command, the next byte starts a new one.
 
 module host_port #(
-    parameter int unsigned CLK_HZ = 75_000_000,
+    parameter int unsigned CLK_HZ = 80_000_000,
     parameter int unsigned BAUD = 3_000_000,
     parameter int unsigned TIMEOUT = 23
 ) (

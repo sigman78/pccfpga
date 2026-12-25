@@ -127,15 +127,15 @@ counters.
 
 - **Today the core alone** (`just synth --seeds 6`, 2026-12-24) has 31,420 LUTs (38%), 14,542 flip-flops, 50 EBRs and 24
   multipliers, and reaches 74.7 to 82.8 MHz, with a median of 77.4.
-- **The board runs at 75 MHz.** Before the counters, all 16 placements of the shader unit reached every
-  clock. After a change to the RTL, `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
+- **The board runs at 80 MHz (DEC-109),** and ran at 75 MHz before. The figures for 75 MHz below are from then, with the
+  default options of the placer. Before the counters, all 16 placements of the shader unit reached every clock. After a change to the RTL, `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
 - **With the performance counters** (DEC-086), 7 of 8 placements reach every clock, and the core reaches 73.9 / 79.0 /
   85.0 MHz. They take 1,400 LUTs, 640 flip-flops and 1 EBR. `just bitstream --no-counters` leaves them out.
 - **One synthesis says little about a small change.** The same unit without counters (`--no-counters`) reached 72.1 /
   76.5 / 80.4 MHz, and only 5 of 8 placements were fast enough. Before the counters were in the source, it was 76.5 /
   82.2 / 86.4. Both have the same flip-flops, and 150 of 28,500 LUTs differ. Five versions of the counters and of the
   branch logic had middles from 73.7 to 79.0 MHz. So a difference of 5 MHz between two versions can be chance, however
-  many seeds it has. At 75 MHz, any change to the RTL may need a second look at this check (ISS-045).
+  many seeds it has. So any change to the RTL may need a second look at this check.
 - **Before DEC-089, 80 MHz was not reliable.** With `--mhz 80`, 4 of 8 placements reach every clock (core 73.6 / 80.1 / 82.4
   MHz), and with `--mhz 83.3` none does (73.4 / 77.1 / 80.4). A higher goal did not make the placements faster.
 - **Since DEC-088 and DEC-089,** all 8 placements reach every clock, for 75 MHz (core 78.0 / 80.9 / 84.9) and for 80
@@ -145,7 +145,7 @@ counters.
   74.3 / 77.1 / 81.1). They need 62,899 LUTs (75%), 28,645 flip-flops, 85 EBRs and 48 multipliers.
 - **One core with banks is not reliable at 75 MHz.** Only 2 of 8 placements reach it (69.0 / 72.1 / 78.2), with 32,514
   LUTs, 15,217 flip-flops and 44 EBRs. The slowest path of 5 of them is from `memory.pending` to `memory.taken`. Use
-  `just bitstream --cores 1`, which keeps the best placement, and see that it reaches every clock.
+  `just bitstream --mhz 75 --cores 1`, which keeps the best placement, and see that it reaches every clock.
 - **Before the banks, two cores (DEC-090) were nearly as fast as one.** For 75 MHz, all 8 placements reached every clock
   (core 76.8 / 80.3 / 82.7). They needed 58,748 LUTs (71%), 27,035 flip-flops, 85 EBRs and 48 multipliers. With the same
   source, 7 of 8 of a single core do (73.8 / 82.0 / 88.5), with 30,274 LUTs, 14,412 flip-flops and 44 EBRs. Before
@@ -173,6 +173,10 @@ counters.
   multipliers. All 8 placements reach every clock (76.9 / 79.2 / 83.5). The tag comparison is not among the slowest paths.
   With one core, only 3 of 24 placements do (62.1 / 72.8 / 77.1), with 35,672 LUTs, 17,117 flip-flops and 54 EBRs. The
   paths that are too slow go through the counters and the dispatcher. So one core is only for measurements.
+- **For 80 MHz (DEC-109, the default),** the same design needs 69,850 LUTs (84%), 32,501 flip-flops, 105 EBRs and 48
+  multipliers. Of 8 placements, 7 reach every clock (79.4 / 80.8 / 85.4). Before the PLL locked on a second output, it was
+  7 of 8 as well (79.6 / 83.1 / 84.5), with the same logic. Each takes as long as before. The middle has little room, so
+  a change to the RTL may fail the check without being slower. `--mhz 75` is the way out.
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement
@@ -217,12 +221,43 @@ With two cores and two `f16` units in a lane (DEC-100), other plans were tried a
 
 None is better by more than chance, so the plan stays.
 
+## Search for a faster clock
+Before DEC-109, plans and options of nextpnr were compared on one netlist, that of DEC-105 with two cores **[M]**. Seeds
+1 to 4 chose what to look at, and seeds 9 to 12 were new. The memory reached its clock in all runs of the table.
+
+| Variant | Seeds | Core | Reach 80 MHz |
+| :--- | ---: | ---: | ---: |
+| **`--placer-heap-timingweight 30`** | 8 | 80.4 / 83.3 / 84.7 | **8 of 8** |
+| The same with 60, on the new seeds only | 4 | 82.3 / 84.4 / 84.7 | 4 of 4 |
+| As before: weight 10, the floorplan above | 8 | 76.9 / 80.3 / 83.5 | 4 of 8 |
+| `--parallel-refine` | 4 | 78.7 / 80.4 / 84.0 | 3 of 4 |
+| Logic and flip-flops of each core kept in its half, with some overlap | 4 | 77.2 / 80.1 / 82.5 | 2 of 4 |
+| Only the flip-flops kept there | 4 | 76.1 / 77.5 / 80.8 | 1 of 4 |
+| Scoreboard, dispatcher and choice of a warp kept together | 4 | 75.6 / 77.1 / 79.5 | 0 of 4 |
+| Only their flip-flops kept together | 4 | 69.1 / 74.7 / 79.3 | 0 of 4 |
+| The vGPRs of one core one row of multipliers higher than the other's | 4 | 72.3 / 76.9 / 81.2 | 1 of 4 |
+| The two rows of lanes swapped | 4 | 72.0 / 76.5 / 80.9 | 1 of 4 |
+| `--router router2` | 4 | 65.3 / 71.5 / 72.1, one stopped | 0 of 4 |
+
+- **Not one plan for the blocks helped.** The weight of timing did: it tells the placer how much more slow paths count than
+  the length of all wires. It lifts the worst seeds most.
+- **30 and 60 are too close to tell apart** with this many seeds, and 15 is no better than 10.
+- **These change nothing:** a higher goal for the clock (75, 80 and 85 MHz give the same placement),
+  `--placer-heap-critexp 4`, and `--placer-heap-beta 0.95`.
+- **`--tmg-ripup` is not worth it:** at most 1 MHz more, and 1 of 4 placements did not end in 30 minutes.
+
 ## Clocks
 | PLL limit **[D]** | From | To |
 | :--- | ---: | ---: |
 | Input | 8 MHz | 400 MHz |
 | Output | 3.125 MHz | 400 MHz |
 | Internal oscillator (VCO) | 400 MHz | 800 MHz |
+| Phase detector: input divided by `REFERENCE` | 10 MHz | 400 MHz |
+
+These are from table 3.23 of the datasheet (FPGA-DS-02012). Below 10 MHz at the phase detector it does not promise the
+jitter, although `ecppll` accepts 3.125 MHz. If the PLL locked on 80 MHz itself, only 5 MHz would divide both that and the
+input of 25 MHz. So the core's PLL locks on a second output of 100 MHz, a normal mode in the guide of the PLL
+(FPGA-TN-02200, section 18.3.2). Then the phase detector runs at 25 MHz and the oscillator at 800 MHz.
 
 The primary clock network allows 257 MHz at grade 6, 303 MHz at grade 7 and 370 MHz at grade 8 **[D]**. `ecppll`
 in `.tools/` computes PLL settings.

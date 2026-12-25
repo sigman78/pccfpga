@@ -168,6 +168,25 @@ def compute(op: str, type_: str, mods: tuple[str, ...], imm: int | None, args: l
     return ALU[op](*args, type_ != "u32") & WORD
 
 
+def possible(v: Value, depth: int = 8) -> int:
+    """The bits that can be 1. After `depth` steps, all of them."""
+    if v.op == "CONST":
+        return v.imm
+    if v.type == "f16" or not depth:
+        return WORD
+    if v.op == "UNPACK":
+        return {"u8": 0xFF, "u16": 0xFFFF}.get(v.mods[0], WORD)
+    if v.op == "BITS" and v.args[0].type != "f16":
+        return possible(v.args[0], depth - 1)
+    if v.op in ("AND", "OR", "XOR"):
+        a, b = (possible(arg, depth - 1) for arg in v.args)
+        return a & b if v.op == "AND" else a | b
+    if v.op in ("SHL", "SHR") and v.type == "u32" and v.args[1].op == "CONST":
+        a, amount = possible(v.args[0], depth - 1), v.args[1].imm & 31
+        return a << amount & WORD if v.op == "SHL" else a >> amount
+    return WORD
+
+
 class Graph:
     """Adds values to the current block. What depends only on constants is computed at once."""
 
@@ -244,10 +263,45 @@ class Graph:
             )
             if b.op == "CONST" and b.imm == neutral:
                 return a
+            if op == "AND" and b.op == "CONST":
+                a = self.needed(a, b.imm)
+                if not possible(a) & ~b.imm:
+                    return a
+                inner = a.root
+                if inner.op == "AND" and inner.args[1].op == "CONST":  # two masks are one
+                    mask = self.constant(a.type, inner.args[1].imm & b.imm)
+                    return self.binary("AND", self.bits(inner.args[0], a.type), mask)
         if op in ("AND", "OR", "XOR", "SHL") and a.type != "u32":
             result = self.value(op, "u32", *(self.bits(v, "u32") for v in (a, b)), mods=("u32",))
             return self.bits(result, a.type)
         return self.value(op, a.type, a, b, mods=(machine(a.type),), products=products)
+
+    def needed(self, v: Value, mask: int) -> Value:
+        """`v` or something shorter that has the same bits where `mask` has ones.
+
+        So a color that is put together from its channels and taken apart again costs nothing.
+        """
+        if v.op == "BITS" and v.type != "f16" and v.args[0].type != "f16":
+            return self.bits(self.needed(v.args[0], mask), v.type)
+        if v.op in ("OR", "XOR"):
+            for one, other in (v.args, v.args[::-1]):
+                if not possible(one) & mask:
+                    return self.needed(other, mask)
+        if v.op not in ("AND", "SHL", "SHR") or v.args[1].op != "CONST":
+            return v
+        a, amount = v.args[0], v.args[1].imm
+        if v.op == "AND":
+            return v if possible(a) & mask & ~amount else self.needed(a, mask)
+        if v.type != "u32" or amount > 31:
+            return v
+        if v.op == "SHL":
+            a = self.needed(a, mask >> amount)
+        else:
+            a = self.needed(a, mask << amount & WORD)
+            if a.op == "SHL" and a.args[1].op == "CONST" and a.args[1].imm == amount:
+                if not possible(a.args[0]) & mask & ~(WORD >> amount):
+                    return self.needed(a.args[0], mask)
+        return v if a is v.args[0] else self.binary(v.op, a, v.args[1])
 
     def compare(self, form: str, a: Value, b: Value) -> Value:
         if form in ("gt", "ge"):

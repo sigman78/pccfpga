@@ -12,7 +12,7 @@
 module frame_sequencer
   import core_pkg::*;
 #(
-    parameter int unsigned CLK_HZ = 75_000_000,
+    parameter int unsigned CLK_HZ = 80_000_000,
     parameter int unsigned WIDTH = 320,
     parameter int unsigned HEIGHT = 240,
     parameter int unsigned CORES = 1,

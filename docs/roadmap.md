@@ -34,7 +34,6 @@ Nothing here is decided. These are the steps with the most to gain, with what is
 | :--- | :--- |
 | A queue of launches | ISS-053: programs with several launches per image wait for the serial line. `mesh` shows 19.8 images/s, and the cores could do 32 |
 | Launches that overlap | ISS-052: a core that has no more work could go on with the next launch. Only theoretical for now |
-| A faster clock | ISS-045: 80 MHz by default. The placements reached it before DEC-100, which made the unit larger |
 | Several lanes per cycle in `GLOB` and `CONST` | ISS-044. `LDS` has it (DEC-093). Matters for kernels that load textures, not for the shaders so far |
 | Input from the last image | Shadertoy calls it a buffer. Framebuffers are ordinary memory, so it needs only a uniform with their address |
 

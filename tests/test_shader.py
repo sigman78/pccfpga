@@ -5,6 +5,7 @@ import re
 import struct
 import subprocess
 from concurrent.futures import ProcessPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -110,10 +111,13 @@ def test_parameters():
 
 def test_clock_dividers():
     for mhz in (60, 62.5, 70, 75, 80, 83.3):
-        reference, feedback, output = bitstream.pll(mhz)
-        clock = bitstream.frequency((reference, feedback, output)) / 10**6
+        reference, feedback, second, output = bitstream.pll(mhz)
+        clock = bitstream.frequency((reference, feedback, second, output)) / 10**6
         assert abs(clock - mhz) < 0.5
-        assert 400 <= clock * output <= 800 and 25 / reference >= 3.125
+        oscillator = clock * output
+        assert 400 <= oscillator <= 800 and 25 / reference >= 10
+        assert oscillator / second / feedback == Fraction(25, reference)  # what the PLL locks on
+        assert 8 <= oscillator / second <= 400
 
 
 # The whole system -------------------------------------------------------------------------------

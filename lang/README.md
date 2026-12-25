@@ -267,7 +267,7 @@ kernel void draw(global u32 image[], global u32 bricks[]) {
 | Library | Functions |
 | :--- | :--- |
 | [`reciprocal.pcc`](library/reciprocal.pcc) | `rcp_q24`, `rcp_q16`: 1 / a with about 20 bits, where `rcp` has 11 |
-| [`texture.pcc`](library/texture.pcc) | `bilinear`, `nearest`: the color of a texture at a point. `mix_colors`, `lit`: arithmetic with `u32` colors |
+| [`texture.pcc`](library/texture.pcc) | `bilinear`, `nearest`: the color of a texture at a point. `mix_colors(a, b, weight)`: a `u32` color between two others, for a `q16` weight from 0.0 to 1.0. `lit`: a color in the light |
 
 `tests/test_lang_include.py` must test every function of the library.
 
@@ -320,6 +320,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | Everywhere | Computes equal values once, drops what nobody reads, and does once for 8 threads what is the same for all of them |
 | Loops | Moves what does not change in front of the loop. Writes out up to 8 short rounds. Lets a pointer follow the counter. Adds a constant in each round instead of computing something like `y + q16(4 * n)` again. Counts down to 0 if nothing else in the loop reads the counter |
 | Sums | Forms `FMA`, also for a difference if only a uniform value or a constant has to be negated for it. For integers, any product or `x << n` will do that nothing else needs, wherever it was computed. Adds the fixed and uniform parts of an integer or fixed-point sum first |
+| Masks | Leaves out bits that a mask with `&` drops afterwards. So a color that one function puts together from its channels, and the next one takes apart, costs nothing in between |
 | `if` | Uses predicates for up to 4 instructions. Moves in front what both sides compute |
 | `&&`, `\|\|` | Lets each comparison run only for the lanes that it can still decide, which needs no instruction to combine them |
 | Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |

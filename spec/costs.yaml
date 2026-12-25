@@ -3,8 +3,8 @@
 #
 # Those of ecp5_85f are measured on the RTL (DEC-077): `python -m tools.study_instructions` repeats
 # that and compares. `memory` and the bus are those of the ULX3S with its SDRAM and a core at 75 MHz
-# (docs/targets/ecp5/memory.md). The display is not in the model. The simulator never reads this
-# file. The costs are not in isa.yaml, because they describe an implementation and not the ISA: they
+# (docs/targets/ecp5/memory.md), as in all simulations. The board runs at 80 MHz (DEC-109). The
+# display is not in the model. The simulator never reads this file. The costs are not in isa.yaml, because they describe an implementation and not the ISA: they
 # differ between targets, and changing them does not change the result of any program.
 
 # A profile with the name of a target describes that target. The others are made up, to try out an

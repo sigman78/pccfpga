@@ -10,10 +10,11 @@ module ulx3s_shader
     parameter int unsigned SCALE = 2,
     parameter int unsigned CORES = 2,
     parameter int unsigned COUNTERS = 1,  // 2: also refetched lines
-    parameter int unsigned CORE_HZ = 75_000_000,
+    parameter int unsigned CORE_HZ = 80_000_000,
     parameter int unsigned PLL_REFERENCE = 1,
-    parameter int unsigned PLL_FEEDBACK = 3,
-    parameter int unsigned PLL_OUTPUT = 8
+    parameter int unsigned PLL_FEEDBACK = 4,
+    parameter int unsigned PLL_SECOND = 8,
+    parameter int unsigned PLL_OUTPUT = 10
 ) (
     input logic clk_25mhz,
     input logic [6:0] btn,  // btn[0] is low when pressed
@@ -54,6 +55,7 @@ module ulx3s_shader
   pll_core #(
       .REFERENCE(PLL_REFERENCE),
       .FEEDBACK(PLL_FEEDBACK),
+      .SECOND(PLL_SECOND),
       .OUTPUT(PLL_OUTPUT)
   ) core_pll (
       .clk_25mhz,

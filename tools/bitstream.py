@@ -21,6 +21,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
+from itertools import product
 from pathlib import Path
 from statistics import median
 
@@ -31,22 +32,31 @@ from tools.synth import BOARD, CELLS, KEEP_COPIES, LIMIT, PACKAGES, ROOT, TARGET
 BUILD = ROOT / "build" / "shader"
 TOP = "ulx3s_shader"
 LANES = load_target(TARGET).phys_lanes
+# The placer looks at slow paths this much more than at the length of all wires. The default is 10
+# (docs/targets/ecp5/README.md).
+TIMING_WEIGHT = 30
 
 
-def pll(mhz: float) -> tuple[int, int, int]:
-    """Dividers (reference, feedback, output) for the clock that is closest to `mhz`."""
-    choices = [
-        (abs(25 * feedback / reference - mhz), reference, feedback, output)
-        for reference in range(1, 9)
-        for feedback in range(1, 41)
-        for output in range(2, 33)
-        if 550 <= 25 * feedback / reference * output <= 650
-    ]
-    return min(choices)[1:]
+def pll(mhz: float) -> tuple[int, int, int, int]:
+    """Dividers (reference, feedback, second output, output) for the clock that is closest to `mhz`.
+
+    The limits are those of the datasheet: 10 MHz or more at the phase detector, and 400 to 800 MHz
+    for the oscillator. A fast oscillator has less jitter. The feedback is close to 100 MHz.
+    """
+    choices = []
+    for reference, feedback, second in product((1, 2), range(1, 33), range(1, 33)):
+        oscillator = Fraction(25 * feedback * second, reference)
+        if not 400 <= oscillator <= 800:
+            continue
+        output = max(1, round(oscillator / Fraction(mhz)))
+        rank = abs(oscillator / output - Fraction(mhz)), -oscillator, abs(oscillator / second - 100)
+        choices.append((*rank, reference, feedback, second, output))
+    return min(choices)[3:]
 
 
-def frequency(dividers: tuple[int, int, int]) -> Fraction:
-    return Fraction(25_000_000 * dividers[1], dividers[0])
+def frequency(dividers: tuple[int, int, int, int]) -> Fraction:
+    reference, feedback, second, output = dividers
+    return Fraction(25_000_000 * feedback * second, reference * output)
 
 
 def synthesize(folder: Path, parameters: dict[str, int]) -> None:
@@ -79,6 +89,7 @@ def place(folder: Path, seed: int) -> dict | None:
             *("--json", "netlist.json", "--lpf", ROOT / "synth" / f"{TOP}.lpf"),
             *("--pre-place", ROOT / "synth" / "floorplan.py"),
             *("--seed", str(seed), "--timing-allow-fail"),
+            *("--placer-heap-timingweight", str(TIMING_WEIGHT)),
             *("--textcfg", f"seed{seed}.config", "--report", report.name),
             timeout=LIMIT,
         )
@@ -183,7 +194,7 @@ def build(
     print(f"core at {float(clock) / 1e6:.2f} MHz with {cores} x {lanes} lanes", flush=True)
     parameters = {"PHYS_LANES": lanes, "SCALE": scale, "CORE_HZ": round(clock)}
     parameters |= {"COUNTERS": count, "CORES": cores}
-    names = ("PLL_REFERENCE", "PLL_FEEDBACK", "PLL_OUTPUT")
+    names = ("PLL_REFERENCE", "PLL_FEEDBACK", "PLL_SECOND", "PLL_OUTPUT")
     synthesize(folder, parameters | dict(zip(names, dividers, strict=True)))
     wanted = required(float(clock))
     placements: list[dict] = []
@@ -242,7 +253,7 @@ def load(bitstream: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument("--mhz", type=float, default=75, help="clock of the core (default 75)")
+    parser.add_argument("--mhz", type=float, default=80, help="clock of the core (default 80)")
     parser.add_argument("--lanes", type=int, default=LANES, choices=(2, 4))
     parser.add_argument("--cores", type=int, default=2, choices=(1, 2), help="default 2")
     parser.add_argument("--scale", type=int, default=2, choices=(1, 2), help="1: 640 x 480 pixels")

@@ -9,6 +9,7 @@ from lang.include import LIBRARY, read, whole
 from lang.kernel import CompiledKernel
 from lang.shader import CompiledShader
 from lang.source import CompileError
+from sim.isa import load as load_isa
 from stress import fixed, half
 from tests.test_lang_kernels import THREADS, output
 
@@ -164,15 +165,33 @@ def channels(colors) -> np.ndarray:
 
 
 def test_mix_colors():
+    """Of the weight, 8 bits behind the point count. 0.0 gives `a`, and 1.0 gives `b`."""
     rng = np.random.default_rng(2)
     a, b = (rng.integers(0, 1 << 32, THREADS, np.uint64).astype(np.uint32) for _ in range(2))
-    part = np.linspace(0, 256, THREADS).astype(np.uint32)
-    body = "out[i] = mix_colors(a[i], b[i], part[i]);"
-    parameters = ", global u32 *a, global u32 *b, global u32 *part"
-    found = channels(output(body, a, b, part, parameters=parameters, before=include("texture")))
-    p = part[:, None].astype(int)
-    assert (found == channels(a) * (256 - p) + channels(b) * p >> 8).all()
+    weight = rng.integers(0, (1 << 16) + 1, THREADS).astype(np.int32)
+    weight[0], weight[-1] = 0, 1 << 16
+    body = "out[i] = mix_colors(a[i], b[i], weight[i]);"
+    parameters = ", global u32 *a, global u32 *b, global q16 *weight"
+    before = include("texture")
+    found = channels(output(body, a, b, weight, parameters=parameters, before=before))
+    w = (weight >> 8)[:, None].astype(int)
+    assert (found == channels(a) * (256 - w) + channels(b) * w >> 8).all()
     assert (found[0] == channels(a)[0]).all() and (found[-1] == channels(b)[-1]).all()
+
+
+def test_a_mixed_color_is_not_put_together_before_it_is_mixed_again(files):
+    """Its channels go from one call to the next as they are."""
+    text = """#include <texture.pcc>
+    kernel void test(global u32 *a, global u32 *out, q16 w) {
+        u32 b = mix_colors(a[column], a[column + 1], w);
+        out[column] = %s;
+    }"""
+    once, twice = (
+        [load_isa().decode(word).name for word in words(files(main=text % last))]
+        for last in ("b", "mix_colors(b, 0xFF336699, w)")
+    )
+    assert once.count("OR") == twice.count("OR") == 1
+    assert once.count("SHR") == twice.count("SHR") == 2  # one for each pixel that was loaded
 
 
 def test_textures():
