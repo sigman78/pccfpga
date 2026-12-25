@@ -23,7 +23,7 @@ first two.
   `histogram` took the same cycles with one and with two cores. The other programs were not measured.
 - **Nothing else changed** in the 34 compiled examples: 29 words had the two fields exchanged, and all others were equal.
 
-**Two more changes wait for the same measurements.** They came up with arrays that have rows (DEC-109):
+**Two more changes wait for the same measurements.** They came up with arrays that have rows (DEC-110):
 
 - **Compute rows always in `i32`** (`Checker.flat` in `lang/check.py`). Now they have the type of the index, so an equal
   product may be there twice. `join` and the kernel `trace` of `spectral` get one instruction shorter.

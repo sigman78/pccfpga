@@ -1,6 +1,6 @@
 # Proposal: Indexes that cannot change places
 
-Issue: ISS-059.
+Issue: ISS-060.
 Status: proposed. Nothing here is built. The user prefers `[y, x]` to `[y][x]`, and calls names for dimensions a band-aid.
 
 **Goal:** nobody has to remember in which order an array wants its indexes.
@@ -14,7 +14,7 @@ Status: proposed. Nothing here is built. The user prefers `[y, x]` to `[y][x]`, 
 | - | Names for dimensions: `image[y: top, x: left]` | **No** (section 5) |
 
 ## 2. The problem
-Arrays with rows (DEC-109) put two or three numbers next to each other. All have the same type, so the compiler accepts them
+Arrays with rows (DEC-110) put two or three numbers next to each other. All have the same type, so the compiler accepts them
 in any order. In the kernels of `stress/` and `examples/`, 167 accesses have more than one index:
 
 | What the indexes are | Accesses | Example |
@@ -62,7 +62,7 @@ kernel void feedback(global u32 before[ivec2(size, size)], global u32 after[ivec
 - **`thread_pixel`** or a similar name could be the position inside of a workgroup, for the tiles of `raster` and `mesh`.
 - **With records,** `light[pixel].blue` replaces `light[row][column][1]`.
 - **It should cost nothing.** A vector is only a name for its parts in the compiler. The programs must keep their words, as
-  in DEC-109.
+  in DEC-110.
 
 **What is left:** `ivec2(top, left)` is still possible. But a kernel makes a position once and uses it many times, always in
 the order that vectors have everywhere. A matrix is no image, so `matmul` keeps `a[row, i]`. So do lists, such as
