@@ -70,4 +70,4 @@ The Rev 0.1 review items A1–D3 were closed as DEC-001 to DEC-026.
 | **ISS-048** | Stores that wait for the write port | DEC-088 |
 | **ISS-049** | Atomic additions that overlap | DEC-092 |
 | **ISS-054** | Version 2 of the ISA | DEC-094 to DEC-100. `docs/proposals/ISS-054-isa-v2.md` compares it with version 1 |
-| **ISS-060** | Indexes that change places | DEC-111 to DEC-113 |
+| **ISS-062** | Indexes that change places | DEC-111 to DEC-113 |

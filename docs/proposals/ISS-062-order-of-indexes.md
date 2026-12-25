@@ -1,6 +1,6 @@
 # Proposal: Indexes that cannot change places
 
-Issue: ISS-060.
+Issue: ISS-062.
 Status: all three steps are built (DEC-111, DEC-112, DEC-113).
 The user prefers `[y, x]` to `[y][x]`, and calls names for dimensions a band-aid.
 

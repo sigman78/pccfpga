@@ -31,7 +31,7 @@ first two.
 **Three saved results are already out of date.** `stress/raster.pcc` and `spectral` have other instructions since DEC-111, and
 `particles` since DEC-113, and
 `test_the_baseline_is_current` does not look at them. The user decided on 2026-12-25 to measure once, when the changes of
-ISS-057 and ISS-060 are done. The board then needs a bitstream with 75 MHz (`just bitstream --mhz 75`), like the baseline.
+ISS-057 and ISS-062 are done. The board then needs a bitstream with 75 MHz (`just bitstream --mhz 75`), like the baseline.
 
 ## 4. What it costs
 Saved measurements belong to a hash of the words of a program (`tools/measure.py`). These five get another one:
