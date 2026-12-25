@@ -306,13 +306,13 @@ f16 exposed(f16 light, f16 line) {
 
 // Turns the film into an image, with the outlines of all shapes, and lets the film fade. `unit` is
 // the size of a pixel in the world.
-kernel void show(global Light film[_, width], global u32 image[_, width],
+kernel void show(global Light film[ivec2(width, _)], global u32 image[ivec2(width, _)],
                  global Shape shapes[count], global u32 kinds[count],
                  i32 count, i32 width, q24 unit, q16 exposure, u32 fade, u32 seed) {
     i32 i = row * width + column;
-    u32 first = film[row, column].x;
-    u32 second = film[row, column].y;
-    u32 third = film[row, column].z;
+    u32 first = film[pixel].x;
+    u32 second = film[pixel].y;
+    u32 third = film[pixel].z;
     f16 a = f16(q16.mul.rnd(q24.bits(first), exposure));
     f16 b = f16(q16.mul.rnd(q24.bits(second), exposure));
     f16 c = f16(q16.mul.rnd(q24.bits(third), exposure));
@@ -340,10 +340,10 @@ kernel void show(global Light film[_, width], global u32 image[_, width],
     f16 red = fma(a, 3.2406, fma(b, -1.5372, c * -0.4986));
     f16 green = fma(a, -0.9689, fma(b, 1.8758, c * 0.0415));
     f16 blue = fma(a, 0.0557, fma(b, -0.204, c * 1.057));
-    image[row, column] = rgb8(exposed(red, line), exposed(green, line), exposed(blue, line));
+    image[pixel] = rgb8(exposed(red, line), exposed(green, line), exposed(blue, line));
 
     u32 chance = mixed(u32(i) ^ mixed(seed));
-    film[row, column].x = faded(first, fade, chance);
-    film[row, column].y = faded(second, fade, chance >> 8);
-    film[row, column].z = faded(third, fade, chance >> 16);
+    film[pixel].x = faded(first, fade, chance);
+    film[pixel].y = faded(second, fade, chance >> 8);
+    film[pixel].z = faded(third, fade, chance >> 16);
 }

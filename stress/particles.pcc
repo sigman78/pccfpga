@@ -75,8 +75,8 @@ kernel void move(global Point position[], global Speed speed[], global f16 inver
 
 // Adds the light of each particle to the four pixels around it. Any number of particles may meet in
 // a pixel.
-kernel void splat(global Point position[], global Speed speed[], global Light light[],
-                  i32 width) {
+kernel void splat(global Point position[], global Speed speed[],
+                  global Light light[ivec2(width, _)], i32 width) {
     i32 i = column;
     q16 x = position[i].x - 0.5;
     q16 y = position[i].y - 0.5;
@@ -88,12 +88,12 @@ kernel void splat(global Point position[], global Speed speed[], global Light li
     u32 blue = 60 - heat;
     u32 right = u32.bits(x) >> 12 & 15;  // sixteenths of the light
     u32 lower = u32.bits(y) >> 12 & 15;
-    i32 corner = i32(y) * width + i32(x);
+    ivec2 corner = ivec2(i32(x), i32(y));
     for (i32 n = 0; n < 4; n++) {
         u32 part = ((n & 1) != 0 ? right : 16 - right) * ((n & 2) != 0 ? lower : 16 - lower);
-        i32 at = corner + (n & 1) + (n >> 1) * width;
-        atomic_add(light[at].red_green, (red * part >> 4) + ((green * part >> 4) << 16));
-        atomic_add(light[at].blue, blue * part >> 4);
+        ivec2 p = corner + ivec2(n & 1, n >> 1);
+        atomic_add(light[p].red_green, (red * part >> 4) + ((green * part >> 4) << 16));
+        atomic_add(light[p].blue, blue * part >> 4);
     }
 }
 
@@ -106,13 +106,13 @@ f16 exposed(u32 light, uniform f16 darkest) {
 u32 faded(u32 light) { return min(light * 7 >> 3, 40000); }
 
 // Turns light into colors, marks the centers, and lets the light fade, which leaves trails.
-kernel void show(global Light light[_, width], global u32 image[_, width],
+kernel void show(global Light light[ivec2(width, _)], global u32 image[ivec2(width, _)],
                  global Point center[centers], global f16 strength[centers], i32 centers,
                  i32 width) {
-    u32 first = light[row, column].red_green;
+    u32 first = light[pixel].red_green;
     u32 red = first & 0xFFFF;
     u32 green = first >> 16;
-    u32 blue = light[row, column].blue;
+    u32 blue = light[pixel].blue;
     u32 color = rgb8(exposed(red, 0.03), exposed(green, 0.03), exposed(blue, 0.08));
     for (i32 n = 0; n < centers; n++) {
         uniform q16 center_x = center[n].x;
@@ -120,7 +120,7 @@ kernel void show(global Light light[_, width], global u32 image[_, width],
         i32 away = max(abs(i32(center_x) - column), abs(i32(center_y) - row));
         if (away == 1) color = strength[n] > 0.0 ? ATTRACTS : REPELS;  // a small ring
     }
-    image[row, column] = color;
-    light[row, column].red_green = faded(red) | faded(green) << 16;
-    light[row, column].blue = faded(blue);
+    image[pixel] = color;
+    light[pixel].red_green = faded(red) | faded(green) << 16;
+    light[pixel].blue = faded(blue);
 }

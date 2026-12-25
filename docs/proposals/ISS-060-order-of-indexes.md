@@ -1,7 +1,7 @@
 # Proposal: Indexes that cannot change places
 
 Issue: ISS-060.
-Status: steps 1 and 2 are built (DEC-111, DEC-112), and step 3 is decided (section 7).
+Status: all three steps are built (DEC-111, DEC-112, DEC-113).
 The user prefers `[y, x]` to `[y][x]`, and calls names for dimensions a band-aid.
 
 **Goal:** nobody has to remember in which order an array wants its indexes.
@@ -92,4 +92,4 @@ By the user, on 2026-12-25:
 1. **The type is `ivec2`.**
 2. **An array of positions accepts only positions.** `[y, x]` is an error there.
 
-They move to `docs/decisions.md` when they are built.
+Both are now a part of DEC-113.

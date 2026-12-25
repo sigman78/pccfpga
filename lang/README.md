@@ -67,10 +67,11 @@ kernel void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
 | :--- | :--- |
 | `column`, `row` | Position of the thread in the whole grid |
 | `thread_x`, `thread_y`, `thread` | Position in its workgroup, and its number there |
+| `pixel`, `thread_pixel` | `ivec2(column, row)` and `ivec2(thread_x, thread_y)` |
 | `workgroup_x`, `workgroup_y` | Position of the workgroup in the grid |
 | `workgroup_width`, `workgroup_height` | Size of a workgroup in threads |
 
-All of them are `i32`. Python launches a kernel like one written by hand:
+All others are `i32`. Python launches a kernel like one written by hand:
 
 ```python
 count = CompiledKernel.load(Path("stress/histogram.pcc"), "count")
@@ -79,23 +80,38 @@ host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 
 ### Lengths and rows
 ```c
-kernel void blur(global u32 before[height, width], global u32 after[height, width],
-                 global q16 weights[5], global u16 list[], i32 width, i32 height)
+kernel void multiply(global q24 a[rows, columns], global q16 b[_, columns], global u16 list[],
+                     global q16 weights[5], i32 rows, i32 columns)
 ```
 
 - **The lengths stand in the declaration.** Each is an expression of constants and of any parameters of the same function,
   with the values that they have at its start. It cannot read memory.
-- **`[]` is an unknown length,** and `[_, width]` an unknown number of rows. Only the first length can be unknown, because
+- **`[]` is an unknown length,** and `[_, columns]` an unknown number of rows. Only the first length can be unknown, because
   the others say where a row starts.
-- **`a[y, x]` is an element,** and the compiler computes `y * width + x`. That costs no more than by hand: rows next to each
+- **`a[y, x]` is an element,** and the compiler computes `y * columns + x`. That costs no more than by hand: rows next to each
   other share the product. `a[y]` is a row. It can be passed to a function that takes an array with one length less.
 - **`a.length`** is the first length, and `a[0].length` that of a row.
 - **A declared length is a promise of the host.** Nothing compares it with the buffer. An index that is a number,
   or a constant without a type, must not be negative, and must fit if the length is constant too. All others are not
-  checked, so `a[y, width]` is the start of the next row.
+  checked, so `a[y, columns]` is the start of the next row.
 - **A function may declare lengths too.** The lengths of rows must be those of the array that it gets, and so must the
   length of a single row. For a whole array, only two constants are compared. Then the function goes on with its own.
 - **`global T *name`** is an older form of `global T name[]`. It will go away (ISS-057).
+
+### Images
+```c
+kernel void smooth(global u32 before[ivec2(width, height)], global u32 after[ivec2(width, _)],
+                   i32 width, i32 height) {
+    ivec2 right = min(pixel + ivec2(1, 0), ivec2(width, height) - 1);
+    after[pixel] = before[pixel] / 2 + before[right] / 2;
+}
+```
+
+- **An array with `[ivec2(width, height)]`** takes a position and nothing else: `image[p]`. So nobody has to know the order of
+  its indexes, and `image[y, x]` is an error. `x` comes first, as in all vectors.
+- **An unknown height** is `_`. The width must be known.
+- **In memory** it is the same as `[height, width]`. In Python, the array is `image[y, x]`.
+- **Lists and matrices** keep numbers, with the outer one first: `bins[bin, n]` and `matrix[row, column]`.
 
 ### Records
 ```c
@@ -135,7 +151,7 @@ condition, and `c ? 1 : 0` for a number.
 | `uniform f16 a = ...;` | A promise that `a` is the same for 8 neighboring pixels. The compiler checks it. Without `uniform`, it finds out by itself |
 
 ## Vectors
-`vec2`, `vec3` and `vec4` hold 2 to 4 `f16`:
+`vec2`, `vec3` and `vec4` hold 2 to 4 `f16`, and `ivec2` holds 2 `i32`:
 
 ```c
 vec3 normal = normalize(from - center);
@@ -147,6 +163,8 @@ color.r += 0.5;
 - **Make one** with `vec3(x, y, 1.0)`, `vec3(a.xy, 1.0)`, or `vec3(0.0)` for the same number three times.
 - **Elements** are `.xyzw` or `.rgba`, one or more in any order. An assignment can change some of them.
 - **`+ - * /` and the functions for `f16`** work on each element. A single number goes with every element: `v * 2.0`.
+- **`ivec2`** holds two `i32`, for positions. It has `.x` and `.y`, and works with the operators and functions for `i32`:
+  `clamp(p + ivec2(1, 0), 0, 63)`. There is no comparison of whole vectors.
 - **They cost nothing.** Each element is a value of its own, and those that nobody reads are not computed.
 
 ## Control flow

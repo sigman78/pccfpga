@@ -343,6 +343,84 @@ def test_arrays_with_rows():
     assert output(body, data, data, parameters=parameters, before=before) == wanted
 
 
+def test_an_image_takes_a_position():
+    """`x` comes first in the kernel, and last in Python."""
+    data = np.arange(20 * 32, dtype=np.uint32) * 7919
+    before = """
+        const SIZE = ivec2(32, 20);
+        u32 at(global u32 image[ivec2(32, _)], ivec2 p) { return image[p]; }
+        ivec2 turned(ivec2 p) { return p.yx; }
+        struct Tile { u32 kind; u32 colors[ivec2(3, 2)]; };"""
+    body = """
+        shared u32 mine[ivec2(8, 2)];
+        mine[thread_pixel] = u32(thread_x * 10 + thread_y);
+        barrier();
+        ivec2 p = pixel;
+        ivec2 q = min(p + ivec2(1, 2), ivec2(9, 7));
+        p.x += 3;
+        ivec2 step = i > 9 ? ivec2(1, 0) : ivec2(0, 1);
+        for (i32 n = 0; n < 11; n++) q += step;
+        u32 total = a[p] ^ at(a, q) ^ a[turned(pixel)] ^ a[(p & 3) * 2 - ivec2(0, p.y & 1)];
+        out[i] = total + mine[ivec2(7, 1) - thread_pixel] + tiles[thread_y].colors[ivec2(2, 1)];"""
+    parameters = ", global u32 a[ivec2(SIZE.x, SIZE.y)], global Tile tiles[]"
+    a, wanted = data.reshape(20, 32), []
+    tiles = np.arange(14, dtype=np.uint32) * 1000
+    for i in range(THREADS):
+        group, thread = i // 16, i % 16
+        thread_x, thread_y = thread % 8, thread // 8
+        x, y = group % 2 * 8 + thread_x, group // 2 * 2 + thread_y
+        qx, qy = min(x + 1, 9), min(y + 2, 7)
+        qx, qy = (qx + 11, qy) if i > 9 else (qx, qy + 11)
+        px = x + 3
+        total = a[y, px] ^ a[qy, qx] ^ a[x, y] ^ a[(y & 3) * 2 - (y & 1), (px & 3) * 2]
+        total = int(total) + (7 - thread_x) * 10 + 1 - thread_y + int(tiles[7 * thread_y + 6])
+        wanted.append(total & 0xFFFFFFFF)
+    assert (BLOCK, GRID) == ((8, 2), (2, 2))
+    assert output(body, data, tiles, parameters=parameters, before=before) == wanted
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ("a[1, 2] = 1;", "this array takes a position, such as [ivec2(x, y)]"),
+        ("a[1] = 1;", "this array takes a position, such as [ivec2(x, y)]"),
+        ("a[vec2(1.0, 2.0)] = 1;", "this array takes a position"),
+        ("out[pixel] = 1;", "an index must be u32 or i32, not ivec2"),
+        ("a = 1;", "an array cannot be changed"),
+        ("u32 b = a;", "take an element, such as [ivec2(x, y)]"),
+        ("i32 n = a.length;", "has a width and a height, no length"),
+        ("take(a);", "`rows` must be global u32 [_, _] but is global u32 [ivec2]"),
+        ("show(rows);", "`image` must be global u32 [ivec2] but is global u32 [_, _]"),
+        ("wide(a);", "`image` needs the width 9, but this array has 8"),
+        ("show(a);", None),
+        ("ivec2 p = vec2(1.0, 2.0);", "must be ivec2 but is vec2"),
+        ("ivec2 p = 1;", "must be ivec2 but is a number; write ivec2(...)"),
+        ("ivec2 p = ivec2(1.5, 0);", "1.5 is not an integer"),
+        ("ivec2 p = ivec2(column, 1.0_f16);", "must be i32 but is f16"),
+        ("ivec2 p = ivec2(1, 2, 3);", "ivec2 needs 2 numbers, not 3"),
+        ("ivec2 p = pixel; p.z = 1;", "an ivec2 has only 2 elements"),
+        ("ivec2 p = pixel; vec3 b = p.xyx;", "an ivec2 has only 2 elements"),
+        ("vec2 b = vec2(1.0, 2.0) + pixel;", "needs one type on both sides, not f16 and i32"),
+        ("f16 b = length(vec2(1.0) * 1.0) + dot(pixel, pixel);", "needs a vector of f16"),
+        ("if (pixel == pixel) out[0] = 1;", "needs numbers, not ivec2; compare the elements"),
+        ("shared u32 b[ivec2(4, _)];", "the size must be a constant integer"),
+        ("shared u32 b[ivec2(_, 4)];", "only the height may be unknown"),
+        ("shared u32 b[ivec2(4, 4)][2];", "share one pair of brackets: [ivec2(width, height)]"),
+        ("pixel = ivec2(0, 0);", "expected a statement"),
+    ],
+)
+def test_mistakes_with_positions(body, message):
+    before = """
+        void take(global u32 rows[_, 8]) { rows[0, 0] = 1; }
+        void show(global u32 image[ivec2(8, _)]) { image[ivec2(0, 0)] = 1; }
+        void wide(global u32 image[ivec2(9, _)]) { image[ivec2(0, 0)] = 1; }"""
+    parameters = "global u32 out[], global u32 a[ivec2(8, 4)], global u32 rows[4, 8]"
+    if message is None:
+        kernel(body, parameters, before).program()
+    else:
+        assert message in error(body, parameters, before)
+
+
 def test_rows_cost_the_same_as_by_hand():
     def names(body: str, parameters: str) -> list[str]:
         parameters = f"global u32 *out, {parameters}, i32 width"
@@ -744,6 +822,11 @@ class RandomKernel(RandomVectors):
             edge = rng.choice([f"({other} & 3)", "(i & 3)", "1", "3"])
             field = rng.choice([f"edges[{edge}].a", f"edges[{edge}].b[{k} & 1]", "color", "kind"])
             return f"shapes[{row}].{field}"
+        if self.shaped and rng.random() < 0.3:
+            x = rng.choice([k, "thread_x", f"({k} - 1 + 1)", "2"])
+            y = rng.choice([other, f"({other} + 1)", "thread_y", f"({n} >> 1)"])
+            by = rng.choice(["ivec2(1, 0)", f"ivec2({n & 7}, {k})", "thread_pixel", "ivec2(0, 2)"])
+            return rng.choice([f"picture[ivec2({x}, {y})]", f"picture[ivec2({x}, {y}) + {by}]"])
         if self.shaped and rng.random() < 0.7:
             row = rng.choice(
                 [k, f"({k} + {n & 7})", f"(thread_y + {n & 7})", f"({n + 20} - {k})", "2"]
@@ -863,8 +946,8 @@ def check_random(seed: int) -> None:
         random.shaped = True
         parameters = parameters.replace("*mine", "mine[64, 4]").replace("*wide", "wide[_, 64]")
         parameters += ", global u32 grid[_, workgroup_width + 1], global u32 table[64, 5]"
-        parameters += ", global Shape shapes[]"
-        arrays += [data[::-1].copy(), data ^ 99, data + 1]
+        parameters += ", global Shape shapes[], global u32 picture[ivec2(workgroup_width + 5, _)]"
+        arrays += [data[::-1].copy(), data ^ 99, data + 1, data * 3]
     before = """
         struct Edge { u32 a; u16 b[2]; };
         struct Shape { u8 kind; Edge edges[4]; u32 color; };"""

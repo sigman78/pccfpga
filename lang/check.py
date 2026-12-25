@@ -28,6 +28,7 @@ from lang.ir import (
 )
 from lang.source import CompileError, Position, Source
 from lang.syntax import (
+    POSITION,
     VECTORS,
     Assign,
     Binary,
@@ -71,7 +72,8 @@ class Local:
     @classmethod
     def new(cls, name: str, type_: str, uniform: bool) -> "Local":
         count = VECTORS.get(type_, 0)
-        parts = tuple(cls(f"{name}.{'xyzw'[n]}", "f16", uniform) for n in range(count))
+        element = "i32" if type_ == POSITION else "f16"
+        parts = tuple(cls(f"{name}.{'xyzw'[n]}", element, uniform) for n in range(count))
         return cls(name, type_, uniform, parts=parts)
 
     @property
@@ -128,12 +130,17 @@ class Either:
 
 @dataclass(frozen=True)
 class Vector:
-    """2 to 4 values of the type f16. It exists only here: every element is a value of its own."""
+    """2 to 4 values of the type f16, or 2 of the type i32.
+
+    It exists only here: every element is a value of its own.
+    """
 
     values: tuple[Value, ...]
 
     @property
     def type(self) -> str:
+        if self.values[0].type == "i32":
+            return POSITION
         return f"vec{len(self.values)}"
 
 
@@ -153,17 +160,19 @@ class Buffer:
     lengths: tuple["Value | Fraction | None", ...] = (None,)  # None is unknown
     row: "Value | Fraction | None" = None
     outer: tuple[tuple[Value, int], ...] = ()
+    image: bool = False  # takes a position in place of two indexes
 
     @property
     def type(self) -> str:
-        return syntax.place_type(self.space, self.element, len(self.lengths))
+        return syntax.place_type(self.space, self.element, len(self.lengths), self.image)
 
 
 @dataclass(frozen=True)
 class Record:
     """Where the fields of a `struct` are, in bytes, and what they hold."""
 
-    fields: dict[str, tuple[int, str, tuple[Fraction, ...]]]  # offset, element and lengths
+    # The offset, the element, the lengths, and whether it is an image
+    fields: dict[str, tuple[int, str, tuple[Fraction, ...], bool]]
     size: int
     align: int
 
@@ -432,7 +441,7 @@ class Checker:
             size, align = self.size(field.type, field.at)
             lengths = tuple(self.constant_length(n, field.at) for n in field.lengths)
             offset = -(-end // align) * align
-            fields[field.name] = offset, field.type, lengths
+            fields[field.name] = offset, field.type, lengths, field.image
             end, most = offset + size * int(prod(lengths)), max(most, align)
         if not fields:
             raise self.error(f"`{name}` has no fields", self.structs[name].at)
@@ -463,7 +472,7 @@ class Checker:
             known = ", ".join(fields)
             message = f"a `{record.element}` has no field `{node.name}`, but: {known}"
             raise self.error(message, node.at)
-        offset, element, lengths = fields[node.name]
+        offset, element, lengths, image = fields[node.name]
         size, _ = self.size(record.element, node.at)
         outer = record.outer
         if isinstance(record.row, Fraction):
@@ -477,10 +486,13 @@ class Checker:
             lengths=lengths,
             row=None,
             outer=outer,
+            image=image,
         )
 
     def part_of(self, place: Buffer) -> str:
         """What to write in place of a whole array or record."""
+        if place.image:
+            return f"take an element, such as [{POSITION}(x, y)]"
         if place.lengths:
             more = place.row is not None or len(place.lengths) > 1
             return "take an element, such as " + ("[y, x]" if more else "[0]")
@@ -510,6 +522,14 @@ class Checker:
         if not isinstance(array, Buffer):
             raise self.error("only an array has elements in [ ]", node.at)
         index = self.expression(node.index)
+        if array.image:
+            if not isinstance(index, Vector) or index.type != POSITION:
+                message = f"this array takes a position, such as [{POSITION}(x, y)]"
+                raise self.error(message, node.index.at)
+            self.graph.at = node.at
+            x, y = index.values
+            element = self.flat(y, array.lengths[1], x, node.at)
+            return replace(array, lengths=(), row=element, image=False)
         self.inside(index, array.lengths[0], node.index.at)
         if isinstance(index, Exact):
             value = self.typed(index, "i32", node.index.at, "an index")
@@ -573,6 +593,8 @@ class Checker:
         return element, g.binary("SHL", g.bits(index, "u32"), g.constant("u32", shift))
 
     def length(self, array: Buffer, at: Position) -> Result:
+        if array.image:
+            raise self.error("an array of positions has a width and a height, no length", at)
         if array.lengths[0] is None:
             raise self.error("nothing says how long this array is; write it in its [ ]", at)
         return array.lengths[0]
@@ -595,9 +617,10 @@ class Checker:
             if known is not None and (exact or strict) and not _same_length(value, known):
                 wanted = f"{value}" if isinstance(value, Fraction) else "that it declares"
                 found = f"{known}" if isinstance(known, Fraction) else "another one"
-                what = "the rows of this array have" if n else "this array has"
+                what = "the rows of this array have" if n and not p.image else "this array has"
+                kind = ("width" if n else "height") if p.image else "length"
                 raise self.error(
-                    f"`{p.name}` needs the length {wanted}, but {what} {found}", node.at
+                    f"`{p.name}` needs the {kind} {wanted}, but {what} {found}", node.at
                 )
             lengths.append(value)
         return replace(array, lengths=tuple(lengths))
@@ -671,7 +694,9 @@ class Checker:
                 raise self.error("the size must be a constant integer above 0", at)
             lengths.append(value)
         base = self.graph.constant("u32", 0)
-        buffer = Buffer("shared", node.element, base, self.shared_bytes, tuple(lengths))
+        buffer = Buffer(
+            "shared", node.element, base, self.shared_bytes, tuple(lengths), image=node.image
+        )
         self.shared_bytes += int(prod(lengths)) * self.size(node.element, node.at)[0] + 3 & ~3
         self.names[-1][node.name] = Local(node.name, buffer.type, False, buffer)
 
@@ -704,7 +729,7 @@ class Checker:
         """Of a vector. Also a field of a record, or the length of an array."""
         local = self.find(node.value.name) if isinstance(node.value, Name) else None
         if local and local.parts and not self.finding:  # the other elements may have no value yet
-            self.count_elements(node, len(local.parts))
+            self.count_elements(node, local.type)
             values = [local.parts[n].value for n in node.which]
             if None in values:
                 name = local.parts[node.which[values.index(None)]].name
@@ -723,16 +748,20 @@ class Checker:
                 raise self.error(message, node.at)
             if not isinstance(whole, Vector):
                 raise self.error("only a vector has elements", node.at)
-            self.count_elements(node, len(whole.values))
+            self.count_elements(node, whole.type)
             values = [whole.values[n] for n in node.which]
+        if len(values) > 2 and values[0].type == "i32":
+            raise self.error(f"an {POSITION} has only 2 elements", node.at)
         return values[0] if len(values) == 1 else Vector(tuple(values))
 
-    def count_elements(self, node: syntax.Elements, count: int) -> None:
+    def count_elements(self, node: syntax.Elements, type_: str) -> None:
         if not node.which:
             message = f"`.{node.name}` are no elements; write such as .x, .xy or .rgb"
             raise self.error(message, node.at)
-        if max(node.which) >= count:
-            raise self.error(f"a vec{count} has only {count} elements", node.at)
+        if max(node.which) >= VECTORS[type_]:
+            article = "an" if type_ == POSITION else "a"
+            message = f"{article} {type_} has only {VECTORS[type_]} elements"
+            raise self.error(message, node.at)
 
     def unary(self, node: Unary) -> Result:
         inner = node.value
@@ -790,8 +819,8 @@ class Checker:
             if isinstance(side, Value) and side.type == "bool":
                 raise self.error(f"`{op}` needs numbers, not bool", at)
         if isinstance(left, Vector) or isinstance(right, Vector):
-            if op not in "+-*/":
-                kind = (left if isinstance(left, Vector) else right).type
+            kind = (left if isinstance(left, Vector) else right).type
+            if op not in "+-*/" and kind != POSITION:
                 raise self.error(f"`{op}` needs integers, not {kind}", at)
             pairs = self.each(op, [left, right], at)
             return Vector(tuple(self.arithmetic(node, *both) for both in pairs))
@@ -986,12 +1015,13 @@ class Checker:
     def vector(self, node: Call) -> Vector:
         """`vec3(a, b, c)`, `vec3(a.xy, b)`, or `vec3(a)` with the same number three times."""
         count, values = VECTORS[node.name], []
+        type_ = "i32" if node.name == POSITION else "f16"
         for argument in node.arguments:
             value = self.expression(argument)
             if isinstance(value, Vector):
-                values += value.values
+                values += [self.typed(v, type_, argument.at) for v in value.values]
             else:
-                values.append(self.typed(value, "f16", argument.at))
+                values.append(self.typed(value, type_, argument.at))
         if len(values) == 1 and len(node.arguments) == 1:
             values *= count
         if len(values) != count:
@@ -1352,12 +1382,14 @@ class Checker:
             return
         if not local.parts:
             raise self.error("only a vector has elements", node.at)
-        self.count_elements(node.elements, len(local.parts))
+        self.count_elements(node.elements, local.type)
         which = node.elements.which
         if len(set(which)) < len(which):
             raise self.error("an element can only be changed once", node.elements.at)
         parts = [local.parts[n] for n in which]
-        type_ = "f16" if len(parts) == 1 else f"vec{len(parts)}"
+        type_ = parts[0].type
+        if len(parts) > 1:
+            type_ = POSITION if type_ == "i32" else f"vec{len(parts)}"
         value = self.typed(value, type_, at, "this")
         for part, element in zip(parts, getattr(value, "values", (value,)), strict=True):
             self.change(part, element, at)
@@ -1437,7 +1469,8 @@ class Checker:
                         base = self.graph.argument(4 * n, "u32", False)
                         some = self.graph.argument(4 * n + 1, "i32", False)  # for `.length`
                         lengths = [None if length else some for length in p.lengths]
-                        values.append(Buffer(space, element, base, lengths=tuple(lengths)))
+                        array = Buffer(space, element, base, lengths=tuple(lengths), image=p.image)
+                        values.append(array)
                         continue
                     parts = [
                         self.graph.argument(4 * n + k, part.type, not p.uniform)
@@ -1572,6 +1605,8 @@ def _dot(c: Checker, node: Call, values: list[Result]) -> Value:
     for v, argument in zip(values, node.arguments, strict=True):
         if not isinstance(v, Vector):
             raise c.error(f"`{node.name}` needs a vector", argument.at)
+        if v.type == POSITION:
+            raise c.error(f"`{node.name}` needs a vector of f16, not {POSITION}", argument.at)
     products = [c.multiply(a, b, "f16") for a, b in c.each(node.name, values, node.at)]
     total = products[0]
     for n, product in enumerate(products[1:]):

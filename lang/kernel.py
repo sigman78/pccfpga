@@ -6,13 +6,13 @@ from functools import cached_property
 from pathlib import Path
 
 from lang.build import COSTS, finish, make
-from lang.check import Buffer, Checker, Result
+from lang.check import Buffer, Checker, Result, Vector
 from lang.emit import Places
 from lang.include import read, whole
 from lang.ir import Block, Graph, Machine, interpret
 from lang.shader import prelude
 from lang.source import CompileError, Position, Source
-from lang.syntax import Function, Module, parse
+from lang.syntax import VECTORS, Function, Module, parse
 from sim.asm import Program
 from sim.memory import Memory
 
@@ -73,12 +73,16 @@ class CompiledKernel:
             return g.binary("ADD", start, special(f"tid_{axis}"), products=(True, False))
 
         warp = g.binary("SHL", g.special("sr_warp_id"), g.constant("u32", 3))
+        column, row = position("x"), position("y")
+        thread_x, thread_y = special("tid_x"), special("tid_y")
         built_in: dict[str, Result] = {
-            "column": position("x"),
-            "row": position("y"),
+            "column": column,
+            "row": row,
+            "pixel": Vector((column, row)),
             "thread": g.binary("ADD", g.bits(warp, "i32"), special("lane_id")),
-            "thread_x": special("tid_x"),
-            "thread_y": special("tid_y"),
+            "thread_x": thread_x,
+            "thread_y": thread_y,
+            "thread_pixel": Vector((thread_x, thread_y)),
             "workgroup_x": special("bid_x"),
             "workgroup_y": special("bid_y"),
             "workgroup_width": special("bdim_x"),
@@ -90,11 +94,12 @@ class CompiledKernel:
         values: list[Result] = []
         for n, p in enumerate(entry.parameters):
             space, *rest = p.type.split()
-            if space == "shared" or p.type in ("vec2", "vec3", "vec4"):
+            if space == "shared" or p.type in VECTORS:
                 raise CompileError(f"the host cannot pass a {p.type}", p.at)
             if rest:
                 lengths = (None,) * len(p.lengths)  # the kernel itself says what they are
-                values.append(Buffer(space, rest[0], g.word(n, "u32"), lengths=lengths))
+                base = g.word(n, "u32")
+                values.append(Buffer(space, rest[0], base, lengths=lengths, image=p.image))
             elif p.type == "bool":
                 values.append(g.compare("ne", g.word(n, "u32"), g.constant("u32", 0)))
             else:

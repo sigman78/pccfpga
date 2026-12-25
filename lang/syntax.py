@@ -7,7 +7,8 @@ from fractions import Fraction
 from lang.source import CompileError, Position, Source
 
 TYPES = ("u32", "i32", "q16", "q24", "f16")  # also what a number can end with
-VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4}  # and how many f16 they have
+POSITION = "ivec2"  # the type that finds an element of an image
+VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4, POSITION: 2}  # and how many elements they have
 SMALL = ("u8", "i8", "u16", "i16")  # elements of an array only
 SPACES = ("global", "shared")
 FLOW = {"if", "else", "for", "while", "do", "break", "continue", "return"}
@@ -153,6 +154,7 @@ class Variable:
     name: str
     value: Expression | None = None
     lengths: Lengths = ()  # of an array, whose type is such as `global u32 [_, _]`
+    image: bool = False  # an array that takes a position, `global u32 [ivec2]`
 
 
 @dataclass(frozen=True)
@@ -193,6 +195,7 @@ class Array:
     element: str
     name: str
     lengths: Lengths
+    image: bool = False
 
 
 @dataclass(frozen=True)
@@ -246,6 +249,7 @@ class Field:
     type: str
     name: str
     lengths: Lengths
+    image: bool = False
 
 
 @dataclass(frozen=True)
@@ -285,8 +289,10 @@ class Module:
     structs: tuple[Struct, ...] = ()
 
 
-def place_type(space: str, element: str, lengths: int) -> str:
-    """The name of a type in memory: `global Edge`, `global u32 []` or `global u32 [_, _]`."""
+def place_type(space: str, element: str, lengths: int, image: bool) -> str:
+    """The name of a type in memory: `global Edge`, or `global u32` with [], [_, _] or [ivec2]."""
+    if image:
+        return f"{space} {element} [{POSITION}]"
     brackets = f" [{', '.join('_' * lengths)}]" if lengths > 1 else " []" * lengths
     return f"{space} {element}{brackets}"
 
@@ -371,16 +377,20 @@ class Parser:
         element, pointer = self.element(), self.accept("*")
         name = self.name("a name")
         single = element not in (*TYPES, *SMALL) and self.next.text != "["  # one record
-        lengths = (None,) if pointer else () if single else self.lengths()
-        kind = place_type(space.text, element, len(lengths))
-        return Variable(name.at, uniform, kind, name.text, lengths=lengths)
+        lengths, image = ((None,) if pointer else ()), False
+        if not pointer and not single:
+            lengths, image = self.lengths()
+        kind = place_type(space.text, element, len(lengths), image)
+        return Variable(name.at, uniform, kind, name.text, None, lengths, image)
 
-    def lengths(self) -> Lengths:
-        """`[]`, `[count]`, `[_, width]` and so on."""
+    def lengths(self) -> tuple[Lengths, bool]:
+        """`[]`, `[count]`, `[_, width]` and so on, and whether it is `[ivec2(width, height)]`."""
         self.expect("[")
         if self.accept("]"):
             self.no_more_brackets("[_, width]")
-            return (None,)
+            return (None,), False
+        if self.accept(POSITION):
+            return self.image_lengths(), True
         first = self.accept("_")
         found = [None if first else self.expression()]
         if first and self.next.text == "]":
@@ -391,7 +401,20 @@ class Parser:
             found.append(self.expression())
         self.expect("]")
         self.no_more_brackets("[height, width]")
-        return tuple(found)
+        return tuple(found), False
+
+    def image_lengths(self) -> Lengths:
+        """What follows `[ivec2`. The height comes first in the result, as rows do."""
+        self.expect("(")
+        if self.next.text == "_":
+            raise CompileError("only the height may be unknown", self.next.at)
+        width = self.expression()
+        self.expect(",")
+        height = None if self.accept("_") else self.expression()
+        self.expect(")")
+        self.expect("]")
+        self.no_more_brackets("[ivec2(width, height)]")
+        return height, width
 
     def no_more_brackets(self, form: str) -> None:
         if self.next.text == "[":
@@ -439,8 +462,8 @@ class Parser:
             kind = self.element()
             while True:
                 field = self.name("the name of a field")
-                lengths = self.lengths() if self.next.text == "[" else ()
-                fields.append(Field(field.at, kind, field.text, lengths))
+                lengths = self.lengths() if self.next.text == "[" else ((), False)
+                fields.append(Field(field.at, kind, field.text, *lengths))
                 if not self.accept(","):
                     break
             self.expect(";")
@@ -486,7 +509,7 @@ class Parser:
             found = self.constant()
         elif self.accept("shared"):
             element, name = self.element(), self.name("a name")
-            found = Array(name.at, element, name.text, self.lengths())
+            found = Array(name.at, element, name.text, *self.lengths())
         elif self.next.kind == "name" and self.tokens[self.index + 1].text == "(":
             found = self.primary()
         else:
@@ -622,7 +645,7 @@ class Parser:
             return Number(token.at, value, suffix or None)
         if self.accept("true", "false"):
             return Truth(token.at, token.text == "true")
-        if token.kind != "name" or token.text in KEYWORDS - {*TYPES, *VECTORS}:
+        if token.kind != "name" or token.text in KEYWORDS - {*TYPES, *VECTORS, "pixel"}:
             raise self.error("a value")
         self.advance()
         suffixes = []
