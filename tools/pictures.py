@@ -2,7 +2,7 @@
 
 Usage: python -m tools.pictures [NAME ...] [--out FOLDER]
 
-`mesh` and `particles` are images of `stress/display.py`, and `ball`, `julia` and `plasma` are pixel
+`mesh` and `particles` are images of `stress/display.py`, and `ball`, `julia` and `storm` are pixel
 shaders in the kernel language. `spectral` has the scene of `stress/display.py`, but the prism rests
 and nothing fades: RUNS simulations with different random numbers draw light at the same time, and
 one launch shows their sum. The result is always the same.
@@ -24,7 +24,7 @@ from stress.fixed import Q16, Q24
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT = display.WIDTH, display.HEIGHT
 IMAGES = {"mesh": 10, "particles": 12}  # which image of the demo
-SHADERS = {"ball": 5.0, "julia": 14.0, "plasma": 3.0}  # at which second
+SHADERS = {"ball": 5.0, "julia": 14.0, "storm": 25.0}  # at which second
 NAMES = (*IMAGES, *SHADERS, "spectral")
 RUNS, PATHS, THREADS, BOUNCES, GAIN = 20, 3, 512, 8, 14  # of `spectral`. PATHS for each thread
 

@@ -1,0 +1,87 @@
+// A lagoon from above: gentle waves over dunes of sand, with a moving web of light on the ground.
+
+#include "parts/sea.pcc"
+
+const PACE = 0.22;
+const PULL = 0.09;
+const BEND = 0.09;    // how far the slope of the water moves what is seen below it
+const MIDDLE = 0.10;  // height of the water without waves
+const RADIAN = 0.159;
+const vec3 SAND = vec3(1.0, 0.86, 0.62);
+const vec3 ON_RIDGES = vec3(0.06, -0.02, -0.10);
+const vec3 GRASS = vec3(0.12, 0.30, 0.20);
+const vec3 LOSS = vec3(0.44, 0.060, 0.035);  // water takes red first
+const vec3 WATER = vec3(0.00, 0.42, 0.58);
+const vec3 IN_CRESTS = vec3(0.6, 1.7, 1.5);
+const vec3 SKY = vec3(0.50, 0.62, 0.74);
+const vec3 GLOW = vec3(0.45, 0.42, 0.34);
+
+// One round of the web: moves a point around `from`, by an angle that depends on where it was.
+vec2 stirred(vec2 from, vec2 point, uniform f16 turn) {
+    return from + vec2(cos(turn - point.x) + sin(turn + point.y),
+                       sin(turn - point.y) + cos(turn + point.x)) * RADIAN;
+}
+
+// 0 on the lines where the light gathers.
+f16 distance_to_lines(vec2 point, uniform f16 turn) {
+    f16 a = sin(point.x + turn);
+    f16 b = cos(point.y + turn);
+    return abs(a * b) * rsq(a*a + b*b + 0.002);
+}
+
+// The light that the waves gather on the ground, from 0 to about 1.5. It does not follow the real waves,
+// which would need many rays for each pixel.
+f16 web(vec2 at) {
+    uniform f16 first = phase(0.14);
+    uniform f16 second = -phase(0.07);
+    uniform f16 third = phase(0.045);
+    vec2 point = stirred(at, at, first);
+    f16 sum = distance_to_lines(point, first);
+    point = stirred(at, point, second);
+    sum += distance_to_lines(point, second);
+    point = stirred(at, point, third);
+    sum += distance_to_lines(point, third);
+    f16 light = max(1.08 - sum * 0.30, 0.0);
+    light *= light;
+    light *= light;
+    return light * light;
+}
+
+pixel u32 lagoon(f16 x, f16 y) {
+    vec2 at = vec2(x, 0.0);
+    vec4 sea = vec4(0.0);
+    sea = add_wave(sea, at, y, -82.4, 1.40, PACE, 0.140, swell(0.031, 0.0));
+    at = pulled(at, sea, -82.4, 1.40, PULL);
+    sea = add_wave(sea, at, y, -38.1, 1.88, PACE, 0.120, swell(0.043, 0.37));
+    at = pulled(at, sea, -38.1, 1.88, PULL);
+    sea = add_wave(sea, at, y, -72.1, 2.51, PACE, 0.104, swell(0.023, 0.74));
+    at = pulled(at, sea, -72.1, 2.51, PULL);
+    sea = add_wave(sea, at, y, -20.2, 3.37, PACE, 0.089, 1.0);
+    at = pulled(at, sea, -20.2, 3.37, PULL);
+    sea = add_wave(sea, at, y, -56.2, 4.51, PACE, 0.077, 1.0);
+    at = pulled(at, sea, -56.2, 4.51, PULL);
+    sea = add_wave(sea, at, y, -87.4, 6.05, PACE, 0.066, 1.0);
+    at = pulled(at, sea, -87.4, 6.05, PULL);
+    sea = add_wave(sea, at, y, -21.9, 8.11, PACE, 0.057, 1.0);
+    at = pulled(at, sea, -21.9, 8.11, PULL);
+    sea = add_wave(sea, at, y, -69.0, 10.86, PACE, 0.049, 1.0);
+    sea = add_wave(sea, at, y, -102.6, 14.55, PACE, 0.042, 1.0);
+
+    // The ground: wide hills, dunes on them that wind along, and ripples on the dunes.
+    vec2 below = vec2(x, y) - sea.xy * BEND;
+    f16 hills = sin(below.x * 0.55 + below.y * 0.35 + 0.1) + sin(below.x * -0.6 + below.y * 0.9 + 0.35);
+    f16 winding = sin(below.x * 0.7 - below.y * 0.4 + 0.2) * 0.22 + hills * 0.05;
+    f16 across = below.x * 1.3 + below.y * 2.3 + winding;
+    f16 dune = sin(across + sin(across) * 0.11);
+    f16 ripple = sin(below.x * 3.1 + below.y * 8.3 + winding * 5.0 + dune * 0.25);
+    f16 depth = max(0.29 - (below.x + below.y) * 0.34 + hills * 0.16 - dune * 0.13 + sea.z * 0.5, 0.05);
+
+    f16 light = cos(across + 0.04) * 0.20 + ripple * 0.06 + 0.78 + web(below * 1.1 + vec2(0.3, 0.0)) * 0.55;
+    f16 grass = clamp(dune * -1.6 - 1.0 + hills * 0.45 + ripple * 0.12, 0.0, 0.8);  // in the valleys
+    vec3 ground = mix((ON_RIDGES * dune + SAND) * light, GRASS, grass);
+
+    vec3 water = IN_CRESTS * max(sea.z - MIDDLE, 0.0) + WATER;
+    vec3 color = through_water(ground, depth, LOSS, water);
+    color = shaded(reflect_sky(color, sea.xy, 2.6, SKY, GLOW), sea.xy, 1.6);
+    return rgb8(color.r, color.g, color.b);
+}

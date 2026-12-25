@@ -7,8 +7,8 @@ in SystemVerilog, which Verilator simulates cycle by cycle. An assembler and a s
 | ![Mesh](docs/images/mesh.png) | ![Lens](docs/images/spectral.png) | ![Ball](docs/images/ball.png) |
 | :---: | :---: | :---: |
 | `mesh` | `spectral` | `ball` |
-| ![A Julia set](docs/images/julia.png) | ![Particles with trails](docs/images/particles.png) | ![Plasma](docs/images/plasma.png) |
-| `julia` | `particles` | `plasma` |
+| ![A Julia set](docs/images/julia.png) | ![Particles with trails](docs/images/particles.png) | ![A storm at sea](docs/images/storm.png) |
+| `julia` | `particles` | `storm` |
 
 Kernels of this repository drew these pictures in the simulator, at 320 × 240, and all of them run on the board too. `mesh`,
 `spectral` and `particles` are from [`stress/`](stress/README.md), and the other three are pixel shaders from
