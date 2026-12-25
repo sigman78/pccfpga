@@ -32,13 +32,15 @@ class Host:
         trace: Path | None = None,
         about: str = "",
         instead: Sequence[CompiledKernel] = (),
+        check_arrays: bool = False,
     ):
         """`trace` is a path without suffix; launch 1 is traced to `<trace>-1.jsonl`, and so on.
 
         `about` goes into the traces: what the kernel does, in plain words.
         `instead` are compiled kernels for the launches, in their order, in place of the ones given.
+        `check_arrays` stops at an access of a compiled kernel outside of its own array (SIM-017).
         """
-        self.about, self.instead = about, instead
+        self.about, self.instead, self.check_arrays = about, instead, check_arrays
         if width <= 0 or height <= 0 or width % BLOCK or height % BLOCK:
             raise ValueError(f"width and height must be positive multiples of {BLOCK}")
         self.width, self.height = width, height
@@ -79,6 +81,8 @@ class Host:
         )
         words = read_hex(program.hex())
         options = {"target": self.target, "seed": self.seed}
+        if self.check_arrays and isinstance(kernel, CompiledKernel):
+            options["limits"] = kernel.limits(args, (BLOCK, BLOCK), self.memory)
         if self.trace:
             path = self.trace.with_name(f"{self.trace.name}-{len(self.launches) + 1}.jsonl")
             self.traces.append(path)

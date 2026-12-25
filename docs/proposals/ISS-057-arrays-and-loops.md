@@ -1,8 +1,9 @@
 # Proposal: Arrays with a shape, and loops without counting
 
 Issue: ISS-057.
-Status: the user decided the direction on 2026-12-25 (section 9). Steps 1 to 4 are built: arrays with a
-shape (DEC-110), loops over ranges and arrays (DEC-114), `share` (DEC-115), and records (DEC-111).
+Status: the user decided the direction on 2026-12-25 (section 9). Steps 1 to 5 are built: arrays with a
+shape (DEC-110), loops over ranges and arrays (DEC-114), `share` (DEC-115), records (DEC-111), and the check of each access
+in the simulator (DEC-116).
 Section 2 counts the kernels as they were before it.
 
 **Goal:** a kernel says once how large its arrays are. The compiler then computes the offsets, runs the loops and finds
@@ -149,7 +150,7 @@ struct Shape {
 | Mistake | Today | With this proposal |
 | :--- | :--- | :--- |
 | A constant index behind the end of an array or a row | Nothing | Compiler |
-| A loop that runs one round too far | Nothing, or the simulator if it leaves all buffers | Cannot be written for an array. For a range, compiler if the numbers are constant, else simulator |
+| A loop that runs one round too far | Nothing, or the simulator if it leaves all buffers | Cannot be written for an array. For a range, the simulator at the end of the whole array. A row that runs into the next one is not noticed |
 | A wrong stride or field | Nothing | Compiler |
 | An index at run time that hits another buffer | Nothing | Simulator, with the line and the array |
 | A buffer from the host that is too small | Nothing | The host, at the launch in the simulator |

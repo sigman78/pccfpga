@@ -23,7 +23,8 @@ def run_example(name: str, args: argparse.Namespace) -> bool:
     example = EXAMPLES[name]
     width, height = args.size or example.SIZE
     trace = TRACES / name if args.trace or args.report else None
-    host = Host(width, height, args.target, args.seed, trace, example.ABOUT)
+    options = {"check_arrays": args.check_arrays}
+    host = Host(width, height, args.target, args.seed, trace, example.ABOUT, **options)
     example.draw(host)
     pixels = host.pixels()
     path = args.output or Path("build") / f"{name}.png"
@@ -62,6 +63,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", default=DEFAULT_TARGET, choices=load_targets())
     parser.add_argument("--size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"))
     parser.add_argument("--seed", type=int, help="random warp scheduling; default: round-robin")
+    parser.add_argument(
+        "--check-arrays", action="store_true", help="compiled kernels must stay in their own arrays"
+    )
     parser.add_argument("--scale", type=int, help="PNG pixels per pixel; default: fit 512")
     parser.add_argument(
         "--trace", action="store_true", help="write build/trace/<name>-<launch>.jsonl"

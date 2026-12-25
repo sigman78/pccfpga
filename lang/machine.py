@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 
 from lang.ir import (
     FLOATING,
+    MEMORY,
+    Array,
     Block,
     If,
     Item,
@@ -81,6 +83,7 @@ class Node:
     edge: list["Node"] = field(default_factory=list)
     other: list["Node"] = field(default_factory=list)
     at: Position | None = None
+    array: Array | None = None  # what a memory instruction reads or writes
     lanes: list[Label] | None = None
     keeps: bool = False  # lanes that its guard leaves out have a value already
 
@@ -143,6 +146,7 @@ class Lowering:
         self.ends: dict[int, Label] = {}  # by the id of a scope
         self.masks = _need_masks(program)
         self.at: Position | None = None  # the source of what is added
+        self.array: Array | None = None
         self.uses = Counter(id(v.root) for item in walk(program) for v in reads(item))
         self.guarded: set[int] = set()  # ids of comparisons that run as a part of `and` or `or`
         self.block(program)
@@ -153,6 +157,7 @@ class Lowering:
 
     def add(self, name: str, mods=(), result=None, reads=(), imm=None, target=None) -> Node:
         node = Node(name, tuple(mods), result, list(reads), imm, target, at=self.at)
+        node.array = self.array if name in MEMORY else None
         self.code.append(node)
         return node
 
@@ -252,7 +257,7 @@ class Lowering:
         if id(value) in self.guarded or value.op == "PLOG" and self.chain(value):
             return
         op, mods, imm = value.op, value.mods, value.imm
-        self.at = value.at
+        self.at, self.array = value.at, value.array
         if op in ("BITS", "NOT", *FLOATING):
             return
         if op == "BAR" and any(f.mask for f in self.frames):

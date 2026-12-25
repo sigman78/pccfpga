@@ -61,8 +61,10 @@ kernel(8, 8) void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
 - **`atomic_add(a[i], b)`** adds to a `u32` or `i32`, and gives the old value.
 - **`barrier()`** waits for all threads of the workgroup. All of them must get there, so it is an error below a varying
   condition, or after some threads may have left with `return` or `break`.
-- **The compiler checks only an index that is a number or a constant without a type.** The simulator stops at an access
-  outside of all buffers. The hardware notices it only for `shared` arrays, at the end of the workgroup's `LDS` (ARCH-052).
+- **The compiler checks an index that is a number or a constant without a type.** The simulator can check all others:
+  with `Host(check_arrays=True)`, or `just stress NAME --check-arrays`, an access outside of its own array stops the launch,
+  with the line, the array and the element (SIM-017). Without it, only an access outside of all buffers does. The hardware notices it only
+  for `shared` arrays, at the end of the workgroup's `LDS` (ARCH-052).
 
 | Values that every function can read | Meaning |
 | :--- | :--- |
@@ -129,9 +131,9 @@ kernel void multiply(global q24 a[rows, columns], global q16 b[_, columns], glob
 - **`a[y, x]` is an element,** and the compiler computes `y * columns + x`. That costs no more than by hand: rows next to each
   other share the product. `a[y]` is a row. It can be passed to a function that takes an array with one length less.
 - **`a.length`** is the first length, and `a[0].length` that of a row.
-- **A declared length is a promise of the host.** Nothing compares it with the buffer. An index that is a number,
-  or a constant without a type, must not be negative, and must fit if the length is constant too. All others are not
-  checked, so `a[y, columns]` is the start of the next row.
+- **A declared length is a promise of the host.** With `check_arrays`, the simulator refuses a launch with a smaller buffer. The
+  board does not look at it. An index that is a number, or a constant without a type, must not be negative, and must fit if the length is
+  constant too. Any other index may still leave its row inside of the array: `a[y, columns]` is the start of the next row.
 - **A function may declare lengths too.** The lengths of rows must be those of the array that it gets, and so must the
   length of a single row. For a whole array, only two constants are compared. Then the function goes on with its own.
 - **`global T *name`** is an older form of `global T name[]`. It will go away (ISS-057).

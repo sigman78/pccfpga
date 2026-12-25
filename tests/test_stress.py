@@ -45,7 +45,7 @@ def references():
 def test_matches_the_reference(name, target, seed, references, small):
     """TGT-001 and SIM-004."""
     module = {**KERNELS, **STUDY}[name]
-    host = Host(target, seed)
+    host = Host(target, seed, check_arrays=True)
     if (name, target) == ("spectral", small):
         with pytest.raises(ValueError, match="IMEM_DEPTH = 512"):
             module.run(host)

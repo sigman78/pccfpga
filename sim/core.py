@@ -14,7 +14,7 @@ import operator
 import random
 import sys
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
@@ -23,7 +23,7 @@ from sim import f16
 from sim.asm import parse
 from sim.disasm import format_instr, pred_name
 from sim.isa import IllegalInstruction, Instr, load
-from sim.memory import BUFFER_ALIGN, GUARD_BYTES, Memory
+from sim.memory import BUFFER_ALIGN, GUARD_BYTES, Limit, Memory
 from sim.sanitizers import (
     ATOMIC,
     READ,
@@ -176,12 +176,14 @@ class Core:
         trace: TraceSink | None = None,
         clock: Callable[[], int] | None = None,
         core_id: int = 0,
+        limits: Mapping[int, Limit] | None = None,
     ):
         self.target = load_target(target) if isinstance(target, str) else target
         self.isa = load()
         self.words, self.kernel, self.memory = words, kernel, memory
         self.step_budget = step_budget
         self.trace, self.core_id = trace, core_id
+        self.limits = limits or {}  # by the PC: the array of a memory instruction
         self.counters = Counters(self.target)
         self.clock = clock or (lambda: self.counters.instructions)
         self._decoded: dict[int, Instr] = {}
@@ -676,6 +678,8 @@ class Core:
             lane: self.read(warp, i.rs1, lane) + self.read(warp, i.rs2, lane) + i.imm & WORD
             for lane in lanes
         }
+        if limit := self.limits.get(warp.pc):
+            limit.check(list(addresses.values()), size)
         if i.space != "const":
             return addresses
         for offset in addresses.values():

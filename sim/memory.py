@@ -4,11 +4,35 @@ Global memory is one instance, where the host must allocate a buffer before anyt
 (SIM-011). Each workgroup's LDS is another.
 """
 
+from bisect import bisect_right
+from collections.abc import Sequence
+from dataclasses import dataclass
+
 from sim.sanitizers import MemoryFault, PoisonError
 
 UNMAPPED, POISON, VALID = 0, 1, 2
 BUFFER_ALIGN = 64  # at least the coalescing line of every target
 GUARD_BYTES = 64
+
+
+@dataclass(frozen=True)
+class Limit:
+    """The array that a memory instruction belongs to. An access anywhere else is a mistake."""
+
+    name: str
+    start: int
+    end: int
+    element: int  # size in bytes
+    at: str  # the place in the source
+
+    def check(self, addresses: Sequence[int], size: int) -> None:
+        for addr in addresses:
+            if not self.start <= addr <= self.end - size:
+                n = (addr - self.start) // self.element
+                count = (self.end - self.start) // self.element
+                raise MemoryFault(
+                    f"{self.at}: element {n} of `{self.name}`, which has {count} elements"
+                )
 
 
 class Memory:
@@ -25,6 +49,7 @@ class Memory:
         self._state = bytearray(size)
         self._next = 0
         self._limits = "every buffer"
+        self._buffers: list[tuple[int, int]] = []  # start and end of each, in their order
 
     @classmethod
     def lds(cls, size: int) -> "Memory":
@@ -44,7 +69,13 @@ class Memory:
             raise ValueError(f"cannot allocate {size} bytes")
         self._state[start : start + size] = bytes([POISON]) * size
         self._next = start + size + GUARD_BYTES
+        self._buffers.append((self.base + start, self.base + start + size))
         return self.base + start
+
+    def buffer_end(self, addr: int) -> int | None:
+        """Where the buffer around an address ends, or None if there is none."""
+        n = bisect_right(self._buffers, addr, key=lambda b: b[0])
+        return self._buffers[n - 1][1] if n and addr < self._buffers[n - 1][1] else None
 
     def _span(self, addr: int, size: int) -> slice:
         start = addr - self.base

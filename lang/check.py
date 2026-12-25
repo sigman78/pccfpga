@@ -15,6 +15,7 @@ from lang.ir import (
     FRACTIONS,
     INTEGERS,
     MEMORY,
+    Array,
     Block,
     Graph,
     If,
@@ -23,6 +24,7 @@ from lang.ir import (
     Scope,
     Set,
     Value,
+    copied,
     machine,
     walk,
 )
@@ -162,6 +164,7 @@ class Buffer:
     row: "Value | Fraction | None" = None
     outer: tuple[tuple[Value, int], ...] = ()
     image: bool = False  # takes a position in place of two indexes
+    whole: Array | None = None  # what the simulator checks
 
     @property
     def type(self) -> str:
@@ -625,6 +628,10 @@ class Checker:
                     f"`{p.name}` needs the {kind} {wanted}, but {what} {found}", node.at
                 )
             lengths.append(value)
+        if array.whole and len(self.stack) == 1:  # a kernel says how long the array really is
+            array.whole.lengths = tuple(
+                copied(n) if isinstance(n, Value) else n and int(n) for n in lengths
+            )
         return replace(array, lengths=tuple(lengths))
 
     def checked_length(self, value: Result, at: Position) -> Value | Fraction:
@@ -645,7 +652,9 @@ class Checker:
             format = format.replace("i", "u")
         mods = (format, {"global": "glob", "shared": "lds"}[buffer.space])
         args = (buffer.base, offset, *data)
-        return self.graph.value(op, type_, *args, mods=mods, imm=buffer.offset)
+        value = self.graph.value(op, type_, *args, mods=mods, imm=buffer.offset)
+        value.array = buffer.whole
+        return value
 
     def load(self, place: tuple[Buffer, Value], at: Position) -> Value:
         self.graph.at = at
@@ -696,10 +705,12 @@ class Checker:
                 raise self.error("the size must be a constant integer above 0", at)
             lengths.append(value)
         base = self.graph.constant("u32", 0)
+        size, start = self.size(node.element, node.at)[0], self.shared_bytes
+        whole = Array(node.name, size, tuple(map(int, lengths)), start=start)
         buffer = Buffer(
-            "shared", node.element, base, self.shared_bytes, tuple(lengths), image=node.image
+            "shared", node.element, base, start, tuple(lengths), image=node.image, whole=whole
         )
-        self.shared_bytes += int(prod(lengths)) * self.size(node.element, node.at)[0] + 3 & ~3
+        self.shared_bytes += int(prod(lengths)) * size + 3 & ~3
         self.names[-1][node.name] = Local(node.name, buffer.type, False, buffer)
 
     def select(self, condition: Value, a: Value, b: Value) -> Value:

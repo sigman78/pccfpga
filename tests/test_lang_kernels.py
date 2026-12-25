@@ -44,6 +44,7 @@ def output(
 ) -> list[int]:
     """What 64 threads write into `out`. The program and the tree must agree about all memory."""
     k = kernel(f"{INDEX} {body}", "global u32 *out" + parameters, before, size)
+    every_access_has_its_array(k)
 
     def buffers(memory: Memory) -> list[int]:
         found = [memory.alloc(4 * THREADS)]
@@ -52,7 +53,7 @@ def output(
             memory.write(found[-1], array.tobytes())
         return found
 
-    host = Host()
+    host = Host(check_arrays=True)
     addresses = buffers(host.memory)
     host.launch(k, addresses, BLOCK, GRID, lds=k.lds_bytes)
     for fast in (False, True):
@@ -781,6 +782,114 @@ def test_a_function_that_shares_is_checked_without_a_size():
     before = "void clear(shared u32 list[n], i32 n) { for (k in share(0..n)) list[k] = 0; }"
     kernel("out[0] = 1;", before=before).program()
     assert "`share` needs the size" in error("shared u32 mine[8]; clear(mine, 8);", before=before)
+
+
+def launch_in_one_buffer(body: str, parameters: str, *places: int, before: str = "") -> None:
+    """All arrays are parts of one buffer of 1024 words. A single launch of 8 threads."""
+    host = Host(check_arrays=True)
+    start = host.upload(np.arange(1024, dtype=np.uint32))
+    k = kernel(body, parameters, before)
+    host.launch(k, [start + 4 * n for n in places], (8, 1), lds=k.lds_bytes)
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ("a[column] = b[column + 8];", None),
+        ("a[column + 1] = 5;", "test.pcc:2:55: element 8 of `a`, which has 8 elements"),
+        ("a[column] = b[column + 9];", "element 16 of `b`, which has 16 elements"),
+        ("a[column] = b[column - 1];", "element -1 of `b`, which has 16 elements"),
+        ("if (column < 7) a[column + 1] = 5;", None),
+        ("atomic_add(b[column * 3], 1);", "element 18 of `b`, which has 16 elements"),
+        ("a[column] = at(b, column);", None),
+        ("a[column] = at(a, column) + at(b, column + 9);", "element 16 of `b`"),
+        ("a[column] = at(b, 0) + at(a, column + 1);", "element 8 of `a`"),
+        ("for (n in 0..17) a[column] = b[n];", "element 16 of `b`"),
+        ("for (n in 0..16) a[column] = b[n];", None),
+        ("shared u32 c[8]; shared u32 d[8]; c[thread + 1] = 1; d[thread] = 1;", "element 8 of `c`"),
+        ("shared u32 c[8]; shared u32 d[8]; d[thread - 1] = 1;", "element -1 of `d`"),
+        ("shared u32 c[8]; shared u32 d[8]; d[thread] = 1; c[thread] = 1;", None),
+    ],
+)
+def test_the_simulator_checks_each_access_against_its_own_array(body, message):
+    """Every one of these addresses is inside of the buffer, so only the array can tell."""
+    before = "u32 at(global u32 list[], i32 n) { return list[n]; }"
+    parameters = "global u32 a[8], global u32 b[16]"
+    if message is None:
+        launch_in_one_buffer(body, parameters, 100, 200, before=before)
+        return
+    with pytest.raises(MemoryFault) as e:
+        launch_in_one_buffer(body, parameters, 100, 200, before=before)
+    assert message in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "length, words, count",
+    [
+        ("n", (9,), 9),
+        ("n * 2 + 1", (4,), 9),
+        ("n > 4 ? n : 9", (3,), 9),
+        ("max(n, 9)", (3,), 9),
+        ("n, 3", (3,), 9),
+        ("_, n", (3,), 1024 - 100),  # up to the end of the buffer
+        ("", (0,), 1024 - 100),
+        ("ivec2(n, 3)", (3,), 9),
+        ("workgroup_width + n", (1,), 9),
+        ("n", (0,), 0),
+        ("n", (-5,), 0),
+    ],
+)
+def test_the_length_of_an_array_in_a_launch(length, words, count):
+    memory = Memory()
+    start = memory.alloc(4096)
+    first = (
+        "a[ivec2(0, 0)]"
+        if "ivec2" in length
+        else "a[0, 0]"
+        if ", 3" in length or length.startswith("_")
+        else "a[0]"
+    )
+    k = kernel(f"{first} = 1;", f"global u32 a[{length}], i32 n")
+    (limit,) = k.limits([start + 400, *words], (8, 1), memory).values()
+    assert (limit.start, limit.end) == (start + 400, start + 400 + 4 * count)
+
+
+def test_a_buffer_must_hold_the_array_that_a_kernel_declares():
+    parameters = "global u32 a[n, 8], i32 n"
+    host = Host(check_arrays=True)
+    small = host.upload(np.zeros(60, np.uint32))
+    host.launch(kernel("a[0, column] = 1;", parameters), [small, 7], (8, 1))
+    with pytest.raises(
+        ValueError, match="`a` of `test` declares 64 elements, but its buffer has 60"
+    ):
+        host.launch(kernel("a[0, column] = 1;", parameters), [small, 8], (8, 1))
+    with pytest.raises(ValueError, match="`test` needs 2 words, not 1: a, n"):
+        host.launch(kernel("a[0, column] = 1;", parameters), [small], (8, 1))
+
+
+def test_an_address_in_no_buffer_is_reported_as_that():
+    with pytest.raises(MemoryFault, match="is outside every buffer"):
+        Host(check_arrays=True).launch(kernel("a[column] = 1;", "global u32 a[]"), [0], (8, 1))
+
+
+def test_the_check_of_arrays_is_an_option():
+    host = Host()
+    start = host.upload(np.zeros(16, np.uint32))
+    host.launch(kernel("a[column + 8] = 1;", "global u32 a[8]"), [start], (8, 1))
+    assert host.download(start, 16).tolist() == [0] * 8 + [1] * 8
+
+
+def every_access_has_its_array(k: CompiledKernel) -> None:
+    program, places, _ = k.made
+    for instr, place in zip(program.instrs, places, strict=True):
+        memory = instr.name in ("LD", "ST", "ATOM_ADD") and instr.space != "const"
+        assert bool(place.array) == memory, (k.name, place.at)
+
+
+def test_every_memory_instruction_knows_its_array():
+    for file in [*(ROOT / "stress").glob("*.pcc"), ROOT / "examples/matmul.pcc"]:
+        for k in CompiledKernel.load_all(file):
+            every_access_has_its_array(k)
 
 
 def test_rows_cost_the_same_as_by_hand():

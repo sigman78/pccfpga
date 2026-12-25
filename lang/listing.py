@@ -56,7 +56,7 @@ def kernel_listing(kernel: CompiledKernel) -> str:
 def _lines(title: list[str], program: Program, places: Places, parts: dict[int, str]) -> str:
     text = title
     shown: tuple[Source, int] | None = None
-    for n, (instr, at) in enumerate(zip(program.instrs, places, strict=True)):
+    for n, (instr, (at, _)) in enumerate(zip(program.instrs, places, strict=True)):
         if n in parts:
             text += ["", f"-- {parts[n]} --"]
             shown = None

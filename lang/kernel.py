@@ -1,6 +1,6 @@
 """Compile a kernel. The result can be launched like a `sim.asm.Kernel`."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
@@ -10,12 +10,12 @@ from lang.build import COSTS, finish, make
 from lang.check import Buffer, Checker, Result, Vector
 from lang.emit import Places
 from lang.include import read, whole
-from lang.ir import Block, Graph, Machine, interpret
+from lang.ir import Array, Block, Graph, Machine, interpret
 from lang.shader import prelude
 from lang.source import CompileError, Position, Source
 from lang.syntax import VECTORS, Function, Module, parse
 from sim.asm import Program
-from sim.memory import Memory
+from sim.memory import Limit, Memory
 
 WARP, MOST_THREADS = 8, 64  # ARCH-010
 SIZES = {"b32": 4, "f16": 2, "u16": 2, "i16": 2, "u8": 1, "i8": 1}
@@ -126,7 +126,9 @@ class CompiledKernel:
             if rest:
                 lengths = (None,) * len(p.lengths)  # the kernel itself says what they are
                 base = g.word(n, "u32")
-                values.append(Buffer(space, rest[0], base, lengths=lengths, image=p.image))
+                whole = Array(p.name, checker.size(rest[0], p.at)[0], lengths, word=n)
+                array = Buffer(space, rest[0], base, lengths=lengths, image=p.image, whole=whole)
+                values.append(array)
             elif p.type == "bool":
                 values.append(g.compare("ne", g.word(n, "u32"), g.constant("u32", 0)))
             else:
@@ -148,6 +150,32 @@ class CompiledKernel:
     @property
     def lds_bytes(self) -> int:
         return self.made[2]
+
+    def limits(
+        self, words: Sequence[int], block: tuple[int, int], memory: Memory
+    ) -> dict[int, Limit]:
+        """The array of each memory instruction in a launch, for the simulator."""
+        if len(words) != len(self.arguments):
+            wanted = f"{len(self.arguments)} words, not {len(words)}"
+            raise ValueError(f"`{self.name}` needs {wanted}: {', '.join(self.arguments)}")
+        _, places, _ = self.made
+        found: dict[int, Limit] = {}
+        for pc, (at, array) in enumerate(places):
+            if array is None:
+                continue
+            start = array.start if array.word is None else words[array.word] & 0xFFFFFFFF
+            count = array.count(words, block)
+            if array.word is not None and (buffer := memory.buffer_end(start)) is not None:
+                fits = (buffer - start) // array.element
+                if count is not None and count > fits:
+                    wrong = f"declares {count} elements, but its buffer has {fits}"
+                    raise ValueError(f"`{array.name}` of `{self.name}` {wrong}")
+                count = fits if count is None else count
+            if count is None:  # its address is in no buffer, which every access reports (SIM-011)
+                continue
+            end = start + count * array.element
+            found[pc] = Limit(array.name, start, end, array.element, str(at))
+        return found
 
 
 def kernel_names(source: Source) -> list[str]:

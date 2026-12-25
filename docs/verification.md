@@ -1,7 +1,7 @@
 # Simulator & Verification Specification
 
-Rev: 0.20
-Last changed: 2026.12.24
+Rev: 0.21
+Last changed: 2026.12.25
 
 IDs follow `docs/conventions.md`.
 
@@ -50,6 +50,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - The simulator runs with all its checks, so a program error is reported as such and not as a difference.
   - If the core reports a fault (ARCH-052), the simulator must refuse the same instruction, and its error says that the RTL found it too. (DEC-079)
 - **SIM-016** **System Test:** The shader unit runs as a whole in simulation, with models of the SDRAM and of the host at the serial port. Every pixel must equal the simulator's, in memory and as the display gets it. The same comparison runs on the board. (DEC-081)
+- **SIM-017** **Own Array:** An option, `check_arrays`, which is off by default. With it, each load, store and atomic of a compiled kernel belongs to one array of the source. An access outside of that array is a program error, also if it hits another buffer or another `shared` array. The message has the place in the source, the array and the element. Lengths come from the declaration and the words of the launch, and an unknown one goes to the end of the buffer. A launch whose buffer is smaller than the declared array is refused. (DEC-116)
 
 ## 3. Coverage
 
@@ -60,10 +61,12 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 | SIM-008 to SIM-014 | Done |
 | SIM-015 | Done for every instruction, on both targets: random programs, `f16` edge cases, faults, and all proof, example and stress kernels (`tests/test_gpu_core.py`) |
 | SIM-016 | Done (`tests/test_shader.py`). On the board: `just shader --board PORT --check` |
+| SIM-017 | Done (`tests/test_lang_kernels.py`). Kernels written with `sim/asm.py` have no arrays, so SIM-011 is all that checks them |
 
 ---
 
 ## Changelog
+- **0.21** (2026.12.25): Applied DEC-116: added SIM-017.
 - **0.20** (2026.12.24): Applied DEC-096 and DEC-098: no register halves in SIM-002, SIM-007 and SIM-015, and no `stage` in SIM-013.
 - **0.19** (2026.12.24): Applied DEC-093 to SIM-006: the RTL has banks. The counters did not change.
 - **0.18** (2026.12.24): SIM-006 says that the RTL has no banks and no coalescing. The counters did not change.
