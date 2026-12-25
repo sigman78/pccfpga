@@ -15,19 +15,19 @@
 profiles:
   ecp5_85f: {mhz: 75}
   # The same pipeline. The same DRAM takes more cycles of a faster clock. The clock is a guess.
-  reference: {mhz: 150, memory: 80, transfer: 3.06, row: 10, third_vgpr: 1}
+  reference: {mhz: 150, memory: 80, transfer: 3.06, row: 10}
   slow_scalar:  # scalar instructions wait for all beats of a warp, as vector ones do
-    {target: ecp5_85f, mhz: 75, scalar: 4}
+    {target: ecp5_85f, mhz: 75, scalar: 2}
   scalar_pipe:  # a second pipeline for scalar instructions, at its best: they never delay the other
     {target: ecp5_85f, mhz: 75, scalar: 0}
-  four_lanes:
-    {target: ecp5_85f, mhz: 75, third_vgpr: 1, parameters: {PHYS_LANES: 4}}
+  two_lanes:  # half the lanes. `tools.study_instructions` measures this one, too
+    {target: ecp5_85f, mhz: 75, third_vgpr: 2, parameters: {PHYS_LANES: 2}}
   slow_memory:
     {target: ecp5_85f, mhz: 75, memory: 100}
 
 occupancy:  # beats that an instruction keeps the pipeline busy
   scalar: 1       # scalar and control instructions; vector ones take WARP_SIZE / PHYS_LANES
-  third_vgpr: 2   # extra, if rs1, rs2 and rs3 need three read ports (TGT-004). 1 for scalar ones
+  third_vgpr: 1   # extra, if rs1, rs2 and rs3 need three read ports (TGT-004)
   f16_threads: 2  # that a physical lane serves in one beat, for f16 arithmetic and the SFU (DEC-100)
 
 latency:  # cycles after the last beat until the result can be used

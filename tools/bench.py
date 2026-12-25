@@ -2,7 +2,7 @@
 
 just bench --open               run every kernel, then open the page
 just bench --kernels sad bfs    only these kernels
-just bench --profile four_lanes with other costs or hardware
+just bench --profile two_lanes with other costs or hardware
 just bench --measure            also run them on the RTL, and show what limits them there
 just bench --board PORT         the same on the board
 

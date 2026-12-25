@@ -36,19 +36,23 @@ END = 11
 START = 8 + 13 + END
 
 
-def fixed(name="ecp5_85f"):
-    """Costs of a target, also of those that have no profile."""
+def fixed(name="two_lanes"):
+    """Costs of a target, also of those that have no profile.
+
+    The cycles in these tests are worked out for 2 lanes: a vector instruction takes 4 beats.
+    """
+    profiles = load_costs()
     return replace(
-        load_costs()["ecp5_85f"],
+        profiles["ecp5_85f"],
         name=name,
-        target=load_targets()[name],
+        target=profiles[name].target if name in profiles else load_targets()[name],
         occupancy=OCCUPANCY,
         latency=LATENCY,
         core=CORE,
     )
 
 
-def estimate(tmp_path, source, profile="ecp5_85f", costs=None, **options):
+def estimate(tmp_path, source, profile="two_lanes", costs=None, **options):
     path = tmp_path / "run.jsonl"
     record_run(path, source, **options)
     trace = Trace(path)
@@ -127,22 +131,22 @@ def test_a_full_core_delays_the_next_workgroup(tmp_path):
 @pytest.mark.parametrize(
     ("text", "beats"),
     [
-        ("ADD.i32 v0, v1, v2", {"ecp5_85f": 4, "small": 8, "reference": 2}),
-        ("ADD.i32 s0, s1, s2", {"ecp5_85f": 1, "small": 1, "reference": 1}),
-        ("FMA.i32 v0, v1, v2, s0, 0", {"ecp5_85f": 4, "small": 8}),
-        ("FMA.i32 v0, v1, v2, v3, 0", {"ecp5_85f": 5, "small": 9}),
-        ("FMA.i32 v0, v1, v2, v2, 0", {"ecp5_85f": 4}),
-        ("FMA.i32 v0, v1, v1, v2, 0", {"ecp5_85f": 5}),  # v1 is read through both ports
-        ("FMA.i32 v0, v1, s1, v2, 0", {"ecp5_85f": 4}),  # sGPRs have ports of their own
-        ("FMA.i32 s0, s1, s2, s3, 0", {"ecp5_85f": 2, "small": 2}),
-        ("SFU.f16.rcp v0, v1", {"ecp5_85f": 2, "small": 4, "reference": 1}),
-        ("ADD.f16 v0, v1, v2", {"ecp5_85f": 2, "small": 4, "reference": 1}),
-        ("FMA.f16 v0, v1, v2, v3", {"ecp5_85f": 3}),
-        ("MIN.f16 v0, v1, v2", {"ecp5_85f": 4}),  # only the f16 unit and the SFU are there twice
-        ("ITOF.i32 v0, v1, 0", {"ecp5_85f": 4}),
-        ("SFU.f16.rcp s0, s1", {"ecp5_85f": 1, "reference": 1}),
-        ("ST.b32.glob [v0 + v1 + 0], v2", {"ecp5_85f": 5}),
-        ("BAR", {"ecp5_85f": 1}),
+        ("ADD.i32 v0, v1, v2", {"two_lanes": 4, "small": 8, "reference": 2, "ecp5_85f": 2}),
+        ("ADD.i32 s0, s1, s2", {"two_lanes": 1, "small": 1, "reference": 1}),
+        ("FMA.i32 v0, v1, v2, s0, 0", {"two_lanes": 4, "small": 8}),
+        ("FMA.i32 v0, v1, v2, v3, 0", {"two_lanes": 5, "small": 9, "ecp5_85f": 3}),
+        ("FMA.i32 v0, v1, v2, v2, 0", {"two_lanes": 4}),
+        ("FMA.i32 v0, v1, v1, v2, 0", {"two_lanes": 5}),  # v1 is read through both ports
+        ("FMA.i32 v0, v1, s1, v2, 0", {"two_lanes": 4}),  # sGPRs have ports of their own
+        ("FMA.i32 s0, s1, s2, s3, 0", {"two_lanes": 2, "small": 2}),
+        ("SFU.f16.rcp v0, v1", {"two_lanes": 2, "small": 4, "reference": 1}),
+        ("ADD.f16 v0, v1, v2", {"two_lanes": 2, "small": 4, "ecp5_85f": 1}),
+        ("FMA.f16 v0, v1, v2, v3", {"two_lanes": 3, "ecp5_85f": 2}),
+        ("MIN.f16 v0, v1, v2", {"two_lanes": 4}),  # only the f16 unit and the SFU are there twice
+        ("ITOF.i32 v0, v1, 0", {"two_lanes": 4}),
+        ("SFU.f16.rcp s0, s1", {"two_lanes": 1, "reference": 1}),
+        ("ST.b32.glob [v0 + v1 + 0], v2", {"two_lanes": 5}),
+        ("BAR", {"two_lanes": 1}),
     ],
 )
 def test_occupancy(small, text, beats):
@@ -201,9 +205,11 @@ def test_profiles():
         costs = profiles[profile["name"]]
         assert low <= costs.mhz <= high
         assert costs.target == load_targets()[costs.name]
-    assert profiles["four_lanes"].target.phys_lanes == 4
-    assert profiles["four_lanes"].base == "ecp5_85f"
-    assert profiles["slow_scalar"].occupancy["scalar"] == 4
+    assert profiles["two_lanes"].target.phys_lanes == 2
+    assert profiles["two_lanes"].base == "ecp5_85f"
+    # As many beats as a vector instruction
+    slow = profiles["slow_scalar"]
+    assert slow.occupancy["scalar"] == slow.vector_beats("ADD", "u32") == 2
     assert profiles["ecp5_85f"].occupancy["scalar"] == 1
 
 
@@ -213,7 +219,7 @@ def test_profiles():
         (lambda s: s["profiles"].update(x={"mhz": 50}), "x: unknown target x"),
         (lambda s: s["profiles"]["ecp5_85f"].update(speed=1), "ecp5_85f: unknown cost speed"),
         (lambda s: s["profiles"]["ecp5_85f"].update(alu=-1), "whole numbers"),
-        (lambda s: s["profiles"]["four_lanes"]["parameters"].update(LDS_BANKS=2), "LDS_BANKS"),
+        (lambda s: s["profiles"]["ecp5_85f"].update(parameters={"LDS_BANKS": 2}), "LDS_BANKS"),
         (lambda s: s["latency"].pop("alu"), "missing or unknown costs"),
         (lambda s: s["core"].pop("slots"), "missing or unknown costs"),
         (lambda s: s["profiles"]["ecp5_85f"].update(slots=0), "slots is too small"),

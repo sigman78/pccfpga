@@ -15,7 +15,7 @@ Graphics rendering is performed via **tile-based compute rasterization** on the 
 ---
 
 ## 2. Core Topology & Resource Budget (as it runs on the ULX3S)
-These are the values of the default bitstream for the ULX3S, with a Lattice ECP5-85F. It is the target `ecp5_85f` with two changes in `synth/ulx3s_shader.sv`: 4 physical lanes where the profile has 2, and two cores (DEC-091). The profile with its 2 lanes is what the core alone is synthesized and studied with. No program can tell the difference (TGT-001).
+These are the values of the default bitstream for the ULX3S, with a Lattice ECP5-85F. Each core is the target `ecp5_85f`, and there are two of them (DEC-091). Other sizes run the same programs (TGT-001).
 
 | ID | Parameter | On the board, for each core | FPGA Rationale |
 | :--- | :--- | :--- | :--- |
@@ -131,7 +131,7 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 ---
 
 ## Changelog
-- **0.14** (2026.12.24): Section 2 has the values of the bitstream for the ULX3S, and not of the bare profile: 4 physical lanes, two cores, caches, clock and resources. Nothing changes for programs.
+- **0.14** (2026.12.24): Section 2 has the values of the bitstream for the ULX3S, with two cores, caches, clock and resources. Applied DEC-106: 4 physical lanes. Nothing changes for programs.
 - **0.13** (2026.12.24): Wording only, for version 2 of the ISA.
 - **0.12** (2026.12.24): Applied DEC-093: `LDS` has banks. In a store with a wrong address, any other lane may have stored already, not only those before the wrong one.
 - **0.11** (2026.12.24): Corrected to match the RTL, without a change to what programs see: scalar instructions use lane 0, `LDS` has no banks (ISS-044), `GLOB` accesses are cached but not coalesced (DEC-078), and the block RAMs of the `sGPR`s and the instruction memory.

@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from shader.counters import Counts
-from shader.unit import Control, Register, describe
+from shader.unit import TARGET, Control, Register, describe
 from sim.core import KernelDescriptor
+from sim.target import load_target
 from tb import cosim, shader_sim
 
-LANES, SCALE, CORE_HZ = 4, 2, 75_000_000
+LANES, SCALE, CORE_HZ = load_target(TARGET).phys_lanes, 2, 75_000_000
 UNIT = (LANES, SCALE, CORE_HZ)  # of shader_sim.build
 SHOWN = 16 << 20  # what the display reads: far behind the buffers of all kernels
 

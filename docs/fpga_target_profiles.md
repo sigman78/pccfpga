@@ -1,6 +1,6 @@
 # Target Hardware Profiles & Configurable Parameters
 
-Rev: 0.8
+Rev: 0.9
 Last changed: 2026.12.24
 
 IDs follow `docs/conventions.md`. The tables are generated from `spec/targets.yaml`.
@@ -86,7 +86,7 @@ The parameters describe more than `rtl/` can build today:
 | :--- | :--- | :--- |
 | Device | ECP5-85F | Artix-7 / US+ (Reference) |
 | `WARP_SIZE` | `8` | `8` |
-| `PHYS_LANES` | `2` (4 beats/warp) | `4` (2 beats/warp) |
+| `PHYS_LANES` | `4` (2 beats/warp) | `4` (2 beats/warp) |
 | `MAX_WARPS` | `8` | `8` |
 | `VGPR_POOL_PER_LANE` | `512` (8 × 64 or 4 × 128) | `1024` (8 × 128) |
 | `IMEM_DEPTH` | `1024` (8 KB, 4 EBRs) | `1024` (8 KB, 2 BRAMs) |
@@ -105,16 +105,16 @@ Where the original proposal gave a choice, the profile uses the first value. (DE
 Lattice ECP5 devices feature **4-input LUTs**, **18 Kb EBRs** (`512 x 36` SDP), and **`sysDSP` slices** (each packing two `18x18` multipliers and a 54-bit ALU), with realistic open-source (`yosys` + `nextpnr-ecp5`) core clocks of **60–90 MHz**.
 
 To fit cleanly without routing congestion, `ecp5_85f` has these choices:
-1. **Narrow to 2 physical lanes (4 beats per warp):** Halves the area of the execution lanes.
+1. **4 physical lanes (2 beats per warp):** Two such cores fill 84% of the LUTs and still reach 75 MHz. With half the lanes, a core of version 1 still took 62% of the LUTs (DEC-106).
 2. **Match 18 Kb EBRs (`VGPR_POOL_PER_LANE = 512`):** Still provides 8 warps $\times$ 64 vGPRs (or 4 warps $\times$ 128 vGPRs) using half the memory.
 3. **Register EBR outputs & pipeline `FMA`:** A register behind each block RAM and 7 execute stages for all arithmetic (DEC-084) keep logic depth short for 4-LUT timing closure.
 4. **Leave out `FP32`:** Rely on `f16`, and on integers with fraction bits (`FMA` with a shift).
 
 ### 3.2 ECP5-85F Resource Footprint
-Measured for the core alone, as in `docs/targets/ecp5/README.md`. The shader unit on the board has 4 physical lanes and two cores, and is larger.
-- **EBRs (18 Kb):** 16 (vGPRs, 2R1W) + 2 (`sGPR`s) + 4 (IMEM) + 8 (16 KB LDS) + 2 (L1, both halves) + 4 (SFU) = **36 EBRs** (17%).
-- **`18x18` Multipliers:** 8 (`FMA`) + 4 (`FP16`) = **12 multipliers** (8%).
-- **4-LUTs:** **16,109** (19%), leaving ample headroom for an SDRAM controller and display scanout.
+Measured for one core alone (`just synth`). The whole system on the board has two of them, and is in section 2 of `docs/architecture.md`.
+- **EBRs (18 Kb):** 16 (vGPRs, 2R1W) + 2 (`sGPR`s) + 4 (IMEM) + 8 (16 KB LDS) + 4 (L1, both parts) + 16 (SFU, 4 for each lane) = **50 EBRs** (24%).
+- **`18x18` Multipliers:** 16 (`FMA`) + 8 (`f16`) = **24 multipliers** (15%).
+- **4-LUTs:** **31,420** (38%), and 14,542 flip-flops (17%). Two cores leave room for the SDRAM controller and the display.
 
 ---
 
@@ -125,6 +125,7 @@ Measured for the core alone, as in `docs/targets/ecp5/README.md`. The shader uni
 ---
 
 ## Changelog
+- **0.9** (2026.12.24): Applied DEC-106: `ecp5_85f` has 4 physical lanes, like the board. Sizes measured again.
 - **0.8** (2026.12.24): Applied DEC-100: two `f16` units and two `SFU` lookups in a physical lane, and how TGT-004 reads two beats at once.
 - **0.7** (2026.12.24): Applied DEC-098: removed `STAGE_MAX`, `FMA_UNITS`, `FMA_MODE`, `HAS_FP16`, `HAS_FP32`, `HAS_SFU`, `VGPR_READ_PORTS` and `REG_RAM_OUTREG`, which had one value or no effect.
 - **0.6** (2026.12.24): Corrected to match the RTL: added section 2.6, how TGT-004 reads `rs3`, and measured sizes instead of estimates. No parameter or profile value changed.

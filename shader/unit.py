@@ -72,7 +72,7 @@ class Status(IntEnum):
     READY = 8  # the memory has started
 
 
-TARGET = "ecp5_85f"  # the board has more lanes, which changes no limit
+TARGET = "ecp5_85f"
 Words = list[int]
 Writes = list[tuple[int, Words]]
 

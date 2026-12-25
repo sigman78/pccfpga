@@ -28,7 +28,7 @@ package target_pkg;
 
   localparam target_t ECP5_85F = '{
     warp_size: 8,
-    phys_lanes: 2,
+    phys_lanes: 4,
     max_warps: 8,
     vgpr_pool_per_lane: 512,
     imem_depth: 1024,

@@ -163,7 +163,7 @@ def test_profile_of_guarded_and_lds_accesses(tmp_path):
     profile = analyze(path, Profile)
     assert profile.total == counters
     assert (profile.at[2].global_instructions, profile.at[2].global_accesses) == (1, 0)
-    assert profile.at[4].lds_bank_conflicts == profile.at[5].lds_bank_conflicts == 4
+    assert profile.at[4].lds_bank_conflicts == profile.at[5].lds_bank_conflicts == 6
     assert profile.by_opcode()["LD"] == 2
 
 

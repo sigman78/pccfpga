@@ -544,11 +544,12 @@ def test_lds_bank_conflicts(small):
         assert conflicts(4, target) == 0, "unit stride never conflicts (TGT-003)"
     assert conflicts(32, "reference") == 2 * 3  # 2 beats of 4 lanes, all in bank 0
     assert conflicts(16, "reference") == 2 * 2  # banks 0, 4, 0, 4
-    assert conflicts(32, "ecp5_85f") == 4 * 1  # 4 beats of 2 lanes
-    assert conflicts(8, "ecp5_85f") == 0  # banks 0, 2
+    assert conflicts(32, "ecp5_85f") == 2 * 3
+    assert conflicts(8, "ecp5_85f") == 2 * 2  # 4 banks: 0, 2, 0, 2
+    assert conflicts(8, "reference") == 0  # 8 banks: 0, 2, 4, 6
     assert conflicts(32, small) == 0  # one lane per beat
-    # Inactive lanes leave gaps: lanes 0, 2, 4 and 6 are in 4 different beats.
-    assert conflicts(32, "ecp5_85f", exec_mask=0x55) == 0
+    # Inactive lanes leave gaps: of lanes 0, 2, 4 and 6, two are in each beat.
+    assert conflicts(32, "ecp5_85f", exec_mask=0x55) == 2 * 1
     assert conflicts(32, "reference", exec_mask=0x55) == 2 * 1
     same_word = "[sr_zero + sr_zero + 0]"
     assert conflicts(4, "reference", f"LD.b32.lds v1, {same_word}") == 0

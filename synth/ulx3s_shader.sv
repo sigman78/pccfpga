@@ -6,7 +6,7 @@ module ulx3s_shader
   import target_pkg::*;
 #(
     parameter target_t TARGET = DEFAULT_TARGET,
-    parameter int unsigned PHYS_LANES = 4,
+    parameter int unsigned PHYS_LANES = 0,  // instead of that of the target, if it is not 0
     parameter int unsigned SCALE = 2,
     parameter int unsigned CORES = 2,
     parameter int unsigned COUNTERS = 1,  // 2: also refetched lines
@@ -34,7 +34,9 @@ module ulx3s_shader
     output logic wifi_gpio0
 );
   function automatic target_t build(target_t t, int unsigned lanes);
-    t.phys_lanes = lanes;
+    if (lanes != 0) begin
+      t.phys_lanes = lanes;
+    end
     return t;
   endfunction
 

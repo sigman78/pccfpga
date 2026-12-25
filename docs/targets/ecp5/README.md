@@ -16,12 +16,12 @@ memory access in `docs/targets/ecp5/memory.md`. What real kernels wait for is in
 `docs/targets/ecp5/limits.md`.
 
 ## Resources
-| Resource | LFE5U-85F | The core with 2 lanes ([below](#size-and-speed-of-the-core)) |
+| Resource | LFE5U-85F | One core with 4 lanes ([below](#size-and-speed-of-the-core)) |
 | :--- | ---: | :--- |
-| 4-input LUTs **[T]** | 83,640 | 16,109 |
-| Flip-flops **[T]** | 83,640 | 7,767 |
-| EBR blocks of 18 Kbit **[D]** **[T]** | 208 | 40 |
-| `18x18` multipliers **[D]** **[T]** | 156 | 12 |
+| 4-input LUTs **[T]** | 83,640 | 31,420 |
+| Flip-flops **[T]** | 83,640 | 14,542 |
+| EBR blocks of 18 Kbit **[D]** **[T]** | 208 | 50 |
+| `18x18` multipliers **[D]** **[T]** | 156 | 24 |
 | 54-bit ALUs in the DSP slices **[T]** | 78 | |
 | PLLs **[D]** **[T]** | 4 | |
 
@@ -40,14 +40,13 @@ Blocks that Yosys used, with one write and one read port **[M]**:
 
 | Memory | EBRs | Used for in `ecp5_85f` |
 | :--- | ---: | :--- |
-| `512x32`, 4 byte enables | 1 | One copy of the sGPRs |
+| `512x32`, 4 byte enables | 1 | One copy of the sGPRs. Also one copy of the vGPRs of one physical lane, for the even or the odd beats (1 lane of the warp x 512) |
 | `1024x32`, 4 byte enables | 2 | Each of the 4 banks of `LDS` |
 | `2048x32`, 4 byte enables | 4 | The cache: 2 ways of 2 KB for `GLOB`, and 2 KB for `CONST` (DEC-105). A quarter is unused |
-| `1024x32`, 4 byte enables | 2 | One copy of the vGPRs of one physical lane, for the even or the odd beats (2 lanes of the warp x 512) |
 | `1024x64` | 4 | Instruction memory |
 
-Together: 16 for vGPRs (2 physical lanes, 2 copies, even and odd beats), 2 for sGPRs, 8 for `LDS`, 4 for
-the cache and 4 for instructions. The tables of the `SFU` take the other 8 of the 42, 4 for each physical lane (DEC-100).
+Together: 16 for vGPRs (4 physical lanes, 2 copies, even and odd beats), 2 for sGPRs, 8 for `LDS`, 4 for
+the cache and 4 for instructions. The tables of the `SFU` take the other 16 of the 50, 4 for each physical lane (DEC-100).
 
 ### Write block RAM like this
 ```systemverilog
@@ -113,11 +112,11 @@ multiplier would limit the clock.
 
 ## Size and speed of the core
 The whole core of version 1, with 8 warps, caches and `LDS` **[M]**. The first two columns are `rtl/gpu_core.sv` placed
-and routed alone between registers, which are not counted (`just synth`, and `--set PHYS_LANES=4 --name lanes4`). The
+and routed alone between registers, which are not counted (`just synth`, and `--set PHYS_LANES=2 --name lanes2`). The
 third is everything on the board (`just bitstream --seeds 16`), with the floorplan below, before it had performance
 counters.
 
-| | 2 lanes (`ecp5_85f`) | 4 lanes | Shader unit, 4 lanes |
+| | 2 lanes | 4 lanes (`ecp5_85f`) | Shader unit, 4 lanes |
 | :--- | ---: | ---: | ---: |
 | Clock of the core, all seeds | 78.0 to 88.9 MHz | 73.1 to 87.8 MHz | 76.5 to 86.4 MHz |
 | Median | 85.3 MHz | 84.1 MHz | 82.2 MHz |
@@ -126,6 +125,8 @@ counters.
 | EBRs | 36 (17%) | 40 (19%) | 43 (21%) |
 | `18x18` multipliers | 12 (8%) | 24 (15%) | 24 (15%) |
 
+- **Today the core alone** (`just synth --seeds 6`, 2026-12-24) has 31,420 LUTs (38%), 14,542 flip-flops, 50 EBRs and 24
+  multipliers, and reaches 74.7 to 82.8 MHz, with a median of 77.4.
 - **The board runs at 75 MHz.** Before the counters, all 16 placements of the shader unit reached every
   clock. After a change to the RTL, `just bitstream --check` places it with 8 seeds and fails if fewer than 6 of them do.
 - **With the performance counters** (DEC-086), 7 of 8 placements reach every clock, and the core reaches 73.9 / 79.0 /

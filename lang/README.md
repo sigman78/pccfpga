@@ -222,7 +222,7 @@ other, so it pays only if neighbors mostly agree.
 nothing has to cut positions off. `shader/lattice.pcc` does this with `q24` and saves 6 of 25 instructions in each
 step.
 
-**The profile** is `four_lanes`, the board, unless you name another: `just compile FILE.pcc --costs ecp5_85f`, or
+**The profile** is `ecp5_85f`, the board, unless you name another: `just compile FILE.pcc --costs reference`, or
 `CompiledKernel(source, name, costs)`. Only the order of instructions depends on it, so a program gives the same result
 on every target. After new measurements in `spec/costs.yaml`, the compiler uses them by itself.
 

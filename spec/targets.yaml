@@ -26,8 +26,8 @@ profiles:
   - name: ecp5_85f
     device: "ECP5-85F"
     fmax_mhz: [60, 90]
-    values: {WARP_SIZE: 8, PHYS_LANES: 2, MAX_WARPS: 8, VGPR_POOL_PER_LANE: 512, IMEM_DEPTH: 1024, LDS_BYTES: 16384, LDS_BANKS: 4, L1_MODE: SA_4KB, MEM_BUS_WIDTH: 32, COALESCE_LINE_BYTES: 32}
-    notes: {PHYS_LANES: 4 beats/warp, VGPR_POOL_PER_LANE: 8 × 64 or 4 × 128, IMEM_DEPTH: "8 KB, 4 EBRs", LDS_BYTES: "16 KB, 8 EBRs"}
+    values: {WARP_SIZE: 8, PHYS_LANES: 4, MAX_WARPS: 8, VGPR_POOL_PER_LANE: 512, IMEM_DEPTH: 1024, LDS_BYTES: 16384, LDS_BANKS: 4, L1_MODE: SA_4KB, MEM_BUS_WIDTH: 32, COALESCE_LINE_BYTES: 32}
+    notes: {PHYS_LANES: 2 beats/warp, VGPR_POOL_PER_LANE: 8 × 64 or 4 × 128, IMEM_DEPTH: "8 KB, 4 EBRs", LDS_BYTES: "16 KB, 8 EBRs"}
   - name: reference
     device: "Artix-7 / US+ (Reference)"
     fmax_mhz: [120, 180]

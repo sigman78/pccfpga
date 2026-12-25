@@ -33,6 +33,8 @@ pytestmark = pytest.mark.skipif(
     not cosim.available(), reason="needs g++, make and the tools of `just toolchain`"
 )
 TARGETS = ["ecp5_85f", "reference"]
+CORES = {name: (name, ()) for name in TARGETS}
+CORES["two lanes"] = ("ecp5_85f", (("PHYS_LANES", 2),))  # no target has them (DEC-106)
 SLOW = {"latency": (1, 40), "stall": 0.4}
 BASE = 0x1000
 EDGE = [0, 1, 2, 31, 32, 33, 0x7FFFFFFF, 0x80000000, 0x80000001, 0xFFFFFFFF, 0xDEADBEEF]
@@ -627,16 +629,18 @@ def random_arithmetic(rng: random.Random, count: int) -> str:
     return "\n".join([*lines, "EXIT"])
 
 
-@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("core", CORES)
 @pytest.mark.parametrize("seed", range(12))
-def test_random_arithmetic(target, seed, tmp_path):
+def test_random_arithmetic(core, seed, tmp_path):
+    target, parameters = CORES[core]
     rng = random.Random(seed)
     block, grid, vgprs = [((8, 1), (1, 1), 16), ((16, 1), (3, 1), 16), ((64, 1), (1, 1), 16)][
         seed % 3
     ]
     data = b"".join(random_word(rng).to_bytes(4, "little") for _ in range(1024))
     source = random_arithmetic(rng, 400)
-    run_source(source, tmp_path, block, grid, 4096, data, vgprs, target=target, seed=seed)
+    options = {"target": target, "parameters": parameters, "seed": seed}
+    run_source(source, tmp_path, block, grid, 4096, data, vgprs, **options)
 
 
 def test_every_f16_pair_of_edges(tmp_path):
@@ -786,9 +790,9 @@ def random_memory(rng: random.Random) -> str:
     return "\n".join([*lines, "EXIT"])
 
 
-@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("core", CORES)
 @pytest.mark.parametrize("seed", range(10))
-def test_random_memory(target, seed, tmp_path):
+def test_random_memory(core, seed, tmp_path):
     """Results of ATOM_ADD depend on the order of the warps, so the counters are not compared."""
     rng = random.Random(seed)
     memory = Memory(size=16384)
@@ -799,10 +803,12 @@ def test_random_memory(target, seed, tmp_path):
     kernel = KernelDescriptor(
         block, 8, grid, lds_bytes=32 * block[0], const_base=BASE, const_size=256
     )
+    target, parameters = CORES[core]
     options = SLOW if seed % 2 else {"latency": (8, 12)}
+    options = options | {"target": target, "parameters": parameters, "seed": seed}
     words = parse(random_memory(rng)).words()
     program = "\n".join(f"{word:016x}" for word in words)
-    cosim.cosim(program, kernel, memory, tmp_path, target=target, seed=seed, **options)
+    cosim.cosim(program, kernel, memory, tmp_path, **options)
 
 
 OWN = 128  # bytes of LDS for each warp in `crowded_banks`
@@ -849,15 +855,11 @@ def crowded_banks(rng: random.Random, rounds: int) -> tuple[str, list[int]]:
     return "\n".join([*lines, "EXIT"]), offsets
 
 
-BANKS = {name: (name, ()) for name in TARGETS}
-BANKS["shader unit"] = ("ecp5_85f", (("PHYS_LANES", 4),))  # 4 lanes and 4 banks
-
-
-@pytest.mark.parametrize("core", BANKS)
+@pytest.mark.parametrize("core", CORES)
 @pytest.mark.parametrize("seed", range(8))
 def test_crowded_banks(core, seed, tmp_path):
     """ISS-044. The LDS of the second workgroup does not begin at bank 0."""
-    target, parameters = BANKS[core]
+    target, parameters = CORES[core]
     rng = random.Random(seed)
     source, offsets = crowded_banks(rng, 60)
     memory = Memory(size=16384)

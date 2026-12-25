@@ -24,11 +24,13 @@ from fractions import Fraction
 from pathlib import Path
 from statistics import median
 
+from sim.target import load_target
 from tools import toolchain
 from tools.synth import BOARD, CELLS, KEEP_COPIES, LIMIT, PACKAGES, ROOT, TARGET, location, run_tool
 
 BUILD = ROOT / "build" / "shader"
 TOP = "ulx3s_shader"
+LANES = load_target(TARGET).phys_lanes
 
 
 def pll(mhz: float) -> tuple[int, int, int]:
@@ -241,7 +243,7 @@ def load(bitstream: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--mhz", type=float, default=75, help="clock of the core (default 75)")
-    parser.add_argument("--lanes", type=int, default=4, choices=(2, 4))
+    parser.add_argument("--lanes", type=int, default=LANES, choices=(2, 4))
     parser.add_argument("--cores", type=int, default=2, choices=(1, 2), help="default 2")
     parser.add_argument("--scale", type=int, default=2, choices=(1, 2), help="1: 640 x 480 pixels")
     group = parser.add_mutually_exclusive_group()

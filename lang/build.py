@@ -5,6 +5,7 @@ from lang.emit import Places, emit
 from lang.ir import Block, Graph, Set, walk
 from lang.passes import expand_choices, find_varying, optimize, prepare
 from sim.asm import Program
+from sim.target import DEFAULT_TARGET
 from tools.trace.cost import load_costs
 
 
@@ -23,7 +24,7 @@ def finish(program: Block, graph: Graph, checker: Checker, fast: bool) -> None:
             raise promise.error
 
 
-COSTS = "four_lanes"  # the profile of spec/costs.yaml for the board, which has 4 lanes
+COSTS = DEFAULT_TARGET  # the profile of spec/costs.yaml
 
 
 def make(tree: Block, costs: str) -> tuple[Program, Places]:
