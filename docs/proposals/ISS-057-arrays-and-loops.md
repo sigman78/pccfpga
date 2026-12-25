@@ -1,8 +1,8 @@
 # Proposal: Arrays with a shape, and loops without counting
 
 Issue: ISS-057.
-Status: the user decided the direction on 2026-12-25 (section 9). Steps 1, 2 and 4 are built: arrays with
-a shape (DEC-110), loops over ranges and arrays (DEC-114), and records (DEC-111).
+Status: the user decided the direction on 2026-12-25 (section 9). Steps 1 to 4 are built: arrays with a
+shape (DEC-110), loops over ranges and arrays (DEC-114), `share` (DEC-115), and records (DEC-111).
 Section 2 counts the kernels as they were before it.
 
 **Goal:** a kernel says once how large its arrays are. The compiler then computes the offsets, runs the loops and finds
@@ -104,8 +104,8 @@ kernel(8, 8) void count(global u8 pixels[][PIXELS], global u32 bins[BINS]) {
 - **It needs the size of the workgroup,** so `kernel(8, 8)` says it. Then `workgroup_width` is a constant, `THREADS`
   disappears from the kernels, and a launch with another size is an error. Today `64` stands in the kernel and in Python,
   and nothing compares them.
-- **It is not faster.** With a constant number of rounds, `spectrum` in `fft` executes 65,664 instructions, and 65,152 as
-  it is written now. The reason for `share` is that nobody can get it wrong.
+- **Its speed is about the same.** As built, `spectrum` in `fft` executes 66,304 instructions instead of 65,152, and the cost
+  model estimates 1.7% fewer cycles. The reason for `share` is that nobody can get it wrong.
 
 ### Is the size always known?
 **The size is optional, because many kernels should not name one.** Of the 22 kernels in `stress/` and `examples/`:

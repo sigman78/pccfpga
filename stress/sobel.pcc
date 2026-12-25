@@ -4,8 +4,6 @@
 const SIZE = 64;         // width and height of the image
 const TILE = 16;         // and of a tile
 const SPAN = TILE + 2;   // a tile with a border of one pixel
-const THREADS = 64;      // of a workgroup
-const THREAD_ROWS = 4;
 
 q16 brightness(u32 color) {
     q16 light = q16.mul(i32(color & 255), 0.299_q24);
@@ -17,11 +15,11 @@ i32 level(q16 strength) {
     return i32.mul.rnd(strength, 0.8_q16);
 }
 
-kernel void sobel(global u32 source[ivec2(SIZE, SIZE)],
-                  global u32 result[ivec2(SIZE, SIZE)]) {
+kernel(TILE, 4) void sobel(global u32 source[ivec2(SIZE, SIZE)],
+                           global u32 result[ivec2(SIZE, SIZE)]) {
     shared q16 tile[SPAN * SPAN];
     uniform ivec2 corner = ivec2(workgroup_x, workgroup_y) * TILE;
-    for (n in u32(thread)..SPAN * SPAN step THREADS) {
+    for (u32 n in share(0..SPAN * SPAN)) {
         i32 y = i32(n / SPAN);
         i32 x = i32(n) - y * SPAN;
         ivec2 p = clamp(ivec2(x, y) + corner - 1, 0, SIZE - 1);
@@ -29,13 +27,12 @@ kernel void sobel(global u32 source[ivec2(SIZE, SIZE)],
     }
     barrier();
 
-    for (line in 0..TILE step THREAD_ROWS) {
-        i32 at = (thread_y + line) * SPAN + thread_x;
+    for (y in share_y(0..TILE)) {
+        i32 at = y * SPAN + thread_x;
         q16 falling = tile[at + 2*SPAN + 2] - tile[at];
         q16 rising = tile[at + 2] - tile[at + 2*SPAN];
         q16 gx = abs((tile[at + SPAN + 2] - tile[at + SPAN]) * 2_i32 + falling + rising);
         q16 gy = abs((tile[at + 2*SPAN + 1] - tile[at + 1]) * 2_i32 + falling - rising);
-        result[corner + thread_pixel + ivec2(0, line)]
-            = rgb8(level(gx + gy), level(gx), level(gy));
+        result[corner + ivec2(thread_x, y)] = rgb8(level(gx + gy), level(gx), level(gy));
     }
 }

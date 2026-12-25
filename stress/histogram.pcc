@@ -1,19 +1,16 @@
 // The kernels of stress/histogram.py in the kernel language.
 
 const BINS = 256;
-const THREADS = 64;   // of a workgroup
 const PIXELS = 1024;  // for each workgroup
 
-// Each thread counts every 64th pixel of its workgroup, and then adds up every 64th bin.
-kernel void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
+// The threads of a workgroup share its pixels, and then the bins.
+kernel(8, 8) void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
     shared u32 mine[BINS];
-    for (n in 0..BINS / THREADS) mine[thread + THREADS * n] = 0;
+    for (n in share(0..BINS)) mine[n] = 0;
     barrier();
-    for (n in 0..PIXELS / THREADS)
-        atomic_add(mine[pixels[workgroup_x, THREADS * n + thread]], 1);
+    for (value in share(pixels[workgroup_x])) atomic_add(mine[value], 1);
     barrier();
-    for (n in 0..BINS / THREADS)
-        atomic_add(bins[thread + THREADS * n], mine[thread + THREADS * n]);
+    for (n, number in share(mine)) atomic_add(bins[n], number);
 }
 
 // Bins stop at 255, so that they fit into a byte.

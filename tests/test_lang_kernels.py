@@ -14,6 +14,7 @@ from lang.source import CompileError, Source
 from sim.memory import Memory
 from sim.sanitizers import MemoryFault
 from stress import histogram, raster, sobel
+from stress.display import Program, Simulated
 from stress.host import Host
 from tests.test_lang import RandomFlow, RandomVectors
 
@@ -22,23 +23,27 @@ BLOCK, GRID = (8, 2), (2, 2)  # of the small kernels here
 THREADS = 64
 
 
-def kernel(body: str, parameters: str = "global u32 *out", before: str = "") -> CompiledKernel:
-    text = f"{before}\nkernel void test({parameters}) {{ {body} }}"
+def kernel(
+    body: str, parameters: str = "global u32 *out", before: str = "", size: str = ""
+) -> CompiledKernel:
+    text = f"{before}\nkernel{size} void test({parameters}) {{ {body} }}"
     return CompiledKernel(Source("test.pcc", text), "test")
 
 
-def error(body: str, parameters: str = "global u32 *out", before: str = "") -> str:
+def error(body: str, parameters: str = "global u32 *out", before: str = "", size: str = "") -> str:
     with pytest.raises(CompileError) as e:
-        kernel(body, parameters, before).program()
+        kernel(body, parameters, before, size).program()
     return str(e.value)
 
 
 INDEX = "i32 i = (workgroup_y * 2 + workgroup_x) * 16 + thread;"  # the number of the thread
 
 
-def output(body: str, *data: np.ndarray, parameters: str = "", before: str = "") -> list[int]:
+def output(
+    body: str, *data: np.ndarray, parameters: str = "", before: str = "", size: str = ""
+) -> list[int]:
     """What 64 threads write into `out`. The program and the tree must agree about all memory."""
-    k = kernel(f"{INDEX} {body}", "global u32 *out" + parameters, before)
+    k = kernel(f"{INDEX} {body}", "global u32 *out" + parameters, before, size)
 
     def buffers(memory: Memory) -> list[int]:
         found = [memory.alloc(4 * THREADS)]
@@ -645,6 +650,139 @@ def test_mistakes_with_loops(body, message):
         assert message in error(body, parameters, before)
 
 
+SHARED_RANGES = [
+    ("0..32", range(32)),  # the same rounds for all, written out or not
+    ("0..320", range(320)),
+    ("5..5 + 64 step 2", range(5, 69, 2)),
+    ("0_u32..48", range(48)),
+    ("0..0", range(0)),
+    ("0..3", range(3)),  # some threads get nothing
+    ("0..50", range(50)),
+    ("-9..50 step 3", range(-9, 50, 3)),
+    ("0..a[1]", range(7)),
+    ("0..a[3] + 30 step 4", range(0, 42, 4)),
+    ("a[2]..a[3]", range(-5, 12)),
+    ("a[3]..a[2]", range(0)),
+    ("a[4]..a[5]", range(TOP - 30, TOP)),
+    ("a[4]..a[5] step 7", range(TOP - 30, TOP, 7)),
+    ("a[5]..a[1]", range(0)),  # the first number of a thread would wrap around
+    ("a[5] - 3..a[5]", range(TOP - 3, TOP)),
+    ("2147483600..2147483647 step 10", range(TOP - 47, TOP, 10)),
+    ("a[6]..a[7]", range(BOTTOM, BOTTOM + 9)),
+    ("a[6]..a[5] step 100000000", range(BOTTOM, TOP, 10**8)),
+    ("4294967280_u32..4294967295", range(2**32 - 16, 2**32 - 1)),
+]
+
+
+@pytest.mark.parametrize("which", ["share", "share_x", "share_y"])
+@pytest.mark.parametrize("written, numbers", SHARED_RANGES)
+def test_threads_share_a_range(written, numbers, which):
+    """Each number goes to one thread of the workgroup, or to one column or row of threads."""
+    body = f"""
+        u32 total = 7;
+        u32 rounds = 0;
+        for (n in {which}({written})) {{
+            total = total * 31 + u32.bits(n);
+            rounds++;
+        }}
+        out[i] = total ^ rounds << 24;"""
+    wanted = []
+    for i in range(THREADS):
+        thread = i % 16
+        first, count = {
+            "share": (thread, 16),
+            "share_x": (thread % 8, 8),
+            "share_y": (thread // 8, 2),
+        }[which]
+        own = numbers[first::count]
+        total = 7
+        for n in own:
+            total = (total * 31 + n) & 0xFFFFFFFF
+        wanted.append((total ^ len(own) << 24) & 0xFFFFFFFF)
+    data = np.array(LIMITS, np.int32)
+    assert output(body, data, parameters=", global i32 a[8]", size="(8, 2)") == wanted
+
+
+def test_threads_share_an_array():
+    """All rounds of a known length are the same for all threads, so they may hold a barrier."""
+    before = """
+        const WIDTH = 8;
+        u32 sum(global u32 list[count], i32 count) {
+            u32 total = 0;
+            for (n, x in share(list)) total += x * u32(n);
+            return total;
+        }"""
+    body = """
+        shared u32 mine[workgroup_width * workgroup_height * 2];
+        for (n in share(0..mine.length)) mine[n] = u32(n * n);
+        barrier();
+        u32 total = sum(a, 21);
+        for (n, x in share(mine)) { total = total * 5 + x; barrier(); mine[n] = total; barrier(); }
+        for (y in share_y(0..4)) for (x in share_x(0..WIDTH)) total ^= u32(y * 100 + x);
+        out[i] = total + u32(workgroup_width);"""
+    a, wanted = np.arange(21, dtype=np.uint32) * 77 % 1000, []
+    for i in range(THREADS):
+        thread = i % 16
+        total = sum(int(a[n]) * n for n in range(thread, 21, 16))
+        for n in (thread, thread + 16):
+            total = total * 5 + n * n
+        for y in (thread // 8, thread // 8 + 2):
+            total ^= y * 100 + thread % 8
+        wanted.append(total + 8 & 0xFFFFFFFF)
+    size = "(WIDTH, 16 / WIDTH)"
+    parameters = ", global u32 a[]"
+    assert output(body, a, parameters=parameters, before=before, size=size) == wanted
+
+
+@pytest.mark.parametrize("launch", ["stress", "examples", "tree", "display"])
+def test_a_launch_must_have_the_size_that_the_kernel_says(launch):
+    k = kernel("out[thread] = 1;", size="(16, 2)")
+    assert k.size == (16, 2) and kernel("out[thread] = 1;").size is None
+    message = "`test` needs workgroups of 16 x 2 threads, not 8 x "
+    with pytest.raises(ValueError, match=message):
+        if launch == "stress":
+            Host().launch(k, [0], (8, 4))
+        elif launch == "examples":
+            ImageHost(8, 8).launch(k, [0])
+        elif launch == "tree":
+            interpret_kernel(k, [0], Memory(), (8, 4))
+        else:
+            Program(Simulated(), {"test": k}).launch("test", [0], (8, 4), (1, 1))
+
+
+@pytest.mark.parametrize(
+    "size, body, message",
+    [
+        ("", "for (n in share(0..64)) { }", "`share` needs the size of the workgroup"),
+        ("", "for (n in share_y(0..64)) { }", "`share_y` needs the size of the workgroup"),
+        ("(8, 2)", "for (n in share(0..64)) n = 1;", "`n` counts the rounds of its loop"),
+        ("(8, 2)", "for (n in share(0..a)) n = 1;", "`n` counts the rounds of its loop"),
+        ("(8, 2)", "for (n in share(0..64) step 2) { }", "expected `)`"),
+        ("(8, 2)", "for (n in share(9)) { }", "a loop needs an array, or a range"),
+        ("(8, 2)", "for (n in share(0..a step 200000000)) { }", "this step is too large to share"),
+        ("(8, 2)", "u32 share = 4; for (n in share..9_u32) { }", None),
+        ("(8, 1)", "shared u32 mine[workgroup_width]; mine[thread] = 1;", None),
+        ("(5, 2)", "", "a workgroup has 8, 16, ... or 64 threads, not 10"),
+        ("(16, 8)", "", "a workgroup has 8, 16, ... or 64 threads, not 128"),
+        ("(0, 8)", "", "a length must be an integer above 0"),
+        ("(a, 8)", "", "unknown name `a`"),
+        ("(8)", "", "expected `,`"),
+    ],
+)
+def test_mistakes_with_share(size, body, message):
+    if message is None:
+        kernel(body, "global u32 out[], i32 a", size=size).program()
+    else:
+        assert message in error(body, "global u32 out[], i32 a", size=size)
+
+
+def test_a_function_that_shares_is_checked_without_a_size():
+    """Another kernel of the file has one, and this kernel does not use the function."""
+    before = "void clear(shared u32 list[n], i32 n) { for (k in share(0..n)) list[k] = 0; }"
+    kernel("out[0] = 1;", before=before).program()
+    assert "`share` needs the size" in error("shared u32 mine[8]; clear(mine, 8);", before=before)
+
+
 def test_rows_cost_the_same_as_by_hand():
     def names(body: str, parameters: str) -> list[str]:
         parameters = f"global u32 *out, {parameters}, i32 width"
@@ -944,7 +1082,7 @@ def test_a_barrier_in_a_loop_of_all_threads():
 def test_the_listing_of_a_kernel():
     text = kernel_listing(load("stress/histogram.pcc", "count"))
     assert "1024 bytes of LDS" in text and "arguments: pixels, bins" in text
-    assert "histogram.pcc:11: barrier();" in text
+    assert "histogram.pcc:10: barrier();" in text
 
 
 # What the compiler makes of loops and conditions -------------------------------------------------
@@ -1015,6 +1153,7 @@ class RandomKernel(RandomVectors):
 
     known = "g"  # an f16 that is there from the start
     shaped = False  # whether the arrays have rows
+    sized = False  # whether the kernel says the size of its workgroups
 
     def __init__(self, seed: int):
         super().__init__(seed)
@@ -1098,6 +1237,9 @@ class RandomKernel(RandomVectors):
             if self.shaped and rng.random() < 0.3:
                 return f"for ({k}, own{k} in mine[i]) {{ p ^= own{k}; {body} }}"
             step = rng.choice(["", "", f" step {rng.randrange(2, 5)}"])
+            if self.sized and rng.random() < 0.6:
+                part = rng.choice(["share", "share_x", "share_y"])
+                return f"for ({k} in {part}({start}..{limit}{step})) {body}"
             return f"for ({rng.choice(['', 'i32 '])}{k} in {start}..{limit}{step}) {body}"
         return rng.choice(
             [
@@ -1171,6 +1313,7 @@ def check_random(seed: int) -> None:
     parameters = ", global u32 *data, global u32 *mine, global u32 *bins, global u32 *wide"
     parameters += ", global f16 *small"
     random, arrays = RandomKernel(seed), [data, mine, bins, wide, small]
+    random.sized = seed % 4 < 2
     if seed % 2:
         random.shaped = True
         parameters = parameters.replace("*mine", "mine[64, 4]").replace("*wide", "wide[_, 64]")
@@ -1180,4 +1323,6 @@ def check_random(seed: int) -> None:
     before = """
         struct Edge { u32 a; u16 b[2]; };
         struct Shape { u8 kind; Edge edges[4]; u32 color; };"""
-    output(f"out[i] = 0; {random.body()}", *arrays, parameters=parameters, before=before)
+    size = "(8, 2)" if random.sized else ""
+    body = f"out[i] = 0; {random.body()}"
+    output(body, *arrays, parameters=parameters, before=before, size=size)

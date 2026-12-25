@@ -458,6 +458,12 @@ def test_mistakes(body, message):
     assert message in error(body)
 
 
+def test_a_shader_cannot_share_a_loop():
+    before = "u32 f() { u32 t = 0; for (n in share(0..4)) t += 1; return t; }"
+    for body in ("return f();", "return 0;"):  # also if nothing uses the function
+        assert "a pixel shader cannot use `share`, only a kernel" in error(body, before)
+
+
 def test_an_error_shows_the_line_and_the_calls():
     text = error("return u32(half(x));", "\nf16 half(f16 a) {\n    return a * b;\n}")
     assert text.split("\n")[:3] == [

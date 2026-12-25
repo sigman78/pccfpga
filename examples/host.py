@@ -67,6 +67,8 @@ class Host:
         """Assemble a kernel and run one thread per pixel, with `args` in CONST (ARCH-041)."""
         if self.instead:
             kernel = self.instead[len(self.launches)]
+        if isinstance(kernel, CompiledKernel):
+            kernel.check_size((BLOCK, BLOCK))
         program = kernel.program()
         descriptor = KernelDescriptor(
             block_dim=(BLOCK, BLOCK),

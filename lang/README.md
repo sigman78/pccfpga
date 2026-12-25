@@ -34,22 +34,23 @@ just compile stress/histogram.pcc                            the same for each k
 ## A kernel
 ```c
 const BINS = 256;
-const THREADS = 64;   // of a workgroup
 const PIXELS = 1024;  // for each workgroup
 
-kernel void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
+// The threads of a workgroup share its pixels, and then the bins.
+kernel(8, 8) void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
     shared u32 mine[BINS];
-    for (n in 0..BINS / THREADS) mine[thread + THREADS * n] = 0;
+    for (n in share(0..BINS)) mine[n] = 0;
     barrier();
-    for (n in 0..PIXELS / THREADS)
-        atomic_add(mine[pixels[workgroup_x, THREADS * n + thread]], 1);
+    for (value in share(pixels[workgroup_x])) atomic_add(mine[value], 1);
     barrier();
-    for (n in 0..BINS / THREADS)
-        atomic_add(bins[thread + THREADS * n], mine[thread + THREADS * n]);
+    for (n, number in share(mine)) atomic_add(bins[n], number);
 }
 ```
 
 - **A file** holds one or more functions `kernel void name(...)`, and other functions as above. Those may be `void` too.
+- **`kernel(8, 8)`** says the width and height of a workgroup, as constants. Then a launch with another size is an error, and
+  `workgroup_width` and `workgroup_height` are constants too. Without it, the host may choose any size. A kernel needs it
+  for `share`, and should have it if its numbers are right for one size only.
 - **Parameters** are the words that the host passes, in this order: arrays as `global T name[...]`, and single numbers.
   A number is the same for all threads.
 - **`shared T name[N];`** is an array in `LDS` that a workgroup shares. It stands in the kernel itself, and its lengths
@@ -100,6 +101,20 @@ for (value in matrix[row]) { }       // the elements of a row
 - **An array needs a known length,** and one that takes positions has no loop of its own.
 - **They cost nothing:** the instructions are those of the same loop by hand.
 - **`while` and `do`** work as in C. The `for` of C still works too, but will go away (ISS-057).
+
+### Sharing a loop
+```c
+for (n in share(0..count)) { }       // each number goes to one thread of the workgroup
+for (n, x in share(mine)) { }        // the same for the elements of an array
+for (x in share_x(0..16)) { }        // to one column of threads
+for (y in share_y(0..16)) { }        // to one row of threads
+```
+
+- **Thread `t` of `T`** gets the numbers `t`, `t + T`, `t + 2 * T` and so on of the range. `share` counts all threads of the
+  workgroup, `share_x` those of a row and `share_y` those of a column.
+- **The kernel must say its size,** and all threads must see the same range. Nothing checks that: if the limits differ between
+  threads, some numbers are left out or come twice.
+- **All threads have equally many rounds** if the range is constant and divides evenly. Then `barrier()` is allowed inside.
 
 ### Lengths and rows
 ```c

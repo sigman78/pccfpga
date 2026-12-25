@@ -12,8 +12,6 @@
 
 const TILE_BITS = 4;
 const TILE = 1 << TILE_BITS;      // width and height of a tile, in pixels
-const THREAD_ROWS = 4;            // of a workgroup, which is as wide as a tile
-const ROUNDS = TILE / THREAD_ROWS;  // pixels for each thread
 
 const PIXEL_BITS = 4;
 const PIXEL = 1 << PIXEL_BITS;  // on the screen, positions count sixteenths of a pixel
@@ -179,44 +177,47 @@ q24 value_at(global Slope slope, i32 x, i32 y) {
 
 // Each workgroup draws a tile, and each thread some pixels of a column. The triangles after
 // the first `split` use the second texture.
-kernel void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, capacity],
-                 global u32 textures[2 * TEXTURE * TEXTURE],
-                 global u32 image[ivec2(width, _)], global u32 keys[ivec2(width, _)],
-                 i32 width, i32 capacity, i32 split) {
+kernel(TILE, 4)
+void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, capacity],
+          global u32 textures[2 * TEXTURE * TEXTURE],
+          global u32 image[ivec2(width, _)], global u32 keys[ivec2(width, _)],
+          i32 width, i32 capacity, i32 split) {
     shared u32 colors[ivec2(TILE, TILE)];
     shared u32 nearest_key[ivec2(TILE, TILE)];  // 1/w in the upper half, then see LAST_KEY
-    for (n in 0..ROUNDS) {
-        colors[thread_pixel + ivec2(0, THREAD_ROWS*n)] = BACKGROUND;
-        nearest_key[thread_pixel + ivec2(0, THREAD_ROWS*n)] = 0;
+    for (y in share_y(0..TILE)) {
+        colors[ivec2(thread_x, y)] = BACKGROUND;
+        nearest_key[ivec2(thread_x, y)] = 0;
     }
     uniform i32 bin = workgroup_y * (width >> TILE_BITS) + workgroup_x;
     uniform i32 listed = min(i32(counts[bin]), capacity);
-    ivec2 first = ivec2(workgroup_x, workgroup_y) * TILE + thread_pixel;
-    i32 x = first.x;
+    ivec2 corner = ivec2(workgroup_x, workgroup_y) * TILE;
+    i32 x = corner.x + thread_x;
+    i32 first_y = corner.y + thread_y;
     for (n in 0..listed) {
         uniform i32 t = i32(bins[bin, n]);
         i32 e0 = triangles[t].edges[0].a * x
-               + (triangles[t].edges[0].b * first.y + triangles[t].edges[0].c);
+               + (triangles[t].edges[0].b * first_y + triangles[t].edges[0].c);
         i32 e1 = triangles[t].edges[1].a * x
-               + (triangles[t].edges[1].b * first.y + triangles[t].edges[1].c);
+               + (triangles[t].edges[1].b * first_y + triangles[t].edges[1].c);
         i32 e2 = triangles[t].edges[2].a * x
-               + (triangles[t].edges[2].b * first.y + triangles[t].edges[2].c);
-        uniform i32 down0 = triangles[t].edges[0].b * THREAD_ROWS;
-        uniform i32 down1 = triangles[t].edges[1].b * THREAD_ROWS;
-        uniform i32 down2 = triangles[t].edges[2].b * THREAD_ROWS;
-        for (line in 0..ROUNDS) {
-            i32 y = first.y + THREAD_ROWS * line;
+               + (triangles[t].edges[2].b * first_y + triangles[t].edges[2].c);
+        uniform i32 down0 = triangles[t].edges[0].b * workgroup_height;
+        uniform i32 down1 = triangles[t].edges[1].b * workgroup_height;
+        uniform i32 down2 = triangles[t].edges[2].b * workgroup_height;
+        for (line in share_y(0..TILE)) {
+            ivec2 p = ivec2(thread_x, line);
+            i32 y = corner.y + line;
             if ((e0 | e1 | e2) >= 0) {
                 q24 inverse = value_at(triangles[t].slopes[INVERSE], x, y);
                 u32 key = u32.bits(inverse) >> 8 << 16 | u32(LAST_KEY - t);
-                if (key > nearest_key[thread_pixel + ivec2(0, THREAD_ROWS*line)]) {
-                    nearest_key[thread_pixel + ivec2(0, THREAD_ROWS*line)] = key;
+                if (key > nearest_key[p]) {
+                    nearest_key[p] = key;
                     q16 w = rcp_q16(inverse);
                     q16 u = q16.mul.rnd(value_at(triangles[t].slopes[U], x, y), w);
                     q16 v = q16.mul.rnd(value_at(triangles[t].slopes[V], x, y), w);
                     i32 texture = t < split ? 0 : TEXTURE * TEXTURE;
                     u32 color = bilinear(textures, texture, TEXTURE, u, v);
-                    colors[thread_pixel + ivec2(0, THREAD_ROWS*line)] = lit(color,
+                    colors[p] = lit(color,
                         q16.mul.rnd(value_at(triangles[t].slopes[RED], x, y), w),
                         q16.mul.rnd(value_at(triangles[t].slopes[GREEN], x, y), w),
                         q16.mul.rnd(value_at(triangles[t].slopes[BLUE], x, y), w));
@@ -227,8 +228,9 @@ kernel void tile(global Triangle triangles[], global u32 counts[], global u16 bi
             e2 += down2;
         }
     }
-    for (n in 0..ROUNDS) {
-        image[first + ivec2(0, THREAD_ROWS*n)] = colors[thread_pixel + ivec2(0, THREAD_ROWS*n)];
-        keys[first + ivec2(0, THREAD_ROWS*n)] = nearest_key[thread_pixel + ivec2(0, THREAD_ROWS*n)];
+    for (y in share_y(0..TILE)) {
+        ivec2 p = ivec2(thread_x, y);
+        image[corner + p] = colors[p];
+        keys[corner + p] = nearest_key[p];
     }
 }

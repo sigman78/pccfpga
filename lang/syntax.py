@@ -11,6 +11,7 @@ POSITION = "ivec2"  # the type that finds an element of an image
 VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4, POSITION: 2}  # and how many elements they have
 SMALL = ("u8", "i8", "u16", "i16")  # elements of an array only
 SPACES = ("global", "shared")
+SHARES = ("share", "share_x", "share_y")  # the part of a range for each thread, in a `for`
 FLOW = {"if", "else", "for", "while", "do", "break", "continue", "return"}
 NEVER = {"goto", "switch", "float", "double", "int", "unsigned"}
 KEYWORDS = {
@@ -247,16 +248,18 @@ class Each:
     end: Expression | None
     step: Expression | None
     body: Block
+    share: str = ""  # one of SHARES
 
 
 @dataclass(frozen=True)
 class Element:
-    """The name for an element of an array in a round of a loop."""
+    """The name for an element of an array in a round of a loop, or for a number of a range."""
 
     at: Position
     type: str | None
     name: str
-    value: Index
+    value: Expression
+    counts: bool = False
 
 
 @dataclass(frozen=True)
@@ -297,6 +300,7 @@ class Function:
     name: str
     parameters: tuple[Variable, ...]
     body: Block
+    size: tuple[Expression, ...] = ()  # width and height of a workgroup, if the kernel says it
 
 
 @dataclass(frozen=True)
@@ -506,7 +510,12 @@ class Parser:
         return Constant(name.at, kind, name.text, self.expression())
 
     def function(self) -> Function:
-        special = self.accept("pixel", "kernel")
+        special, size = self.accept("pixel", "kernel"), ()
+        if special and special.text == "kernel" and self.accept("("):
+            width = self.expression()
+            self.expect(",")
+            size = width, self.expression()
+            self.expect(")")
         kind = "void" if self.accept("void") else self.type()
         name = self.name("the name of a function")
         self.expect("(")
@@ -516,7 +525,7 @@ class Parser:
                 self.expect(",")
             parameters.append(self.parameter())
         role = special.text if special else ""
-        return Function(name.at, role, kind, name.text, tuple(parameters), self.block())
+        return Function(name.at, role, kind, name.text, tuple(parameters), self.block(), size)
 
     def block(self) -> Block:
         at, statements = self.expect("{").at, []
@@ -599,7 +608,7 @@ class Parser:
         return Block(at, (*start, Repeat(at, condition, step, self.branch())))
 
     def each(self, at: Position) -> Each:
-        """`in` and `step` are ordinary names everywhere else."""
+        """`in`, `step` and `share` are ordinary names everywhere else."""
         start = self.next.at
         kind = None if self.tokens[self.index + 1].text in ("in", ",") else self.type()
         names = [self.name("a name")]
@@ -608,15 +617,21 @@ class Parser:
                 raise CompileError("two names take no type", start)
             names.append(self.name("a name"))
         self.expect("in")
+        share = ""
+        if self.next.text in SHARES and self.tokens[self.index + 1].text == "(":
+            share = self.advance().text
+            self.expect("(")
         first, end, step = self.expression(), None, None
         if dots := self.accept(".."):
             if len(names) > 1:
                 raise CompileError("a range has only one name, an array may have two", dots.at)
             end = self.expression()
             step = self.expression() if self.accept("step") else None
+        if share:
+            self.expect(")")
         self.expect(")")
         found = tuple(Name(n.at, n.text) for n in names)
-        return Each(at, kind, found, first, end, step, self.branch())
+        return Each(at, kind, found, first, end, step, self.branch(), share)
 
     def assignment(self) -> Assign | Store:
         name = self.name("a statement")

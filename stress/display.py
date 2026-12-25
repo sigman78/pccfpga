@@ -61,7 +61,8 @@ class Program:
             self.entry[name] = len(self.words)
             self.words += kernel.program().words()
         self.consts: dict[tuple[int, ...], int] = {}
-        machine.load(self.words, [self.describe(name, (8, 1), (1, 1), 0, 0) for name in kernels])
+        loaded = [self.describe(n, k.size or (8, 1), (1, 1), 0, 0) for n, k in kernels.items()]
+        machine.load(self.words, loaded)
 
     def alloc(self, count: int) -> int:
         address = self.next
@@ -84,6 +85,7 @@ class Program:
         self, name: str, block: tuple[int, int], grid: tuple[int, int], const: int, size: int
     ) -> KernelDescriptor:
         kernel = self.kernels[name]
+        kernel.check_size(block)
         return KernelDescriptor(
             entry_pc=self.entry[name],
             block_dim=block,

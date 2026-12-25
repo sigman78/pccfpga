@@ -17,11 +17,11 @@ u32 level(f16 a) { return u32.bits(a) >> 7; }
 
 // Each workgroup transforms two pieces of the sound at once, as the real and the
 // imaginary part. `turns[n]` is exp(-2 pi i n / PIECE).
-kernel void spectrum(global i16 samples[], global u32 turns[PIECE],
-                     global u8 levels[_, HALF]) {
+kernel(THREADS, 1) void spectrum(global i16 samples[], global u32 turns[PIECE],
+                                 global u8 levels[_, HALF]) {
     shared u32 points[2 * PIECE];  // the numbers before and after a pass, which take turns
     i32 piece = 2 * workgroup_x;
-    for (n in thread..PIECE step THREADS) {
+    for (n in share(0..PIECE)) {
         // As q16, a sample is between -0.5 and 0.5.
         f16 window = fma(unpack_f16(turns[n]).x, -0.5, 0.5);
         f16 first = f16(q16.bits(samples[HALF * piece + n]));
@@ -54,7 +54,7 @@ kernel void spectrum(global i16 samples[], global u32 turns[PIECE],
     barrier();
 
     // The spectrum of a real signal is symmetric, and this takes the two apart.
-    for (n in thread..HALF step THREADS) {
+    for (n in share(0..HALF)) {
         vec2 a = unpack_f16(points[n]);
         vec2 b = unpack_f16(points[(PIECE - n) & (PIECE - 1)]);
         levels[piece, n] = level(power(a.x + b.x, a.y - b.y));

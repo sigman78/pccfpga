@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import partial
-from math import floor, prod
+from math import ceil, floor, prod
 
 from lang import syntax
 from lang.ir import (
@@ -186,6 +186,7 @@ class Checker:
     def __init__(self, module: Module, graph: Graph, built_in: dict[str, Result]):
         """`built_in` holds what every function can read, such as `row` and `width`."""
         self.graph, self.built_in = graph, built_in
+        self.workgroup: tuple[int, int] | None = None  # of a workgroup, if the kernel says it
         self.functions: dict[str, Function] = {}
         self.calls: list[Position] = []
         self.stack: list[str] = []
@@ -1261,37 +1262,39 @@ class Checker:
                 step = Fraction(step.imm)
             if not isinstance(step, Fraction) or step.denominator > 1 or not 0 < step < 1 << 31:
                 raise self.error("the step must be a constant integer above 0", node.step.at)
-        name = node.names[0].name
         first = self.typed(start, type_, node.start.at, "the start of the range")
         last = self.typed(end, type_, node.end.at, "the end of the range")
-        fixed = "counts the rounds of its loop and cannot be changed"
-        self.names[-1][name] = Local(name, type_, False, first, fixed=fixed)
-        return self.counted(node, name, end if isinstance(end, Fraction) else last, step, node.body)
+        limits = known_number(first), known_number(last)
+        return self.counted(node, node.names[0].name, type_, *limits, step, node.body)
 
     def counted(
-        self, node: syntax.Each, name: str, end: Value | Fraction, step: Fraction, body: Block
+        self,
+        node: syntax.Each,
+        name: str,
+        type_: str,
+        start: Value | Fraction,
+        end: Value | Fraction,
+        step: Fraction,
+        body: syntax.Block,
     ) -> syntax.Repeat:
-        """A loop from the value of a counter to `end`. Its shape is that of `for (...; n < end;)`.
+        """A loop from `start` to `end`. Its shape is that of `for (...; n < end; n += step)`.
 
         The counter could wrap around if it steps over an end that is close to the largest number.
         If that is not known to be impossible, the distance to the end is tested instead.
         """
-        at, counter, hidden = node.at, Name(node.at, name), f"end of {name}"
-        exact = isinstance(end, Fraction)
-        self.names[-1][hidden] = Local(
-            hidden, "" if exact else end.type, exact, end, constant=exact
-        )
-        limit, by = Name(at, hidden), Number(at, step, None)
-        type_ = self.names[-1][name].type
-        again, largest = None, (1 << 32 if type_ == "u32" else 1 << 31) - 1
-        if not exact and end.op == "CONST":
-            end = Fraction(end.imm - (end.imm >> 31 << 32 if type_ == "i32" else 0))
+        at, largest = node.at, (1 << 32 if type_ == "u32" else 1 << 31) - 1
+        if node.share:
+            name, start, end, step, body = self.shared_out(
+                node, name, type_, start, end, step, body, largest
+            )
+        first = self.typed(start, type_, at) if isinstance(start, Fraction) else start
+        fixed = "counts the rounds of its loop and cannot be changed"
+        self.names[-1][name] = Local(name, type_, False, first, fixed=fixed)
+        counter, by = Name(at, name), Number(at, step, None)
+        limit = self.hidden(at, f"end of {name}", type_, end)
+        again = None
         if step > 1 and not (isinstance(end, Fraction) and end - 1 + step <= largest):
-            distance = Call(at, "u32", ("bits",), (Binary(at, "-", limit, counter),))
-            if exact:
-                typed = self.typed(end, type_, at)
-                self.names[-1][hidden] = Local(hidden, type_, False, typed)
-            again = Binary(at, ">", distance, by)
+            again = Binary(at, ">", self.distance(at, limit, counter), by)
         return syntax.Repeat(
             at,
             Binary(at, "<", counter, limit),
@@ -1299,6 +1302,71 @@ class Checker:
             body,
             again=again,
         )
+
+    def hidden(self, at: Position, name: str, type_: str, value: Value | Fraction) -> Name:
+        """A variable that no kernel can name, because there is a space in it."""
+        exact = isinstance(value, Fraction)
+        self.names[-1][name] = Local(name, "" if exact else type_, exact, value, constant=exact)
+        return Name(at, name)
+
+    def distance(self, at: Position, end: Name, start: Name) -> Call:
+        """`end - start` as u32, which is right for any two limits that are in order."""
+        return Call(at, "u32", ("bits",), (Binary(at, "-", end, start),))
+
+    def shared_out(
+        self,
+        node: syntax.Each,
+        name: str,
+        type_: str,
+        start: Value | Fraction,
+        end: Value | Fraction,
+        step: Fraction,
+        body: syntax.Block,
+        largest: int,
+    ) -> tuple[str, Value | Fraction, Value | Fraction, Fraction, syntax.Block]:
+        """The part of a range that belongs to this thread: every `count`th number of it.
+
+        If all threads get equally many and that is known, they count their rounds together.
+        """
+        if "thread" not in self.built_in:
+            raise self.error(f"a pixel shader cannot use `{node.share}`, only a kernel", node.at)
+        if self.workgroup is None:
+            message = f"`{node.share}` needs the size of the workgroup, such as `kernel(8, 8) void`"
+            raise self.error(message, node.at)
+        at, (width, height) = node.at, self.workgroup
+        number, count = {
+            "share": ("thread", width * height),
+            "share_x": ("thread_x", width),
+            "share_y": ("thread_y", height),
+        }[node.share]
+        self.graph.at = at
+        own = self.graph.bits(self.built_in[number], type_)
+        thread, by = self.hidden(at, f"thread of {name}", type_, own), Number(at, step, None)
+        exact = isinstance(start, Fraction) and isinstance(end, Fraction)
+        rounds = ceil((end - start) / step) if exact else 0
+        if rounds and rounds % count == 0:
+            turn = f"round of {name}"
+            all_before = Binary(at, "*", Number(at, Fraction(count), None), Name(at, turn))
+            place: syntax.Expression = Binary(at, "+", thread, all_before)
+            place = place if step == 1 else Binary(at, "*", place, by)
+            place = Binary(at, "+", Number(at, start, None), place) if start else place
+            found = syntax.Element(at, type_, name, place, counts=True)
+            together = Fraction(rounds // count)
+            return turn, Fraction(0), together, Fraction(1), syntax.Block(at, (found, body))
+        if step * count > (1 << 31) - 1:
+            raise self.error("this step is too large to share the range", at)
+        shift = thread if step == 1 else Binary(at, "*", thread, by)
+        begin = self.hidden(at, f"start of {name}", type_, start)
+        first: syntax.Expression = Binary(at, "+", begin, shift) if start != 0 else shift
+        if not isinstance(start, Fraction) or start + (count - 1) * step > largest:
+            # The first number of a thread may be behind the end, and even wrap around.
+            typed = self.typed(end, type_, at) if isinstance(end, Fraction) else end
+            last = self.hidden(at, f"last of {name}", type_, typed)
+            offset = Call(at, "u32", ("bits",), (shift,))
+            inside = Binary(at, ">", self.distance(at, last, begin), offset)
+            some = Binary(at, "&&", Binary(at, "<", begin, last), inside)
+            first = syntax.Choice(at, some, first, last)
+        return name, self.need_type(self.expression(first), at), end, step * count, body
 
     def over_array(self, node: syntax.Each) -> syntax.Repeat:
         """The same for the elements of an array."""
@@ -1310,17 +1378,16 @@ class Checker:
         end, element = self.length(array, at), node.names[-1]
         named = len(node.names) > 1
         name = node.names[0].name if named else f"number of {element.name}"
-        hidden = f"array of {element.name}"
         if name == element.name:
             raise self.error(f"there already is a `{name}`", element.at)
         type_ = "i32" if isinstance(end, Fraction) else end.type
-        fixed = "counts the rounds of its loop and cannot be changed"
-        first = self.graph.constant(type_, 0)
-        self.names[-1][name] = Local(name, type_, False, first, fixed=fixed)
+        hidden = f"array of {element.name}"
         self.names[-1][hidden] = Local(hidden, array.type, False, array)
         value = syntax.Index(element.at, Name(at, hidden), Name(at, name))
-        found = syntax.Element(element.at, node.type, element.name, value)
-        return self.counted(node, name, end, Fraction(1), syntax.Block(node.at, (found, node.body)))
+        body = syntax.Block(
+            node.at, (syntax.Element(element.at, node.type, element.name, value), node.body)
+        )
+        return self.counted(node, name, type_, Fraction(0), end, Fraction(1), body)
 
     def element(self, node: syntax.Element) -> None:
         value = self.anything(node.value)
@@ -1330,7 +1397,9 @@ class Checker:
         if not isinstance(value, Buffer):
             value = self.typed(value, node.type or value.type, node.at, f"`{node.name}`")
         fixed = f"is only a copy; write to the array itself, with `for (n, {node.name} in ...)`"
-        if isinstance(value, Buffer):
+        if node.counts:
+            fixed = "counts the rounds of its loop and cannot be changed"
+        elif isinstance(value, Buffer):
             fixed = ""
         self.names[-1][node.name] = Local(node.name, value.type, False, value, fixed=fixed)
 
@@ -1555,7 +1624,11 @@ class Checker:
         return self.graph.value("FMA", type_, a, b, c, mods=mods, imm=shift)
 
     def unused(self, *sources: Source) -> None:
-        """Check what these files have but nothing uses. Functions get made-up arguments."""
+        """Check what these files have but nothing uses. Functions get made-up arguments.
+
+        Another kernel may use them, so they may need the size of a workgroup.
+        """
+        self.workgroup = self.workgroup or (8, 8)
         for constant in self.source_constants.values():
             if constant.at.source in sources:
                 self.source_constant(constant.name)
@@ -1587,6 +1660,13 @@ class Checker:
 def in_memory(type_: str) -> bool:
     """Is this an array or a record, and not a value?"""
     return type_.startswith(syntax.SPACES)
+
+
+def known_number(value: Value) -> Value | Fraction:
+    """A constant integer as an exact number."""
+    if value.op != "CONST":
+        return value
+    return Fraction(value.imm - (value.imm >> 31 << 32 if value.type == "i32" else 0))
 
 
 def _same_length(a: Value | Fraction, b: Value | Fraction) -> bool:

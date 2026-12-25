@@ -83,6 +83,8 @@ class Host:
                 raise ValueError(
                     f"`{kernel.name}` needs {kernel.lds_bytes} bytes of LDS, not {lds}"
                 )
+        if isinstance(kernel, CompiledKernel):
+            kernel.check_size(block)
         program = kernel.program()
         descriptor = KernelDescriptor(
             block_dim=block,

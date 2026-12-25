@@ -28,9 +28,9 @@ first two.
 - **Declare `codes[][length >> 1]` in `adpcm`.** Its rows are still computed by hand. With the declaration, one shift
   moves in front of the loop's first test, and the program is as long as before.
 
-**Four saved results are already out of date:** `raster` and `spectral` since DEC-111, `particles` since DEC-113 and `mesh`
-since DEC-114. `test_the_baseline_is_current` does not look at them. The user decided on 2026-12-25 to measure once, when the changes of
-ISS-057 and ISS-062 are done. The board then needs a bitstream with 75 MHz (`just bitstream --mhz 75`), like the baseline.
+**Five saved results are already out of date:** `raster` and `spectral` since DEC-111, `particles` since DEC-113, `mesh`
+since DEC-114 and `sobel` since DEC-115. `test_the_baseline_is_current` does not look at them. The user decided on
+2026-12-25 to measure once, when the changes of ISS-057 and ISS-062 are done (ISS-061). The board then needs a bitstream with 75 MHz (`just bitstream --mhz 75`), like the baseline.
 
 ## 4. What it costs
 Saved measurements belong to a hash of the words of a program (`tools/measure.py`). These five get another one:

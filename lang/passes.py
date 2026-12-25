@@ -238,13 +238,18 @@ class _Sum:
     terms: list[tuple[int, Value]]
 
 
-def _without_constant(v: Value) -> tuple[Value, int]:
-    """`v` as another value and a constant that is added to it."""
-    constant = 0
-    while v.type in INTEGERS and v.op in ("ADD", "SUB") and v.args[1].op == "CONST":
-        constant += _number(v.args[1]) * (1 if v.op == "ADD" else -1)
-        v = v.args[0]
-    return v, constant
+def _without_constant(v: Value, graph: Graph) -> tuple[Value, int]:
+    """`v` as another value and a constant that is added to it, from anywhere in a sum."""
+    if v.type not in INTEGERS or v.op not in ("ADD", "SUB"):
+        return v, 0
+    sign = 1 if v.op == "ADD" else -1
+    a, constant = _without_constant(v.args[0], graph)
+    if v.args[1].op == "CONST":
+        return a, constant + sign * _number(v.args[1])
+    b, other = _without_constant(v.args[1], graph)
+    if not constant and not other:
+        return v, 0
+    return graph.binary(v.op, a, b, v.products), constant + sign * other
 
 
 def _sum(v: Value, in_loop: bool, graph: Graph) -> _Sum:
@@ -265,13 +270,13 @@ def _sum(v: Value, in_loop: bool, graph: Graph) -> _Sum:
         if a.constant and len(a.terms) == 1 or mixed:
             return _Sum(a.constant * factor, [(f * factor, t) for f, t in a.terms])
         if a.constant and inner.varying:  # `(n + 1) * 8` shares its product with `n * 8`
-            alone, constant = _without_constant(inner.args[0])
+            alone, constant = _without_constant(inner.args[0], graph)
             if constant:
                 return _Sum(constant * factor, [(factor, alone)])
     elif inner.op == "MUL" and inner.type in INTEGERS and inner.varying:
         # `(row + 1) * width` shares its product with `row * width`, and the rest is uniform.
         row, width = sorted(inner.args, key=lambda v: not v.varying)
-        row, constant = _without_constant(row) if not width.varying else (row, 0)
+        row, constant = _without_constant(row, graph) if not width.varying else (row, 0)
         if constant:
             return _Sum(0, [(1, graph.binary("MUL", row, width)), (constant, width)])
     return _Sum(0, [(1, inner)])

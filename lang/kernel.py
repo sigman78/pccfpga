@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cached_property
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from lang.syntax import VECTORS, Function, Module, parse
 from sim.asm import Program
 from sim.memory import Memory
 
-WARP = 8
+WARP, MOST_THREADS = 8, 64  # ARCH-010
 SIZES = {"b32": 4, "f16": 2, "u16": 2, "i16": 2, "u8": 1, "i8": 1}
 
 
@@ -53,6 +54,25 @@ class CompiledKernel:
     def entry(self) -> Function:
         return next(f for f in self.module.functions if (f.role, f.name) == ("kernel", self.name))
 
+    @cached_property
+    def size(self) -> tuple[int, int] | None:
+        """Width and height of a workgroup, if the kernel says it: `kernel(8, 8) void ...`."""
+        if not self.entry.size:
+            return None
+        constants = (*prelude().constants, *self.module.constants)
+        checker = Checker(Module((), (), (), constants, self.module.structs), Graph(), {})
+        width, height = (int(checker.constant_length(n, n.at)) for n in self.entry.size)
+        if width * height % WARP or width * height > MOST_THREADS:
+            message = f"a workgroup has 8, 16, ... or {MOST_THREADS} threads, not {width * height}"
+            raise CompileError(message, self.entry.size[0].at)
+        return width, height
+
+    def check_size(self, block: tuple[int, int]) -> None:
+        """Every launch asks this. A kernel that divides its work is wrong for another size."""
+        if self.size and tuple(block) != self.size:
+            wanted, found = ("{} x {}".format(*size) for size in (self.size, block))
+            raise ValueError(f"`{self.name}` needs workgroups of {wanted} threads, not {found}")
+
     @property
     def arguments(self) -> tuple[str, ...]:
         """The names of the words that the host passes, in their order."""
@@ -69,7 +89,10 @@ class CompiledKernel:
             return g.special(f"sr_{name}", "i32")
 
         def position(axis: str) -> Result:
-            start = g.binary("MUL", special(f"bid_{axis}"), special(f"bdim_{axis}"))
+            side = special(f"bdim_{axis}")
+            if self.size:
+                side = g.constant("i32", self.size["xy".index(axis)])
+            start = g.binary("MUL", special(f"bid_{axis}"), side)
             return g.binary("ADD", start, special(f"tid_{axis}"), products=(True, False))
 
         warp = g.binary("SHL", g.special("sr_warp_id"), g.constant("u32", 3))
@@ -88,9 +111,13 @@ class CompiledKernel:
             "workgroup_width": special("bdim_x"),
             "workgroup_height": special("bdim_y"),
         }
+        if self.size:
+            sides = zip(("workgroup_width", "workgroup_height"), self.size, strict=True)
+            built_in |= {name: Fraction(side) for name, side in sides}
         functions = (*prelude().functions, *self.module.functions)
         constants = (*prelude().constants, *self.module.constants)
         checker = Checker(Module(functions, (), (), constants, self.module.structs), g, built_in)
+        checker.workgroup = self.size
         values: list[Result] = []
         for n, p in enumerate(entry.parameters):
             space, *rest = p.type.split()
@@ -152,6 +179,7 @@ def interpret_kernel(
     fast: bool = True,
 ) -> None:
     """Run the tree alone, one thread after the other up to each barrier."""
+    kernel.check_size(block)
     tree, shared_bytes = kernel.tree(fast)
     words = [w & 0xFFFFFFFF for w in words]
     for group_y in range(grid[1]):
