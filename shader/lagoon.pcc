@@ -16,6 +16,22 @@ const vec3 IN_CRESTS = vec3(0.6, 1.7, 1.5);
 const vec3 SKY = vec3(0.50, 0.62, 0.74);
 const vec3 GLOW = vec3(0.45, 0.42, 0.34);
 
+// The waves that grow and fade, and the others.
+const Wave BIG[] = {
+    { -82.4, 1.40, 0.140, PULL },
+    { -38.1, 1.88, 0.120, PULL },
+    { -72.1, 2.51, 0.104, PULL },
+};
+const Swell SWELLS[] = { { 0.031, 0.0 }, { 0.043, 0.37 }, { 0.023, 0.74 } };
+const Wave OTHERS[] = {
+    {  -20.2,  3.37, 0.089, PULL },
+    {  -56.2,  4.51, 0.077, PULL },
+    {  -87.4,  6.05, 0.066, PULL },
+    {  -21.9,  8.11, 0.057, PULL },
+    {  -69.0, 10.86, 0.049,  0.0 },
+    { -102.6, 14.55, 0.042,  0.0 },
+};
+
 // One round of the web: moves a point around `from`, by an angle that depends on where it was.
 vec2 stirred(vec2 from, vec2 point, uniform f16 turn) {
     return from + vec2(cos(turn - point.x) + sin(turn + point.y),
@@ -49,15 +65,8 @@ f16 web(vec2 at) {
 
 pixel u32 lagoon(f16 x, f16 y) {
     Sea sea = { vec2(x, 0.0), vec2(0.0), 0.0 };
-    sea = add_wave(sea, y, -82.4, 1.40, PACE, 0.140, PULL, swell(0.031, 0.0));
-    sea = add_wave(sea, y, -38.1, 1.88, PACE, 0.120, PULL, swell(0.043, 0.37));
-    sea = add_wave(sea, y, -72.1, 2.51, PACE, 0.104, PULL, swell(0.023, 0.74));
-    sea = add_wave(sea, y, -20.2, 3.37, PACE, 0.089, PULL, 1.0);
-    sea = add_wave(sea, y, -56.2, 4.51, PACE, 0.077, PULL, 1.0);
-    sea = add_wave(sea, y, -87.4, 6.05, PACE, 0.066, PULL, 1.0);
-    sea = add_wave(sea, y, -21.9, 8.11, PACE, 0.057, PULL, 1.0);
-    sea = add_wave(sea, y, -69.0, 10.86, PACE, 0.049, 0.0, 1.0);
-    sea = add_wave(sea, y, -102.6, 14.55, PACE, 0.042, 0.0, 1.0);
+    for (n, wave in BIG) sea = add_wave(sea, y, wave, PACE, size_of(SWELLS[n]));
+    for (wave in OTHERS) sea = add_wave(sea, y, wave, PACE, 1.0);
 
     // The ground: wide hills, dunes on them that wind along, and ripples on the dunes.
     vec2 below = vec2(x, y) - sea.slope * BEND;

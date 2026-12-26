@@ -5,6 +5,19 @@
 //
 // The y of a point is measured from the row, because the row itself is known more exactly.
 
+struct Wave {
+    f16 degrees;  // where it runs
+    f16 count;    // how often it fits into the height of the image
+    f16 slope;
+    f16 pull;     // how far it pulls the next waves along
+};
+
+// How a big wave grows and fades again.
+struct Swell {
+    q16 speed;
+    f16 turn;  // where it starts, from 0 to 1
+};
+
 struct Sea {
     vec2 at;     // where the water of this pixel comes from, after the waves so far
     vec2 slope;  // the sums of all waves so far
@@ -21,22 +34,22 @@ f16 row_phase(uniform q16 y, uniform q16 per_height, uniform q16 speed) {
     return f16(fract(per_height * y - q16(phase(speed))));
 }
 
-// Adds a wave that runs in a direction, `count` times over the height of the image. `pace` is the speed of
-// a wave with a count of 1. `strength` is how far it pulls the next waves along, and `size` changes everything.
-Sea add_wave(Sea sea, uniform f16 y, f16 degrees, f16 count, f16 pace, f16 slope, f16 strength, f16 size) {
-    vec2 to = direction(degrees);
-    f16 turns = sea.at.x * (to.x * count)
-              + (sea.at.y * (to.y * count) + row_phase(q16(y), q16(to.y * count), q16(pace * sqrt(count))));
+// `pace` is the speed of a wave with a count of 1. `size` changes the slope, the height and the pull.
+Sea add_wave(Sea sea, uniform f16 y, const Wave wave, const f16 pace, f16 size) {
+    vec2 to = direction(wave.degrees);
+    vec2 turns_per_step = to * wave.count;
+    f16 turns = sea.at.x * turns_per_step.x
+              + (sea.at.y * turns_per_step.y
+                 + row_phase(q16(y), q16(turns_per_step.y), q16(pace * sqrt(wave.count))));
     f16 up = sin(turns) * 0.5 + 0.5;
     f16 pull = cos(turns) * up * size;
-    sea.slope += pull * (to * slope);
-    sea.height += up * up * size * (slope / count);
-    if (strength != 0.0) sea.at -= pull * (to * (strength / count));
+    sea.slope += pull * (to * wave.slope);
+    sea.height += up * up * size * (wave.slope / wave.count);
+    if (wave.pull != 0.0) sea.at -= pull * (to * (wave.pull / wave.count));
     return sea;
 }
 
-// Big waves grow and fade again, each at its own speed.
-f16 swell(uniform q16 speed, uniform f16 turn) { return wave(speed, 0.55, 0.85, turn); }
+f16 size_of(const Swell swell) { return wave(swell.speed, 0.55, 0.85, swell.turn); }
 
 // Things below the water lose their color with the depth. `loss` is for each channel.
 vec3 through_water(vec3 color, f16 depth, vec3 loss, vec3 water) {

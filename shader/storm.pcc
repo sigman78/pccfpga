@@ -16,6 +16,31 @@ const vec3 FOAM = vec3(0.80, 0.80, 0.78);
 const vec3 SKY = vec3(0.27, 0.32, 0.42);
 const vec3 GLOW = vec3(0.34, 0.33, 0.32);
 
+// The waves that grow and fade, the other ones that the gusts do not change, and those that they do.
+const Wave BIG[] = {
+    { -65.0, 1.65, 0.175, PULL },
+    { -31.0, 2.13, 0.172, PULL },
+    { -57.0, 2.33, 0.170, PULL },
+    { -26.0, 3.09, 0.167, PULL },
+    { -50.0, 3.55, 0.165, PULL },
+};
+const Swell SWELLS[] = { { 0.031, 0.0 }, { 0.043, 0.37 }, { 0.023, 0.74 }, { 0.055, 0.11 }, { 0.037, 0.48 } };
+const Wave LONG[] = {
+    { -66.0, 4.46, 0.162,       PULL },
+    { -38.0, 5.77, 0.160, SMALL_PULL },
+};
+const Wave SHORT[] = {
+    { -64.0,  6.31, 0.157, SMALL_PULL },
+    { -29.0,  8.34, 0.155, SMALL_PULL },
+    { -50.0,  9.58, 0.153, SMALL_PULL },
+    { -58.0, 12.05, 0.150, SMALL_PULL },
+    { -34.0, 15.59, 0.148, SMALL_PULL },
+    { -55.0, 17.04, 0.146, SMALL_PULL },
+    { -26.0, 22.54, 0.144, SMALL_PULL },
+    { -42.0, 25.90, 0.142,        0.0 },
+    { -62.0, 32.57, 0.140,        0.0 },
+};
+
 pixel u32 storm(f16 x, f16 y) {
     // From -1.25 to 1.25, in wide patches that wander.
     f16 gust = sin(x * 0.45 + (y * 0.30 - phase(0.047))) * sin(x * -0.35 + (y * 0.60 + phase(0.031)))
@@ -26,24 +51,11 @@ pixel u32 storm(f16 x, f16 y) {
                    sin(x * 0.70 + (y * 0.35 + phase(0.013))) * 0.055);
 
     Sea sea = { at, vec2(0.0), 0.0 };  // the big waves
-    sea = add_wave(sea, y, -65.0, 1.65, PACE, 0.175, PULL, swell(0.031, 0.0));
-    sea = add_wave(sea, y, -31.0, 2.13, PACE, 0.172, PULL, swell(0.043, 0.37));
-    sea = add_wave(sea, y, -57.0, 2.33, PACE, 0.170, PULL, swell(0.023, 0.74));
-    sea = add_wave(sea, y, -26.0, 3.09, PACE, 0.167, PULL, swell(0.055, 0.11));
-    sea = add_wave(sea, y, -50.0, 3.55, PACE, 0.165, PULL, swell(0.037, 0.48));
-    sea = add_wave(sea, y, -66.0, 4.46, PACE, 0.162, PULL, 1.0);
-    sea = add_wave(sea, y, -38.0, 5.77, PACE, 0.160, SMALL_PULL, 1.0);
+    for (n, wave in BIG) sea = add_wave(sea, y, wave, PACE, size_of(SWELLS[n]));
+    for (wave in LONG) sea = add_wave(sea, y, wave, PACE, 1.0);
 
     Sea chop = { sea.at, vec2(0.0), 0.0 };  // and the small ones, which depend on the gusts
-    chop = add_wave(chop, y, -64.0, 6.31, PACE, 0.157, SMALL_PULL, 1.0);
-    chop = add_wave(chop, y, -29.0, 8.34, PACE, 0.155, SMALL_PULL, 1.0);
-    chop = add_wave(chop, y, -50.0, 9.58, PACE, 0.153, SMALL_PULL, 1.0);
-    chop = add_wave(chop, y, -58.0, 12.05, PACE, 0.150, SMALL_PULL, 1.0);
-    chop = add_wave(chop, y, -34.0, 15.59, PACE, 0.148, SMALL_PULL, 1.0);
-    chop = add_wave(chop, y, -55.0, 17.04, PACE, 0.146, SMALL_PULL, 1.0);
-    chop = add_wave(chop, y, -26.0, 22.54, PACE, 0.144, SMALL_PULL, 1.0);
-    chop = add_wave(chop, y, -42.0, 25.90, PACE, 0.142, 0.0, 1.0);
-    chop = add_wave(chop, y, -62.0, 32.57, PACE, 0.140, 0.0, 1.0);
+    for (wave in SHORT) chop = add_wave(chop, y, wave, PACE, 1.0);
 
     vec2 slope = chop.slope * (gust * 0.55 + 1.0) + sea.slope;
     f16 height = sea.height + chop.height;

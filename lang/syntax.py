@@ -164,16 +164,20 @@ class Variable:
     value: Expression | None = None
     lengths: Lengths = ()  # of an array, whose type is such as `global u32 [_, _]`
     image: bool = False  # an array that takes a position, `global u32 [ivec2]`
+    constant: bool = False  # a parameter that must be known when the program is compiled
 
 
 @dataclass(frozen=True)
 class Constant:
-    """`const name = value;`, or with a type in front of the name."""
+    """`const name = value;`, or with a type in front of the name. Also a table with its rows,
+    `const type name[length] = { ... };`"""
 
     at: Position
     type: str | None
     name: str
     value: Expression
+    table: bool = False
+    length: Expression | None = None
 
 
 @dataclass(frozen=True)
@@ -410,6 +414,9 @@ class Parser:
 
     def parameter(self) -> Variable:
         """Also `global u8 a[]`, `shared u32 a[ROWS, COLUMNS]`, and `global Edge edge`."""
+        if self.accept("const"):
+            kind, name = self.type(records=True), self.name("a name")
+            return Variable(name.at, True, kind, name.text, constant=True)
         uniform = bool(self.accept("uniform"))
         if not (space := self.accept(*SPACES)):
             kind, name = self.type(records=True), self.name("a name")
@@ -523,9 +530,19 @@ class Parser:
         """What follows `const`. Without a type, it has that of its value."""
         typed = self.next.text in (*TYPES, "bool", *VECTORS) or self.names_a_record()
         kind = self.type(records=True) if typed else None
-        name = self.name("a name")
+        name, length = self.name("a name"), None
+        if table := self.accept("["):
+            if kind is None:
+                message = f"a table needs the type of its rows, such as `const f16 {name.text}[]`"
+                raise CompileError(message, name.at)
+            if self.next.text != "]":
+                length = self.expression()
+            self.expect("]")
         self.expect("=")
-        return Constant(name.at, kind, name.text, self.expression())
+        if table and self.next.text != "{":
+            raise self.error("the rows of a table in { }")
+        value = self.expression()
+        return Constant(name.at, kind, name.text, value, bool(table), length)
 
     def function(self) -> Function:
         special, size = self.accept("pixel", "kernel"), ()
@@ -612,12 +629,13 @@ class Parser:
         """`in`, `step` and `share` are ordinary names everywhere else."""
         self.expect("(")
         typed = self.next.text in ("bool", *TYPES, *VECTORS)
+        typed |= self.names_a_record() and self.tokens[self.index + 2].text == "in"
         name, after = self.tokens[self.index + typed :][:2]
         if name.kind != "name" or after.text not in ("in", ","):
             message = "a loop is `for (n in 0..count)` or `for (x in array)`; `while` does the rest"
             raise CompileError(message, self.next.at)
         start = self.next.at
-        kind = None if self.tokens[self.index + 1].text in ("in", ",") else self.type()
+        kind = self.type(records=True) if typed else None
         names = [self.name("a name")]
         if self.accept(","):
             if kind:

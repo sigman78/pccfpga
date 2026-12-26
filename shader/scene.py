@@ -43,7 +43,7 @@ class Scene:
     def sizes(self) -> tuple[int, ...]:
         """The values of SIZES."""
         constants = self.kernel.module.constants
-        checker = Checker(Module((), (), (), constants), Graph(), {})
+        checker = Checker(Module((), (), (), constants, self.kernel.module.structs), Graph(), {})
         found = {c.name: checker.expression(c.value) for c in constants if c.name in SIZES}
         values = [found.get(name) for name in SIZES]
         if not all(isinstance(v, Fraction) and v.denominator == 1 and v > 0 for v in values):

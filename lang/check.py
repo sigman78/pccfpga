@@ -50,6 +50,7 @@ COMPARE = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
 ALU = {"+": "ADD", "-": "SUB", "&": "AND", "|": "OR", "^": "XOR", "<<": "SHL", ">>": "SHR"}
 MAX_DEPTH = 100
 MAX_ROUNDS, MAX_UNROLLED = 8, 40  # rounds and operations of a loop that is unrolled
+MAX_KNOWN = 1024  # rounds of one that must be, and also the instructions of a program
 # Elements of arrays: the format of the memory instruction, their size as a power of 2, and the type
 # of the value.
 ELEMENTS = {type_: ("b32", 2, type_) for type_ in ("u32", "i32", "q16", "q24")} | {
@@ -103,6 +104,10 @@ class Promise:
     error: CompileError
 
 
+class Unknown(CompileError):
+    """Something must be known now, and may be so if the loop around it is written out."""
+
+
 State = dict[Local, Value | None]
 
 
@@ -124,6 +129,7 @@ class Open:
     exits: list[Exit]
     outer: Block
     before: State
+    left: bool = False  # can any thread leave it so far?
 
 
 # A Fraction is an exact constant without a type.
@@ -167,6 +173,18 @@ class Fields:
 
 
 @dataclass(frozen=True)
+class Table:
+    """The rows of a `const` with [ ], which are in no memory."""
+
+    element: str
+    values: tuple["Value | Vector | Fields", ...]
+
+    @property
+    def type(self) -> str:
+        return f"const {self.element} []"
+
+
+@dataclass(frozen=True)
 class Buffer:
     """An array in memory. `base` is the address of its first element, plus `offset`.
 
@@ -201,7 +219,7 @@ class Record:
 
 
 Exact = Fraction | Either  # what adapts to the type that is needed
-Result = Value | Vector | Fields | Exact | Buffer
+Result = Value | Vector | Fields | Exact | Buffer | Table
 
 
 class Checker:
@@ -218,6 +236,9 @@ class Checker:
         self.breaks: list[tuple[Open, Open]] = []  # for `break` and `continue`
         self.returns: list[tuple[Open, Local]] = []
         self.dead: str | None = None  # the statement that ended this path
+        # Can any thread come here? Not behind a constant condition that is false, for example.
+        # `dead` is only about what the source says, whatever the constants are.
+        self.runs = True
         self.promises: list[Promise] = []
         self.shared_bytes = 0  # of all arrays in LDS
         self.spare: list[Block] = []  # code that never runs, but must be correct
@@ -281,8 +302,11 @@ class Checker:
         old = self.into(Block())
         if node.type:
             self.variable(node.name, node.type, True, node.at)  # the type must exist
-        value = self.expression(node.value, node.type or "")
-        if node.type:
+        if node.table:
+            value = self.table(node)
+        else:
+            value = self.expression(node.value, node.type or "")
+        if node.type and not node.table:
             value = self.typed(value, node.type, node.value.at, f"`{node.name}`")
         self.into(old)
         self.finding.pop()
@@ -292,6 +316,22 @@ class Checker:
             ):
                 raise self.error(f"the value of `{node.name}` is not constant", node.value.at)
         return value
+
+    def table(self, node: syntax.Constant) -> Table:
+        rows = node.value.values
+        if not rows:
+            raise self.error(f"`{node.name}` has no rows", node.at)
+        if node.length:
+            length = self.checked_length(self.expression(node.length), node.length.at)
+            if length != len(rows):
+                known = length if isinstance(length, Fraction) else "another number of"
+                message = f"`{node.name}` needs {known} rows, but here are {len(rows)}"
+                raise self.error(message, node.at)
+        found = [
+            self.typed(self.expression(row, node.type), node.type, row.at, f"row {n}")
+            for n, row in enumerate(rows)
+        ]
+        return Table(node.type, tuple(found))
 
     def source_constant(self, name: str) -> Result:
         """A constant outside of functions, which cannot see the names inside of one."""
@@ -379,6 +419,8 @@ class Checker:
         if isinstance(value, Buffer):
             what = "an array" if value.lengths else "a record in memory"
             raise self.error(f"{what} is no value; {self.part_of(value)}", node.at)
+        if isinstance(value, Table):
+            raise self.error("a table is no value; take a row, such as [0]", node.at)
         return value
 
     def anything(self, node: syntax.Expression, type_: str = "") -> Result | None:
@@ -404,7 +446,10 @@ class Checker:
             case syntax.Elements():
                 return self.elements(node)
             case syntax.Index():
-                return self.value_at(self.row(node), node.at)
+                array = self.anything(node.array)
+                if isinstance(array, Table):
+                    return self.table_row(array, node)
+                return self.value_at(self.row(node, array), node.at)
             case syntax.Truth():
                 return self.graph.constant("bool", node.value)
 
@@ -432,7 +477,8 @@ class Checker:
 
     def choice(self, node: syntax.Choice, type_: str = "") -> Result:
         condition = self.condition(node.condition)
-        (first, a), (second, b) = self.side(node.first, type_), self.side(node.second, type_)
+        first, a = self.side(node.first, type_, runs=may_be(condition, True))
+        second, b = self.side(node.second, type_, runs=may_be(condition, False))
         self.graph.at = node.at
         if self.uses_memory(first, second):
             return self.branch(condition, (first, a), (second, b), node.at)
@@ -445,11 +491,15 @@ class Checker:
         pairs = zip(leaves(a), leaves(b), strict=True)
         return rebuilt(a, iter([self.select(condition, *both) for both in pairs]))
 
-    def side(self, node: syntax.Expression, type_: str = "") -> tuple[Block, Result]:
+    def side(
+        self, node: syntax.Expression, type_: str = "", runs: bool = True
+    ) -> tuple[Block, Result]:
         """A value that may not be needed, and what computes it, for `? :`, `&&` and `||`."""
         block = Block()
-        old = self.into(block)
+        old, before = self.into(block), self.runs
+        self.runs = before and runs
         value = self.expression(node, type_)
+        self.runs = before
         self.into(old)
         return block, value
 
@@ -628,9 +678,40 @@ class Checker:
             return place
         return self.load(self.address(place, at), at)
 
-    def row(self, node: syntax.Index) -> Buffer:
+    def table_row(self, table: Table, node: syntax.Index) -> Value | Vector | Fields:
+        """A row of a table. In code that never runs, any row will do."""
+        index, at = self.expression(node.index), node.index.at
+        self.in_table(index, table, at)
+        number = self.typed(index, "i32", at, "a row") if isinstance(index, Exact) else index
+        if number.type not in INTEGERS:
+            raise self.error(f"a row must be u32 or i32, not {number.type}", at)
+        if not self.runs:
+            return table.values[0]
+        if number.op != "CONST":
+            message = (
+                "the row of a table must be known when the program is compiled: a constant, or "
+            )
+            message += "the counter of a loop with constant limits. An array of the host takes any"
+            raise self.unknown(message, at)
+        n = int(known_number(number))
+        self.in_table(Fraction(n), table, at)
+        return table.values[n]
+
+    def in_table(self, index: Result, table: Table, at: Position) -> None:
+        """A loop around may show that a wrong row is never read, so it is written out to see."""
+        try:
+            self.inside(index, Fraction(len(table.values)), at)
+        except CompileError as e:
+            raise self.unknown(e.message, at) from None
+
+    def unknown(self, message: str, at: Position) -> Unknown:
+        return Unknown(message, at, tuple(self.calls))
+
+    def row(self, node: syntax.Index, array: Result | None = None) -> Buffer:
         """What `array[index]` names. Without lengths it is an element, whose number is `row`."""
-        array = self.anything(node.array)
+        array = array or self.anything(node.array)
+        if isinstance(array, Table):
+            raise self.error("a table is constant and cannot be changed", node.at)
         if not isinstance(array, Buffer):
             raise self.error("only an array has elements in [ ]", node.at)
         index = self.expression(node.index)
@@ -858,6 +939,10 @@ class Checker:
                 return self.value_at(self.field(whole, node), node.at)
             if isinstance(whole, Fields):
                 return whole.values[self.field_number(whole.type, node)]
+            if isinstance(whole, Table):
+                if node.name == "length":
+                    return Fraction(len(whole.values))
+                raise self.error(f"a table has no `.{node.name}`; take a row, such as [0]", node.at)
             if node.name == "length":
                 if isinstance(whole, Buffer):
                     return self.length(whole, node.at)
@@ -940,7 +1025,8 @@ class Checker:
     def operator(self, node: Binary) -> Result:
         op, at = node.op, node.at
         if op in ("&&", "||"):
-            a, (block, b) = self.condition(node.left), self.side(node.right)
+            a = self.condition(node.left)
+            block, b = self.side(node.right, runs=may_be(a, op == "&&"))
             b = self.typed(b, "bool", node.right.at, "a condition")
             self.graph.at = at
             if self.uses_memory(block):
@@ -1207,6 +1293,14 @@ class Checker:
                 self.size(p.type.split()[1], p.at)  # a record must exist
             names[p.name] = self.variable(p.name, p.type, p.uniform, p.at)
             value = self.typed(value, p.type, place, f"`{p.name}`")
+            if p.constant:
+                if not self.runs:
+                    value = rebuilt(value, map(self.some_constant, leaves(value)))
+                if any(v.op != "CONST" for v in leaves(value)):
+                    message = f"`{p.name}` must be known when the program is compiled"
+                    raise self.unknown(message, place)
+                names[p.name] = Local(p.name, p.type, True, value, constant=True)
+                continue
             self.change(names[p.name], value, place)
         result = self.variable("result", function.type, False, function.at)
         outer, self.names = self.names, [{"return": result}, names]  # no name is a keyword
@@ -1286,6 +1380,8 @@ class Checker:
         return found
 
     def leave(self, target: Open, what: str) -> None:
+        target.left |= self.runs
+        self.runs = False
         target.exits.append(Exit(self.graph.add(Set()), self.state(), self.loops))
         self.graph.add(Leave(target.scope))
         self.dead = what
@@ -1293,15 +1389,18 @@ class Checker:
     def close(self, scope: Open) -> None:
         if self.dead is None:
             scope.exits.append(Exit(self.graph.add(Set()), self.state(), self.loops))
+        self.runs |= scope.left
         self.into(scope.outer)
         self.join(scope.scope, scope.exits, scope.before)
 
-    def apart(self, build: Callable[[], None]) -> None:
-        """Check code that never runs."""
-        state, dead, block = self.state(), self.dead, Block()
+    def apart(self, build: Callable[[], None], runs: bool = False) -> None:
+        """Check code that never runs. With `runs`, only try what comes again."""
+        state, dead, block, before = self.state(), self.dead, Block(), self.runs
         old = self.into(block)
         exits = [len(s.exits) for s in self.opened()]
+        self.runs = before and runs
         build()
+        self.runs = before
         for s, count in zip(self.opened(), exits, strict=True):
             del s.exits[count:]
         self.into(old)
@@ -1362,7 +1461,12 @@ class Checker:
                 self.repeat(node)
             case syntax.Each():
                 self.names.append({})
-                self.repeat(self.over_array(node) if node.end is None else self.over_range(node))
+                if node.end is not None:
+                    self.repeat(self.over_range(node))
+                elif isinstance(array := self.anything(node.start), Table):
+                    self.over_table(node, array)
+                else:
+                    self.repeat(self.over_array(node, array))
                 self.names.pop()
             case syntax.Element():
                 self.element(node)
@@ -1376,16 +1480,19 @@ class Checker:
         condition = self.condition(node.condition)
         item, before, exits, dead = If(condition, Block(), Block()), self.state(), [], None
         self.graph.add(item)
+        reached, ends = self.runs, []
         for source, block in ((node.then, item.then), (node.other, item.other)):
             old = self.into(block)
             self.restore(before)
+            self.runs = reached and may_be(condition, block is item.then)
             self.block(source)
+            ends.append(self.runs)
             if self.dead is None:
                 exits.append(Exit(self.graph.add(Set()), self.state(), self.loops))
             dead, self.dead = self.dead or dead, None
             self.into(old)
         self.graph.at = node.at
-        self.dead = dead
+        self.dead, self.runs = dead, any(ends)
         self.join(item, exits, before)
 
     def over_range(self, node: syntax.Each) -> syntax.Repeat:
@@ -1513,9 +1620,39 @@ class Checker:
             first = syntax.Choice(at, some, first, last)
         return name, self.need_type(self.expression(first), at), end, step * count, body
 
-    def over_array(self, node: syntax.Each) -> syntax.Repeat:
+    def over_table(self, node: syntax.Each, table: Table) -> None:
+        """All rounds, one after the other. The names of the loop are constants."""
+        element, number = node.names[-1], node.names[0] if len(node.names) > 1 else None
+        if node.share:
+            message = f"`{node.share}` cannot divide a table, because all threads run the same code"
+            raise self.error(message, node.start.at)
+        if number and number.name == element.name:
+            raise self.error(f"there already is a `{element.name}`", element.at)
+        around = self.open()
+        for n, row in enumerate(table.values):
+            row = self.typed(row, node.type or table.element, element.at, f"`{element.name}`")
+            names = {element.name: Local(element.name, table.element, True, row, constant=True)}
+            if number:
+                value = self.graph.constant("i32", n)
+                names[number.name] = Local(number.name, "i32", True, value, constant=True)
+            self.names.append(names)
+            self.round(node.body, around)
+            self.names.pop()
+            if self.dead is not None:
+                break
+        self.close(around)
+
+    def round(self, node: syntax.Block, around: Open) -> None:
+        """One round of a loop that ends with `around`."""
+        body = self.open()
+        self.breaks.append((around, body))
+        self.block(node)
+        self.breaks.pop()
+        self.close(body)
+
+    def over_array(self, node: syntax.Each, array: Result | None) -> syntax.Repeat:
         """The same for the elements of an array."""
-        at, array = node.start.at, self.anything(node.start)
+        at = node.start.at
         if not isinstance(array, Buffer) or not array.lengths:
             raise self.error("a loop needs an array, or a range such as 0..count", at)
         if array.image:
@@ -1549,13 +1686,49 @@ class Checker:
         self.names[-1][node.name] = Local(node.name, value.type, False, value, fixed=fixed)
 
     def repeat(self, node: syntax.Repeat) -> None:
-        """A loop. The condition is tested at the end of each round, and once before the first."""
+        """A loop, written out if something in it must be known in each round."""
+        go_back = self.bookmark()
+        try:
+            self.repeat_or_unroll(node)
+        except Unknown:
+            go_back()
+            if not self.unroll(node, must=True):
+                raise
+
+    def bookmark(self) -> Callable[[], None]:
+        """Gives a function that forgets everything that was built since now."""
+        block, count, state = self.graph.block, len(self.graph.block.items), self.state()
+        exits = [(s, len(s.exits)) for s in self.opened()]
+        names, calls = self.names, self.calls
+        lists = [names, calls, self.breaks, self.returns, self.stack, self.finding]
+        lists += [self.promises, self.spare]
+        lengths = [(found, len(found)) for found in lists]
+        breaks, left = self.breaks, [(s, s.left) for s in self.opened()]
+        others = self.loops, self.dead, self.runs, self.shared_bytes
+
+        def go_back() -> None:
+            self.into(block)
+            del block.items[count:]
+            self.names, self.breaks = names, breaks
+            for found, length in lengths:
+                del found[length:]
+            for s, length in exits:
+                del s.exits[length:]
+            for s, before in left:
+                s.left = before
+            self.loops, self.dead, self.runs, self.shared_bytes = others
+            self.restore(state)
+
+        return go_back
+
+    def repeat_or_unroll(self, node: syntax.Repeat) -> None:
+        """The condition is tested at the end of each round, and once before the first."""
         if self.graph.fast and self.unroll(node):
             return
         test_first = node.first
         if test_first:
             found: list[Value] = []
-            self.apart(lambda: found.append(self.condition(node.condition)))
+            self.apart(lambda: found.append(self.condition(node.condition)), runs=True)
             if found[0].op == "CONST":
                 test_first = False
                 if not found[0].imm:
@@ -1563,31 +1736,30 @@ class Checker:
                     return
         self.rounds(node, test_first)
 
-    def unroll(self, node: syntax.Repeat) -> bool:
-        """Write the rounds one after the other, if they are few and small. Else change nothing."""
+    def unroll(self, node: syntax.Repeat, must: bool = False) -> bool:
+        """Write the rounds one after the other, if they are few and small. Else change nothing.
+
+        With `must`, they may be many and large.
+        """
         if node.again:
             return False
-        block, state, count = self.graph.block, self.state(), len(self.graph.block.items)
-        exits = [len(s.exits) for s in self.opened()]
-        before = len(self.promises), len(self.spare), self.shared_bytes
+        go_back = self.bookmark()
 
         def rounds() -> bool:
-            for n in range(MAX_ROUNDS + 1):
+            for n in range((MAX_KNOWN if must else MAX_ROUNDS) + 1):
                 if n or node.first:
                     condition = self.condition(node.condition)
                     if condition.op != "CONST":
                         return False
                     if not condition.imm:
                         return n > 0  # without a round, the body would not be checked
-                body = self.open()
-                self.breaks.append((around, body))
-                self.block(node.body)
-                self.breaks.pop()
-                self.close(body)
-                if self.dead is not None:
+                self.round(node.body, around)
+                if self.dead is not None or must and not self.runs:
                     return True
                 if node.step:
                     self.assign(node.step)
+                if must:
+                    continue
                 written = (i for i in walk(around.scope.body) if id(i) not in self.for_rows)
                 if sum(isinstance(i, Value) for i in written) > MAX_UNROLLED:
                     return False
@@ -1597,13 +1769,7 @@ class Checker:
         if rounds():
             self.close(around)
             return True
-        self.into(block)
-        del block.items[count:], self.promises[before[0] :], self.spare[before[1] :]
-        self.shared_bytes = before[2]
-        for s, length in zip(self.opened(), exits, strict=True):
-            del s.exits[length:]
-        self.restore(state)
-        self.dead = None
+        go_back()
         return False
 
     def rounds(self, node: syntax.Repeat, test_first: bool) -> None:
@@ -1626,11 +1792,7 @@ class Checker:
         self.graph.add(loop)
         old = self.into(loop.body)
         self.loops += 1
-        body = self.open()
-        self.breaks.append((around, body))
-        self.block(node.body)
-        self.breaks.pop()
-        self.close(body)
+        self.round(node.body, around)
         if self.dead is None:
             if node.again:
                 self.leave_unless(node.again, around)
@@ -1643,7 +1805,7 @@ class Checker:
             self.graph.add(end)
         self.loops -= 1
         self.into(old)
-        self.dead = "a loop without end"
+        self.dead, self.runs = "a loop without end", False
         self.graph.at = node.at
         self.close(around)
 
@@ -1672,9 +1834,9 @@ class Checker:
             return
         item = If(condition, Block(), Block(), inverted=True)
         self.graph.add(item)
-        old = self.into(item.then)
+        old, runs = self.into(item.then), self.runs
         self.leave(scope, "this")
-        self.dead = None
+        self.dead, self.runs = None, runs
         self.into(old)
 
     def find(self, name: str) -> Local | None:
@@ -1815,9 +1977,16 @@ class Checker:
                     some_value = self.variable(p.name, p.type, p.uniform, p.at)
                     for part in some_value.single:
                         part.value = self.graph.argument(next(number), part.type, not p.uniform)
+                        if p.constant:
+                            part.value = self.some_constant(part.value)
                     values.append(some_value.whole)
                 places = [p.at for p in function.parameters]
                 self.apart(partial(self.inline, function, values, places))
+
+    def some_constant(self, value: Value) -> Value:
+        """A 1 in place of a value, for code that never runs."""
+        one = f16.ONE if value.type == "f16" else 1 << FRACTIONS.get(value.type, 0)
+        return self.graph.constant(value.type, one)
 
     def possible(self, struct: syntax.Struct) -> None:
         """A record must be possible in memory or as a value."""
@@ -1836,9 +2005,13 @@ def in_memory(type_: str) -> bool:
     return type_.split(" ")[0] in syntax.SPACES
 
 
+def may_be(condition: Value, wanted: bool) -> bool:
+    return condition.op != "CONST" or bool(condition.imm) == wanted
+
+
 def leaves(value: Result) -> tuple[Result, ...]:
-    """The single values of a vector or a record, or the value itself."""
-    if isinstance(value, Vector | Fields):
+    """The single values of a vector, a record or a table, or the value itself."""
+    if isinstance(value, Vector | Fields | Table):
         return tuple(leaf for part in value.values for leaf in leaves(part))
     return (value,)
 

@@ -102,6 +102,7 @@ for (value in matrix[row]) { }       // the elements of a row
   close, each round takes one more instruction for it.
 - **An element that is a number is a copy,** read once at the start of a round. It cannot be changed: a write goes to
   `keys[n]`. A record or a row is a place, so `shape.x = 1` writes to memory.
+- **A loop over a table** of constants is [written out](#tables), and its names are constants.
 - **An array needs a known length,** and one that takes positions has no loop of its own.
 - **They cost nothing:** the instructions are those of the same loop by hand.
 - **`while` and `do`** work as in C, and do what a range cannot: `i32 n = 9; while (n >= 0) { ...; n--; }` counts down. There
@@ -288,6 +289,33 @@ const vec3 TO_LIGHT = vec3(-0.48, 0.74, -0.47);
 - **By convention,** names are in upper case. Name sizes, strides, fields of a record and special values. A 2 or a 1 that
   is only arithmetic reads better as it is.
 - **A variable or parameter with the same name** hides a constant that stands outside of the function.
+
+### Tables
+```c
+struct Wave { f16 degrees; f16 count; f16 slope; };
+
+const Wave WAVES[] = {
+    { -65.0, 1.65, 0.175 },
+    { -31.0, 2.13, 0.172 },
+};
+const f16 SIZES[WAVES.length] = { 0.5, 1.0 };
+
+f16 height_of(vec2 at, const Wave wave) { return sin(dot(at, direction(wave.degrees)) * wave.count) * wave.slope; }
+
+for (n, wave in WAVES) height += height_of(at, wave) * SIZES[n];
+```
+
+- **`const T NAME[] = { ... };`** is a table. Its rows are numbers, vectors or records, and each follows the rules of a constant. The
+  number of rows is counted, or checked if it stands in `[ ]`. `NAME.length` is a constant.
+- **A table is in no memory.** It exists only in the compiler, and each row costs as much as if it stood in its place.
+- **A loop over a table is always written out,** however long it is, so a long table makes a long program. In each round, the
+  row and its number are constants. `break`, `continue` and `barrier()` work as in other loops.
+- **A row must be known when the program is compiled:** `WAVES[1]`, or `WAVES[n]` with the counter of a loop with constant limits,
+  which is then written out as well, up to 1024 rounds. For any other number, use an array from the host.
+- **A row that is not there is an error,** unless constants alone show that the code never runs, as in
+  `for (n in 0..8) if (n < SIZES.length) use(SIZES[n]);`. A condition that threads decide does not count.
+- **`const` in front of a parameter** demands an argument that is known when the program is compiled, such as a row. In the function
+  it is a constant. That makes nothing faster, because constants are followed through calls anyway, but it finds mistakes.
 
 ## Functions and other files
 ```c

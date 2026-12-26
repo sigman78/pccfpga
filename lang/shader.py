@@ -63,7 +63,8 @@ class CompiledShader:
     @cached_property
     def parameters(self) -> tuple[int, ...]:
         """The first values of the shader parameters, as words."""
-        checker = Checker(Module((), (), (), self.module.constants), Graph(), {})
+        known = Module((), (), (), self.module.constants, self.module.structs)
+        checker = Checker(known, Graph(), {})
         words = []
         for p in self.module.parameters:
             value = checker.typed(checker.expression(p.value), p.type, p.value.at, f"`{p.name}`")
