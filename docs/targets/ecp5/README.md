@@ -175,7 +175,7 @@ counters.
   paths that are too slow go through the counters and the dispatcher. So one core is only for measurements.
 - **With numbers in instructions (DEC-119),** two cores need 69,809 LUTs (83%), 32,501 flip-flops, 105 EBRs and 48 multipliers,
   at 80 MHz. The same design without them, placed on the same day, needed 69,850. In both, 7 of 8 placements reach every clock
-  (core 80.4 / 81.1 / 83.4 with them, and 79.4 / 80.8 / 85.4 without). The router did not finish the eighth.
+  (core 80.4 / 81.1 / 83.4 with them, and 79.4 / 80.8 / 85.4 without). With them, the router did not finish the eighth.
 - **For 80 MHz (DEC-109, the default),** the same design needs 69,850 LUTs (84%), 32,501 flip-flops, 105 EBRs and 48
   multipliers. Of 8 placements, 7 reach every clock (79.4 / 80.8 / 85.4). Before the PLL locked on a second output, it was
   7 of 8 as well (79.6 / 83.1 / 84.5), with the same logic. Each takes as long as before. The middle has little room, so
