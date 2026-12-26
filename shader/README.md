@@ -7,18 +7,18 @@ kernel, too.
 ## Try it
 | Command | What it does |
 | :--- | :--- |
-| `just shader --list` | List the shaders |
-| `just shader ball --time 3.3` | Draw one image with the simulator into `build/shader/ball.png` |
+| `just run` | List all programs, with the shaders and scenes |
+| `just run ball --time 3.3` | Draw one image with the simulator into `build/images/ball.png` |
 | `just bitstream --load` | Build the unit for the ULX3S and load it, into the FPGA only and not into its flash. `report.md` and `report.json` in `build/shader/default/` have size and clocks |
-| `just shader ball --board /dev/ttyUSB0` | Run a shader on the board. It stays on the display |
-| `just shader --board /dev/ttyUSB0 --check` | Draw images on the board, read them back and compare them with the simulator, bit for bit |
+| `just run ball --board /dev/ttyUSB0` | Run a shader on the board. It stays on the display |
+| `just run shaders --board /dev/ttyUSB0 --check` | Draw images on the board, read them back and compare them with the simulator, bit for bit |
 
 The picture has 320 × 240 pixels, shown twice as large at 640 × 480 on the GPDI connector (DVI). FIRE1 on the board
 resets everything, and the other buttons are a uniform.
 
 ## Write a shader
 There are two ways. The kernel language is shorter and picks registers and instructions by itself:
-[`lang/README.md`](../lang/README.md). `just shader plasma.pcc` draws a shader in it, and `just shader my/own.pcc` any file.
+[`lang/README.md`](../lang/README.md). `just run plasma` draws a shader in it, and `just run my/own.pcc` any file.
 
 The other way has full control. A shader is a Python function that emits instructions for one pixel. Add it to
 `programs/shaders/gallery.py`:
@@ -58,7 +58,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) { ... 
 
 Each thread draws `BLOCK_X` × `BLOCK_Y` pixels, at `column` and `workgroup_y`. A workgroup is one warp, so whatever
 depends on `workgroup_y` and the time only can be `uniform`. The four constants and the names of the parameters are fixed,
-and the image has one size. Its name runs it: `just shader cistern --board /dev/ttyUSB0`.
+and the image has one size. Its name runs it: `just run cistern --board /dev/ttyUSB0`.
 
 [`scenes/cistern.pcc`](../programs/scenes/cistern.pcc) is a flight through a drowned hall of stone behind a lamp of spinning rings.
 Rays walk through a distance field and are reflected by the water. The lamp throws the shadows of its rings, and
@@ -92,34 +92,34 @@ know the address of the last image.
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.
-*Compiled* is the same shader in the kernel language, from `programs/shaders/NAME.pcc`. Two cores ran at 80 MHz (2026-12-25), and one
+`plasma.hand` is written by hand, and `plasma` is the same shader in the kernel language. Two cores ran at 80 MHz (2026-12-25), and one
 core at 75 MHz (2026-12-24). The compiled shaders have numbers in their instructions with two cores (DEC-119), and not yet with
 one. `blobs` and `lattice` by hand became shorter after they were measured with one core (ISS-068).
 
 | Shader | Images per second, two cores | Cycles per image | Fastest possible, at the slowest image | Images per second, one core | Cycles per image | Shows |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| `gradient` | 59.5 | 192,000 to 203,000 | 394 | 59.6 | 177,000 to 186,000 | Integers only. A quarter of the time goes into memory |
-| compiled | 59.5 | 192,000 to 203,000 | 394 | 59.5 | 185,000 to 197,000 | |
-| `plasma` | 59.5 | 210,000 to 225,000 | 354 | 59.5 | 391,000 to 398,000 | Sines and a square root |
-| compiled | 59.6 | 209,000 to 221,000 | 361 | 59.6 | 330,000 to 337,000 | |
-| `blobs` | 59.6 | 215,000 to 222,000 | 360 | 59.6 | 456,000 to 461,000 | Reciprocals |
-| compiled | 59.5 | 213,000 to 226,000 | 354 | 59.5 | 350,000 to 359,000 | |
-| `ball` | 59.6 | 379,000 to 403,000 | 198 | 59.6 | 744,000 to 790,000 | A reflecting ball with shadow, solved exactly |
-| compiled | 59.5 | 243,000 to 259,000 | 308 | 59.5 | 440,000 to 469,000 | |
-| `julia` | 59.5 | 428,000 to 1,003,000 | 79 | 53.1 | 849,000 to 2,005,000 | A fractal with 24 fraction bits, up to 32 rounds, that lanes leave at different times. Its cost changes with its shape |
-| compiled | 59.5 | 406,000 to 931,000 | 85 | 54.6 | 805,000 to 1,860,000 | |
-| `lattice` | 23.1 | 3,262,000 to 3,668,000 | 21 | 10.2 | 6,926,000 to 7,791,000 | A ray that takes up to 20 steps, through endless balls |
-| compiled | 32.0 | 2,366,000 to 2,654,000 | 30 | 15.0 | 4,719,000 to 5,304,000 | |
-| `storm`, compiled only | 55.1 | 1,452,000 to 1,454,000 | 55 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
-| `lagoon`, compiled only | 49.1 | 1,626,000 to 1,628,000 | 49 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
+| `gradient.hand` | 59.5 | 192,000 to 203,000 | 394 | 59.6 | 177,000 to 186,000 | Integers only. A quarter of the time goes into memory |
+| `gradient` | 59.5 | 192,000 to 203,000 | 394 | 59.5 | 185,000 to 197,000 | |
+| `plasma.hand` | 59.5 | 210,000 to 225,000 | 354 | 59.5 | 391,000 to 398,000 | Sines and a square root |
+| `plasma` | 59.6 | 209,000 to 221,000 | 361 | 59.6 | 330,000 to 337,000 | |
+| `blobs.hand` | 59.6 | 215,000 to 222,000 | 360 | 59.6 | 456,000 to 461,000 | Reciprocals |
+| `blobs` | 59.5 | 213,000 to 226,000 | 354 | 59.5 | 350,000 to 359,000 | |
+| `ball.hand` | 59.6 | 379,000 to 403,000 | 198 | 59.6 | 744,000 to 790,000 | A reflecting ball with shadow, solved exactly |
+| `ball` | 59.5 | 243,000 to 259,000 | 308 | 59.5 | 440,000 to 469,000 | |
+| `julia.hand` | 59.5 | 428,000 to 1,003,000 | 79 | 53.1 | 849,000 to 2,005,000 | A fractal with 24 fraction bits, up to 32 rounds, that lanes leave at different times. Its cost changes with its shape |
+| `julia` | 59.5 | 406,000 to 931,000 | 85 | 54.6 | 805,000 to 1,860,000 | |
+| `lattice.hand` | 23.1 | 3,262,000 to 3,668,000 | 21 | 10.2 | 6,926,000 to 7,791,000 | A ray that takes up to 20 steps, through endless balls |
+| `lattice` | 32.0 | 2,366,000 to 2,654,000 | 30 | 15.0 | 4,719,000 to 5,304,000 | |
+| `storm` | 55.1 | 1,452,000 to 1,454,000 | 55 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
+| `lagoon` | 49.1 | 1,626,000 to 1,628,000 | 49 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
 | `cistern2`, a scene | 41.1 | 1,619,000 to 2,287,000 | 35 | - | - | The same flight with better rays for half of the pixels. Over a whole round of 25.6 s |
 | `cistern`, a scene | 38.5 | 1,855,000 to 2,401,000 | 33 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
 
-`storm` and `lagoon` exist only in the kernel language, so their names need no `.pcc`: `just shader storm`. They share
+`storm` and `lagoon` exist only in the kernel language. They share
 [`parts/sea.pcc`](../programs/shaders/parts/sea.pcc). Their pixels have no `if`, so every image takes about the same time. They were not measured
 with one core, and neither were the scenes.
 
-`just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1 --load`
+`just run NAME --board PORT --seconds 10` repeats this, and `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1 --load`
 puts one core on the board. Few placements of one core reach 75 MHz (`docs/targets/ecp5/README.md`), so it needs many
 seeds. The cycles of an animated shader depend on the part of the animation that was seen.
 
@@ -147,7 +147,7 @@ faster clock would help, and faster memory would not.
   crossings.
 
 ## Performance counters
-The hardware counts what each launch or image spends its cycles on (DEC-086). `just shader NAME --board PORT` prints a
+The hardware counts what each launch or image spends its cycles on (DEC-086). `just run NAME --board PORT` prints a
 summary, `just measure` does it for all kernels, and `Board.counts()` returns everything. The counters are 32-bit
 registers from number 25 on, in the order of `shader/counters.py`. They start at 0 with each launch, read as 0 while it
 runs, and stay until the next one.

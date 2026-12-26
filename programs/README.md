@@ -2,15 +2,44 @@
 
 Everything that runs on the core, sorted by how it is launched:
 
-| Folder | A program there | Run it with |
-| :--- | :--- | :--- |
-| [`kernels/`](kernels/README.md) | One or more kernels with data, and a reference that says what is right | `just stress NAME`, or `just example NAME` for an image |
-| `shaders/` | Computes the color of one pixel. The shader unit calls it for all of them ([`shader/README.md`](../shader/README.md)) | `just shader NAME` |
-| `scenes/` | One kernel that draws a whole image, in blocks of pixels | `just shader NAME` |
+| Folder | A program there |
+| :--- | :--- |
+| [`kernels/`](kernels/README.md) | One or more kernels with data, and a reference that says what is right. Some draw an image |
+| `shaders/` | Computes the color of one pixel. The shader unit calls it for all of them ([`shader/README.md`](../shader/README.md)) |
+| `scenes/` | One kernel that draws a whole image, in blocks of pixels |
 
-**Every program has one name,** and all tools use it (`catalogue.py`). `sobel` is written by hand, in Python, and `sobel.pcc` is
-the same program in the kernel language ([`lang/README.md`](../lang/README.md)). If a program exists only in that language, the
-plain name means that. So `just measure sobel sobel.pcc storm` compares the first two, and runs a third.
+**To look at something, `just run`.** It draws shaders, scenes and examples:
+
+```text
+just run                                list all programs
+just run ball --time 3.3                draw a shader or scene as it is after 3.3 s
+just run ball ball.hand                 both versions, that in the kernel language and that by hand
+just run my/own.pcc                     one in any other file
+just run mandelbrot --report            an example is also compared with its reference
+just run mesh                           mesh, particles or spectral as on the display, in full size
+just run shaders                        a whole group: examples, shaders, scenes or motion
+just run ball --board /dev/ttyUSB0      on the board. A shader stays on the display
+just run shaders --board PORT --check   draw on the board, and compare with the simulator
+```
+
+**To test the core or a kernel, `just stress`.** It says whether the result is right, and counts what the kernel did:
+
+```text
+just stress                             all of them, without the study kernels
+just stress bfs --seed 1 --mix          one of them, with random scheduling and its instruction mix
+just stress sobel sobel.hand            both versions of one
+just stress study                       those that are not in the baseline of the counters
+just stress sobel --board PORT          on the board
+```
+
+Images are saved in `build/images/`. The exit code is 1 if a result is wrong. An option that does nothing for a program is
+an error. `just measure` and the other tools for the speed of the core take the same names.
+
+**Every program has one name,** and all tools use it (`catalogue.py`, DEC-124). It means the version in the kernel language
+([`lang/README.md`](../lang/README.md)), if there is one. Ten programs are also written by hand, in Python, and that version
+is `sobel.hand`. A program that only exists by hand has the plain name. So `just measure sobel sobel.hand bfs` compares two
+versions, and runs a third program. `just bottlenecks` and `tools/study_limits.py` study those by hand if you give no
+names, because the compiler does not change them.
 
 | Name | Kind | By hand | Kernel language | What it is |
 | :--- | :--- | :---: | :---: | :--- |

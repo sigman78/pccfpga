@@ -1,6 +1,6 @@
 """Analyze an execution trace.
 
-just example mandelbrot --trace     record a trace
+just run mandelbrot --trace     record a trace
 just trace                          list the recorded traces
 just trace warps mandelbrot         analyze one of them
 just trace show -w 3/1/7            warp 7 of workgroup (3, 1) in the newest trace
@@ -75,7 +75,7 @@ def age(seconds: float) -> str:
 def list_command(args: argparse.Namespace) -> int:
     traces = recorded_traces()
     if not traces:
-        print("No traces yet. Record one: just example mandelbrot --trace")
+        print("No traces yet. Record one: just run mandelbrot --trace")
         return 0
     rows = []
     for path in traces:

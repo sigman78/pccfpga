@@ -25,8 +25,8 @@ Shares of all cycles of a launch.
 | Kernel | Cycles | Beats | Arithmetic | Branch | Fetch | Barrier | Other | `SLOTS` | Result | `hold` | Display | Estimate |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 63,787 | 88% | 3% | - | 2% | - | - | 3% | 1% | 3% | +5% | +1% |
-| histogram-1 | 20,476 | 28% | 13% | - | 5% | - | 1% | 31% | 22% | - | +8% | -2% |
-| histogram-2 | 1,493 | 30% | 18% | - | 1% | - | 9% | 11% | 28% | 3% | -0% | -0% |
+| histogram.hand-1 | 20,476 | 28% | 13% | - | 5% | - | 1% | 31% | 22% | - | +8% | -2% |
+| histogram.hand-2 | 1,493 | 30% | 18% | - | 1% | - | 9% | 11% | 28% | 3% | -0% | -0% |
 | bfs-1 | 1,624 | 12% | 20% | 8% | 6% | - | 3% | 10% | 41% | - | +0% | -0% |
 | bfs-2 | 10,218 | 11% | 25% | 11% | 6% | - | - | 2% | 44% | - | +7% | +0% |
 | bfs-3 | 10,735 | 32% | 28% | 6% | 4% | - | - | 9% | 22% | - | +7% | +0% |
@@ -36,9 +36,9 @@ Shares of all cycles of a launch.
 | scan_shuffle | 6,593 | 66% | 5% | - | 1% | 1% | 3% | 3% | 16% | 5% | +2% | -0% |
 | bitonic | 27,361 | 72% | 5% | 1% | 3% | 2% | - | 14% | 1% | 2% | +0% | -0% |
 | bitonic_shuffle | 9,999 | 78% | 2% | - | 5% | 4% | 1% | 1% | 7% | 1% | +1% | -0% |
-| sobel | 75,524 | 84% | 4% | 1% | 1% | - | - | 3% | 3% | 4% | +5% | +0% |
-| raster-1 | 2,211 | 12% | 38% | 4% | 6% | - | 2% | - | 38% | - | +0% | +0% |
-| raster-2 | 89,145 | 75% | 2% | - | 1% | - | - | 12% | 6% | 3% | +4% | -1% |
+| sobel.hand | 75,524 | 84% | 4% | 1% | 1% | - | - | 3% | 3% | 4% | +5% | +0% |
+| raster.hand-1 | 2,211 | 12% | 38% | 4% | 6% | - | 2% | - | 38% | - | +0% | +0% |
+| raster.hand-2 | 89,145 | 75% | 2% | - | 1% | - | - | 12% | 6% | 3% | +4% | -1% |
 | sphere_trace | 52,478 | 68% | 23% | 1% | 7% | - | - | - | 1% | - | +0% | +0% |
 | particles-1 | 27,781 | 84% | 1% | - | 3% | - | - | 9% | - | 2% | +3% | +0% |
 | particles-2 | 41,754 | 18% | 14% | 2% | 7% | - | - | 54% | 5% | 1% | +12% | +2% |
@@ -49,18 +49,18 @@ Shares of all cycles of a launch.
 | spectral-1 | 287,978 | 68% | 12% | 1% | 7% | - | - | 10% | 1% | 1% | +7% | +0% |
 | spectral-4 | 156,056 | 84% | 1% | - | 1% | - | - | 9% | 1% | 4% | +4% | +0% |
 | gradient_blocks | 7,085 | 69% | 1% | - | 1% | - | 5% | 7% | 14% | 2% | +12% | +0% |
-| matmul-1 | 61,822 | 72% | 6% | - | 3% | - | 1% | 15% | 2% | 1% | +9% | -2% |
-| matmul-3 | 6,930 | 61% | 5% | - | 2% | - | 5% | 4% | 19% | 3% | +12% | +1% |
+| matmul.hand-1 | 61,822 | 72% | 6% | - | 3% | - | 1% | 15% | 2% | 1% | +9% | -2% |
+| matmul.hand-3 | 6,930 | 61% | 5% | - | 2% | - | 5% | 4% | 19% | 3% | +12% | +1% |
 | matmul_tuned-1 | 57,273 | 63% | 6% | - | 3% | - | 1% | 24% | 4% | - | +9% | -1% |
 | matmul_tuned-3 | 6,930 | 61% | 5% | - | 2% | - | 5% | 4% | 19% | 3% | +12% | +1% |
 | mandelbrot | 85,111 | 80% | 13% | 2% | 3% | - | - | 1% | 1% | - | +0% | +0% |
 | plasma_blocks | 10,628 | 69% | 11% | - | 1% | - | 3% | - | 15% | 2% | +2% | -0% |
-| gradient | 15,100 | 87% | 6% | - | 3% | - | 1% | - | 2% | 1% | +13% | -1% |
-| plasma | 37,610 | 89% | 9% | - | 1% | - | 1% | - | - | - | +8% | +0% |
-| blobs | 44,894 | 84% | 14% | - | 1% | - | - | - | - | - | +3% | +0% |
-| julia | 92,477 | 90% | 7% | 1% | 2% | - | - | - | - | - | +0% | +0% |
-| ball | 77,262 | 93% | 5% | - | 1% | - | - | - | - | - | +2% | +0% |
-| lattice | 650,730 | 97% | 2% | - | - | - | - | - | - | - | -0% | +0% |
+| gradient.hand | 15,100 | 87% | 6% | - | 3% | - | 1% | - | 2% | 1% | +13% | -1% |
+| plasma.hand | 37,610 | 89% | 9% | - | 1% | - | 1% | - | - | - | +8% | +0% |
+| blobs.hand | 44,894 | 84% | 14% | - | 1% | - | - | - | - | - | +3% | +0% |
+| julia.hand | 92,477 | 90% | 7% | 1% | 2% | - | - | - | - | - | +0% | +0% |
+| ball.hand | 77,262 | 93% | 5% | - | 1% | - | - | - | - | - | +2% | +0% |
+| lattice.hand | 650,730 | 97% | 2% | - | - | - | - | - | - | - | -0% | +0% |
 
 ## What the memory unit does meanwhile
 The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
@@ -77,8 +77,8 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 | Kernel | Memory | Lanes | Gap | Stages | Atomic | Copy | Line | Store | Line and store with display |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 7% | 3% | 2% | 2% | - | - | 1% | - | 5% |
-| histogram-1 | 52% | 11% | - | 6% | 32% | - | 2% | - | 8% |
-| histogram-2 | 42% | 18% | 2% | 7% | - | 5% | 9% | - | 9% |
+| histogram.hand-1 | 52% | 11% | - | 6% | 32% | - | 2% | - | 8% |
+| histogram.hand-2 | 42% | 18% | 2% | 7% | - | 5% | 9% | - | 9% |
 | bfs-1 | 51% | 3% | - | 26% | 12% | - | 10% | - | 10% |
 | bfs-2 | 46% | 2% | - | 26% | 12% | - | 6% | - | 12% |
 | bfs-3 | 30% | 2% | - | 10% | 11% | 1% | 5% | - | 9% |
@@ -88,9 +88,9 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 | scan_shuffle | 24% | 7% | 3% | 7% | - | 2% | 4% | 1% | 8% |
 | bitonic | 17% | 13% | 2% | 1% | - | - | - | 1% | 2% |
 | bitonic_shuffle | 10% | 5% | 1% | 2% | - | - | - | - | 2% |
-| sobel | 9% | 2% | 3% | 2% | - | - | 1% | - | 5% |
-| raster-1 | 38% | 2% | - | 17% | 16% | - | 3% | - | 3% |
-| raster-2 | 21% | 5% | 3% | 6% | - | - | 1% | 6% | 10% |
+| sobel.hand | 9% | 2% | 3% | 2% | - | - | 1% | - | 5% |
+| raster.hand-1 | 38% | 2% | - | 17% | 16% | - | 3% | - | 3% |
+| raster.hand-2 | 21% | 5% | 3% | 6% | - | - | 1% | 6% | 10% |
 | sphere_trace | 1% | - | - | 1% | - | - | - | - | - |
 | particles-1 | 12% | 3% | 2% | 1% | - | 2% | 2% | 2% | 6% |
 | particles-2 | 60% | 1% | - | 5% | 46% | 1% | 6% | - | 6% |
@@ -101,18 +101,18 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 | spectral-1 | 12% | - | 1% | 2% | 8% | - | - | - | 1% |
 | spectral-4 | 14% | 3% | 3% | 2% | - | 1% | 5% | 1% | 8% |
 | gradient_blocks | 24% | 15% | 2% | 5% | - | - | - | 2% | 13% |
-| matmul-1 | 19% | 11% | 2% | 2% | - | 1% | 2% | - | 10% |
-| matmul-3 | 27% | 10% | 3% | 6% | - | 5% | 4% | - | 14% |
+| matmul.hand-1 | 19% | 11% | 2% | 2% | - | 1% | 2% | - | 10% |
+| matmul.hand-3 | 27% | 10% | 3% | 6% | - | 5% | 4% | - | 14% |
 | matmul_tuned-1 | 27% | 18% | 1% | 1% | - | 1% | 5% | - | 13% |
 | matmul_tuned-3 | 27% | 10% | 3% | 6% | - | 5% | 4% | - | 14% |
 | mandelbrot | 2% | 1% | - | 1% | - | - | - | - | - |
 | plasma_blocks | 16% | 10% | 1% | 3% | - | - | - | 1% | 3% |
-| gradient | 2% | - | - | 1% | - | - | - | 1% | 11% |
-| plasma | 1% | - | - | - | - | - | - | - | 3% |
-| blobs | 1% | - | - | - | - | - | - | - | 1% |
-| julia | 1% | - | - | - | - | - | - | - | - |
-| ball | - | - | - | - | - | - | - | - | - |
-| lattice | - | - | - | - | - | - | - | - | - |
+| gradient.hand | 2% | - | - | 1% | - | - | - | 1% | 11% |
+| plasma.hand | 1% | - | - | - | - | - | - | - | 3% |
+| blobs.hand | 1% | - | - | - | - | - | - | - | 1% |
+| julia.hand | 1% | - | - | - | - | - | - | - | - |
+| ball.hand | - | - | - | - | - | - | - | - | - |
+| lattice.hand | - | - | - | - | - | - | - | - | - |
 
 ## What the SDRAM does
 Shares of the time of a launch, while the display is dark:
@@ -128,8 +128,8 @@ Shares of the time of a launch, while the display is dark:
 | Kernel | Data | Row | Turn | Refresh | Idle | Display | Stores | Merged |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sad | 6% | 1% | - | 1% | 92% | 10% | 4,128 | 100% |
-| histogram-1 | 17% | 1% | - | 1% | 81% | 11% | 0 | - |
-| histogram-2 | 39% | 3% | - | 1% | 56% | - | 256 | 50% |
+| histogram.hand-1 | 17% | 1% | - | 1% | 81% | 11% | 0 | - |
+| histogram.hand-2 | 39% | 3% | - | 1% | 56% | - | 256 | 50% |
 | bfs-1 | 9% | 4% | - | 1% | 86% | - | 20 | 100% |
 | bfs-2 | 8% | 5% | - | 1% | 85% | 9% | 212 | 100% |
 | bfs-3 | 19% | 8% | - | 1% | 72% | 8% | 240 | 100% |
@@ -139,9 +139,9 @@ Shares of the time of a launch, while the display is dark:
 | scan_shuffle | 23% | 1% | - | 1% | 74% | 7% | 1,024 | 100% |
 | bitonic | 4% | - | - | 1% | 95% | 11% | 1,024 | 100% |
 | bitonic_shuffle | 7% | - | - | 1% | 91% | 10% | 512 | 100% |
-| sobel | 18% | 1% | - | 1% | 80% | 10% | 8,192 | 100% |
-| raster-1 | 9% | 5% | - | 1% | 85% | 2% | 102 | 100% |
-| raster-2 | 14% | 5% | - | 1% | 80% | 10% | 16,384 | 100% |
+| sobel.hand | 18% | 1% | - | 1% | 80% | 10% | 8,192 | 100% |
+| raster.hand-1 | 9% | 5% | - | 1% | 85% | 2% | 102 | 100% |
+| raster.hand-2 | 14% | 5% | - | 1% | 80% | 10% | 16,384 | 100% |
 | sphere_trace | 2% | 1% | - | 1% | 95% | 10% | 1,728 | 100% |
 | particles-1 | 12% | 2% | - | 1% | 85% | 10% | 2,048 | 100% |
 | particles-2 | 29% | 22% | - | 1% | 47% | 10% | 0 | - |
@@ -152,18 +152,18 @@ Shares of the time of a launch, while the display is dark:
 | spectral-1 | 18% | 20% | - | 1% | 60% | 10% | 1,024 | 100% |
 | spectral-4 | 12% | 3% | - | 1% | 84% | 10% | 13,824 | 100% |
 | gradient_blocks | 22% | 1% | - | 1% | 77% | 12% | 2,048 | 100% |
-| matmul-1 | 14% | 2% | - | 1% | 83% | 10% | 2,048 | 100% |
-| matmul-3 | 44% | 3% | - | 1% | 51% | 12% | 2,048 | 100% |
+| matmul.hand-1 | 14% | 2% | - | 1% | 83% | 10% | 2,048 | 100% |
+| matmul.hand-3 | 44% | 3% | - | 1% | 51% | 12% | 2,048 | 100% |
 | matmul_tuned-1 | 15% | 2% | - | 1% | 82% | 10% | 2,048 | 100% |
 | matmul_tuned-3 | 44% | 3% | - | 1% | 51% | 12% | 2,048 | 100% |
 | mandelbrot | 2% | - | - | 1% | 97% | 10% | 2,048 | 100% |
 | plasma_blocks | 14% | - | - | 1% | 84% | 9% | 2,048 | 100% |
-| gradient | 69% | 11% | - | 1% | 19% | 11% | 13,824 | 100% |
-| plasma | 28% | 4% | - | 1% | 67% | 9% | 13,824 | 100% |
-| blobs | 23% | 3% | - | 1% | 72% | 10% | 13,824 | 100% |
-| julia | 11% | 2% | - | 1% | 85% | 10% | 13,824 | 100% |
-| ball | 13% | 2% | - | 1% | 83% | 10% | 13,824 | 100% |
-| lattice | 2% | - | - | 1% | 97% | 10% | 13,824 | 100% |
+| gradient.hand | 69% | 11% | - | 1% | 19% | 11% | 13,824 | 100% |
+| plasma.hand | 28% | 4% | - | 1% | 67% | 9% | 13,824 | 100% |
+| blobs.hand | 23% | 3% | - | 1% | 72% | 10% | 13,824 | 100% |
+| julia.hand | 11% | 2% | - | 1% | 85% | 10% | 13,824 | 100% |
+| ball.hand | 13% | 2% | - | 1% | 83% | 10% | 13,824 | 100% |
+| lattice.hand | 2% | - | - | 1% | 97% | 10% | 13,824 | 100% |
 
 ## Which instructions cost the most
 The three instructions that made others wait for the longest time, with their share of all cycles.
@@ -172,8 +172,8 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | Kernel | Instructions |
 | :--- | :--- |
 | sad | - |
-| histogram-1 | 13: `LD.u8.glob v2, [s2 + v0]` 15%<br>27: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 10%<br>21: `ATOM_ADD.u32.glob sr_zero, [s1 + v1], v2` 9% |
-| histogram-2 | 6: `MIN.u32 v2, v2, s2` 18%<br>4: `LD.b32.glob v2, [s0 + v1]` 18%<br>7: `ST.u8.glob [s1 + v0], v2` 12% |
+| histogram.hand-1 | 13: `LD.u8.glob v2, [s2 + v0]` 15%<br>27: `ATOM_ADD.u32.glob sr_zero, [s1 + v1 + 768], v2` 10%<br>21: `ATOM_ADD.u32.glob sr_zero, [s1 + v1], v2` 9% |
+| histogram.hand-2 | 6: `MIN.u32 v2, v2, s2` 18%<br>4: `LD.b32.glob v2, [s0 + v1]` 18%<br>7: `ST.u8.glob [s1 + v0], v2` 12% |
 | bfs-1 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1], c_one` 15%<br>27: `ATOM_ADD.u32.glob v6, [s6], c_one` 10%<br>21: `LD.b32.glob v4, [s1 + v2]` 9% |
 | bfs-2 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1], c_one` 18%<br>21: `LD.b32.glob v4, [s1 + v2]` 15%<br>27: `ATOM_ADD.u32.glob v6, [s6], c_one` 11% |
 | bfs-3 | 23: `ATOM_ADD.u32.glob v5, [s2 + v1], c_one` 14%<br>21: `LD.b32.glob v4, [s1 + v2]` 10%<br>25: `SAVEXEC s11, p3, 4` 5% |
@@ -183,9 +183,9 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | scan_shuffle | 4: `LD.b32.glob v1, [s0 + v0]` 10%<br>35: `ST.b32.glob [s1 + v0], v2` 5%<br>0: `LD.b32.const s0, [0]` 3% |
 | bitonic | 31: `LD.b32.lds v1, [v7]` 3%<br>32: `LD.b32.lds v2, [v8]` 3%<br>46: `BRA.nz s8, -23` 2% |
 | bitonic_shuffle | 64: `LD.b32.lds v4, [v5]` 5%<br>47: `ST.b32.glob [s1 + v0], v3` 3%<br>63: `BAR` 2% |
-| sobel | 30: `LD.b32.glob v7, [s0 + v8]` 4% |
-| raster-1 | 21: `ATOM_ADD.u32.glob v7, [s1 + v8], c_one` 25%<br>0: `LD.b32.const s0, [0]` 6%<br>17: `SAVEXEC s5, p1, 12` 5% |
-| raster-2 | 109: `ST.b32.glob [s5 + v7 + 3072], v16` 2%<br>108: `LD.b32.lds v16, [v6 + 1792]` 1%<br>33: `LD.b32.glob s13, [s8]` 1% |
+| sobel.hand | 30: `LD.b32.glob v7, [s0 + v8]` 4% |
+| raster.hand-1 | 21: `ATOM_ADD.u32.glob v7, [s1 + v8], c_one` 25%<br>0: `LD.b32.const s0, [0]` 6%<br>17: `SAVEXEC s5, p1, 12` 5% |
+| raster.hand-2 | 109: `ST.b32.glob [s5 + v7 + 3072], v16` 2%<br>108: `LD.b32.lds v16, [v6 + 1792]` 1%<br>33: `LD.b32.glob s13, [s8]` 1% |
 | sphere_trace | 62: `SUB.u32 s14, s14, c_one` 2%<br>51: `FMA.f16 v9, v11, v11, sr_zero` 2%<br>60: `SAVEXEC s13, p3, 3` 2% |
 | particles-1 | 23: `LD.b32.glob v12, [s25 + v15]` 2%<br>25: `LD.b32.glob v8, [s24 + v15]` 2%<br>44: `LD.f16.glob s0, [s3]` 1% |
 | particles-2 | 52: `ATOM_ADD.u32.glob sr_zero, [s0 + v5], v6` 45%<br>54: `ATOM_ADD.u32.glob sr_zero, [s0 + v5 + 4], v4` 11%<br>56: `BRA.nz s0, -25` 3% |
@@ -196,15 +196,15 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | spectral-1 | 324: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 8], v26` 4%<br>321: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 4], v26` 3%<br>318: `ATOM_ADD.u32.glob sr_zero, [s21 + v28], v27` 3% |
 | spectral-4 | 8: `LD.b32.glob v18, [s15 + v24]` 7%<br>40: `LD.b32.glob s0, [s7 + 24]` 2% |
 | gradient_blocks | 20: `ST.b32.glob [s4 + v7], v5` 14%<br>0: `LD.b32.const s0, [0]` 5%<br>1: `LD.b32.const s1, [4]` 3% |
-| matmul-1 | 17: `LD.b32.glob v6, [s1 + v3]` 12%<br>21: `SUB.i32 s7, s7, c_one` 5%<br>16: `LD.b32.glob s8, [s0 + s5]` 4% |
-| matmul-3 | 6: `LD.b32.glob v2, [s0 + v5]` 12%<br>18: `ST.b32.glob [s6 + v10], v3` 9%<br>0: `LD.b32.const s0, [0]` 5% |
+| matmul.hand-1 | 17: `LD.b32.glob v6, [s1 + v3]` 12%<br>21: `SUB.i32 s7, s7, c_one` 5%<br>16: `LD.b32.glob s8, [s0 + s5]` 4% |
+| matmul.hand-3 | 6: `LD.b32.glob v2, [s0 + v5]` 12%<br>18: `ST.b32.glob [s6 + v10], v3` 9%<br>0: `LD.b32.const s0, [0]` 5% |
 | matmul_tuned-1 | 16: `LD.b32.glob v3, [v1 + s9]` 21%<br>18: `ADD.i32 s8, s8, c_four` 6%<br>15: `LD.b32.glob s10, [s7 + s8]` 5% |
 | matmul_tuned-3 | 6: `LD.b32.glob v2, [s0 + v5]` 12%<br>18: `ST.b32.glob [s6 + v10], v3` 9%<br>0: `LD.b32.const s0, [0]` 5% |
 | mandelbrot | 19: `SAVEXEC s8, p1, 7` 3%<br>16: `FMA.i32.rnd v7, v5, v5, sr_zero, 24` 2%<br>18: `CMP.i32.le p1, v8, s5` 2% |
 | plasma_blocks | 44: `ST.b32.glob [s10 + v15], v13` 10%<br>0: `LD.b32.const s0, [0]` 3%<br>4: `LD.b32.const s1, [4]` 2% |
-| gradient | 30: `EXIT` 2%<br>25: `OR.u32 v2, v2, s5` 2%<br>22: `ADD.i32 v3, s12, v1` 1% |
-| plasma | 64: `SFU.f16.cos v7, v7` 1%<br>49: `ADD.i32 v2, s17, v1` 1% |
-| blobs | 95: `SFU.f16.rcp v5, v5` 1%<br>104: `SFU.f16.cos v6, v6` 1% |
-| julia | - |
-| ball | - |
-| lattice | - |
+| gradient.hand | 30: `EXIT` 2%<br>25: `OR.u32 v2, v2, s5` 2%<br>22: `ADD.i32 v3, s12, v1` 1% |
+| plasma.hand | 64: `SFU.f16.cos v7, v7` 1%<br>49: `ADD.i32 v2, s17, v1` 1% |
+| blobs.hand | 95: `SFU.f16.rcp v5, v5` 1%<br>104: `SFU.f16.cos v6, v6` 1% |
+| julia.hand | - |
+| ball.hand | - |
+| lattice.hand | - |

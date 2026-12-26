@@ -15,7 +15,6 @@ import pytest
 from host import launch as host_launch
 from host.launch import FRAMEBUFFER, ImageHost
 from host.png import write_png
-from programs.images import main
 from programs.kernels import IMAGES, mandelbrot, matmul, matmul_tuned
 from programs.kernels import gradient_blocks as gradient
 from programs.kernels import plasma_blocks as plasma
@@ -214,29 +213,3 @@ def test_png(tmp_path):
         [255, 255, 255, 128],
     )
     assert corners.tolist() == [[red, red, green, green]] * 2 + [[blue, blue, white, white]] * 2
-
-
-def test_app(tmp_path, capsys, monkeypatch):
-    path = tmp_path / "gradient.png"
-    command = ["gradient_blocks", "--size", "16", "8", "--scale", "1", "-o", str(path)]
-    assert main(command) == 0
-    assert "every pixel matches" in capsys.readouterr().out
-    expected = gradient.reference(16, 8)
-    assert read_png(path).tobytes() == np.array(expected, "<u4").tobytes()
-
-    monkeypatch.setattr(gradient, "reference", lambda w, h: [*expected[:19], 0, *expected[20:]])
-    assert main(command) == 1
-    assert "1 pixels differ from the reference, first (3, 1)" in capsys.readouterr().out
-
-
-def test_app_and_targets(tmp_path, capsys, monkeypatch, small):
-    monkeypatch.chdir(tmp_path)
-    options = ["--target", small, "--size", "16", "16"]
-    assert main(["all", *options]) == 0
-    assert sorted(p.stem for p in (tmp_path / "build").iterdir()) == [
-        "gradient_blocks",
-        "mandelbrot",
-        "matmul",
-        "matmul_tuned",
-        "plasma_blocks",
-    ]

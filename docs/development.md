@@ -85,7 +85,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `programs/` | All programs for the core. `catalogue.py` gives each its name, which all tools use. `programs/README.md` lists them |
 | `programs/kernels/` | Stress kernels and examples with their references, and what they revealed about the ISA |
 | `programs/shaders/`, `programs/scenes/` | Pixel shaders in the kernel language (`*.pcc`) and by hand (`gallery.py`), and whole scenes |
-| `programs/images.py`, `programs/stress.py`, `programs/display.py` | Run the examples, the stress kernels, and three of these in motion |
+| `programs/__main__.py`, `programs/stress.py` | `just run` and `just stress`. `run_kernels.py`, `run_shaders.py` and `display.py` (kernels in motion on the display) do the work, and `launch.py` runs a kernel by its name for all tools |
 | `tools/trace/` | Trace analysis: profile, costs, memory, warps, show, state, diff, HTML report |
 | `tools/usage.py` | What all kernels together use of the ISA |
 | `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |
@@ -103,11 +103,11 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 ### Run and analyze kernels
 | Command | What it does |
 | :--- | :--- |
-| `just example NAME` | Draw an example into `build/`; `all` draws every one. See `programs/kernels/README.md` |
-| `just stress` | Run small real workloads that stress the ISA. See `programs/kernels/README.md` |
-| `just shader NAME` | Draw a pixel shader with the simulator or on a ULX3S board. See `shader/README.md` |
-| `just shader NAME.pcc` | The same for the version in the kernel language. A scene has only one, so it needs no `.pcc`. Any other file works too. See `lang/README.md` |
-| `just compile FILE.pcc` | Show the instructions of such a shader, or of kernels in this language, next to their source lines |
+| `just run` | List all programs. A plain name is the version in the kernel language, and `NAME.hand` the one by hand (DEC-124). See `programs/README.md` |
+| `just run NAME ...` | Look at shaders, scenes and examples, and at `mesh`, `particles` and `spectral` in motion: images from the simulator, or on the display with `--board PORT`. A group runs all of it: `examples`, `shaders`, `scenes` or `motion` |
+| `just stress [NAME ...]` | Run the stress kernels and compare them with their references. `--mix`, `--trace` and `--report` say more, and `--board PORT` runs them on the board |
+| `just run FILE.pcc` | Draw a shader or scene that is in another file |
+| `just compile NAME` or `FILE.pcc` | Show the instructions of such a shader, or of kernels in this language, next to their source lines |
 | `just sim FILE` | Run a `.s` or `.hex` kernel. `--trace` records it in `build/trace` |
 | `just trace [COMMAND NAME]` | List or analyze traces. See `tools/trace/README.md` |
 | `just bench --open` | Compare all these kernels on one page, with `--measure` or `--board PORT` also what limits them on the hardware: estimated time lines, occupancy, memory and use of the ISA. Also writes `build/bench.md` and `build/bench.json` for scripts and language models |
@@ -138,11 +138,11 @@ just sim kernel.hex --target reference --block 8 1 --lds 256 --buffer in.bin --d
 | `just bitstream --load` | Build the shader unit and load it into the board. Writes `report.md` and `report.json` to `build/shader/<name>/` |
 | `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1`, `just measure --cores 1` | With one core and not two. Few of its placements reach 75 MHz. The studies of single instructions, memory, limits and bottlenecks always use one |
 | `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 15 minutes, and 30 if a placement does not end. `--no-counters` leaves out the performance counters, and `--refetched` adds that of refetched lines, for about 930 LUTs with two cores |
-| `just shader --board PORT --check` | Compare the board with the simulator |
-| `just measure [NAME ...]` | Run kernels and shaders on the shader unit, and read from its performance counters what limited them. `--compiled` compares those in the kernel language with the ones by hand, and `NAME.pcc` runs one of them. `--board PORT` does it on the board, `--against FILE` compares with an earlier run, and `--against baseline` with the one in `docs/targets/ecp5/baseline/`. That one is from 75 MHz, as are all simulations, so compare a board only with a bitstream from `just bitstream --mhz 75`: the SDRAM takes more cycles of a faster core. Use this one first, before and after a change |
+| `just run shaders --board PORT --check` | Compare the board with the simulator |
+| `just measure [NAME ...]` | Run kernels and shaders on the shader unit, and read from its performance counters what limited them. `--compiled` compares those in the kernel language with the ones by hand (`NAME.hand`). `--board PORT` does it on the board, `--against FILE` compares with an earlier run, and `--against baseline` with the one in `docs/targets/ecp5/baseline/`. That one is from 75 MHz, as are all simulations, so compare a board only with a bitstream from `just bitstream --mhz 75`: the SDRAM takes more cycles of a faster core. Use this one first, before and after a change |
 | `just measure --page` | Make the last full runs the baseline, and write `docs/targets/ecp5/counters.md`. It needs four: `just measure --all` with `--cores 1` and with `--cores 2`, and `just measure --all --board PORT` with a bitstream of each kind. A test fails if the baseline is old |
 | `just check-sfu PORT` | Read all words of the `SFU` tables of each core on the board, and compare them with the simulator (ISS-055). Nothing runs it by itself. Use it if a result on the board is wrong and the simulation is right, before the next load of the bitstream |
-| `just rtl-trace [NAME ...]` | Run kernels, shaders (`ball`) or their versions in the kernel language (`ball.pcc`) on the shader unit with one core and its SDRAM, save traces with real times, and compare the cycles with the estimates. `just trace report` then draws a time line. `--display` adds the reads of the display, and `--latency N` runs the core alone with a simple memory |
+| `just rtl-trace [NAME ...]` | Run kernels, shaders (`ball`) or their versions by hand (`ball.hand`) on the shader unit with one core and its SDRAM, save traces with real times, and compare the cycles with the estimates. `just trace report` then draws a time line. `--display` adds the reads of the display, and `--latency N` runs the core alone with a simple memory |
 | `just bottlenecks [NAME ...]` | Say what kernels and shaders wait for on the RTL. Without a name, all of them, and write `docs/targets/ecp5/bottlenecks.md`. Run it after a change to the core or the memory path: a test fails if the page is old |
 | `uv run python -m tools.study_limits [NAME ...]` | Measure what kernels gain if one limit of the core is relaxed, and without a name write `docs/targets/ecp5/limits.md`. The relaxed core is a copy with `tb/limits.patch`. If a change to the RTL no longer fits the patch, a test fails: change the patch as well, or remove it with its test when ISS-046 is closed |
 | `uv run python -m tools.study_instructions` | Measure every instruction on the RTL, write `docs/targets/ecp5/instructions.md` and compare it with `spec/costs.yaml`. Run it after a change to the pipeline: a test fails if the page is old |

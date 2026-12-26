@@ -17,11 +17,11 @@ pixel u32 plasma(f16 x, f16 y) {
 ```
 
 ```text
-just shader plasma.pcc --time 3                  draw one image with the simulator
-just shader plasma.pcc --board /dev/ttyUSB0      run it on the board
-just shader my/own.pcc                           the same for any other file
-just compile programs/shaders/plasma.pcc         show its instructions, next to the source
-just compile programs/kernels/histogram.pcc      the same for each kernel of a file
+just run plasma --time 3                         draw one image with the simulator
+just run plasma --board /dev/ttyUSB0             run it on the board
+just run my/own.pcc                              the same for any other file
+just compile plasma                              show its instructions, next to the source
+just compile histogram                           the same for each kernel of a file
 ```
 
 ## A pixel shader

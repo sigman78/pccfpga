@@ -1296,7 +1296,17 @@ def agree(s: CompiledShader, seed: int, width: int = 16, height: int = 16) -> No
 
 def test_the_command_draws_a_file(tmp_path):
     source, png = tmp_path / "blue.pcc", tmp_path / "blue.png"
-    command = [sys.executable, "-m", "shader", str(source), "--size", "16", "8", "--png", str(png)]
+    command = [
+        sys.executable,
+        "-m",
+        "programs",
+        str(source),
+        "--size",
+        "16",
+        "8",
+        "--png",
+        str(png),
+    ]
     source.write_text("pixel u32 blue(f16 x, f16 y) { return 0xFFFF0000; }")
     subprocess.run(command, check=True, cwd=ROOT, capture_output=True)
     assert png.read_bytes().startswith(b"\x89PNG")

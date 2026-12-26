@@ -22,7 +22,7 @@ from programs.kernels import (
     particles,
     sphere_trace,
 )
-from programs.stress import differences, main
+from programs.launch import differences
 from sim.asm import C, Kernel
 from sim.sanitizers import RaceError
 from sim.target import DEFAULT_TARGET, load_targets
@@ -213,36 +213,6 @@ def test_mesh_shows_the_outside_and_true_perspective():
     levels = light * np.array([1, 0.9, 0.7]) + shine * 0.7 + [0.15, 0.2, 0.35]
     image = found["image"][seen].astype("<u4").view(np.uint8).reshape(-1, 4)[:, :3]
     assert np.abs(image - np.minimum(color * levels, 255)).max() < 10
-
-
-def test_differences():
-    a, b = np.arange(6).reshape(2, 3), np.arange(6).reshape(2, 3)
-    assert differences({"x": a}, {"x": b}) == []
-    b[1, 2] = 9
-    assert differences({"x": a}, {"x": b}) == ["x: 1 of 6 differ, first (1, 2): 5 instead of 9"]
-    assert "shape" in differences({"x": a[0]}, {"x": b})[0]
-    assert "arrays" in differences({"y": a}, {"x": b})[0]
-
-
-def test_runner(capsys, monkeypatch, tmp_path, small):
-    assert main(["scan_shuffle", "--mix"]) == 0
-    out = capsys.readouterr().out
-    assert "ok" in out and "SHFL" in out
-    assert main(["scan_shuffle", "--target", small]) == 0
-    assert "ok" in capsys.readouterr().out
-    monkeypatch.setattr("programs.stress.TRACES", tmp_path)
-    assert main(["scan_shuffle", "--trace"]) == 0
-    assert (tmp_path / "scan_shuffle-1.jsonl").exists()
-    traced = capsys.readouterr().out.splitlines()[1].split()
-    assert traced[:-2] == out.splitlines()[1].split()[:-2]  # the same counters as without a trace
-    monkeypatch.setattr("programs.stress.IMAGES", tmp_path)
-    assert main(["sobel", "--png"]) == 0
-    assert (tmp_path / "sobel.png").read_bytes().startswith(b"\x89PNG")
-    capsys.readouterr()
-    broken = {"sums": np.zeros((8, 64), np.uint32)}
-    monkeypatch.setattr(KERNELS["scan_shuffle"], "reference", lambda: broken)
-    assert main(["scan_shuffle"]) == 1
-    assert "differs" in capsys.readouterr().out
 
 
 def test_vgpr_reads():

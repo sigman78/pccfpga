@@ -55,25 +55,20 @@ synth *args:
 bitstream *args:
     @uv run python -m tools.bitstream {{args}}
 
-# Draw a pixel shader: just shader ball, or on the board: just shader ball --board /dev/ttyUSB0
+# Look at a shader, scene or example: just run ball, or with --board PORT. Alone: list all programs
 [no-exit-message]
-shader *args:
-    @uv run python -m shader {{args}}
+run *args:
+    @uv run python -m programs {{args}}
 
-# Show the instructions of a file in the kernel language: just compile programs/shaders/ball.pcc
-[no-exit-message]
-compile *args:
-    @uv run python -m lang {{args}}
-
-# Draw an example kernel: just example mandelbrot --report
-[no-exit-message]
-example *args:
-    @uv run python -m programs.images {{args}}
-
-# Run the stress kernels: just stress bfs --mix. Without arguments: all
+# Run stress kernels and compare them with their references: just stress bfs --mix. Alone: all
 [no-exit-message]
 stress *args:
     @uv run python -m programs.stress {{args}}
+
+# Show the instructions of a program or file in the kernel language: just compile ball
+[no-exit-message]
+compile *args:
+    @uv run python -m lang {{args}}
 
 # Run a .s or .hex kernel: just sim kernel.s --block 8 2 --trace
 [no-exit-message]

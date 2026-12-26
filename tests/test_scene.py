@@ -8,7 +8,7 @@ import pytest
 
 from lang.kernel import interpret_kernel
 from lang.source import CompileError
-from shader.__main__ import find
+from programs.catalogue import find_shader
 from shader.scene import Scene
 from shader.unit import CONST_BYTES, SECOND, TARGET, Layout, launch_of, load_shader, simulate
 from sim.core import run
@@ -34,7 +34,7 @@ kernel void stripes(global u32 image[], u32 frame, q16 time, u32 buttons) {
 def scene(folder: Path, text: str) -> Scene:
     path = folder / "small.pcc"
     path.write_text(text, encoding="utf-8")
-    found = find(str(path))
+    found = find_shader(str(path))
     assert isinstance(found, Scene)
     return found
 

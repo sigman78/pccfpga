@@ -10,6 +10,7 @@ import pytest
 from test_cost import fixed
 from test_trace import BASE, record_run
 
+from programs.catalogue import NAMES
 from sim.isa import load
 from tools import bench, measure
 from tools.bench import FIELDS, STATE_OF, STATES, Detail, Occupancy
@@ -18,7 +19,7 @@ from tools.trace.cost import CAUSES, CostAnalysis, load_costs
 from tools.trace.listing import GROUPS
 from tools.trace.memory import MemoryAnalysis, address_map
 from tools.trace.reader import Trace
-from tools.usage import MODULES, Usage, legal_features, ratio_rows
+from tools.usage import KNOWN, Usage, legal_features, ratio_rows
 
 LOOP = f"""
     MOVI s0, {BASE}
@@ -170,8 +171,8 @@ def test_states_cover_every_cause():
 
 def test_every_kernel_is_explained():
     """In a sentence or two, and without the jargon of the source comments."""
-    texts = {name: module.ABOUT for name, module in MODULES.items()}
-    assert len(set(texts.values())) == len(texts) == 18
+    texts = {NAMES[name].name: NAMES[name].about for name in KNOWN}
+    assert len(set(texts.values())) == len(texts) == 23
     for name, text in texts.items():
         assert text.endswith(".") and 40 <= len(text) <= 200, name
 
@@ -226,7 +227,7 @@ def test_bench_page(tmp_path, capsys):
     # The programs of all launches of bfs are the same, so each instruction appears once.
     assert len({pc for pc, *_ in bfs["spent"]}) == len(bfs["spent"])
     for kernel in data["kernels"]:
-        assert kernel["about"] == MODULES[kernel["name"]].ABOUT
+        assert kernel["about"] == NAMES[kernel["name"]].about
         assert f"- {kernel['name']}: {kernel['about']}" in path.with_suffix(".md").read_text(
             "utf-8"
         )

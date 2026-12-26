@@ -60,7 +60,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 | SIM-007 | JSONL done, analyzed by `tools/trace`. CSV not implemented |
 | SIM-008 to SIM-014 | Done |
 | SIM-015 | Done for every instruction, on both targets: random programs, `f16` edge cases, faults, and all proof, example and stress kernels (`tests/test_gpu_core.py`) |
-| SIM-016 | Done (`tests/test_shader.py`). On the board: `just shader --board PORT --check` |
+| SIM-016 | Done (`tests/test_shader.py`). On the board: `just run shaders --board PORT --check` |
 | SIM-017 | Done (`tests/test_lang_kernels.py`). Kernels written with `sim/asm.py` have no arrays, so SIM-011 is all that checks them |
 
 ---

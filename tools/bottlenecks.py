@@ -18,11 +18,12 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from programs.catalogue import NAMES, load_shader
+from programs.catalogue import NAMES, find_shader
+from shader.scene import Scene
 from sim.core import KernelDescriptor
 from sim.memory import Memory
 from tb import cosim, unit_run
-from tools.measure import ALL, SHADER_SIZE, shader_launch
+from tools.measure import KNOWN, SHADER_SIZE, STUDIED, shader_launch
 from tools.rtl_trace import Setup, estimate, on_the_unit, record
 from tools.study_instructions import CORES, ROOT, TARGET
 from tools.trace.clock import JUMPS, MEMORY, Step, is_kept_out, is_plain_jump, link_warps
@@ -249,7 +250,9 @@ def run_program(
 
 
 def run_shader(name: str, setup: Setup) -> Launch:
-    words, kernel, memory = shader_launch(load_shader(name))
+    shader = find_shader(name)
+    assert not isinstance(shader, Scene)
+    words, kernel, memory = shader_launch(shader)
     return run_program(name, words, kernel, memory, setup)
 
 
@@ -433,17 +436,17 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("names", nargs="*", metavar="NAME", help=", ".join(ALL))
+    parser.add_argument("names", nargs="*", metavar="NAME", help=", ".join(KNOWN))
     parser.add_argument("--display", action="store_true", help="the display shows an image")
     parser.add_argument("--top", type=int, default=5, help="instructions to show, default: 5")
     args = parser.parse_args(argv)
-    if unknown := set(args.names) - set(ALL):
+    if unknown := set(args.names) - set(KNOWN):
         parser.error(f"unknown: {', '.join(sorted(unknown))}")
     if args.names:
         for launch in run_all(args.names, (Setup(args.display),))[0]:
             show(launch, args.top)
         return 0
-    dark, shown = run_all(ALL, (DARK, LIT))
+    dark, shown = run_all(STUDIED, (DARK, LIT))
     PAGE.write_text(page(dark, shown), encoding="utf-8", newline="\n")
     print(f"{len(dark)} launches, saved as {PAGE.relative_to(ROOT)}")
     return 0

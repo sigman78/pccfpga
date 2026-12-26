@@ -8,8 +8,8 @@ and divergence are realistic.
 just stress                            run all of them on the default target
 just stress bfs --seed 1 --mix         one of them, with random scheduling and its instruction mix
 just stress raster --report            also analyze the run in the browser
-just stress mesh --png                 also write its image to build/stress/
-just stress all --target reference
+just stress sobel sobel.hand           both versions of one
+just stress --target reference
 ```
 
 Every output is compared with a NumPy reference. The exit code is 1 if one differs.
@@ -31,7 +31,7 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `spectral` | Light in a flat world: a prism that moves, a lens, a ball, mirrors and rough walls, 48 × 36 image | The longest program, paths that wait in memory for the next launch, materials that send lanes different ways, six `ATOM_ADD`s for each pixel of a line |
 
 Five more are in `STUDY` in `__init__.py`. They exist only in the kernel language, and are not in the baseline of the counters. All but
-`fft` come from the study of other cores on the branch `core-v2-study`. `just stress NAME` and `just measure NAME` run them:
+`fft` come from the study of other cores on the branch `core-v2-study`. `just stress study` runs them:
 
 | Kernel | Workload | Stresses |
 | :--- | :--- | :--- |
@@ -45,12 +45,13 @@ In `fft`, the arithmetic of `f16` is only 23% of the beats. `PACK` and `UNPACK` 
 beats for a warp, and most `f16` instructions one (DEC-100). Most of the rest computes addresses. With two cores it is 1.7
 times as fast.
 
-`histogram.pcc`, `raster.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../../lang/README.md)).
-`particles`, `mesh` and `spectral` exist only in that language. The findings below are older than these three.
+`histogram`, `raster` and `sobel` exist in the kernel language ([`lang/README.md`](../../lang/README.md)) and by hand, as
+`histogram.hand` and so on. `particles`, `mesh` and `spectral` exist only in that language. All others are written by hand,
+and so are those that the findings below are about.
 
-`python -m programs.display` shows these three in motion at 320 × 240, on the board with `--board PORT` and else as images
-from the simulator. It has its own scene for `spectral`, so that the demo can change without changing what is
-measured.
+`just run mesh` shows it in motion at 320 × 240, on the board with `--board PORT` and else as images from the
+simulator. `particles` and `spectral` can do that too. The demo has its own scene for `spectral`, so that it can change
+without changing what is measured.
 
 **`spectral` is unbiased,** as renderers call it: with more paths, the image comes ever closer to the right one, up to
 the last point below.
@@ -117,13 +118,11 @@ kernels use today.
 Five simple images, which are the place to start. A reference in plain Python has every pixel:
 
 ```text
-just example mandelbrot
-just example all --target reference
-just example plasma_blocks --size 256 192 --seed 1 -o plasma.png
-just example matmul --report           also analyze the run and open the result
+just run mandelbrot
+just run examples --target reference
+just run plasma_blocks --size 256 192 --seed 1 -o plasma.png
+just run matmul --report               also analyze the run and open the result
 ```
-
-The image goes to `build/<name>.png` unless `-o` is given. The exit code is 1 if a pixel differs.
 
 | Name | Level | Shows |
 | :--- | :--- | :--- |
@@ -133,7 +132,7 @@ The image goes to `build/<name>.png` unless `-o` is given. The exit code is 1 if
 | `mandelbrot` | Advanced | A loop in which lanes finish at different times, fixed-point with 24 fraction bits, `PACK` |
 | `plasma_blocks` | Advanced | `f16`, `SFU`, `PACK.f16`, NaN handling |
 
-All of them run on every target. `matmul.pcc` has the kernels of `matmul` in the kernel language. `gradient_blocks` and
+All of them run on every target. `matmul` exists in the kernel language and as `matmul.hand`. `gradient_blocks` and
 `plasma_blocks` draw blocks of 8 × 8 pixels, unlike the shaders `gradient` and `plasma`.
 
 ### Framebuffer

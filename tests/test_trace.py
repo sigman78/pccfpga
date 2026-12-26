@@ -11,7 +11,7 @@ from collections import Counter
 import pytest
 
 from host.launch import ImageHost
-from programs.images import main as examples_main
+from programs.__main__ import main as run_main
 from programs.kernels import IMAGES
 from sim import core as core_module
 from sim.asm import parse
@@ -819,7 +819,7 @@ def test_reports_open_in_the_browser(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     opened = []
     monkeypatch.setattr("webbrowser.open", opened.append)
-    assert examples_main(["gradient_blocks", "--size", "8", "8", "--report"]) == 0
+    assert run_main(["gradient_blocks", "--size", "8", "8", "--report"]) == 0
     page = tmp_path / "build" / "trace" / "gradient_blocks-1.html"
     assert page.is_file() and opened == [page.as_uri()]
     capsys.readouterr()
@@ -831,7 +831,7 @@ def test_reports_open_in_the_browser(tmp_path, monkeypatch, capsys):
 
 def test_examples_app_writes_traces(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    assert examples_main(["matmul", "--size", "8", "8", "--trace"]) == 0
+    assert run_main(["matmul", "--size", "8", "8", "--trace"]) == 0
     capsys.readouterr()
     for n in (1, 2, 3):
         assert "ran to completion" in output_of(capsys, "profile", f"matmul-{n}")

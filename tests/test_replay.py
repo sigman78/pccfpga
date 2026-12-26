@@ -110,7 +110,7 @@ def test_estimates_of_all_kernels():
 
     The worst is launch 3 of mesh, with 4.1%: how its misses overlap is not in the model.
     """
-    names = [name for name in measure.ALL if name != "lattice"]
+    names = [name for name in measure.STUDIED if name != "lattice.hand"]
     with ProcessPoolExecutor(4) as pool:
         found = dict(zip(names, pool.map(measure.estimates, names), strict=True))
     measured = table(bottlenecks.PAGE, "Why the core is idle")
@@ -146,7 +146,7 @@ def test_what_changes_of_the_core_would_gain():
     """The RTL was changed for docs/targets/ecp5/limits.md. The model was not made for that."""
     single = table(study_limits.PAGE, "One limit at a time")
     several = table(study_limits.PAGE, "Several at once")
-    names = [name for name in measure.ALL if name in single]
+    names = [name for name in measure.STUDIED if name in single]
     changes = [[change] * len(names) for change in RELAXED.values()]
     with ProcessPoolExecutor(8) as pool:
         found = list(pool.map(measure.estimates, names, *changes))

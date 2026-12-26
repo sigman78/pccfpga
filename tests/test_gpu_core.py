@@ -13,7 +13,7 @@ import pytest
 
 from host.launch import Host, ImageHost
 from programs import kernels
-from programs.stress import differences
+from programs.launch import differences
 from sim.asm import parse
 from sim.core import Core, KernelDescriptor
 from sim.disasm import disasm

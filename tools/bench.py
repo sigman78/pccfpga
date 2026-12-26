@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from math import ceil
 from pathlib import Path
 
+from programs.catalogue import NAMES
 from shader.counters import limit
 from sim.isa import load
 from sim.target import DEFAULT_TARGET
@@ -361,7 +362,7 @@ def bench_data(
         "kernels": [
             {
                 "name": u.name,
-                "about": usage.MODULES[u.name].ABOUT,
+                "about": NAMES[u.name].about,
                 "groups": [counter[g] / u.total for g in GROUP_NAMES],
                 "split": usage.split_row(u),
                 **detail,
@@ -378,8 +379,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="just bench", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    known = usage.KERNELS
-    parser.add_argument("--kernels", nargs="+", choices=known, metavar="NAME", default=known)
+    parser.add_argument(
+        "--kernels", nargs="+", choices=usage.KNOWN, metavar="NAME", default=usage.KERNELS
+    )
     parser.add_argument("--profile", default=DEFAULT_TARGET, choices=load_costs())
     parser.add_argument("--measure", action="store_true", help="run them on the RTL as well")
     parser.add_argument("--board", metavar="PORT", help="run them on the board as well")

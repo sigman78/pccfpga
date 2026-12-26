@@ -13,16 +13,15 @@ from dataclasses import dataclass
 from math import prod
 from textwrap import fill
 
-from programs.kernels import IMAGES
-from programs.shaders.gallery import SHADERS
-from tools.bottlenecks import ALL, DARK, LIT, Launch, run_all
+from programs.catalogue import NAMES
+from tools.bottlenecks import DARK, LIT, Launch, run_all
+from tools.measure import KNOWN, STUDIED
 from tools.rtl_trace import Setup
 from tools.study_instructions import ROOT
-from tools.usage import KERNELS
 
 PAGE = ROOT / "docs" / "targets" / "ecp5" / "limits.md"
-SKIPPED = {"lattice"}  # its lanes are busy for 98% of the time, and it takes long
-NAMES = [name for name in ALL if name not in SKIPPED]
+SKIPPED = {"lattice.hand"}  # its lanes are busy for 98% of the time, and it takes long
+CHOSEN = [name for name in STUDIED if name not in SKIPPED]
 
 
 @dataclass(frozen=True)
@@ -80,9 +79,9 @@ SHOWN = [
     )
 ]
 GROUPS = {
-    "Mean of the stress kernels": [name for name in KERNELS if name not in IMAGES],
-    "Mean of the examples": [name for name in KERNELS if name in IMAGES],
-    "Mean of the shaders": [name for name in NAMES if name in SHADERS],
+    "Mean of the stress kernels": [name for name in CHOSEN if NAMES[name].kind == "kernel"],
+    "Mean of the examples": [name for name in CHOSEN if NAMES[name].kind == "image"],
+    "Mean of the shaders": [name for name in CHOSEN if NAMES[name].kind == "shader"],
 }
 Cycles = dict[str, int]  # of all launches of each program
 
@@ -170,10 +169,10 @@ def page(tables: list[list[list[Launch]]]) -> str:
 
 
 def main(names: list[str]) -> int:
-    if unknown := set(names) - set(ALL):
+    if unknown := set(names) - set(KNOWN):
         print(f"unknown: {', '.join(sorted(unknown))}", file=sys.stderr)
         return 2
-    tables = study(names or NAMES)
+    tables = study(names or CHOSEN)
     if names:
         for variants, found in zip((SINGLE, PAIRS, SHOWN), tables, strict=True):
             base, *changed = map(cycles_of, found)

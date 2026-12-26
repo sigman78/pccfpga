@@ -18,8 +18,9 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from host.launch import Host, ImageHost
 from programs import kernels
+from programs.catalogue import NAMES
+from programs.launch import launch
 from sim.isa import Instr, Isa, load
 from sim.target import DEFAULT_TARGET
 from tools.trace.__main__ import print_table
@@ -251,12 +252,8 @@ def measure(
     target = costs.base
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / name
-        if name in kernels.KERNELS:
-            host = Host(target, trace=path, about=MODULES[name].ABOUT)
-            kernels.KERNELS[name].run(host)
-        else:
-            host = ImageHost(*EXAMPLE_SIZE, target, trace=path, about=MODULES[name].ABOUT)
-            kernels.IMAGES[name].draw(host)
+        size = EXAMPLE_SIZE if NAMES[name].kind == "image" else None
+        host, _ = launch(name, size, target, trace=path)
         for file in host.traces:
             trace = Trace(file)
             before = Counter(usage.words), Counter(usage.constants)
@@ -466,8 +463,8 @@ def in_parallel(work: Callable, calls: list[tuple]) -> list:
         return [task.result() for task in [pool.submit(work, *call) for call in calls]]
 
 
-MODULES = {**kernels.KERNELS, **kernels.IMAGES}
-KERNELS = list(MODULES)
+KERNELS = [*kernels.KERNELS, *kernels.IMAGES]
+KNOWN = [name for name, entry in NAMES.items() if entry.module]
 SECTIONS = ("features", "constants", "chains", "scalar", "profiles")
 
 
@@ -476,7 +473,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="just usage", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("sections", nargs="*", metavar="SECTION", help=", ".join(SECTIONS))
-    parser.add_argument("--kernels", nargs="+", choices=KERNELS, metavar="NAME", default=KERNELS)
+    parser.add_argument("--kernels", nargs="+", choices=KNOWN, metavar="NAME", default=KERNELS)
     parser.add_argument("--profile", default=DEFAULT_TARGET, choices=load_costs())
     parser.add_argument("-n", "--limit", type=int, default=25, help="rows per list; default: 25")
     args = parser.parse_args(argv)

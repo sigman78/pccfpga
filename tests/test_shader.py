@@ -519,7 +519,7 @@ def test_bottlenecks_of_known_cases(name, blocks):
 @needs_tools
 def test_bottlenecks_page():
     """The page is current for these launches. The result of `bfs` depends on the order of warps."""
-    names = ["bfs", "scan_shuffle", "gradient"]
+    names = ["bfs", "scan_shuffle", "gradient.hand"]
     dark, shown = bottlenecks.run_all(names, (bottlenecks.DARK, bottlenecks.LIT))
     page = bottlenecks.PAGE.read_text(encoding="utf-8").splitlines()
     assert len(dark) == 7
@@ -534,11 +534,11 @@ def test_copy_with_other_limits():
 
     Each run also compares the memory with that of the simulator.
     """
-    names = ["bfs", "scan_shuffle", "gradient"]
+    names = ["bfs", "scan_shuffle", "gradient.hand"]
     [unit, copy] = bottlenecks.run_all([*names, "sobel"], (bottlenecks.DARK, Setup(relaxed=())))
     assert [launch.cycles for launch in copy] == [launch.cycles for launch in unit]
     setups = bottlenecks.LIT, Setup(display=True, relaxed=())
-    [[unit], [copy]] = bottlenecks.run_all(["gradient"], setups)
+    [[unit], [copy]] = bottlenecks.run_all(["gradient.hand"], setups)
     assert copy.cycles == unit.cycles
     page = study_limits.PAGE.read_text(encoding="utf-8").splitlines()
     for found in study_limits.study(names):

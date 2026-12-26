@@ -5,8 +5,8 @@ instructions, because the simulator has no timing (SIM-009). Only `cost` estimat
 `times` and the time line in `report` show real ones, from a trace of the RTL.
 
 ```text
-just example mandelbrot --report    draw, record and open the report
-just example mandelbrot --trace     only record, in build/trace
+just run mandelbrot --report    draw, record and open the report
+just run mandelbrot --trace     only record, in build/trace
 just sim kernel.s --trace           the same for your own kernel
 
 just trace                          list the recorded traces, newest first
@@ -47,7 +47,7 @@ just trace show --writes v5 --type i32          the same bits, read as another t
 just trace cost raster-2 --set memory=100       the same launch with slower memory
 just rtl-trace sobel                            the same kernel on the RTL, with real times
 just trace times sobel-rtl --top 10             the 10 instructions that cost the most cycles there
-just rtl-trace ball                             a shader. ball.pcc is the compiled one
+just rtl-trace ball                             a shader. ball.hand is the one by hand
 just trace report ball-rtl --open               what each warp did in each cycle of it
 just trace memory --space glob --pattern scalar --pattern uniform
                                                 loads of one value for a whole warp

@@ -1,4 +1,4 @@
-"""The shaders. `just shader --list` shows them."""
+"""The shaders that are written by hand. `just run ball.hand` draws one."""
 
 from shader.toy import Shader, Toy, Uniform
 from sim.asm import C, Reg

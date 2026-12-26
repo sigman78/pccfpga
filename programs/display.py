@@ -1,17 +1,12 @@
 """Show `mesh`, `particles` and `spectral` on the display of the board, in motion and at full size.
 
-Usage: python -m programs.display [NAME ...] --board PORT [--seconds S] [--check]
-       python -m programs.display [NAME ...] [--images N]
-
-The kernels are those of the stress kernels. Without `--board`, the simulator draws N images into
-build/stress/. All kernels of a program are loaded at once. An image takes several plain launches,
-and then the display gets its address. There are three framebuffers in turn, so nothing is shown
-half done. `--check` compares the first images with the simulator, bit for bit.
+`just run NAME` starts it. The kernels are those of programs/kernels/. Without a board, the
+simulator draws some images. All kernels of a program are loaded at once. An image takes several
+plain launches, and then the display gets its address. There are three framebuffers in turn, so
+nothing is shown half done.
 """
 
-import argparse
 import struct
-import sys
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -318,13 +313,6 @@ class OnBoard:
         return self.board.read(buffer, WIDTH * HEIGHT)
 
 
-def save(name: str, number: int, pixels: list[int]) -> Path:
-    path = ROOT / "build" / "stress" / f"{name}-{number}.png"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_png(path, WIDTH, HEIGHT, pixels, scale=2)
-    return path
-
-
 def check(name: str, machine: OnBoard, buffers: Sequence[int], images: int) -> bool:
     simulated, good = Simulated(), True
     pairs = zip(PROGRAMS[name](machine, buffers), PROGRAMS[name](simulated, buffers), strict=True)
@@ -356,33 +344,22 @@ def play(name: str, machine: OnBoard, buffers: Sequence[int], seconds: float) ->
     )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument(
-        "names", nargs="*", metavar="NAME", help=f"{', '.join(PROGRAMS)}; default: all"
-    )
-    parser.add_argument("--board", metavar="PORT", help="serial port, such as /dev/ttyUSB0")
-    parser.add_argument("--seconds", type=float, default=20, help="for each (default 20)")
-    parser.add_argument("--images", type=int, default=2, help="to simulate (default 2)")
-    parser.add_argument("--check", action="store_true", help="compare them with the simulator")
-    args = parser.parse_args()
-    if unknown := set(args.names) - set(PROGRAMS):
-        parser.error(f"unknown: {', '.join(sorted(unknown))}")
-    buffers = Layout(WIDTH, HEIGHT).buffers
-    good = True
-    machine = OnBoard(args.board) if args.board else None
-    for name in args.names or PROGRAMS:
-        if machine and args.check:
-            good &= check(name, machine, buffers, args.images)
+def run(
+    names: Sequence[str], port: str | None, compare: bool, seconds: float, images: int, folder: Path
+) -> bool:
+    """On the board for some seconds each, or else some images with the simulator."""
+    buffers, good = Layout(WIDTH, HEIGHT).buffers, True
+    machine = OnBoard(port) if port else None
+    for name in names:
+        if machine and compare:
+            good &= check(name, machine, buffers, images)
         elif machine:
-            play(name, machine, buffers, args.seconds)
+            play(name, machine, buffers, seconds)
         else:
             simulated = Simulated()
             drawing = PROGRAMS[name](simulated, buffers)
-            for number, (buffer, _) in zip(range(args.images), drawing, strict=False):
-                print(save(name, number, simulated.image(buffer)), flush=True)
-    return not good
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+            for number, (buffer, _) in zip(range(images), drawing, strict=False):
+                path = folder / f"{name}-{number}.png"
+                write_png(path, WIDTH, HEIGHT, simulated.image(buffer), scale=2)
+                print(f"saved {path}", flush=True)
+    return good

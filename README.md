@@ -80,8 +80,8 @@ You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/).
 ```text
 just sync                         install the locked environment into .venv
 just check                        lint and all tests
-just example mandelbrot           draw build/mandelbrot.png and compare it with its reference
-just example mandelbrot --report  also analyze the run in the browser
+just run mandelbrot               draw build/images/mandelbrot.png and compare it with its reference
+just run mandelbrot --report      also analyze the run in the browser
 ```
 
 To run a kernel of your own, save this one as `squares.s` in the repository root. Each of 8 threads stores the square of
@@ -105,9 +105,10 @@ just trace show squares
 
 | Command | What it does |
 | :--- | :--- |
-| `just example NAME` | Draw an example. See [`programs/kernels/README.md`](programs/kernels/README.md) |
-| `just stress NAME` | Run a small real workload. See [`programs/kernels/README.md`](programs/kernels/README.md) |
-| `just shader NAME` or `NAME.pcc` | Draw a pixel shader, in the simulator or on the board. See [`shader/README.md`](shader/README.md) |
+| `just run` | List all programs. See [`programs/README.md`](programs/README.md) |
+| `just run NAME` | Draw a shader, scene or example in the simulator |
+| `just stress NAME` | Run a small real workload, and compare the result with its reference |
+| `just run NAME --board PORT` | Show it on the board. See [`shader/README.md`](shader/README.md) |
 | `just compile FILE.pcc` | Show the instructions of a kernel next to its source. See [`lang/README.md`](lang/README.md) |
 | `just sim FILE` | Run a kernel in assembly |
 | `just trace` | Analyze a recorded run. See [`tools/trace/README.md`](tools/trace/README.md) |

@@ -2,7 +2,7 @@
 
 just rtl-trace mandelbrot           save build/trace/mandelbrot-rtl-1.jsonl
 just rtl-trace ball                 one small image of a shader
-just rtl-trace ball.pcc             the same shader in the kernel language: ball-pcc-rtl-1
+just rtl-trace ball.hand            the same shader, written by hand
 just trace times mandelbrot-rtl     where its instructions waited
 just trace report mandelbrot-rtl    the same as a page, with a time line of the warps
 
@@ -22,15 +22,15 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from unittest import mock
 
-from host.launch import Host, ImageHost
-from lang.kernel import CompiledKernel
-from programs.catalogue import NAMES, file_of, load_shader, resolve
+from programs.catalogue import NAMES, find_shader, resolve
+from programs.launch import launch
 from shader.counters import Counts, limit
+from shader.scene import Scene
 from sim.core import TRACES, KernelDescriptor, run_traced
 from sim.memory import Memory
 from sim.sanitizers import Counters
 from tb import cosim, shader_sim, unit_run
-from tools.measure import ALL, COMPILED, KNOWN, shader_launch
+from tools.measure import KNOWN, shader_launch
 from tools.study_instructions import CORES, TARGET
 from tools.trace.cost import CostAnalysis, load_costs
 from tools.trace.reader import Trace
@@ -130,7 +130,6 @@ def on_the_core(
 def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
     """Run all launches of a kernel or shader. `name` is one of `measure.KNOWN`."""
     entry = NAMES[name]
-    other = name != entry.name  # in the kernel language, and there is one by hand as well
     found = []
     folder.mkdir(parents=True, exist_ok=True)
 
@@ -150,20 +149,15 @@ def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
         path.write_text(f"{json.dumps(header)}\n{rest}", encoding="utf-8", newline="\n")
         return counters
 
-    path = folder / f"{entry.name}{'-pcc' if other else ''}-rtl"
+    path = folder / f"{name}-rtl"
     if entry.kind == "shader":
-        launch = path.with_name(f"{path.name}-1.jsonl")
-        on_rtl(launch, *shader_launch(load_shader(name)), target=TARGET)
+        shader, first = find_shader(name), path.with_name(f"{path.name}-1.jsonl")
+        assert not isinstance(shader, Scene)
+        on_rtl(first, *shader_launch(shader), target=TARGET)
         return found
-    module = entry.module
-    assert module
-    instead = CompiledKernel.load_all(file_of(name)) if other else ()
-    options = {"trace": path, "about": module.ABOUT, "instead": instead}
+    size = EXAMPLE_SIZE if entry.kind == "image" else None
     with mock.patch("host.launch.run_traced", on_rtl):
-        if entry.kind == "image":
-            module.draw(ImageHost(*EXAMPLE_SIZE, TARGET, **options))
-        else:
-            module.run(Host(TARGET, **options))
+        launch(name, size, TARGET, trace=path)
     return found
 
 
@@ -191,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("kernels", nargs="*", metavar="NAME", help=", ".join([*ALL, *COMPILED]))
+    parser.add_argument("kernels", nargs="*", metavar="NAME", help=", ".join(KNOWN))
     parser.add_argument("--display", action="store_true", help="the display shows an image")
     parser.add_argument("--latency", type=int, help="run the core alone with this memory")
     parser.add_argument("--lanes", type=int, choices=CORES, help="of the core alone. Default: 4")

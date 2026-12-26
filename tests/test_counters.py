@@ -176,11 +176,11 @@ def test_lines_that_take_turns_in_a_set(lines, step, fetched, refetched, tmp_pat
 def test_measure(tmp_path, capsys):
     """The counters are the same in each run, and tables show what has changed."""
     path = tmp_path / "before.json"
-    assert measure.main(["bfs", "gradient", "--cores", "1", "-o", str(path)]) == 0
+    assert measure.main(["bfs", "gradient.hand", "--cores", "1", "-o", str(path)]) == 0
     assert "another order of the warps than in the simulator: bfs" in capsys.readouterr().out
     before = measure.load(path)
-    [again] = measure.measure_all(["gradient"])
-    assert again == before["gradient"]
+    [again] = measure.measure_all(["gradient.hand"])
+    assert again == before["gradient.hand"]
     counts = again.counts
     slower = replace(
         counts,
@@ -188,21 +188,21 @@ def test_measure(tmp_path, capsys):
         kinds=counts.kinds | {"slots": counts.kinds["slots"] + counts.cycles},
     )
     [_, row] = measure.estimate_table([again])
-    assert row[0] == "gradient" and row[1] == "-1.0%" and row[2] == "87% / 87%"
+    assert row[0] == "gradient.hand" and row[1] == "-1.0%" and row[2] == "87% / 87%"
     [_, row] = measure.changes_table([replace(again, counts=slower, programs="x")], before)
     assert row[3:] == ["+100.0%", "ANOTHER PROGRAM, wait slot +100%"]
 
 
 def test_table_of_compiled_kernels():
     """Only those that were measured in both ways are in it."""
-    assert measure.COMPILED["sobel.pcc"] == "sobel"
-    assert set(measure.COMPILED.values()) <= set(measure.ALL)
-    assert all(file_of(name) for name in measure.COMPILED)
-    hand = measure.Measured("sobel", "", 1, example(), 200, {}, True)
-    faster = replace(hand, name="sobel.pcc", estimate=150)
-    alone = replace(hand, name="ball.pcc")
+    assert measure.BY_HAND["sobel"] == "sobel.hand"
+    assert set(measure.BY_HAND) <= set(measure.ALL)
+    assert all(file_of(name) for name in measure.BY_HAND)
+    hand = measure.Measured("sobel.hand", "", 1, example(), 200, {}, True)
+    faster = replace(hand, name="sobel", estimate=150)
+    alone = replace(hand, name="ball")
     rows = measure.compiled_table([hand, faster, alone])
-    assert rows[1:] == [["sobel.pcc", "170", "170", "+0.0%", "-25.0%"]]
+    assert rows[1:] == [["sobel", "170", "170", "+0.0%", "-25.0%"]]
 
 
 @pytest.mark.parametrize(
@@ -218,12 +218,12 @@ def test_measure_refuses_other_files(name, capsys):
 @needs_tools
 def test_compiled_kernels_are_not_slower_than_by_hand():
     """On the RTL. Their results are checked as well."""
-    files = ["matmul.pcc", "sobel.pcc", "plasma.pcc"]
-    names = [*files, *(measure.COMPILED[file] for file in files)]
+    compiled = ["matmul", "sobel", "plasma"]
+    names = [*compiled, *(measure.BY_HAND[name] for name in compiled)]
     found = measure.measure_all(names)
-    for compiled, hand in zip(found[:3], found[3:], strict=True):
-        assert compiled.programs != hand.programs
-        assert compiled.counts.cycles < hand.counts.cycles, compiled.name
+    for made, hand in zip(found[:3], found[3:], strict=True):
+        assert made.programs != hand.programs
+        assert made.counts.cycles < hand.counts.cycles, made.name
 
 
 @needs_tools
@@ -231,7 +231,7 @@ def test_compiled_kernels_are_not_slower_than_by_hand():
 def test_the_baseline_is_current(cores):
     """The cycles of these programs in simulation are still the same."""
     baseline = measure.load(measure.BASELINE / f"unit-{cores}.json")
-    names = ["bfs", "scan_shuffle", "gradient", "histogram.pcc"]
+    names = ["bfs", "scan_shuffle", "gradient.hand", "histogram"]
     for found in measure.measure_all(names, cores=cores):
         old = "run `just measure --all`, with --cores 1 and 2 and with --board, and then --page"
         assert found == baseline[found.name], old
@@ -241,7 +241,7 @@ def test_the_baseline_is_current(cores):
 @pytest.mark.parametrize("cores", [1, 2])
 def test_what_the_sdram_does(cores):
     """The probe of the SDRAM and the counters of all cores see the same."""
-    [bfs, image] = measure.measure_all(["bfs", "gradient"], cores=cores)
+    [bfs, image] = measure.measure_all(["bfs", "gradient.hand"], cores=cores)
     for found in (bfs, image):
         sdram = found.sdram
         parts = ("moving", "refresh", "row", "turn", "idle")
@@ -269,7 +269,7 @@ def test_page_of_the_baseline(monkeypatch, tmp_path):
 @needs_tools
 def test_large_compiled_kernels_run_on_the_rtl():
     """`measure` compares their results with the references."""
-    assert not kernels.COMPILED_ONLY & set(measure.COMPILED.values())
+    assert not kernels.COMPILED_ONLY & set(measure.BY_HAND)
     found = measure.measure_all(sorted(kernels.COMPILED_ONLY))
     assert [m.estimate for m in found] == pytest.approx([m.counts.cycles for m in found], rel=0.03)
 
@@ -285,14 +285,14 @@ def test_measure_finds_wrong_results():
     with pytest.raises(RuntimeError, match="is wrong"):
         measure.measure("scan_shuffle", broken)
     with pytest.raises(RuntimeError, match="not that of the simulator"):
-        measure.measure("gradient", broken)
+        measure.measure("gradient.hand", broken)
 
     def lazy(words, kernel, base, image):
         counts, result, sdram = measure.Simulated()(words, kernel, base, image)
         return replace(counts, events=counts.events | {"stores": 1}), result, sdram
 
     with pytest.raises(RuntimeError, match="1 stores, but 864 expected"):
-        measure.measure("gradient", lazy)
+        measure.measure("gradient.hand", lazy)
 
 
 @needs_tools
@@ -304,7 +304,7 @@ def test_bench_shows_measurements(tmp_path):
 
 
 @needs_tools
-@pytest.mark.parametrize("name", ["scan_shuffle", "histogram", "plasma.pcc"])
+@pytest.mark.parametrize("name", ["scan_shuffle", "histogram.hand", "plasma"])
 def test_the_time_line_of_a_trace(name, tmp_path, monkeypatch):
     """It must agree with the counters, with `just trace times` and with the estimate."""
     shader_sim.build(*unit_run.UNIT)
@@ -364,9 +364,9 @@ def test_the_time_line_of_a_trace(name, tmp_path, monkeypatch):
 def test_a_shader_on_the_core_alone(tmp_path):
     setup = rtl_trace.Setup(latency=26)
     setup.build()
-    [recorded] = rtl_trace.record("gradient", setup, tmp_path)
+    [recorded] = rtl_trace.record("gradient.hand", setup, tmp_path)
     trace = Trace(recorded.path)
-    assert recorded.path.name == "gradient-rtl-1.jsonl" and trace.counters is None
+    assert recorded.path.name == "gradient.hand-rtl-1.jsonl" and trace.counters is None
     found = report_data(trace)["clock"]
     assert found["setup"]["memory"] == "26 cycles"
     assert found["runs"][0]["cycles"] == pytest.approx(recorded.cycles, abs=20)
