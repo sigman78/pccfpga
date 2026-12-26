@@ -1,6 +1,7 @@
 """The kernel language and its compiler (DEC-087)."""
 
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -865,6 +866,25 @@ def test_a_short_if_does_not_touch_exec():
     assert "SAVEXEC" in names(shader(long).program(16, 8))
 
 
+def test_constants_go_into_the_instructions_that_read_them():
+    """ISA-090: 16 bits, extended with their sign, on whatever side of the operator they stand."""
+
+    def text(body: str) -> str:
+        return shader(body).program(16, 8).text()
+
+    found = text("u32 a = u32(column); return ((1000 ^ a) * 3001 & 0xFFFFFF00) ^ 70000;")
+    for wanted in (r"XOR\.u32 .*, 1000\n", r"MUL\.u32 .*, 3001\n", r"AND\.u32 .*, -256\n"):
+        assert re.search(wanted, found), wanted
+    assert "0x00011170" in found  # too large
+    assert found.count("MOVI") == text("return u32(column) ^ 70000;").count("MOVI")
+
+    found = text("f16 x = f16(column); return u32.bits(x * 3.14 + 100.5);")
+    three, hundred = f16_word(3.14), f16_word(100.5)
+    # There is room for one of them. The other one stays in a register.
+    assert re.search(rf"FMA\.f16 .*, {three:#06x}, s\d+\n", found)
+    assert re.search(rf"MOVI s\d+, {hundred:#010x}\n", found)
+
+
 def test_constants_are_loaded_again_if_there_are_too_few_scalar_registers():
     body = "u32 a = u32(column); u32 r = 0;"
     body += " ".join(f"r = (r ^ a) * {1000 + n} + {2000 + n};" for n in range(50))
@@ -892,7 +912,7 @@ def test_the_listing_shows_each_line_and_what_runs_per_row():
 def test_the_listing_shows_the_constants_of_an_f16_as_numbers():
     text = listing(shader("return u32.bits(x * 20.25 - 0.15) + 12345;"), 16, 8)
     assert ", 20.25_f16" in text and ", -0.15_f16" in text
-    assert "0x00003039" in text  # an integer stays as it is
+    assert ", 12345\n" in text  # an integer stays as it is
 
 
 def test_nothing_waits_for_a_load_if_something_else_can_run():

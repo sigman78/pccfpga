@@ -18,6 +18,7 @@ from lang.shader import CompiledShader
 from lang.source import CompileError
 from shader.counters import describe
 from shader.gallery import SHADERS
+from shader.scene import Scene, is_scene
 from shader.toy import Shader
 from shader.unit import SECOND, Control, simulate
 
@@ -25,9 +26,12 @@ ROOT = Path(__file__).resolve().parent.parent
 CHECKED = ((0, 0.0), (61, 1.0), (1234, 20.6))  # number and time of the images for --check
 
 
-def find(name: str) -> Shader | CompiledShader:
-    """A shader of the gallery, or a file in the kernel language."""
-    return CompiledShader.load(Path(name)) if name.endswith(".pcc") else SHADERS[name]
+def find(name: str) -> Shader | CompiledShader | Scene:
+    """A shader of the gallery, or a file in the kernel language: a pixel shader or a scene."""
+    path = Path(name)
+    if path.suffix != ".pcc":
+        return SHADERS[name]
+    return Scene.load(path) if is_scene(path) else CompiledShader.load(path)
 
 
 def draw(name: str, size: tuple[int, int], at: float, png: Path) -> None:

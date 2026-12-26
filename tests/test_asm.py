@@ -58,6 +58,12 @@ EQUIVALENT = [
     ("BRA .b\n.b:\nEXIT", "BRA 0\nEXIT"),
     ("ADD.f16 v0,v1:f16,v2", "ADD.f16 v0, v1, v2"),
     ("CMP.f16.gt p1, v0, v1", "CMP.f16.lt p1, v1, v0"),
+    ("ADD.u32 v0,v1,0x10", "ADD.u32 v0, v1, 16"),
+    ("AND.u32 v0, v1, 0xFFFFFF00", "AND.u32 v0, v1, -256"),
+    ("ADD.f16 v0, v1, 0", "ADD.f16 v0, v1, 0x0000"),
+    ("CMP.i32.gt p1, -5, v0", "CMP.i32.lt p1, v0, -5"),
+    ("FMA.f16 v0, v1, 20.25_f16, v2", "FMA.f16 v0, v1, 0x4d10, v2"),
+    ("CMP.f16.gt p1, -1_f16, v0", "CMP.f16.lt p1, v0, 0xbc00"),
 ]
 
 
@@ -65,13 +71,25 @@ def test_every_f16_has_a_decimal_text():
     """ISA-083: also subnormal numbers. Infinity and NaN stay bits."""
     for bits in range(1 << 16):
         movi = parse(f"MOVI v0, {bits}").instrs[0]
-        text = format_instr(ISA, movi, "f16")
+        text = format_instr(ISA, movi, "f16", numbers=True)
         assert text.endswith("_f16") == (bits & 0x7FFF < 0x7C00)
         if bits % 7 == 0 or bits & 0x3FF in (0, 1, 0x3FF):
             assert words(text) == words(f"MOVI v0, {bits}")
         elif text.endswith("_f16"):
             assert f16.from_text(text.split()[-1].removesuffix("_f16")) == bits
-    assert format_instr(ISA, movi, "u32") == format_instr(ISA, movi) == "MOVI v0, 0x0000ffff"
+    assert format_instr(ISA, movi, "u32", numbers=True) == "MOVI v0, 0x0000ffff"
+    assert format_instr(ISA, movi) == "MOVI v0, 0x0000ffff"
+
+
+def test_a_number_in_an_instruction_can_be_shown_as_f16():
+    """ISA-090: the type of the instruction says what it is. Infinity and NaN stay bits."""
+    for bits, number in ((0x4D10, "20.25_f16"), (0x8000, "-0.0_f16"), (0x7C00, "0x7c00")):
+        instr = parse(f"ADD.f16 v0, v1, {bits}").instrs[0]
+        text = format_instr(ISA, instr, numbers=True)
+        assert text == f"ADD.f16 v0, v1, {number}"
+        assert words(text) == words(format_instr(ISA, instr))
+    instr = parse("ADD.i32 v0, v1, -100").instrs[0]
+    assert format_instr(ISA, instr, numbers=True) == "ADD.i32 v0, v1, -100"
 
 
 @pytest.mark.parametrize(("source", "canonical"), EQUIVALENT)
@@ -108,6 +126,15 @@ REJECTED = {
     "ADD.f16 v0, v1.h, v2": "not a register",
     "FMA.f16 v0, v1, v2, v3, 0": "must look like",
     "FMA.f16.rnd v0, v1, v2, v3": "illegal type f16 for rnd",
+    "ADD.u32 v0, 5, v1": "rs1 must be a register. Only rs2 can be a number",
+    "CMP.i32.gt p1, v0, 5": "rs1 must be a register. Only rs2 can be a number",
+    "ADD.i32 v0, v1, 32768": "outside -32768..32767",
+    "ADD.f16 v0, v1, -1": "outside 0..65535",
+    "ADD.i32 v0, v1, 1.5": "not a register",
+    "ADD.i32 v0, v1, 1.5_f16": "is no i32",
+    "ADD.i32 v0, v1, c_imm": "write the number itself",
+    "FMA.i32 v0, v1, 5, v2, 1": "5 is not a register",
+    "FMA.i32 v0, v1, c_imm, v2, 1": "write the number itself",
 }
 
 
@@ -146,6 +173,19 @@ def test_dsl_matches_text():
         BRA.nz s1, .loop
         EXIT
     """)
+
+
+def test_dsl_numbers():
+    """ISA-090"""
+    k = Kernel()
+    v, s = k.vreg("i32"), k.sreg("f16")
+    k.ADD.i32(v, v, 100)
+    k.FMA.f16(s, s, 0x4248, s)
+    assert k.program().text() == "ADD.i32 v0, v0, 100\nFMA.f16 s0, s0, 0x4248, s0\n"
+    with pytest.raises(AsmError, match="rs2 cannot be a number, because imm16 has another use"):
+        k.FMA.i32(v, v, 100, v, 1)
+    with pytest.raises(AsmError, match="rs1 must be a register"):
+        k.ADD.i32(v, 100, v)
 
 
 def test_dsl_conversion():
@@ -223,7 +263,7 @@ def test_dsl_misuse():
     with pytest.raises(AttributeError):
         _ = C.c_nothing
     with pytest.raises(AsmError, match="must be a register"):
-        k.ADD.u32(v, v, 1)
+        k.ADD.u32(v, 1, v)
     k.free(v)
     with pytest.raises(AsmError, match="already free"):
         k.free(v)

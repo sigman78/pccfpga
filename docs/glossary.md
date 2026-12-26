@@ -59,7 +59,7 @@ Two columns list other words for a term:
 | **sGPR** | Scalar register: one 32-bit word per warp, `s0` to `s63` | Scalar register | Uniform register |
 | **Special register** | Read-only hardware state, `sr_*` | System value, built-in | Named register, which also covers the inline constants |
 | **Inline constant** | A register ID that stands for a fixed value, `c_*` (ISA-012) | | Immediate |
-| **Immediate** | A value in the instruction word itself, such as `imm16` | Literal | Inline constant |
+| **Immediate** | A value in the instruction word itself, such as `imm16`. In the place of `rs2`, it is called a number, and its register ID is `c_imm` (ISA-090) | Literal | Inline constant |
 | **Half** | The low or high 16 bits of a word, as `PACK.h16` and `UNPACK.f16` use them. An `f16` in a register is always in the low half (ISA-070) | | |
 | **Channel** | One value of a color, which `PACK` turns into a byte (ISA-063) | | Component |
 | **Short vector** | 2 to 4 `f16` values with one name in the kernel language, such as a `vec3` (ISS-050) | | Vector alone, which is about lanes |

@@ -164,7 +164,10 @@ def random_program(rng: random.Random, clock: bool) -> str:
             pool = uniform if scalar else uniform + varying
             rd = rng.choice([f"s{rng.randrange(8)}" if scalar else f"v{rng.randrange(8)}"] * 9)
             rd = rd if scalar or rng.random() < 0.95 else "sr_zero"
-            lines.append(f"{rng.choice(alu)} {rd}, {rng.choice(pool)}, {rng.choice(pool)}")
+            second = rng.choice(pool)
+            if rng.random() < 0.2:  # ISA-090
+                second = rng.choice([rng.randrange(-1 << 15, 1 << 15), -1 << 15, -1, 0, 32767])
+            lines.append(f"{rng.choice(alu)} {rd}, {rng.choice(pool)}, {second}")
         elif kind < 0.75:
             type_, size = rng.choice(loads)
             offset = rng.randrange(0, 64, size)
@@ -505,6 +508,11 @@ def test_decoder_knows_every_legal_word(tmp_path):
             word = isa.encode(random_instr(rng, *variant))
             words += [word, *(word ^ 1 << bit for bit in range(64))]
     words += [rng.getrandbits(64) for _ in range(2000)]
+    first = isa.fields["rs1"][1], isa.fields["rs2"][1], isa.fields["rs3"][1]
+    for word in words[::65]:  # a copy; c_imm in each place, with and without a number (ISA-090)
+        for lsb in first:
+            changed = word & ~(255 << lsb) | isa.reg_imm << lsb
+            words += [changed, changed & ~0xFFFF, changed | 0x8001]
 
     def legal(word):
         try:

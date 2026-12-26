@@ -43,6 +43,35 @@ def rings(t: Toy) -> Reg:
 computed inside `with t.setup():` go before the loop. They run once per row, most of them as scalar instructions, which
 take 1 cycle and not one for each group of lanes. So put everything there that does not depend on x.
 
+## Draw a whole scene
+A pixel shader computes every pixel alone. A *scene* is a kernel that draws blocks of pixels, so they can share work. It
+runs without the host as well, because the unit writes its parameters for every image:
+
+```c
+const WIDTH = 320;
+const HEIGHT = 240;
+const BLOCK_X = 2;
+const BLOCK_Y = 12;
+
+kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) { ... }
+```
+
+Each thread draws `BLOCK_X` × `BLOCK_Y` pixels, at `column` and `workgroup_y`. A workgroup is one warp, so whatever
+depends on `workgroup_y` and the time only can be `uniform`. The four constants and the names of the parameters are fixed,
+and the image has one size. Name the file to run it: `just shader shader/scenes/cistern.pcc --board /dev/ttyUSB0`.
+
+[`scenes/cistern.pcc`](scenes/cistern.pcc) is a flight through a drowned hall of stone behind a lamp of spinning rings.
+Rays walk through a distance field and are reflected by the water. The lamp throws the shadows of its rings, and
+moonlight falls through openings in the vaults. The work that pixels share makes it possible:
+
+- **One wide ray for each block** finds the empty space in front of it.
+- **A row starts where the row above has hit.** The hall opens towards the water, so nothing comes much closer.
+- **Blocks of 2 × 2 pixels share shadows and beams.** They change slowly. At edges, where the distance jumps, they are
+  computed again.
+- **Water has half the pixels**, because it moves anyway.
+
+It fills 1,016 of the 1,024 words of program memory.
+
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.
@@ -65,10 +94,11 @@ core at 75 MHz (2026-12-24).
 | compiled | 31.9 | 2,368,000 to 2,657,000 | 30 | 15.0 | 4,719,000 to 5,304,000 | |
 | `storm`, compiled only | 39.3 | 2,032,000 to 2,037,000 | 39 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
 | `lagoon`, compiled only | 40.0 | 1,995,000 to 2,003,000 | 39 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
+| `cistern`, a scene | 34.0 | 2,114,000 to 2,664,000 | 30 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
 
 `storm` and `lagoon` exist only in the kernel language, so name their files: `just shader shader/storm.pcc`. They share
 [`parts/sea.pcc`](parts/sea.pcc). Their pixels have no `if`, so every image takes about the same time. They were not measured
-with one core.
+with one core, and neither was `cistern`.
 
 `just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1 --load`
 puts one core on the board. Few placements of one core reach 75 MHz (`docs/targets/ecp5/README.md`), so it needs many

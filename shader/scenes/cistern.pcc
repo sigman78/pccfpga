@@ -1,0 +1,377 @@
+// A drowned cistern: a lamp of spinning rings flies through endless vaults, and we follow it
+//
+// The hall repeats in cells of 1 x 1. Along both axes, vaults go through all cells and cross each other. The stone
+// between them stands in still water, at y = 0. Under the water is the same hall upside down, so a ray that meets the
+// water goes on as its reflection. Moonlight and drops of water fall through round openings in every
+// fourth vault.
+//
+// How it is fast: one wide ray finds the empty space in front of a block of pixels. Each row then starts close to
+// what the row above has hit. Shadows and beams change slowly, so blocks of 2 x 2 pixels share them, except at edges.
+// Water is drawn with half the pixels.
+const WIDTH = 320;
+const HEIGHT = 240;
+const BLOCK_X = 2;
+const BLOCK_Y = 12;
+
+const HALF = 0.385;           // of the width of a vault
+const SPRING = 0.40;          // height where a vault begins to be round
+const TOP = SPRING + HALF;
+const HOLE = 0.045;           // square of the radius of the openings
+const SLANT_X = 0.30;         // of the moonlight, for each unit of height
+const SLANT_Z = -0.22;
+const CAMERA = 0.19;          // height
+
+const PIXEL = 1.22 / HEIGHT;  // size at distance 1
+const TILT = 0.05;            // how much the camera looks up
+const CONE = 6.38 * PIXEL;    // half of the diagonal of a block, at distance 1
+const WATER = -0.004;         // Rays that go down less than this never reach the water
+const NOWHERE = 60.0;         // a distance that nothing has
+const FAINT = 0.06;           // Light of the lamp that is taken away, so that far stone needs no shadow
+
+// The way of the camera: ahead, a quarter of a circle, ahead, and a quarter of a circle back. It ends 4 cells further
+// along both axes, where the hall looks the same.
+const AHEAD = 2.5;
+const RADIUS = 0.75;
+const ROUND = 7.35619;        // the length of all four parts
+const LAST = 6.178097;        // where the last part starts
+const ANGLE = 0.212207;       // turns of the heading for each unit of the way
+
+const vec3 FIRE = vec3(1.0, 0.52, 0.20);
+const vec3 GOLD = vec3(1.0, 0.60, 0.22);
+const vec3 BRONZE = vec3(0.20, 0.10, 0.045);
+const vec3 MOON = vec3(0.42, 0.74, 0.95);
+
+// A part of a turn, from -0.5 to 0.5. `rate` is in turns per 256 seconds. If it is a multiple of 10, everything repeats
+// after one round of the camera.
+f16 spin(uniform q16 time, uniform u32 rate) {
+    return f16(q24.bits(i32.bits(u32.bits(time) * (rate << 8)) >> 8));
+}
+
+// The direction of the way a little ahead, as a part of a turn. `first` and `last` are the angles since the turns.
+f16 heading(uniform f16 first, uniform f16 last, uniform f16 ahead) {
+    return clamp(first + ahead, 0.0, 0.25) - clamp(last + ahead, 0.0, 0.25);
+}
+
+// The distance to the stone. The cosine folds all cells into one. A polynomial of it is the square of the distance from
+// the middle of a vault.
+f16 far_stone(vec3 p) {
+    f16 c = max(cos(p.x), cos(p.z));
+    f16 up = max(p.y - SPRING, 0.0);
+    f16 square = up*up + (((c * -0.02924 + 0.03785) * c - 0.07259) * c + 0.0654);
+    return HALF - square * rsq(square);
+}
+
+// The same without a root: right close to the stone, and too small far away.
+f16 stone(vec3 p) {
+    f16 c = max(cos(p.x), cos(p.z));
+    f16 up = max(p.y - SPRING, 0.0);
+    return up*up * -1.2987 + ((c * -0.07468 + 0.12866) * c + 0.13853);
+}
+
+// Go to the stone. Two distances tell how fast it comes closer, so the next step can be up to twice as long.
+// What is close enough grows with every step. So a ray along a wall soon hits it and does not end in the air.
+f16 march(vec3 from, vec3 ray, f16 start) {
+    f16 t = start;
+    f16 d = stone(from + ray * t);
+    f16 longer = 1.0;
+    f16 close = 0.01;
+    while (close < 0.05) {
+        f16 s = d * longer;
+        t += s;
+        f16 e = stone(from + ray * t);
+        longer = clamp(s * rcp(d - e), 1.0, 2.0);
+        s = e * longer;
+        t += s;
+        d = stone(from + ray * t);
+        longer = clamp(s * rcp(e - d), 1.0, 2.0);
+        if (abs(d) < t * close) break;
+        close += 0.003;
+    }
+    return d * longer + t;
+}
+
+// Not as exact, for what is seen in the water
+f16 rough_march(vec3 from, vec3 ray, f16 down, f16 start) {
+    f16 t = start;
+    f16 d = 0.3;
+    f16 s = 0.0;
+    f16 close = 0.02;
+    while (close < 0.08) {
+        f16 e = stone(vec3(from.x + ray.x * t, abs(down * t + CAMERA), from.z + ray.z * t));
+        s = e * clamp(s * rcp(d - e), 1.0, 2.0);
+        d = e;
+        t += s;
+        if (d < t * close) break;
+        close += 0.003;
+    }
+    return t;
+}
+
+// The light that a ray collects between two distances, in the beam at (0, 1) and in another one
+f16 beams(vec3 from, vec3 ray, f16 begin, f16 end, uniform f16 other_x, uniform f16 other_z, uniform f16 other) {
+    // Seen along the beams, they are circles.
+    f16 rx = ray.y * -SLANT_X + ray.x;
+    f16 rz = ray.y * -SLANT_Z + ray.z;
+    f16 inverse = rcp(rx*rx + rz*rz + 0.01);
+    f16 sum = 0.0;
+    for (n in 0..2) {
+        f16 x = (TOP - from.y) * SLANT_X + from.x - (n != 0 ? other_x : 0.0);
+        f16 z = (TOP - from.y) * SLANT_Z + from.z - (n != 0 ? other_z : 1.0);
+        f16 t = (x * rx + z * rz) * -inverse;
+        f16 mx = rx * t + x;
+        f16 mz = rz * t + z;
+        f16 inside = clamp(min(end - t, t - begin) * 6.0 + 0.5, 0.0, 1.0);
+        sum += (n != 0 ? other : 1.0) * max(HOLE - (mx*mx + mz*mz), 0.0) * inside;
+    }
+    return sum;
+}
+
+// How much light a ring lets through
+f16 gap(vec3 v, uniform vec3 axis) {
+    f16 h = dot(v, axis);
+    return clamp(h*h * 70.0 - 0.45, 0.10, 1.0);
+}
+
+kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
+    // Where we are. A round takes 25.6 seconds.
+    uniform q16 way = q16.bits(u32.bits(time) * 10 >> 8 & 0xFFFF) * ROUND;
+    uniform f16 first = f16(way - AHEAD) * ANGLE;
+    uniform f16 last = f16(way - LAST) * ANGLE;
+    uniform f16 turn1 = clamp(first, 0.0, 0.25);
+    uniform f16 turn2 = clamp(last, 0.0, 0.25);
+    uniform q16 z = min(way, AHEAD) + q16((sin(turn1) - cos(turn2)) * RADIUS + 0.5);
+    uniform q16 x = clamp(way - ROUND * 0.5, 0.0, AHEAD) + q16((sin(turn2) - cos(turn1)) * RADIUS - 0.25);
+    uniform vec3 eye = vec3(f16(fract(x * 0.5) * 2.0 - 1.0), CAMERA, f16(fract(z * 0.5 - 0.18) * 2.0 - 0.64));
+
+    // The axes of the rings
+    uniform f16 a1 = spin(time, 60);
+    uniform f16 a2 = spin(time, 40);
+    uniform f16 a3 = spin(time, 80);
+    uniform vec3 axis1 = vec3(cos(a1), sin(a1), 0.0);
+    uniform vec3 axis2 = vec3(sin(a2) * 0.6, 0.8, cos(a2) * 0.6);
+    uniform vec3 axis3 = vec3(sin(a3) * 0.8, cos(a3) * 0.8, 0.6);
+
+    // On lines and circles, a point further on lies in the direction that the way has halfway there.
+    uniform f16 to_lamp = heading(first, last, 0.1015);
+    uniform vec3 ahead = vec3(sin(to_lamp) * 0.95, axis2.x * 0.06 + 0.11, cos(to_lamp) * 0.95);
+    uniform f16 ahead2 = dot(ahead, ahead);
+    uniform vec3 lamp = eye + ahead;
+    uniform f16 view = heading(first, last, 0.0624);
+
+    // The second beam that can be seen. It fades out and in while we turn from one to another. This ends before the
+    // position jumps back by 2 cells. After that, the second beam is the first one, and a new one fades in.
+    uniform f16 other_x = view > 0.125 ? 2.0 : 0.0;
+    uniform f16 other_z = view > 0.125 ? 1.0 : 3.0;
+    uniform f16 other = min(min(abs(view - 0.125) * 28.0, eye.z * 4.0 + 2.56), 1.0);
+    uniform f16 cy = cos(view);
+    uniform f16 sy = sin(view);
+    uniform f16 wave1 = spin(time, 70);
+    uniform f16 wave2 = spin(time, 90);
+    uniform f16 wave3 = wave1 + wave2;
+
+    // One wide ray for the block, which stops where one of its pixels could hit something
+    f16 left = f16(column * BLOCK_X) * PIXEL - (WIDTH - 1) * 0.5 * PIXEL;
+    uniform f16 top = f16(workgroup_y * BLOCK_Y) * -PIXEL + ((HEIGHT - 1) * 0.5 * PIXEL + TILT);
+    f16 t0 = 0.02;
+    f16 aside = 1.0;  // square of the distance from the next beam, seen from above
+    {
+        uniform f16 dy = top - (BLOCK_Y - 1) * 0.5 * PIXEL;
+        f16 dx = left + (BLOCK_X - 1) * 0.5 * PIXEL;
+        f16 k = rsq(dx*dx + (dy*dy + 1.0));
+        vec3 ray = vec3((dx * cy + sy) * k, dy * k, (cy - dx * sy) * k);
+        i32 n = 26;
+        while (n > 0) {
+            vec3 p = ray * t0 + eye;
+            p.y = abs(p.y);
+            f16 d = far_stone(p);
+            if (d < t0 * CONE + 0.004) break;
+            t0 += d - t0 * CONE * 0.5;
+            n--;
+        }
+        t0 = max(t0 - 0.02, 0.02);
+        for (n in 0..2) {
+            uniform f16 bx = (n != 0 ? other_x : 0.0) - (eye.x + 0.12);
+            uniform f16 bz = (n != 0 ? other_z : 1.0) - (eye.z - 0.09);
+            f16 side = bx * ray.z - bz * ray.x;
+            if (bx * ray.x + bz * ray.z < t0 * 1.4 + 0.5) aside = min(aside, side * side);
+        }
+    }
+
+    f16 start = t0;
+    i32 place = workgroup_y * (BLOCK_Y * WIDTH) + column * BLOCK_X;
+    // What pixels share, and the distance for which it was computed
+    f16 shared_t = NOWHERE;
+    f16 shade = 0.0;
+    f16 haze = 0.0;
+    f16 haze_above = 0.0;  // the part in front of the water
+    uniform i32 age = 0;   // in rows, 0 or 1
+    for (j in 0..BLOCK_Y) {
+        uniform f16 dy = f16(j) * -PIXEL + top;
+        bool wet = false;
+        u32 color = 0;
+        f16 nearest = NOWHERE;
+        for (i in 0..BLOCK_X) {
+            if (!wet) {
+                f16 dx = f16(i) * PIXEL + left;
+                f16 k = rsq(dx*dx + (dy*dy + 1.0));
+                vec3 ray = vec3((dx * cy + sy) * k, dy * k, (cy - dx * sy) * k);
+
+                // A reflected ray seems to come from below the water, so its distance goes on without a jump.
+                vec3 from = eye;
+                vec3 on = ray;
+                f16 t = t0;
+                f16 water = NOWHERE;
+                f16 wx = 0.0;
+                f16 wz = 0.0;
+                f16 wave = 0.0;
+                f16 round = 0.0;
+                f16 ring = 0.0;
+                if (dy < WATER) {
+                    water = rcp(ray.y) * -eye.y;
+                    wx = eye.x + ray.x * water;
+                    wz = eye.z + ray.z * water;
+                    wave = sin(wx * 3.0 + wz * 5.0 + wave1) + sin(wx * -7.0 + wz * 4.0 - wave2);
+                    // Drops fall through the openings, and rings run away from there.
+                    round = cos((wx + TOP * SLANT_X) * 0.5) + cos((wz + TOP * SLANT_Z) * 0.5 + 0.5);
+                    ring = sin(round * 8.0 + wave3) * max(round - 0.5, 0.0) * 2.0;
+                    f16 small = ring + sin(wz * 10.0 + wx * 2.0 - wave3 + wave * 0.1);
+                    f16 rough = ray.y * -0.035 + 0.001;
+                    vec3 back = vec3((wave + small) * rough + ray.x, -ray.y, (small - wave) * rough + ray.z);
+                    wet = t0 > water || t0 > 5.0;
+                    i32 n = 2;
+                    while (n > 0) {
+                        if (wet) {
+                            from = vec3(wx - back.x * water, -eye.y, wz - back.z * water);
+                            on = back;
+                        }
+                        t = rough_march(from, on, ray.y, t);
+                        if (wet || t < water) break;
+                        wet = true;
+                        t = water;
+                        n--;
+                    }
+                } else {
+                    t = march(eye, ray, start);
+                    nearest = min(nearest, t);
+                }
+                vec3 p = vec3(from.x + on.x * t, abs(ray.y * t + CAMERA), from.z + on.z * t);
+
+                // The normal points to us. On a pillar, it goes along x or z.
+                f16 up = max(p.y - SPRING, 0.0);
+                bool along_x = cos(p.x) > cos(p.z);
+                f16 ny = up * (-1.0 / HALF);
+                f16 flat = 1.0 - ny * ny;  // 0 at the top of a vault, where it changes its sign
+                if ((along_x ? on.x : on.z) > 0.0) flat = -flat;
+
+                // Blocks of stone
+                f16 height = p.y * 10.0;
+                f16 course = floor(height);
+                f16 long = (along_x ? p.z : p.x) * 5.0 + course * 0.5;
+                f16 mortar = max(max(cos(height), cos(long)) * 10.0 - 9.45, 0.0);
+                f16 grain = sin(floor(long) * 0.3 + course * 0.22) * 0.15 + 0.9;
+                f16 clear = rcp(t * t * 0.07 + 1.0);
+                f16 fog = clear * clear;
+
+                if (i == 0 && age == 0) shared_t = NOWHERE;
+                bool fresh = abs(t - shared_t) > 0.2;
+                shared_t = t;
+
+                // Moonlight, which also shows the openings themselves
+                f16 hx = (TOP - p.y) * SLANT_X + p.x;
+                f16 hz = (TOP - p.y) * SLANT_Z + p.z;
+                f16 opening = cos(hx * 0.5) + cos(hz * 0.5 + 0.5);
+                f16 moon = clamp(opening * 10.0 + (HOLE * 49.0 - 20.0), 0.0, 1.0);
+                // `facing` is never below 0.
+                f16 facing = max((along_x ? flat : -flat) * 0.9, up * 4.0 - 0.2) + 0.2;
+                f16 from_water = max(p.y * -0.22 + 0.1, 0.0) + 0.15;
+                vec3 c = MOON * (moon * facing + from_water);
+
+                // The lamp, with the shadows of its rings and of the stone, and a web of light from the water
+                vec3 to = lamp - p;
+                f16 inverse = rsq(dot(to, to));
+                vec3 v = to * inverse;
+                f16 light = (flat * (along_x ? v.x : v.z) + ny * v.y) * 0.9 + 0.15;
+                light = light * (inverse * inverse * 0.25) - FAINT;
+                if (light > 0.0) {
+                    if (fresh) {
+                        f16 s = 0.05;
+                        f16 open = 1.0;
+                        f16 far = rcp(inverse);
+                        for (n in 0..3) {
+                            f16 d = stone(p + v * s);
+                            open = min(open, (d * 10.0 + 0.1) * rcp(s));
+                            s = min(d * 2.0 + (s + 0.05), far);
+                        }
+                        shade = gap(v, axis1) * gap(v, axis2) * gap(v, axis3) * max(open, 0.0);
+                    }
+                    f16 web = sin(p.x * 5.0 + wave1 + sin(p.z * 4.0 - wave2) * 0.3)
+                        + sin(p.z * 5.0 - wave3 + sin(p.y * 5.0 + wave1) * 0.3);
+                    c += FIRE * (light * shade * (max(0.5 - abs(web), 0.0) + 0.9));
+                }
+
+                if (fresh) {
+                    haze = 0.0;
+                    haze_above = 0.0;
+                    if (aside < 0.12) {
+                        if (wet) haze_above = beams(eye, ray, 0.08, water, other_x, other_z, other);
+                        haze = beams(from, on, wet ? water : 0.08, t, other_x, other_z, other);
+                    }
+                }
+                // The stone is damp and green near the water.
+                f16 damp = min(p.y * 5.0 + 0.4 * grain, 1.0);
+                c.g *= 1.5 - damp * 0.5;
+                c *= (grain - mortar * grain) * fog * damp;
+                c += MOON * (haze * 7.5 + 0.15 - fog * 0.15);
+
+                // The lamp itself, in the last part of the way
+                vec3 lo = lamp - from;
+                f16 along = dot(lo, on);
+                if (along < t) {
+                    vec3 miss = lo - on * along;
+                    f16 miss2 = dot(miss, miss);
+                    f16 glow = rcp(miss2 * 217.0 + 0.5);
+                    if (miss2 < 0.0172) {
+                        // Each ring is a band on a ball, with a half behind the glow and another in front.
+                        f16 behind = -1.0;
+                        f16 before = -1.0;
+                        uniform vec3 axis = axis1;
+                        uniform f16 radius2 = 0.015625;
+                        for (n in 0..3) {
+                            f16 middle = dot(miss, axis);
+                            f16 deep = dot(on, axis) * sqrt(max(radius2 - miss2, 0.0001));
+                            f16 wide = radius2 > miss2 ? 0.012 : -1.0;
+                            behind = max(behind, wide - abs(deep - middle));
+                            before = max(before, wide - abs(deep + middle));
+                            axis = n == 0 ? axis2 : axis3;
+                            radius2 -= 0.0047;
+                        }
+                        c = mix(c, GOLD, clamp(behind * 112.0, 0.0, 1.0));
+                        c += FIRE * glow;
+                        glow = 0.0;
+                        c = mix(c, BRONZE + FIRE * (miss2 * 22.4), clamp(before * 112.0, 0.0, 1.0));
+                    }
+                    c += FIRE * glow;
+                }
+
+                // The water takes some of the reflection, and has light of its own.
+                if (dy < WATER) {
+                    f16 mirror = rcp(ray.y * -3.2 + 1.0);
+                    f16 pool = clamp(round * 10.0 + (HOLE * 49.0 - 20.0), 0.0, 1.0) * (abs(wave) + ring * 0.5 + 1.0);
+                    f16 b = dot(ahead, ray);
+                    f16 glow = rcp((ahead2 - b*b) * 217.0 + 0.5);
+                    if (wet) {
+                        c *= mirror;
+                        c += MOON * (haze_above * 7.5 + pool * 0.22 + (1.0 - mirror) * 0.1);
+                        c += FIRE * glow;
+                    }
+                }
+                color = rgb8(c.r, c.g, c.b);
+            }
+            image[place + i] = color;
+        }
+        // The hall opens towards the water, so the next row hits nothing much earlier.
+        start = max(t0, nearest * 0.98);
+        place += WIDTH;
+        age = 1 - age;
+    }
+}

@@ -65,5 +65,6 @@ def _lines(title: list[str], program: Program, places: Places, parts: dict[int, 
             source = at.source.text.split("\n")[at.line - 1].strip()
             text.append(f"{at.source.name}:{at.line}: {source}")
         to = program.lines[n].regs.get("rd")
-        text.append(f"{n:8}  {format_instr(program.isa, instr, to and to.type)}")
+        line = format_instr(program.isa, instr, to and to.type, numbers=True)
+        text.append(f"{n:8}  {line}")
     return "\n".join(text) + "\n"

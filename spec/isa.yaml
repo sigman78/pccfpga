@@ -1,7 +1,7 @@
 # Single source of truth for opcodes, bitfields and legal modifiers. The rules are explained in
 # docs/isa.md, whose tables are generated from this file by tools/gen_docs.py. DEC-nnn: docs/decisions.md. ISS-nnn: docs/issues.md.
 
-rev: "2.2"
+rev: "2.3"
 
 # [msb, lsb]. Fields must be disjoint and cover all 64 bits.
 fields:
@@ -54,7 +54,7 @@ registers:
     - {id: 200, name: sr_bdim_y, uniform: true, desc: "Workgroup height in threads"}
     - {id: 201, name: sr_exec, uniform: true, desc: "`EXEC` mask, zero-extended"}
     - {id: 202, name: sr_clock, uniform: true, desc: "Cycle counter (volatile, DEC-026)"}
-  # Fixed bit patterns, all uniform. IDs 224-255 are reserved. The list is DEC-099.
+  # Fixed bit patterns, all uniform. IDs 225-255 are reserved. The list is DEC-099.
   constants:
     - {id: 208, name: c_one, bits: 0x00000001}
     - {id: 209, name: c_neg_one, bits: 0xFFFFFFFF}
@@ -72,6 +72,8 @@ registers:
     - {id: 221, name: c_f16_one, bits: 0x00003C00, static: f16}
     - {id: 222, name: c_f16_two, bits: 0x00004000, static: f16}
     - {id: 223, name: c_f16_neg_one, bits: 0x0000BC00, static: f16}
+  # Reads the number in imm16. Legal only as rs2, and only if imm16 has no other use (ISA-090).
+  immediate: {id: 224, name: c_imm, static: any}
 
 # exec:      by_rd    scalar if rd is an sGPR, otherwise vector (DEC-004)
 #            vector   always masked by EXEC & pred

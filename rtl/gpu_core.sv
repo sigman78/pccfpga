@@ -448,6 +448,9 @@ module gpu_core
       other_a <= special(read1.instr.rs1, 3'(32'(read1.beat) * LANES + n), tid_x[n], tid_y[n]);
       other_b <= special(read1.instr.rs2, 3'(32'(read1.beat) * LANES + n), tid_x[n], tid_y[n]);
       other_c <= special(read1.instr.rs3, 3'(32'(read1.beat) * LANES + n), tid_x[n], tid_y[n]);
+      // A number is extended with its sign, but an f16 with 0 (ISA-090). A MOVI may have any rs2.
+      if (read1.instr.rs2 == C_IMM)
+        other_b <= {{16{read1.instr.imm16[15] && read1.instr.type_code != TYPE_F16}}, read1.instr.imm16};
       if (read1.instr.op == OP_MOVI) other_b <= imm32(read1.instr);
       if (read1.instr.op == OP_CALL) other_b <= 32'(read1.pc) + 1;
     end

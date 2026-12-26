@@ -10,6 +10,7 @@ from typing import Self
 import serial
 
 from shader import counters
+from shader.scene import Scene
 from shader.toy import FIXED, Shader
 from shader.unit import (
     BAUD,
@@ -95,7 +96,7 @@ class Board:
             cause, warp = status >> 8 & 7, status >> 11 & 7
             raise BoardError(f"fault {cause} at pc {pc}, workgroup ({x}, {y}), warp {warp}")
 
-    def load(self, shader: Shader, frame: int = 0, time_: int = 0) -> None:
+    def load(self, shader: Shader | Scene, frame: int = 0, time_: int = 0) -> None:
         for address, words in load_shader(shader, self.layout, frame, time_):
             self.write(address, words)
 

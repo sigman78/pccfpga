@@ -6,9 +6,10 @@ commands. `simulate` draws the same image with the simulator, bit for bit.
 
 import struct
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 
+from shader.scene import Scene
 from shader.toy import BLOCK, FIXED, Shader
 from sim.core import Core, KernelDescriptor, run
 from sim.memory import Memory
@@ -149,20 +150,28 @@ def load_kernel(words: Sequence[int], kernel: KernelDescriptor) -> Writes:
     ]
 
 
-def load_shader(shader: Shader, layout: Layout, frame: int = 0, time: int = 0) -> Writes:
+def launch_of(shader: Shader | Scene, layout: Layout, vgpr_count: int) -> KernelDescriptor:
+    kernel = layout.descriptor(vgpr_count)
+    if isinstance(shader, Scene):
+        lds_bytes = shader.lds_bytes
+        kernel = replace(kernel, block_dim=shader.block, grid_dim=shader.grid, lds_bytes=lds_bytes)
+    return kernel
+
+
+def load_shader(shader: Shader | Scene, layout: Layout, frame: int = 0, time: int = 0) -> Writes:
     """Everything that has to be written before images can be drawn."""
     program = shader.program(layout.width, layout.height)
     const = [0] * FIXED + list(shader.parameters)
     const += [0] * (CONST_BYTES // 4 - len(const))
     return [
-        *load_kernel(program.words(), layout.descriptor(program.vgpr_count)),
+        *load_kernel(program.words(), launch_of(shader, layout, program.vgpr_count)),
         (layout.const, const),
         (Register.BUFFER_0.address, [*layout.buffers, frame, time]),
     ]
 
 
 def simulate(
-    shader: Shader,
+    shader: Shader | Scene,
     width: int,
     height: int,
     frame: int = 0,
@@ -179,7 +188,7 @@ def simulate(
     const += [0] * (CONST_BYTES // 4 - len(const))
     memory.write(layout.const, struct.pack(f"<{len(const)}I", *const))
     program = shader.program(width, height)
-    kernel = layout.descriptor(program.vgpr_count)
+    kernel = launch_of(shader, layout, program.vgpr_count)
     counters = run(program.words(), kernel, memory, target=target, seed=seed)
     data = memory.read(layout.buffers[0], 4 * width * height)
     return list(struct.unpack(f"<{width * height}I", data)), counters
