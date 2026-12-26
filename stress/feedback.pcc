@@ -6,26 +6,25 @@ const BLACK = 0_u32;
 const OPAQUE = 0xFF000000_u32;
 const LIGHT = 20;  // square of the radius of the light
 
-kernel void feedback(global u32 *before, global u32 *after, i32 size, q16 along, q16 across,
-                     q16 keep, i32 light_x, i32 light_y, u32 light) {
+kernel void feedback(global u32 before[ivec2(size, size)], global u32 after[ivec2(size, size)],
+                     i32 size, q16 along, q16 across, q16 keep,
+                     i32 light_x, i32 light_y, u32 light) {
     // Where this pixel was in the last image
     i32 middle = size >> 1;
     q16 x = q16(column - middle);
     q16 y = q16(row - middle);
     q16 from_x = x * along - y * across + q16(middle);
     q16 from_y = x * across + y * along + q16(middle);
-    i32 left = i32(from_x);
-    i32 top = i32(from_y);
+    ivec2 p = ivec2(i32(from_x), i32(from_y));
 
     u32 color = BLACK;
-    if (left >= 0 && top >= 0 && left < size - 1 && top < size - 1) {
-        i32 at = top * size + left;
-        u32 upper = mix_colors(before[at], before[at + 1], fract(from_x));
-        u32 lower = mix_colors(before[at + size], before[at + size + 1], fract(from_x));
+    if (p.x >= 0 && p.y >= 0 && p.x < size - 1 && p.y < size - 1) {
+        u32 upper = mix_colors(before[p], before[p + ivec2(1, 0)], fract(from_x));
+        u32 lower = mix_colors(before[p + ivec2(0, 1)], before[p + ivec2(1, 1)], fract(from_x));
         color = mix_colors(BLACK, mix_colors(upper, lower, fract(from_y)), keep);
     }
     i32 dx = column - light_x;
     i32 dy = row - light_y;
     if (dx * dx + dy * dy < LIGHT) { color = light; }
-    after[row * size + column] = color | OPAQUE;
+    after[pixel] = color | OPAQUE;
 }

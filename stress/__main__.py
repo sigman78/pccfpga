@@ -94,6 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("name", nargs="?", default="all", choices=[*KERNELS, *STUDY, "all"])
     parser.add_argument("--target", default=DEFAULT_TARGET, choices=load_targets())
     parser.add_argument("--seed", type=int, help="random warp scheduling; default: round-robin")
+    parser.add_argument(
+        "--check-arrays", action="store_true", help="compiled kernels must stay in their own arrays"
+    )
     parser.add_argument("--mix", action="store_true", help="also show the instruction mix")
     parser.add_argument(
         "--trace", action="store_true", help="write build/trace/<name>-<launch>.jsonl"
@@ -112,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in names:
         module = {**KERNELS, **STUDY}[name]
         trace = TRACES / name if args.trace or args.report else None
-        host = Host(args.target, args.seed, trace, module.ABOUT)
+        host = Host(args.target, args.seed, trace, module.ABOUT, check_arrays=args.check_arrays)
         start = time.perf_counter()
         found = module.run(host)
         seconds = time.perf_counter() - start

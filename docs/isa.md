@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 2.2
+Rev: 2.3
 Last changed: 2026.12.25
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -368,8 +368,8 @@ FMA.f16 v0, v1, 0x4248, v3
 - Opcodes are upper case. Types and sub-ops are lower case.
 - An address is `rs1 + rs2 + imm16`, and the text leaves out what adds nothing: an offset of 0, `sr_zero` in `rs2`, and `sr_zero` in both. At least one part stays, so address 0 is `[0]`. `[sr_zero + v0]` keeps its `sr_zero`, because `[v0]` is another word. The assembler also accepts all three parts. (DEC-107)
 - `S` of `FMA` and `F` of `ITOF` and `FTOI` are left out if they are 0. The assembler also accepts a written 0. (DEC-107)
-- `MOVI` immediates are 8-digit hex and all others are decimal.
-- A number in the place of `rs2` stands there itself, in decimal with its sign, or as 4-digit hex with the type `f16`. The name `c_imm` never appears. The assembler accepts either base, and for `u32` and `i32` also the 32 bits that a negative number stands for, such as `0xFFFFFF00`. (DEC-119)
+- `MOVI` immediates are 8-digit hex and all others are decimal. The listing of a compiled program knows the types, and shows the constant of an `f16` as a number: `MOVI s0, 20.25_f16`. (ISA-083)
+- A number in the place of `rs2` stands there itself, in decimal with its sign, or as 4-digit hex with the type `f16`. The name `c_imm` never appears. The assembler accepts either base for `u32` and `i32`, and also the 32 bits that a negative number stands for, such as `0xFFFFFF00`. With the type `f16`, a decimal number is the value and a hexadecimal one the bits: `1` is `0x3C00`. The listing of a compiled program shows the value, `FMA.f16 v0, v1, 20.25, v3`. It needs no suffix, because the instruction says the type, but the assembler accepts `20.25_f16` as well. (DEC-119, DEC-120)
 - An instruction without a guard has no `@p0`. `BRA.always` is written `BRA`, and `SETEXEC.set` is written `SETEXEC`.
 - The branch offset of `SAVEXEC` and `SETEXEC` is left out if it is 0. The assembler also accepts a written 0. (DEC-068)
 
@@ -379,7 +379,7 @@ FMA.f16 v0, v1, 0x4248, v3
 The assembler tracks the type of every register value. Types are not encoded, so a program that fails these checks still has a well-defined encoding. (DEC-029)
 
 - **ISA-082** **Known results:** A typed instruction yields its own type. `LD.u8` and `LD.u16` yield `u32`. `LD.i8` and `LD.i16` yield `i32`, and `LD.f16` yields `f16`. `CALL`, `SAVEXEC` and `VOTE` yield `u32`. (DEC-039)
-- **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:f16 v0, 0x00003E00` or `LD.b32.glob:i32 v1, [s0 + v0]`. A typed register declared in the Python DSL does the same.
+- **ISA-083** **Untyped results:** `MOVI` and `LD.b32` yield an untyped value. The first typed use pins its type, and a later use as another type is an error. An annotation after the mnemonic sets the type at once: `MOVI:f16 v0, 0x00003E00` or `LD.b32.glob:i32 v1, [s0 + v0]`. The suffix `_f16` on the number of a `MOVI`, as in the kernel language, does so too and stands for the value: `MOVI v0, 1.5_f16` is the same instruction as the first. A typed register declared in the Python DSL does the same.
 - **ISA-084** **Bitcast:** `v0:u32` on a source operand reads the bits as that type, for that use only. It emits no instruction. (DEC-039)
 - **ISA-085** **Merging:** A use is checked against every write that can reach it through branches. A guarded write, or a write while `EXEC` is narrowed, leaves the old value in the other lanes, so both types must fit the later use. `EXEC` counts as fully restored only by `SETEXEC`, not `SETEXEC.xor`, from a register that `SAVEXEC` filled at full `EXEC`. `RET` may return to any `CALL`. (DEC-040)
 - **ISA-086** **`FMA` operands:** All three have the type of the instruction. The assembler does not know the fraction bits of a value, so it cannot check `S`. The kernel language does. (DEC-095)
@@ -390,7 +390,8 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
-- **2.2** (2026.12.25): Applied DEC-119: a number in the place of `rs2`. Added ISA-090, and changed ISA-010 and ISA-080. Every program of 2.1 keeps its words and their meaning.
+- **2.3** (2026.12.25): Applied DEC-119 and DEC-120: a number in the place of `rs2`, and how its text looks for `f16`. Added ISA-090, and changed ISA-010 and ISA-080. Every program of 2.1 keeps its words and their meaning.
+- **2.2** (2026.12.25): Applied DEC-118: `MOVI` takes a decimal number with the suffix `_f16`, in ISA-080 and ISA-083. No encoding changed.
 - **2.1** (2026.12.25): Applied DEC-107: a shorter canonical text in ISA-080. No encoding changed.
 - **2.0** (2026.12.24): Version 2 (ISS-054). Applied DEC-094 to DEC-099. Withdrew ISA-005, ISA-062, ISA-088 and ISA-089. Changed ISA-012, ISA-020 to ISA-022, ISA-051, ISA-060, ISA-061, ISA-063, ISA-064, ISA-070, ISA-072, ISA-073, ISA-075 and ISA-086.
 - **0.11** (2026.12.23): Applied DEC-071: the opcode numbers are final. No encoding changed.

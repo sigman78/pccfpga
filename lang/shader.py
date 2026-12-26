@@ -132,7 +132,7 @@ class CompiledShader:
             built_in[p.name] = Vector(tuple(values)) if p.type in VECTORS else values[0]
         functions = (*prelude().functions, *self.module.functions)
         constants = (*prelude().constants, *self.module.constants)
-        checker = Checker(Module(functions, (), (), constants), g, built_in)
+        checker = Checker(Module(functions, (), (), constants, self.module.structs), g, built_in)
         y = _scaled(
             checker,
             g.convert(built_in["row"], "f16"),

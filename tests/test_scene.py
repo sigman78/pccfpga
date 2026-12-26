@@ -20,9 +20,9 @@ const WIDTH = 32;
 const HEIGHT = 8;
 const BLOCK_X = 2;
 const BLOCK_Y = 4;
-kernel void stripes(global u32 *image, u32 frame, q16 time, u32 buttons) {
-    for (i32 j = 0; j < BLOCK_Y; j++)
-        for (i32 i = 0; i < BLOCK_X; i++) {
+kernel void stripes(global u32 image[], u32 frame, q16 time, u32 buttons) {
+    for (j in 0..BLOCK_Y)
+        for (i in 0..BLOCK_X) {
             i32 y = row * BLOCK_Y + j;
             i32 x = column * BLOCK_X + i;
             image[y * WIDTH + x] = u32.bits(y * 1000 + x) + frame;

@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from sim import f16
 from sim.disasm import format_instr
 from sim.isa import (
     ADDRESS,
@@ -377,6 +378,7 @@ LABEL = re.compile(r"\.(\w+)\s*:\s*")
 STATEMENT = re.compile(r"(?:@(\S+)\s+)?([A-Z_]+)((?:\.\w+)*)(?::([\w.]+))?(?:\s+(.*))?")
 PRED = re.compile(r"(~?)p([0-7])")
 NUMBERED = re.compile(r"([vs])(\d{1,3})")
+F16_NUMBER = re.compile(r"(-?\d+(?:\.\d*)?(?:e[+-]?\d+)?)_f16")
 NUMBER = re.compile(r"-?\d\w*")
 BRACKETS = re.compile(r"\[([^\[\]]+)\]")
 
@@ -415,8 +417,25 @@ def _parse_operand(isa: Isa, kind: str, text: str) -> Reg | Pred | int | str:
     return _parse_reg(isa, text)
 
 
-def _parse_source(isa: Isa, text: str) -> Reg | int:
-    """A register or a number, which `build_line` allows only as rs2 (ISA-090)."""
+def _f16_bits(text: str, type_: str | None) -> int | None:
+    """The bits of `1.5_f16`, where `type_` is wanted (ISA-083). None if it is something else."""
+    m = F16_NUMBER.fullmatch(text)
+    if not m:
+        return None
+    if type_ not in (None, "f16"):
+        raise AsmError(f"{text} is no {type_}")
+    try:
+        return f16.from_text(m[1])
+    except ValueError as e:
+        raise AsmError(str(e)) from None
+
+
+def _parse_source(isa: Isa, text: str, type_: str | None) -> Reg | int:
+    """A register or a number, which `build_line` allows only as rs2 (ISA-090). For an f16, a
+    decimal number is the value, with or without the suffix, and a hexadecimal one the bits."""
+    suffix = "_f16" if type_ == "f16" and not text.endswith("_f16") else ""
+    if (bits := _f16_bits(text + suffix, type_)) is not None:
+        return bits
     return _parse_operand(isa, "s16", text) if NUMBER.fullmatch(text) else _parse_reg(isa, text)
 
 
@@ -466,9 +485,11 @@ def _parse_statement(isa: Isa, text: str, where: str) -> Line:
     if not operands:
         raise AsmError(f"{name} operands must look like: {template or '(none)'}{hint}")
     found = operands.groupdict()
+    if name == "MOVI" and (bits := _f16_bits(found["imm32"], annotation)) is not None:
+        annotation, found["imm32"] = "f16", str(bits)
     numbers = isa.takes_immediate(name, real, type_)
     values = [
-        _parse_source(isa, found[n])
+        _parse_source(isa, found[n], type_)
         if numbers and op.operands[n] == "src"
         else _parse_operand(isa, op.operands[n], found[n])
         for n in order

@@ -13,7 +13,7 @@ from sim.isa import load as load_isa
 from stress import fixed, half
 from tests.test_lang_kernels import THREADS, output
 
-MAIN = "kernel void test(global u32 *out) { out[column] = %s; }"
+MAIN = "kernel void test(global u32 out[]) { out[column] = %s; }"
 
 
 @pytest.fixture
@@ -52,6 +52,15 @@ def test_an_included_function_is_like_one_in_the_file(files):
     )
     assert words(split) == words(alone)
     assert [f.name for f in whole(read(split)).functions] == ["triple", "double_", "test"]
+
+
+def test_records_of_an_included_file(files):
+    use = "kernel void test(global Edge a[], global u32 out[]) { out[column] = a[column].b[1]; }"
+    edge = "const N = 2; struct Edge { u32 a, b[N]; };"
+    path = files(main=f'#include "a.pcc"\n{use}', a=edge)
+    assert words(path) == words(files(alone=f"{edge} {use}"))
+    files(main=f'#include "a.pcc"\nstruct Edge {{ u32 c; }};\n{use}')
+    assert "main.pcc:2:8: there already is a record `Edge`" in error(path)
 
 
 def test_constants_of_an_included_file(files):
@@ -97,8 +106,14 @@ def test_what_nobody_uses_of_an_included_file_costs_nothing(files):
         ("#include <none.pcc>", "the library has no `none.pcc`, but: reciprocal.pcc, texture.pcc"),
         ("#include none.pcc", 'write #include "file.pcc"'),
         ("#define A 1", "unknown sign"),
-        ('#include "entry.pcc"', "an included file has only functions and constants, no `kernel`"),
-        ('#include "value.pcc"', "an included file has only functions and constants, no `param`"),
+        (
+            '#include "entry.pcc"',
+            "an included file has only functions, constants and records, no `kernel`",
+        ),
+        (
+            '#include "value.pcc"',
+            "an included file has only functions, constants and records, no `param`",
+        ),
         ("kernel void a() { #include <texture.pcc>\n }", "but found"),
     ],
 )
@@ -131,7 +146,7 @@ def test_reciprocals():
     a[:3], b[:3] = [1 << 16, 1 << 10, 16384 << 16], [1 << 24, 1 << 14, 63 << 24]
     before = include("reciprocal")
     found = output(
-        "out[i] = u32.bits(rcp_q24(a[i]));", a, parameters=", global q16 *a", before=before
+        "out[i] = u32.bits(rcp_q24(a[i]));", a, parameters=", global q16 a[]", before=before
     )
     guess = fixed.from_half(half.rcp(fixed.to_half(a.astype(np.int64), 16)), 24)
     wanted = guess + fixed.near(guess * ((1 << 24) - fixed.near(a * guess, 16)), 24)
@@ -139,7 +154,7 @@ def test_reciprocals():
     exact = 2.0**40 / a
     assert (np.abs(wanted - exact) <= 2 + exact * 2.0**-20).all()
     found = output(
-        "out[i] = u32.bits(rcp_q16(a[i]));", b, parameters=", global q24 *a", before=before
+        "out[i] = u32.bits(rcp_q16(a[i]));", b, parameters=", global q24 a[]", before=before
     )
     exact = 2.0**40 / b
     assert (np.abs(np.array(found) - exact) <= 2 + exact * 2.0**-20).all()
@@ -156,7 +171,7 @@ def test_mix_colors():
     weight = rng.integers(0, (1 << 16) + 1, THREADS).astype(np.int32)
     weight[0], weight[-1] = 0, 1 << 16
     body = "out[i] = mix_colors(a[i], b[i], weight[i]);"
-    parameters = ", global u32 *a, global u32 *b, global q16 *weight"
+    parameters = ", global u32 a[], global u32 b[], global q16 weight[]"
     before = include("texture")
     found = channels(output(body, a, b, weight, parameters=parameters, before=before))
     w = (weight >> 8)[:, None].astype(int)
@@ -167,7 +182,7 @@ def test_mix_colors():
 def test_a_mixed_color_is_not_put_together_before_it_is_mixed_again(files):
     """Its channels go from one call to the next as they are."""
     text = """#include <texture.pcc>
-    kernel void test(global u32 *a, global u32 *out, q16 w) {
+    kernel void test(global u32 a[], global u32 out[], q16 w) {
         u32 b = mix_colors(a[column], a[column + 1], w);
         out[column] = %s;
     }"""
@@ -185,7 +200,7 @@ def test_textures():
     size = 16
     image = rng.integers(0, 1 << 32, size * size, np.uint64).astype(np.uint32)
     u, v = (rng.integers(-3 << 16, 3 << 16, THREADS).astype(np.int32) for _ in range(2))
-    parameters = ", global u32 *image, global q16 *u, global q16 *v"
+    parameters = ", global u32 image[], global q16 u[], global q16 v[]"
     data, before = (np.append(np.zeros(100, np.uint32), image), u, v), include("texture")
     found = output(
         "out[i] = nearest(image, 100, 16, u[i], v[i]);", *data, parameters=parameters, before=before
@@ -210,5 +225,5 @@ def test_textures():
 def test_lit():
     colors = np.array([0xFF804020, 0xFFFFFFFF, 0, 0x00010203] * (THREADS // 4), np.uint32)
     body = "out[i] = lit(a[i], 1.0, 0.5, 1.5);"
-    found = output(body, colors, parameters=", global u32 *a", before=include("texture"))
+    found = output(body, colors, parameters=", global u32 a[]", before=include("texture"))
     assert found[:4] == [0xFFC02020, 0xFFFF80FF, 0xFF000000, 0xFF020103]

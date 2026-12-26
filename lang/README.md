@@ -34,48 +34,151 @@ just compile stress/histogram.pcc                            the same for each k
 ## A kernel
 ```c
 const BINS = 256;
-const THREADS = 64;   // of a workgroup
 const PIXELS = 1024;  // for each workgroup
 
-kernel void count(global u8 *pixels, global u32 *bins) {
+// The threads of a workgroup share its pixels, and then the bins.
+kernel(8, 8) void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
     shared u32 mine[BINS];
-    for (i32 n = 0; n < BINS / THREADS; n++) mine[thread + THREADS * n] = 0;
+    for (n in share(0..BINS)) mine[n] = 0;
     barrier();
-    for (i32 n = 0; n < PIXELS / THREADS; n++)
-        atomic_add(mine[pixels[workgroup_x * PIXELS + THREADS * n + thread]], 1);
+    for (value in share(pixels[workgroup_x])) atomic_add(mine[value], 1);
     barrier();
-    for (i32 n = 0; n < BINS / THREADS; n++)
-        atomic_add(bins[thread + THREADS * n], mine[thread + THREADS * n]);
+    for (n, number in share(mine)) atomic_add(bins[n], number);
 }
 ```
 
 - **A file** holds one or more functions `kernel void name(...)`, and other functions as above. Those may be `void` too.
-- **Parameters** are the words that the host passes, in this order: arrays as `global T *name`, and single numbers. A
-  number is the same for all threads.
-- **`shared T name[N];`** is an array in `LDS` that a workgroup shares. It stands in the kernel itself, and `N` is a
-  constant. It holds nothing at the start.
+- **`kernel(8, 8)`** says the width and height of a workgroup, as constants. Then a launch with another size is an error, and
+  `workgroup_width` and `workgroup_height` are constants too. Without it, the host may choose any size. A kernel needs it
+  for `share`, and should have it if its numbers are right for one size only.
+- **Parameters** are the words that the host passes, in this order: arrays as `global T name[...]`, and single numbers.
+  A number is the same for all threads.
+- **`shared T name[N];`** is an array in `LDS` that a workgroup shares. It stands in the kernel itself, and its lengths
+  are constants. It holds nothing at the start.
 - **Elements** are `u32`, `i32`, `q16`, `q24`, `f16`, and `u16`, `i16`, `u8`, `i8`. The last four are read as `u32`
   or `i32`, and only their low bits are written.
 - **An array is no value.** It can be passed to a function, but there is no arithmetic with pointers.
 - **`atomic_add(a[i], b)`** adds to a `u32` or `i32`, and gives the old value.
 - **`barrier()`** waits for all threads of the workgroup. All of them must get there, so it is an error below a varying
   condition, or after some threads may have left with `return` or `break`.
-- **The compiler does not check an index.** The simulator stops at an access outside of all buffers. The hardware
-  notices it only for `shared` arrays, at the end of the workgroup's `LDS` (ARCH-052).
+- **The compiler checks an index that is a number or a constant without a type.** The simulator can check all others:
+  with `Host(check_arrays=True)`, or `just stress NAME --check-arrays`, an access outside of its own array stops the launch,
+  with the line, the array and the element (SIM-017). Without it, only an access outside of all buffers does. The hardware notices it only
+  for `shared` arrays, at the end of the workgroup's `LDS` (ARCH-052).
 
 | Values that every function can read | Meaning |
 | :--- | :--- |
 | `column`, `row` | Position of the thread in the whole grid |
 | `thread_x`, `thread_y`, `thread` | Position in its workgroup, and its number there |
+| `pixel`, `thread_pixel` | `ivec2(column, row)` and `ivec2(thread_x, thread_y)` |
 | `workgroup_x`, `workgroup_y` | Position of the workgroup in the grid |
 | `workgroup_width`, `workgroup_height` | Size of a workgroup in threads |
 
-All of them are `i32`. Python launches a kernel like one written by hand:
+All others are `i32`. Python launches a kernel like one written by hand:
 
 ```python
 count = CompiledKernel.load(Path("stress/histogram.pcc"), "count")
 host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 ```
+
+### Loops
+```c
+for (n in 0..count) { }              // 0 to count - 1, and nothing if count is 0 or less
+for (u32 n in 0..count) { }          // the same with a type
+for (bits in 0..8 step 2) { }        // 0, 2, 4, 6
+for (key in keys) { }                // the elements of an array
+for (n, key in keys) { }             // with their numbers
+for (value in matrix[row]) { }       // the elements of a row
+```
+
+- **The end is never part of a range.** `first..last + 1` includes `last`. A range only counts up, so `5..3` is an
+  error, and its step is a constant above 0. `>>` binds less than `+`, so write `(a >> 4)..(b >> 4) + 1`.
+- **The type is optional.** Without it, a counter has the type of the limits, or `i32` if they are constants without one.
+- **The limits and the array are found once,** before the first round. Nothing can assign to the counter, which ends with the
+  loop.
+- **A counter never wraps around,** not even close to the largest number. If a step above 1 meets an end that is unknown or that
+  close, each round takes one more instruction for it.
+- **An element that is a number is a copy,** read once at the start of a round. It cannot be changed: a write goes to
+  `keys[n]`. A record or a row is a place, so `shape.x = 1` writes to memory.
+- **An array needs a known length,** and one that takes positions has no loop of its own.
+- **They cost nothing:** the instructions are those of the same loop by hand.
+- **`while` and `do`** work as in C, and do what a range cannot: `i32 n = 9; while (n >= 0) { ...; n--; }` counts down. There
+  is no `for (...; ...; ...)`. `continue` in a `while` goes straight to the condition, so it leaves out a step at the end.
+
+### Sharing a loop
+```c
+for (n in share(0..count)) { }       // each number goes to one thread of the workgroup
+for (n, x in share(mine)) { }        // the same for the elements of an array
+for (x in share_x(0..16)) { }        // to one column of threads
+for (y in share_y(0..16)) { }        // to one row of threads
+```
+
+- **Thread `t` of `T`** gets the numbers `t`, `t + T`, `t + 2 * T` and so on of the range. `share` counts all threads of the
+  workgroup, `share_x` those of a row and `share_y` those of a column.
+- **The kernel must say its size,** and all threads must see the same range. Nothing checks that: if the limits differ between
+  threads, some numbers are left out or come twice.
+- **All threads have equally many rounds** if the range is constant and divides evenly. Then `barrier()` is allowed inside.
+
+### Lengths and rows
+```c
+kernel void multiply(global q24 a[rows, columns], global q16 b[_, columns], global u16 list[],
+                     global q16 weights[5], i32 rows, i32 columns)
+```
+
+- **The lengths stand in the declaration.** Each is an expression of constants and of any parameters of the same function,
+  with the values that they have at its start. It cannot read memory.
+- **`[]` is an unknown length,** and `[_, columns]` an unknown number of rows. Only the first length can be unknown, because
+  the others say where a row starts.
+- **`a[y, x]` is an element,** and the compiler computes `y * columns + x`. That costs no more than by hand: rows next to each
+  other share the product. `a[y]` is a row. It can be passed to a function that takes an array with one length less.
+- **`a.length`** is the first length, and `a[0].length` that of a row.
+- **A declared length is a promise of the host.** With `check_arrays`, the simulator refuses a launch with a smaller buffer. The
+  board does not look at it. An index that is a number, or a constant without a type, must not be negative, and must fit if the length is
+  constant too. Any other index may still leave its row inside of the array: `a[y, columns]` is the start of the next row.
+- **A function may declare lengths too.** The lengths of rows must be those of the array that it gets, and so must the
+  length of a single row. For a whole array, only two constants are compared. Then the function goes on with its own.
+- **There are no pointers.** `global T *name` is an error, and `global T name[]` says the same.
+
+### Images
+```c
+kernel void smooth(global u32 before[ivec2(width, height)], global u32 after[ivec2(width, _)],
+                   i32 width, i32 height) {
+    ivec2 right = min(pixel + ivec2(1, 0), ivec2(width, height) - 1);
+    after[pixel] = before[pixel] / 2 + before[right] / 2;
+}
+```
+
+- **An array with `[ivec2(width, height)]`** takes a position and nothing else: `image[p]`. So nobody has to know the order of
+  its indexes, and `image[y, x]` is an error. `x` comes first, as in all vectors.
+- **An unknown height** is `_`. The width must be known.
+- **In memory** it is the same as `[height, width]`. In Python, the array is `image[y, x]`.
+- **Lists and matrices** keep numbers, with the outer one first: `bins[bin, n]` and `matrix[row, column]`.
+
+### Records
+```c
+struct Edge { i32 a, b, c; };
+
+struct Triangle {
+    Edge edges[3];
+    u32 color;
+};
+
+i32 distance(global Edge edge, i32 x, i32 y) { return edge.a * x + edge.b * y + edge.c; }
+
+kernel void draw(global Triangle triangles[count], global u32 image[], i32 count) {
+    i32 n = column;
+    if (n < count && distance(triangles[n].edges[0], n, 0) >= 0) image[n] = triangles[n].color;
+}
+```
+
+- **`struct`** names the fields of a record. It stands outside of functions, also in an included file. A field has the type
+  of an element or is a record itself, and it may be an array whose lengths are constants.
+- **A record is a place in memory and no value.** No variable or result can be one. Its fields are read and written on
+  their own.
+- **A parameter without `[]`** takes a single record, such as `triangles[n].edges[0]`. From the host it is an address.
+- **In memory,** the fields follow each other in their order, as in C. Each starts at a multiple of its own size, and the
+  size of a record is a multiple of its largest element's. In Python, `np.dtype([...], align=True)` is the same.
+- **A path costs no more than an offset by hand.** Fields and constant indexes become a part of the instruction.
 
 ## Types
 `u32`, `i32`, `f16`, fixed-point `q16` and `q24` with 16 and 24 bits behind the point, and `bool`. The hardware knows no fixed-point (DEC-095): the
@@ -89,7 +192,7 @@ condition, and `c ? 1 : 0` for a number.
 | `uniform f16 a = ...;` | A promise that `a` is the same for 8 neighboring pixels. The compiler checks it. Without `uniform`, it finds out by itself |
 
 ## Vectors
-`vec2`, `vec3` and `vec4` hold 2 to 4 `f16`:
+`vec2`, `vec3` and `vec4` hold 2 to 4 `f16`, and `ivec2` holds 2 `i32`:
 
 ```c
 vec3 normal = normalize(from - center);
@@ -101,11 +204,13 @@ color.r += 0.5;
 - **Make one** with `vec3(x, y, 1.0)`, `vec3(a.xy, 1.0)`, or `vec3(0.0)` for the same number three times.
 - **Elements** are `.xyzw` or `.rgba`, one or more in any order. An assignment can change some of them.
 - **`+ - * /` and the functions for `f16`** work on each element. A single number goes with every element: `v * 2.0`.
+- **`ivec2`** holds two `i32`, for positions. It has `.x` and `.y`, and works with the operators and functions for `i32`:
+  `clamp(p + ivec2(1, 0), 0, 63)`. There is no comparison of whole vectors.
 - **They cost nothing.** Each element is a value of its own, and those that nobody reads are not computed.
 
 ## Control flow
-`if`, `else`, `for`, `while`, `do`, `break`, `continue` and `return` work as in C, also when neighboring pixels go
-different ways:
+`if`, `else`, `while`, `do`, `break`, `continue` and `return` work as in C, and `for` runs over ranges and arrays. All of
+them work when neighboring pixels go different ways:
 
 ```c
 u32 count = 0;
@@ -161,7 +266,7 @@ const vec3 TO_LIGHT = vec3(-0.48, 0.74, -0.47);
 
 q16 half_of(q16 a) { return a * 0.5; }
 
-kernel void draw(global u32 *image, global u32 *bricks) {
+kernel void draw(global u32 image[], global u32 bricks[]) {
     image[column] = bilinear(bricks, 0, 32, half_of(q16(column)), 0.25);
 }
 ```
@@ -170,8 +275,9 @@ kernel void draw(global u32 *image, global u32 *bricks) {
   `uniform` in front of a parameter demands a value that is the same for all threads.
 - **There is no call at run time.** The compiler puts the body of a function in the place of each call. So a small function
   costs nothing, a large one that is called often makes the program long, and a function must not call itself.
-- **An included file** has only functions and constants, and may include others. Each file counts once, however often it is included.
-- **Two functions must not have the same name,** in whatever files they are. Nor must two constants.
+- **An included file** has only functions, constants and records, and may include others. Each file counts once, however
+  often it is included.
+- **Two functions must not have the same name,** in whatever files they are. Nor must two constants or two records.
 - **Only what is called** ends up in the program. The compiler reports syntax errors in all of an included file, but other
   mistakes only in the functions that are used.
 - **There is no other preprocessor:** no `#if`, and `const` instead of `#define`.

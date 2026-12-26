@@ -51,7 +51,7 @@ A kernel in the [kernel language](lang/README.md), with one thread for each elem
 
 ```c
 // y = a * x + y
-kernel void saxpy(global f16 *x, global f16 *y, f16 a) {
+kernel void saxpy(global f16 x[], global f16 y[], f16 a) {
     y[column] = a * x[column] + y[column];
 }
 ```

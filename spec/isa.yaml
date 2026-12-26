@@ -1,7 +1,7 @@
 # Single source of truth for opcodes, bitfields and legal modifiers. The rules are explained in
 # docs/isa.md, whose tables are generated from this file by tools/gen_docs.py. DEC-nnn: docs/decisions.md. ISS-nnn: docs/issues.md.
 
-rev: "2.2"
+rev: "2.3"
 
 # [msb, lsb]. Fields must be disjoint and cover all 64 bits.
 fields:

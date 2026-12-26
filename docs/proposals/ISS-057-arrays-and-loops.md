@@ -1,7 +1,10 @@
 # Proposal: Arrays with a shape, and loops without counting
 
 Issue: ISS-057.
-Status: the user decided the direction on 2026-12-25 (section 9). Nothing is built yet.
+Status: closed. The user decided the direction on 2026-12-25 (section 9), and all six steps are built: arrays with a shape
+(DEC-110), records (DEC-111), loops over ranges and arrays (DEC-114), `share` (DEC-115), the check of each access in the
+simulator, as an option (DEC-116), and the removal of `*` and the `for` of C (DEC-117).
+Section 2 counts the kernels as they were before it.
 
 **Goal:** a kernel says once how large its arrays are. The compiler then computes the offsets, runs the loops and finds
 the mistakes, without an instruction more than today.
@@ -80,8 +83,9 @@ for (n, shape in shapes) { }         // with its number
 - **The limits** are computed once, before the first round. The end is never part of the range. There is no second form
   that includes it, so there is one thing to remember.
 - **`break`, `continue` and `barrier()`** follow the rules of today.
-- **A write needs the number:** `for (n in 0..mine.length) mine[n] = 0;`. A name that writes to memory when something is
-  assigned to it would hide an access.
+- **A write to an element that is a number needs its number:** `for (n in 0..mine.length) mine[n] = 0;`. Its name is only a
+  copy. The name of a record or a row is a place, so `slope.x = 1` writes to memory, as it does for a parameter (user,
+  2026-12-25).
 - **The compiler counts the rounds itself,** so a limit close to 2^31 does not wrap around.
 
 ### The share of a thread
@@ -101,8 +105,8 @@ kernel(8, 8) void count(global u8 pixels[][PIXELS], global u32 bins[BINS]) {
 - **It needs the size of the workgroup,** so `kernel(8, 8)` says it. Then `workgroup_width` is a constant, `THREADS`
   disappears from the kernels, and a launch with another size is an error. Today `64` stands in the kernel and in Python,
   and nothing compares them.
-- **It is not faster.** With a constant number of rounds, `spectrum` in `fft` executes 65,664 instructions, and 65,152 as
-  it is written now. The reason for `share` is that nobody can get it wrong.
+- **Its speed is about the same.** As built, `spectrum` in `fft` executes 66,304 instructions instead of 65,152, and the cost
+  model estimates 1.7% fewer cycles. The reason for `share` is that nobody can get it wrong.
 
 ### Is the size always known?
 **The size is optional, because many kernels should not name one.** Of the 22 kernels in `stress/` and `examples/`:
@@ -146,7 +150,7 @@ struct Shape {
 | Mistake | Today | With this proposal |
 | :--- | :--- | :--- |
 | A constant index behind the end of an array or a row | Nothing | Compiler |
-| A loop that runs one round too far | Nothing, or the simulator if it leaves all buffers | Cannot be written for an array. For a range, compiler if the numbers are constant, else simulator |
+| A loop that runs one round too far | Nothing, or the simulator if it leaves all buffers | Cannot be written for an array. For a range, the simulator at the end of the whole array. A row that runs into the next one is not noticed |
 | A wrong stride or field | Nothing | Compiler |
 | An index at run time that hits another buffer | Nothing | Simulator, with the line and the array |
 | A buffer from the host that is too small | Nothing | The host, at the launch in the simulator |
@@ -195,7 +199,6 @@ By the user, on 2026-12-25:
 2. **Records** are part of this: `struct` with named fields.
 3. **The `for` of C** goes away.
 4. **The type** of the name in a `for` is optional.
-5. **The size of the workgroup** in the kernel is welcome. Whether it can be optional, as section 4 proposes, is still to be
-   confirmed. Only step 3 depends on it.
+5. **The size of the workgroup** in the kernel is optional, as section 4 proposes.
 
 They move to `docs/decisions.md` when they are built.

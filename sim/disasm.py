@@ -3,6 +3,7 @@
 Aliases, labels and type annotations are not encoded, so they never appear here.
 """
 
+from sim import f16
 from sim.isa import ADDRESS, Instr, Isa
 
 
@@ -21,7 +22,10 @@ def address(isa: Isa, i: Instr) -> str:
     return " + ".join(parts)
 
 
-def format_instr(isa: Isa, i: Instr) -> str:
+def format_instr(isa: Isa, i: Instr, result: str | None = None, *, numbers: bool = False) -> str:
+    """With `numbers`, constants that are a finite f16 are shown as numbers and not as bits, which
+    the assembler accepts too. For a MOVI, this needs the type of its `result`, and the number has
+    a suffix, `1.5_f16`, because nothing else in the text says its type (ISA-083)."""
     op = isa.by_name[i.name]
     text = {}
     for name, kind in op.used_operands(i.space, i.type).items():
@@ -29,10 +33,14 @@ def format_instr(isa: Isa, i: Instr) -> str:
             text[name] = pred_name(getattr(i, name))
         elif name == "imm32":
             text[name] = f"{i.imm:#010x}"
+            if numbers and result == "f16" and i.imm < 1 << 16 and (value := f16.to_text(i.imm)):
+                text[name] = f"{value}_f16"
         elif name == "imm16":
             text[name] = str(i.imm)
         elif getattr(i, name) == isa.reg_imm:  # ISA-090
             text[name] = f"{i.imm:#06x}" if i.type == "f16" else str(i.imm)
+            if numbers and i.type == "f16":
+                text[name] = f16.to_text(i.imm) or text[name]
         else:
             text[name] = isa.reg_name(getattr(i, name))
 

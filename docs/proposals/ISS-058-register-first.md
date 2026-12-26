@@ -23,6 +23,15 @@ first two.
   `histogram` took the same cycles with one and with two cores. The other programs were not measured.
 - **Nothing else changed** in the 34 compiled examples: 29 words had the two fields exchanged, and all others were equal.
 
+**One more change waits for the same measurements.** It came up with arrays that have rows (DEC-110):
+
+- **Declare `codes[][length >> 1]` in `adpcm`.** Its rows are still computed by hand. With the declaration, one shift
+  moves in front of the loop's first test, and the program is as long as before.
+
+**Five saved results are already out of date:** `raster` and `spectral` since DEC-111, `particles` since DEC-113, `mesh`
+since DEC-114 and `sobel` since DEC-115. `test_the_baseline_is_current` does not look at them. The user decided on
+2026-12-25 to measure once, when the changes of ISS-057 and ISS-062 are done (ISS-061). The board then needs a bitstream with 75 MHz (`just bitstream --mhz 75`), like the baseline.
+
 ## 4. What it costs
 Saved measurements belong to a hash of the words of a program (`tools/measure.py`). These five get another one:
 

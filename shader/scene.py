@@ -1,7 +1,7 @@
 """A whole scene in one kernel, which draws blocks of pixels. It can be used like a `Shader`.
 
 A pixel shader computes every pixel alone. A scene is a kernel of the kernel language with the
-parameters `(global u32 *image, u32 frame, q16 time, u32 buttons)`. The unit writes these words for
+parameters `(global u32 image[], u32 frame, q16 time, u32 buttons)`. The unit writes these words for
 every image, so a scene runs without the host, too. One thread draws BLOCK_X * BLOCK_Y pixels and
 can share work between them. A workgroup is one warp, which draws 8 blocks next to each other.
 """

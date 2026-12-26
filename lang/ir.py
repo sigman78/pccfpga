@@ -23,8 +23,9 @@ The types `q16` and `q24` exist only here and in the source. They say where the 
 is, and `mods` has the type of the instruction, which is i32 for both.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from math import prod
 
 from lang.source import Position
 from sim import f16
@@ -54,11 +55,57 @@ class Value:
     # and changes with each round.
     join: "Item | None" = None
     rounds: bool = False  # for a PHI after a scope: lanes come from different rounds of a loop
+    array: "Array | None" = None  # what a memory operation reads or writes
 
     @property
     def root(self) -> "Value":
         """The value whose register holds this one."""
         return self.args[0].root if self.op == "BITS" else self
+
+
+@dataclass(eq=False)
+class Array:
+    """A whole array of the host or in LDS, so that the simulator can check each access to it."""
+
+    name: str
+    element: int  # size in bytes
+    lengths: tuple["Value | int | None", ...]  # None is unknown. A record has none
+    word: int | None = None  # the launch argument with its address
+    start: int = 0  # its address in LDS
+
+    def count(self, words: Sequence[int], block: tuple[int, int]) -> int | None:
+        """The number of its elements in a launch, or None if nothing says it."""
+        known = [_known(length, words, block) for length in self.lengths]
+        return None if None in known else prod(known)
+
+
+def copied(v: Value) -> Value:
+    """The same expression again, which no pass will change."""
+    return Value(v.op, v.type, tuple(map(copied, v.args)), v.mods, v.imm)
+
+
+def _known(v: "Value | int | None", words: Sequence[int], block: tuple[int, int]) -> int | None:
+    """An integer that depends only on the launch, or None."""
+    if v is None or isinstance(v, int):
+        return v
+
+    def find(v: Value) -> int:
+        if v.op == "CONST":
+            return v.imm
+        if v.op == "WORD":
+            word = words[v.imm] & WORD
+            return word & 0xFFFF if v.type == "f16" else word
+        if v.op == "SPECIAL":
+            return {"sr_bdim_x": block[0], "sr_bdim_y": block[1]}[v.mods[0]]
+        if v.op in ("PHI", "ARGUMENT", *MEMORY):
+            raise KeyError(v.op)
+        return compute(v.op, v.type, v.mods, v.imm, [find(a) for a in v.args])
+
+    try:
+        found = find(v)
+    except KeyError:  # it differs between threads, or an `if` decides it
+        return None
+    return max(found - (found >> 31 << 32 if v.type == "i32" else 0), 0)
 
 
 @dataclass(eq=False)

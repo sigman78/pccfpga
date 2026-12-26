@@ -13,27 +13,29 @@ const GAIN = 400.0;   // the light that makes a pixel half as bright as it can g
 const ATTRACTS = 0xFF60E0FF;  // colors of the centers
 const REPELS = 0xFFFF6060;
 
+struct Point { q16 x, y; };
+struct Speed { q24 x, y; };
+struct Light { u32 red_green, blue; };  // the first has two halves
+
 // Turns around at a wall, where a particle also loses some speed. `lost` is negative.
 q24 bounce(q24 speed, q24 lost) { return speed * lost; }
 
 // Moves each particle by `steps` steps. Each thread has one particle.
-kernel void move(global q16 *position, global q24 *speed, global f16 *inverse_mass,
-                 global q16 *center, global f16 *strength, i32 centers, i32 steps,
-                 q16 right, q16 bottom, q24 gravity, q24 drag) {
+kernel void move(global Point position[], global Speed speed[], global f16 inverse_mass[],
+                 global Point center[centers], global f16 strength[centers], i32 centers,
+                 i32 steps, q16 right, q16 bottom, q24 gravity, q24 drag) {
     i32 i = column;
-    q16 x = position[2*i];
-    q16 y = position[2*i + 1];
-    q24 speed_x = speed[2*i];
-    q24 speed_y = speed[2*i + 1];
+    q16 x = position[i].x;
+    q16 y = position[i].y;
+    q24 speed_x = speed[i].x;
+    q24 speed_y = speed[i].y;
     f16 lightness = inverse_mass[i];
-    for (i32 step = 0; step < steps; step++) {
+    for (step in 0..steps) {
         f16 force_x = 0.0;
         f16 force_y = 0.0;
-        for (i32 n = 0; n < centers; n++) {
-            uniform q16 center_x = center[2*n];
-            uniform q16 center_y = center[2*n + 1];
-            f16 to_x = f16(center_x - x);
-            f16 to_y = f16(center_y - y);
+        for (n, place in center) {
+            f16 to_x = f16(place.x - x);
+            f16 to_y = f16(place.y - y);
             // The force is strength / r^2.
             f16 inverse = rsq(fma(to_x, to_x, fma(to_y, to_y, SOFTENING)));
             f16 force = strength[n] * inverse * inverse;
@@ -63,32 +65,33 @@ kernel void move(global q16 *position, global q24 *speed, global f16 *inverse_ma
             speed_x = speed_x * FLOOR;
         }
     }
-    position[2*i] = x;
-    position[2*i + 1] = y;
-    speed[2*i] = speed_x;
-    speed[2*i + 1] = speed_y;
+    position[i].x = x;
+    position[i].y = y;
+    speed[i].x = speed_x;
+    speed[i].y = speed_y;
 }
 
 // Adds the light of each particle to the four pixels around it. Any number of particles may meet in
-// a pixel. It has two words: red and green in the halves of the first, and blue in the second.
-kernel void splat(global q16 *position, global q24 *speed, global u32 *light, i32 width) {
+// a pixel.
+kernel void splat(global Point position[], global Speed speed[],
+                  global Light light[ivec2(width, _)], i32 width) {
     i32 i = column;
-    q16 x = position[2*i] - 0.5;
-    q16 y = position[2*i + 1] - 0.5;
-    q24 speed_x = speed[2*i];
-    q24 speed_y = speed[2*i + 1];
+    q16 x = position[i].x - 0.5;
+    q16 y = position[i].y - 0.5;
+    q24 speed_x = speed[i].x;
+    q24 speed_y = speed[i].y;
     u32 heat = u32(min(speed_x * speed_x + speed_y * speed_y, HOTTEST) * 40_i32);
     u32 red = 12 + heat;
     u32 green = 28;
     u32 blue = 60 - heat;
     u32 right = u32.bits(x) >> 12 & 15;  // sixteenths of the light
     u32 lower = u32.bits(y) >> 12 & 15;
-    i32 corner = i32(y) * width + i32(x);
-    for (i32 n = 0; n < 4; n++) {
+    ivec2 corner = ivec2(i32(x), i32(y));
+    for (n in 0..4) {
         u32 part = ((n & 1) != 0 ? right : 16 - right) * ((n & 2) != 0 ? lower : 16 - lower);
-        i32 at = 2 * (corner + (n & 1) + (n >> 1) * width);
-        atomic_add(light[at], (red * part >> 4) + ((green * part >> 4) << 16));
-        atomic_add(light[at + 1], blue * part >> 4);
+        ivec2 p = corner + ivec2(n & 1, n >> 1);
+        atomic_add(light[p].red_green, (red * part >> 4) + ((green * part >> 4) << 16));
+        atomic_add(light[p].blue, blue * part >> 4);
     }
 }
 
@@ -101,21 +104,19 @@ f16 exposed(u32 light, uniform f16 darkest) {
 u32 faded(u32 light) { return min(light * 7 >> 3, 40000); }
 
 // Turns light into colors, marks the centers, and lets the light fade, which leaves trails.
-kernel void show(global u32 *light, global u32 *image, global q16 *center,
-                 global f16 *strength, i32 centers, i32 width) {
-    i32 i = row * width + column;
-    u32 first = light[2*i];
+kernel void show(global Light light[ivec2(width, _)], global u32 image[ivec2(width, _)],
+                 global Point center[centers], global f16 strength[centers], i32 centers,
+                 i32 width) {
+    u32 first = light[pixel].red_green;
     u32 red = first & 0xFFFF;
     u32 green = first >> 16;
-    u32 blue = light[2*i + 1];
+    u32 blue = light[pixel].blue;
     u32 color = rgb8(exposed(red, 0.03), exposed(green, 0.03), exposed(blue, 0.08));
-    for (i32 n = 0; n < centers; n++) {
-        uniform q16 center_x = center[2*n];
-        uniform q16 center_y = center[2*n + 1];
-        i32 away = max(abs(i32(center_x) - column), abs(i32(center_y) - row));
+    for (n, place in center) {
+        i32 away = max(abs(i32(place.x) - column), abs(i32(place.y) - row));
         if (away == 1) color = strength[n] > 0.0 ? ATTRACTS : REPELS;  // a small ring
     }
-    image[i] = color;
-    light[2*i] = faded(red) | faded(green) << 16;
-    light[2*i + 1] = faded(blue);
+    image[pixel] = color;
+    light[pixel].red_green = faded(red) | faded(green) << 16;
+    light[pixel].blue = faded(blue);
 }

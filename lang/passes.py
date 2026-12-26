@@ -238,23 +238,47 @@ class _Sum:
     terms: list[tuple[int, Value]]
 
 
-def _sum(v: Value, in_loop: bool) -> _Sum:
+def _without_constant(v: Value, graph: Graph) -> tuple[Value, int]:
+    """`v` as another value and a constant that is added to it, from anywhere in a sum."""
+    if v.type not in INTEGERS or v.op not in ("ADD", "SUB"):
+        return v, 0
+    sign = 1 if v.op == "ADD" else -1
+    a, constant = _without_constant(v.args[0], graph)
+    if v.args[1].op == "CONST":
+        return a, constant + sign * _number(v.args[1])
+    b, other = _without_constant(v.args[1], graph)
+    if not constant and not other:
+        return v, 0
+    return graph.binary(v.op, a, b, v.products), constant + sign * other
+
+
+def _sum(v: Value, in_loop: bool, graph: Graph) -> _Sum:
     inner = v
     while inner.op == "BITS" and inner.args[0].type != "f16":
         inner = inner.args[0]
     if inner.op == "CONST":
         return _Sum(inner.imm, [])
     if inner.type in INTEGERS and inner.op in ("ADD", "SUB"):
-        a, b = (_sum(arg, in_loop) for arg in inner.args)
+        a, b = (_sum(arg, in_loop, graph) for arg in inner.args)
         sign = 1 if inner.op == "ADD" else -1
         return _Sum(a.constant + sign * b.constant, a.terms + [(sign * f, t) for f, t in b.terms])
     if inner.op in ("MUL", "SHL") and inner.args[1].op == "CONST":
-        a, factor = _sum(inner.args[0], in_loop), inner.args[1].imm
+        a, factor = _sum(inner.args[0], in_loop, graph), inner.args[1].imm
         factor = factor if inner.op == "MUL" else 1 << (factor & 31)
         # More multiplications are worth it only if some of them can move out of a loop.
         mixed = in_loop and len({t.varying for _, t in a.terms}) == 2
         if a.constant and len(a.terms) == 1 or mixed:
             return _Sum(a.constant * factor, [(f * factor, t) for f, t in a.terms])
+        if a.constant and inner.varying:  # `(n + 1) * 8` shares its product with `n * 8`
+            alone, constant = _without_constant(inner.args[0], graph)
+            if constant:
+                return _Sum(constant * factor, [(factor, alone)])
+    elif inner.op == "MUL" and inner.type in INTEGERS and inner.varying:
+        # `(row + 1) * width` shares its product with `row * width`, and the rest is uniform.
+        row, width = sorted(inner.args, key=lambda v: not v.varying)
+        row, constant = _without_constant(row, graph) if not width.varying else (row, 0)
+        if constant:
+            return _Sum(0, [(1, graph.binary("MUL", row, width)), (constant, width)])
     return _Sum(0, [(1, inner)])
 
 
@@ -363,19 +387,20 @@ def split_addresses(program: Block, graph: Graph) -> None:
         shift, index = 0, offset
         if offset.op == "SHL" and offset.args[1].op == "CONST":
             index, shift = offset.args[0], offset.args[1].imm
-        found = _sum(index, bool(loops))
+        found = _sum(index, bool(loops), graph)
         uniform = [t for t in found.terms if not t[1].varying]
         varying = [t for t in found.terms if t[1].varying]
         constant = item.imm + (found.constant << shift) & 0xFFFFFFFF
         constant -= constant >> 31 << 32
-        if not found.constant and not uniform and varying:
+        fits = -(1 << 15) <= constant < 1 << 15
+        if fits and not found.constant and not uniform and varying:
             return
         graph.at = item.at
         if loops and (moving := pointer(base, uniform, shift)):
             base = moving
         elif part := build(uniform, shift):
             base = graph.binary("ADD", base, part)
-        if not -(1 << 15) <= constant < 1 << 15:
+        if not fits:
             base = graph.binary("ADD", base, graph.constant("u32", constant))
             constant = 0
         item.args = (base, build(varying, shift) or graph.constant("u32", 0), *data)

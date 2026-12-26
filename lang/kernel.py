@@ -1,22 +1,23 @@
 """Compile a kernel. The result can be launched like a `sim.asm.Kernel`."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cached_property
 from pathlib import Path
 
 from lang.build import COSTS, finish, make
-from lang.check import Buffer, Checker, Result
+from lang.check import Buffer, Checker, Result, Vector
 from lang.emit import Places
 from lang.include import read, whole
-from lang.ir import Block, Graph, Machine, interpret
+from lang.ir import Array, Block, Graph, Machine, interpret
 from lang.shader import prelude
 from lang.source import CompileError, Position, Source
-from lang.syntax import Function, Module, parse
+from lang.syntax import VECTORS, Function, Module, parse
 from sim.asm import Program
-from sim.memory import Memory
+from sim.memory import Limit, Memory
 
-WARP = 8
+WARP, MOST_THREADS = 8, 64  # ARCH-010
 SIZES = {"b32": 4, "f16": 2, "u16": 2, "i16": 2, "u8": 1, "i8": 1}
 
 
@@ -53,6 +54,25 @@ class CompiledKernel:
     def entry(self) -> Function:
         return next(f for f in self.module.functions if (f.role, f.name) == ("kernel", self.name))
 
+    @cached_property
+    def size(self) -> tuple[int, int] | None:
+        """Width and height of a workgroup, if the kernel says it: `kernel(8, 8) void ...`."""
+        if not self.entry.size:
+            return None
+        constants = (*prelude().constants, *self.module.constants)
+        checker = Checker(Module((), (), (), constants, self.module.structs), Graph(), {})
+        width, height = (int(checker.constant_length(n, n.at)) for n in self.entry.size)
+        if width * height % WARP or width * height > MOST_THREADS:
+            message = f"a workgroup has 8, 16, ... or {MOST_THREADS} threads, not {width * height}"
+            raise CompileError(message, self.entry.size[0].at)
+        return width, height
+
+    def check_size(self, block: tuple[int, int]) -> None:
+        """Every launch asks this. A kernel that divides its work is wrong for another size."""
+        if self.size and tuple(block) != self.size:
+            wanted, found = ("{} x {}".format(*size) for size in (self.size, block))
+            raise ValueError(f"`{self.name}` needs workgroups of {wanted} threads, not {found}")
+
     @property
     def arguments(self) -> tuple[str, ...]:
         """The names of the words that the host passes, in their order."""
@@ -69,31 +89,46 @@ class CompiledKernel:
             return g.special(f"sr_{name}", "i32")
 
         def position(axis: str) -> Result:
-            start = g.binary("MUL", special(f"bid_{axis}"), special(f"bdim_{axis}"))
+            side = special(f"bdim_{axis}")
+            if self.size:
+                side = g.constant("i32", self.size["xy".index(axis)])
+            start = g.binary("MUL", special(f"bid_{axis}"), side)
             return g.binary("ADD", start, special(f"tid_{axis}"), products=(True, False))
 
         warp = g.binary("SHL", g.special("sr_warp_id"), g.constant("u32", 3))
+        column, row = position("x"), position("y")
+        thread_x, thread_y = special("tid_x"), special("tid_y")
         built_in: dict[str, Result] = {
-            "column": position("x"),
-            "row": position("y"),
+            "column": column,
+            "row": row,
+            "pixel": Vector((column, row)),
             "thread": g.binary("ADD", g.bits(warp, "i32"), special("lane_id")),
-            "thread_x": special("tid_x"),
-            "thread_y": special("tid_y"),
+            "thread_x": thread_x,
+            "thread_y": thread_y,
+            "thread_pixel": Vector((thread_x, thread_y)),
             "workgroup_x": special("bid_x"),
             "workgroup_y": special("bid_y"),
             "workgroup_width": special("bdim_x"),
             "workgroup_height": special("bdim_y"),
         }
+        if self.size:
+            sides = zip(("workgroup_width", "workgroup_height"), self.size, strict=True)
+            built_in |= {name: Fraction(side) for name, side in sides}
         functions = (*prelude().functions, *self.module.functions)
         constants = (*prelude().constants, *self.module.constants)
-        checker = Checker(Module(functions, (), (), constants), g, built_in)
+        checker = Checker(Module(functions, (), (), constants, self.module.structs), g, built_in)
+        checker.workgroup = self.size
         values: list[Result] = []
         for n, p in enumerate(entry.parameters):
             space, *rest = p.type.split()
-            if space == "shared" or p.type in ("vec2", "vec3", "vec4"):
+            if space == "shared" or p.type in VECTORS:
                 raise CompileError(f"the host cannot pass a {p.type}", p.at)
             if rest:
-                values.append(Buffer(space, rest[0], g.word(n, "u32")))
+                lengths = (None,) * len(p.lengths)  # the kernel itself says what they are
+                base = g.word(n, "u32")
+                whole = Array(p.name, checker.size(rest[0], p.at)[0], lengths, word=n)
+                array = Buffer(space, rest[0], base, lengths=lengths, image=p.image, whole=whole)
+                values.append(array)
             elif p.type == "bool":
                 values.append(g.compare("ne", g.word(n, "u32"), g.constant("u32", 0)))
             else:
@@ -115,6 +150,32 @@ class CompiledKernel:
     @property
     def lds_bytes(self) -> int:
         return self.made[2]
+
+    def limits(
+        self, words: Sequence[int], block: tuple[int, int], memory: Memory
+    ) -> dict[int, Limit]:
+        """The array of each memory instruction in a launch, for the simulator."""
+        if len(words) != len(self.arguments):
+            wanted = f"{len(self.arguments)} words, not {len(words)}"
+            raise ValueError(f"`{self.name}` needs {wanted}: {', '.join(self.arguments)}")
+        _, places, _ = self.made
+        found: dict[int, Limit] = {}
+        for pc, (at, array) in enumerate(places):
+            if array is None:
+                continue
+            start = array.start if array.word is None else words[array.word] & 0xFFFFFFFF
+            count = array.count(words, block)
+            if array.word is not None and (buffer := memory.buffer_end(start)) is not None:
+                fits = (buffer - start) // array.element
+                if count is not None and count > fits:
+                    wrong = f"declares {count} elements, but its buffer has {fits}"
+                    raise ValueError(f"`{array.name}` of `{self.name}` {wrong}")
+                count = fits if count is None else count
+            if count is None:  # its address is in no buffer, which every access reports (SIM-011)
+                continue
+            end = start + count * array.element
+            found[pc] = Limit(array.name, start, end, array.element, str(at))
+        return found
 
 
 def kernel_names(source: Source) -> list[str]:
@@ -146,6 +207,7 @@ def interpret_kernel(
     fast: bool = True,
 ) -> None:
     """Run the tree alone, one thread after the other up to each barrier."""
+    kernel.check_size(block)
     tree, shared_bytes = kernel.tree(fast)
     words = [w & 0xFFFFFFFF for w in words]
     for group_y in range(grid[1]):

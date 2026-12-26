@@ -7,13 +7,16 @@ from fractions import Fraction
 from lang.source import CompileError, Position, Source
 
 TYPES = ("u32", "i32", "q16", "q24", "f16")  # also what a number can end with
-VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4}  # and how many f16 they have
+POSITION = "ivec2"  # the type that finds an element of an image
+VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4, POSITION: 2}  # and how many elements they have
 SMALL = ("u8", "i8", "u16", "i16")  # elements of an array only
 SPACES = ("global", "shared")
+SHARES = ("share", "share_x", "share_y")  # the part of a range for each thread, in a `for`
 FLOW = {"if", "else", "for", "while", "do", "break", "continue", "return"}
-NEVER = {"goto", "switch", "struct", "float", "double", "int", "unsigned"}
+NEVER = {"goto", "switch", "float", "double", "int", "unsigned"}
 KEYWORDS = {
     "const",
+    "struct",
     "uniform",
     "varying",
     "param",
@@ -43,10 +46,10 @@ ASSIGN = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
 TOKEN = re.compile(
     r"(?P<space>\s+|//[^\n]*|/\*.*?\*/)"
     r"|(?P<include>\#[ \t]*include\b[^\n]*)"
-    r"|(?P<number>(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"|(?P<number>(?:0[xX][0-9a-fA-F]+|(?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
     r"(?:_(?P<suffix>[A-Za-z]\w*(?:\.\d+)?))?)"
     r"|(?P<name>[A-Za-z_]\w*)"
-    r"|(?P<symbol><<=|>>=|\+\+|--|&&|\|\||<<|>>|[-+*/%&|^=!<>]=|[-+*/%&|^~!<>=?:;,.(){}\[\]])",
+    r"|(?P<symbol><<=|>>=|\+\+|--|\.\.|&&|\|\||<<|>>|[-+*/%&|^=!<>]=|[-+*/%&|^~!<>=?:;,.(){}\[\]])",
     re.DOTALL,
 )
 
@@ -114,16 +117,24 @@ class Truth:
 
 @dataclass(frozen=True)
 class Elements:
-    """`value.x`, `value.zy` and so on. `which` has their numbers."""
+    """`value.name`: elements of a vector, a field of a record, or the length of an array."""
 
     at: Position
     value: "Expression"
-    which: tuple[int, ...]
+    name: str
+
+    @property
+    def which(self) -> tuple[int, ...]:
+        """The numbers of the elements of a vector. Empty if the name is none of them."""
+        for letters in ("xyzw", "rgba"):
+            if len(self.name) <= 4 and set(self.name) <= set(letters):
+                return tuple(map(letters.index, self.name))
+        return ()
 
 
 @dataclass(frozen=True)
 class Index:
-    """`array[index]`"""
+    """`array[index]`: an element, or a row if the array has more lengths. `a[y, x]` is two."""
 
     at: Position
     array: "Expression"
@@ -131,6 +142,7 @@ class Index:
 
 
 Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements | Index
+Lengths = tuple[Expression | None, ...]  # of an array and its rows. None is unknown
 
 
 @dataclass(frozen=True)
@@ -142,6 +154,8 @@ class Variable:
     type: str
     name: str
     value: Expression | None = None
+    lengths: Lengths = ()  # of an array, whose type is such as `global u32 [_, _]`
+    image: bool = False  # an array that takes a position, `global u32 [ivec2]`
 
 
 @dataclass(frozen=True)
@@ -156,32 +170,33 @@ class Constant:
 
 @dataclass(frozen=True)
 class Assign:
-    """`name = value`. `which` has the numbers of the elements, if not all of a vector change."""
+    """`name = value`, or `name.xy = value` with `elements`."""
 
     at: Position
     name: str
     value: Expression
-    which: tuple[int, ...] = ()
+    elements: Elements | None = None
 
 
 @dataclass(frozen=True)
 class Store:
-    """`array[index] = value`, or with an operator: `array[index] += value`."""
+    """`array[index] = value`, or with an operator: `array[index].field += value`."""
 
     at: Position
-    target: Index
+    target: Index | Elements
     op: str | None
     value: Expression
 
 
 @dataclass(frozen=True)
 class Array:
-    """`shared u32 name[count];`"""
+    """`shared u32 name[count];`, or with more lengths"""
 
     at: Position
     element: str
     name: str
-    count: Expression
+    lengths: Lengths
+    image: bool = False
 
 
 @dataclass(frozen=True)
@@ -206,15 +221,48 @@ class Condition:
     other: Block
 
 
+class Step(Assign):
+    """Changes the counter of a range, which nothing else can."""
+
+
 @dataclass(frozen=True)
 class Repeat:
-    """`for`, `while` and `do`. `first` tells if the condition is tested before the first round."""
+    """`while` and `do`, and what becomes of a `for`. Only that one has a `step`.
+
+    `first` tells if the condition is tested before the first round.
+    """
 
     at: Position
-    condition: Expression | None
-    step: Assign | None
+    condition: Expression
+    step: Step | None
     body: Block
     first: bool = True
+    again: Expression | None = None  # tested in front of `step`, in place of the condition behind
+
+
+@dataclass(frozen=True)
+class Each:
+    """`for (n in start..end step 2)`, or `for (n, element in array)` with no end."""
+
+    at: Position
+    type: str | None
+    names: tuple[Name, ...]
+    start: Expression  # or the array
+    end: Expression | None
+    step: Expression | None
+    body: Block
+    share: str = ""  # one of SHARES
+
+
+@dataclass(frozen=True)
+class Element:
+    """The name for an element of an array in a round of a loop, or for a number of a range."""
+
+    at: Position
+    type: str | None
+    name: str
+    value: Expression
+    counts: bool = False
 
 
 @dataclass(frozen=True)
@@ -224,7 +272,27 @@ class Jump:
 
 
 Statement = Call | Store | Array | Variable | Constant | Assign | Return | Block
-Statement |= Condition | Repeat | Jump
+Statement |= Condition | Repeat | Each | Element | Jump
+
+
+@dataclass(frozen=True)
+class Field:
+    """`q24 name;` or `Edge name[3];` of a record. `type` is an element or the name of a record."""
+
+    at: Position
+    type: str
+    name: str
+    lengths: Lengths
+    image: bool = False
+
+
+@dataclass(frozen=True)
+class Struct:
+    """`struct name { fields };`"""
+
+    at: Position
+    name: str
+    fields: tuple[Field, ...]
 
 
 @dataclass(frozen=True)
@@ -235,6 +303,7 @@ class Function:
     name: str
     parameters: tuple[Variable, ...]
     body: Block
+    size: tuple[Expression, ...] = ()  # width and height of a workgroup, if the kernel says it
 
 
 @dataclass(frozen=True)
@@ -252,6 +321,15 @@ class Module:
     parameters: tuple[Variable, ...]
     includes: tuple[Include, ...] = ()
     constants: tuple[Constant, ...] = ()
+    structs: tuple[Struct, ...] = ()
+
+
+def place_type(space: str, element: str, lengths: int, image: bool) -> str:
+    """The name of a type in memory: `global Edge`, or `global u32` with [], [_, _] or [ivec2]."""
+    if image:
+        return f"{space} {element} [{POSITION}]"
+    brackets = f" [{', '.join('_' * lengths)}]" if lengths > 1 else " []" * lengths
+    return f"{space} {element}{brackets}"
 
 
 def tokens(source: Source) -> list[Token]:
@@ -322,18 +400,66 @@ class Parser:
             raise self.error(what)
         return self.advance()
 
-    def parameter_type(self) -> str:
-        """Also `global u8 *` and `shared u32 *`."""
+    def parameter(self) -> Variable:
+        """Also `global u8 a[]`, `shared u32 a[ROWS, COLUMNS]`, and `global Edge edge`."""
+        uniform = bool(self.accept("uniform"))
         if not (space := self.accept(*SPACES)):
-            return self.type()
+            kind, name = self.type(), self.name("a name")
+            return Variable(name.at, uniform, kind, name.text)
         element = self.element()
-        self.expect("*")
-        return f"{space.text} {element} *"
+        if self.next.text == "*":
+            message = f"there are no pointers; an array is `{space.text} {element} name[]`"
+            raise CompileError(message, self.next.at)
+        name = self.name("a name")
+        single = element not in (*TYPES, *SMALL) and self.next.text != "["  # one record
+        lengths, image = ((), False) if single else self.lengths()
+        kind = place_type(space.text, element, len(lengths), image)
+        return Variable(name.at, uniform, kind, name.text, None, lengths, image)
+
+    def lengths(self) -> tuple[Lengths, bool]:
+        """`[]`, `[count]`, `[_, width]` and so on, and whether it is `[ivec2(width, height)]`."""
+        self.expect("[")
+        if self.accept("]"):
+            self.no_more_brackets("[_, width]")
+            return (None,), False
+        if self.accept(POSITION):
+            return self.image_lengths(), True
+        first = self.accept("_")
+        found = [None if first else self.expression()]
+        if first and self.next.text == "]":
+            raise CompileError("write [] for one unknown length", first.at)
+        while self.accept(","):
+            if self.next.text == "_":
+                raise CompileError("only the first length may be unknown", self.next.at)
+            found.append(self.expression())
+        self.expect("]")
+        self.no_more_brackets("[height, width]")
+        return tuple(found), False
+
+    def image_lengths(self) -> Lengths:
+        """What follows `[ivec2`. The height comes first in the result, as rows do."""
+        self.expect("(")
+        if self.next.text == "_":
+            raise CompileError("only the height may be unknown", self.next.at)
+        width = self.expression()
+        self.expect(",")
+        height = None if self.accept("_") else self.expression()
+        self.expect(")")
+        self.expect("]")
+        self.no_more_brackets("[ivec2(width, height)]")
+        return height, width
+
+    def no_more_brackets(self, form: str) -> None:
+        if self.next.text == "[":
+            raise CompileError(
+                f"all lengths and indexes share one pair of brackets: {form}", self.next.at
+            )
 
     def element(self) -> str:
+        """The type of an element, or the name of a record."""
         if token := self.accept(*TYPES, *SMALL):
             return token.text
-        raise self.error("the type of an element")
+        return self.name("the type of an element").text
 
     def type(self) -> str:
         if token := self.accept(*TYPES, "bool", *VECTORS):
@@ -343,13 +469,15 @@ class Parser:
     # Declarations -------------------------------------------------------------------------------
 
     def module(self) -> Module:
-        functions, parameters, includes, constants = [], [], [], []
+        functions, parameters, includes, constants, structs = [], [], [], [], []
         while self.next.kind != "end":
             if self.next.kind == "include":
                 includes.append(_include(self.advance()))
             elif self.accept("const"):
                 constants.append(self.constant())
                 self.expect(";")
+            elif self.accept("struct"):
+                structs.append(self.struct())
             elif self.accept("param"):
                 kind, name = self.type(), self.name("a name")
                 self.expect("=")
@@ -357,7 +485,23 @@ class Parser:
                 self.expect(";")
             else:
                 functions.append(self.function())
-        return Module(tuple(functions), tuple(parameters), tuple(includes), tuple(constants))
+        return Module(*map(tuple, (functions, parameters, includes, constants, structs)))
+
+    def struct(self) -> Struct:
+        """What follows `struct`."""
+        name, fields = self.name("the name of a record"), []
+        self.expect("{")
+        while not self.accept("}"):
+            kind = self.element()
+            while True:
+                field = self.name("the name of a field")
+                lengths = self.lengths() if self.next.text == "[" else ((), False)
+                fields.append(Field(field.at, kind, field.text, *lengths))
+                if not self.accept(","):
+                    break
+            self.expect(";")
+        self.expect(";")
+        return Struct(name.at, name.text, tuple(fields))
 
     def constant(self) -> Constant:
         """What follows `const`. Without a type, it has that of its value."""
@@ -367,7 +511,12 @@ class Parser:
         return Constant(name.at, kind, name.text, self.expression())
 
     def function(self) -> Function:
-        special = self.accept("pixel", "kernel")
+        special, size = self.accept("pixel", "kernel"), ()
+        if special and special.text == "kernel" and self.accept("("):
+            width = self.expression()
+            self.expect(",")
+            size = width, self.expression()
+            self.expect(")")
         kind = "void" if self.accept("void") else self.type()
         name = self.name("the name of a function")
         self.expect("(")
@@ -375,11 +524,9 @@ class Parser:
         while not self.accept(")"):
             if parameters:
                 self.expect(",")
-            uniform = bool(self.accept("uniform"))
-            of, called = self.parameter_type(), self.name("a name")
-            parameters.append(Variable(called.at, uniform, of, called.text))
+            parameters.append(self.parameter())
         role = special.text if special else ""
-        return Function(name.at, role, kind, name.text, tuple(parameters), self.block())
+        return Function(name.at, role, kind, name.text, tuple(parameters), self.block(), size)
 
     def block(self) -> Block:
         at, statements = self.expect("{").at, []
@@ -400,9 +547,7 @@ class Parser:
             found = self.constant()
         elif self.accept("shared"):
             element, name = self.element(), self.name("a name")
-            self.expect("[")
-            found = Array(name.at, element, name.text, self.expression())
-            self.expect("]")
+            found = Array(name.at, element, name.text, *self.lengths())
         elif self.next.kind == "name" and self.tokens[self.index + 1].text == "(":
             found = self.primary()
         else:
@@ -413,6 +558,10 @@ class Parser:
     def simple(self) -> Statement:
         """A declaration or an assignment."""
         if self.next.text not in ("uniform", "bool", *TYPES, *VECTORS):
+            known = self.next.text in KEYWORDS
+            if not known and self.next.kind == self.tokens[self.index + 1].kind == "name":
+                message = f"`{self.next.text}` is no type of a variable; a record stays in memory"
+                raise CompileError(message, self.next.at)
             return self.assignment()
         uniform = bool(self.accept("uniform"))
         kind, name = self.type(), self.name("a name")
@@ -445,43 +594,59 @@ class Parser:
         self.expect(";")
         return Repeat(at, condition, None, body, first=False)
 
-    def for_(self, at: Position) -> Statement:
+    def for_(self, at: Position) -> Each:
+        """`in`, `step` and `share` are ordinary names everywhere else."""
         self.expect("(")
-        start = () if self.next.text == ";" else (self.simple(),)
-        self.expect(";")
-        condition = None if self.next.text == ";" else self.expression()
-        self.expect(";")
-        step = None if self.next.text == ")" else self.assignment()
+        typed = self.next.text in ("bool", *TYPES, *VECTORS)
+        name, after = self.tokens[self.index + typed :][:2]
+        if name.kind != "name" or after.text not in ("in", ","):
+            message = "a loop is `for (n in 0..count)` or `for (x in array)`; `while` does the rest"
+            raise CompileError(message, self.next.at)
+        start = self.next.at
+        kind = None if self.tokens[self.index + 1].text in ("in", ",") else self.type()
+        names = [self.name("a name")]
+        if self.accept(","):
+            if kind:
+                raise CompileError("two names take no type", start)
+            names.append(self.name("a name"))
+        self.expect("in")
+        share = ""
+        if self.next.text in SHARES and self.tokens[self.index + 1].text == "(":
+            share = self.advance().text
+            self.expect("(")
+        first, end, step = self.expression(), None, None
+        if dots := self.accept(".."):
+            if len(names) > 1:
+                raise CompileError("a range has only one name, an array may have two", dots.at)
+            end = self.expression()
+            step = self.expression() if self.accept("step") else None
+        if share:
+            self.expect(")")
         self.expect(")")
-        return Block(at, (*start, Repeat(at, condition, step, self.branch())))
+        found = tuple(Name(n.at, n.text) for n in names)
+        return Each(at, kind, found, first, end, step, self.branch(), share)
 
     def assignment(self) -> Assign | Store:
         name = self.name("a statement")
-        old: Expression = Name(name.at, name.text)
-        which: tuple[int, ...] = ()
-        if self.next.text == ".":
-            old = self.elements(old)
-            which = old.which
-            if len(set(which)) < len(which):
-                raise CompileError("an element can only be changed once", old.at)
-        if self.next.text == "[":
-            target = self.index_of(old)
+        old = self.places(Name(name.at, name.text))
+        elements = old if isinstance(old, Elements) and isinstance(old.value, Name) else None
+        if not isinstance(old, Name) and not elements:
             if step := self.accept("++", "--"):
-                return Store(name.at, target, step.text[0], _one(step.at))
+                return Store(name.at, old, step.text[0], _one(step.at))
             if self.next.text not in ASSIGN:
                 raise self.error("`=`")
             op = self.advance().text[:-1]
-            return Store(name.at, target, op or None, self.expression())
+            return Store(name.at, old, op or None, self.expression())
         if step := self.accept("++", "--"):
             value = Binary(step.at, step.text[0], old, _one(step.at))
-            return Assign(name.at, name.text, value, which)
+            return Assign(name.at, name.text, value, elements)
         if self.next.text not in ASSIGN:
             raise self.error("`=`")
         op = self.advance()
         value = self.expression()
         if op.text != "=":
             value = Binary(op.at, op.text[:-1], old, value)
-        return Assign(name.at, name.text, value, which)
+        return Assign(name.at, name.text, value, elements)
 
     # Expressions --------------------------------------------------------------------------------
 
@@ -504,26 +669,27 @@ class Parser:
     def unary(self) -> Expression:
         if op := self.accept("-", "~", "+", "!"):
             return Unary(op.at, op.text, self.unary())
-        found = self.primary()
+        return self.places(self.primary())
+
+    def places(self, value: Expression) -> Expression:
+        """The `[index]` and `.name` behind a value."""
         while self.next.text in (".", "["):
-            found = self.elements(found) if self.next.text == "." else self.index_of(found)
-        return found
+            if self.accept("."):
+                name = self.name("elements, such as .xy")
+                value = Elements(name.at, value, name.text)
+            else:
+                value = self.index_of(value)
+        return value
 
     def index_of(self, array: Expression) -> Index:
+        """`a[y, x]` is the element `x` of the row `a[y]`."""
         at = self.expect("[").at
-        index = self.expression()
+        found = Index(at, array, self.expression())
+        while self.accept(","):
+            found = Index(at, found, self.expression())
         self.expect("]")
-        return Index(at, array, index)
-
-    def elements(self, value: Expression) -> Elements:
-        self.expect(".")
-        name = self.name("elements, such as .xy")
-        for letters in ("xyzw", "rgba"):
-            if len(name.text) <= 4 and set(name.text) <= set(letters):
-                return Elements(name.at, value, tuple(map(letters.index, name.text)))
-        raise CompileError(
-            f"`.{name.text}` are no elements; write such as .x, .xy or .rgb", name.at
-        )
+        self.no_more_brackets("a[y, x]")
+        return found
 
     def primary(self) -> Expression:
         token = self.next
@@ -539,7 +705,7 @@ class Parser:
             return Number(token.at, value, suffix or None)
         if self.accept("true", "false"):
             return Truth(token.at, token.text == "true")
-        if token.kind != "name" or token.text in KEYWORDS - {*TYPES, *VECTORS}:
+        if token.kind != "name" or token.text in KEYWORDS - {*TYPES, *VECTORS, "pixel"}:
             raise self.error("a value")
         self.advance()
         suffixes = []

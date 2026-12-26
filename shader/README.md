@@ -53,7 +53,7 @@ const HEIGHT = 240;
 const BLOCK_X = 2;
 const BLOCK_Y = 12;
 
-kernel void cistern(global u32 *image, u32 frame, q16 time, u32 buttons) { ... }
+kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) { ... }
 ```
 
 Each thread draws `BLOCK_X` × `BLOCK_Y` pixels, at `column` and `workgroup_y`. A workgroup is one warp, so whatever

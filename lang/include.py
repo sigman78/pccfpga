@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from lang.source import CompileError, Source
-from lang.syntax import Constant, Function, Include, Module, parse
+from lang.syntax import Constant, Function, Include, Module, Struct, parse
 
 LIBRARY = Path(__file__).with_name("library")
 
@@ -23,6 +23,7 @@ def whole(source: Source) -> Module:
     seen = {Path(source.name).resolve()}
     functions: list[Function] = []
     constants: list[Constant] = []
+    structs: list[Struct] = []
 
     def add(includes: tuple[Include, ...], user: Source) -> None:
         for include in includes:
@@ -35,15 +36,19 @@ def whole(source: Source) -> Module:
             add(part.includes, file)
             for item in (*part.parameters, *(f for f in part.functions if f.role)):
                 what = item.role if isinstance(item, Function) else "param"
-                message = f"an included file has only functions and constants, no `{what}`"
+                message = f"an included file has only functions, constants and records, no `{what}`"
                 raise CompileError(message, item.at)
             functions.extend(part.functions)
             constants.extend(part.constants)
+            structs.extend(part.structs)
 
     add(main.includes, source)
     functions += main.functions
     constants += main.constants
-    return Module(tuple(functions), main.parameters, main.includes, tuple(constants))
+    structs += main.structs
+    return Module(
+        tuple(functions), main.parameters, main.includes, tuple(constants), tuple(structs)
+    )
 
 
 def _find(include: Include, user: Source) -> Path:

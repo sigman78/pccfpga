@@ -1,9 +1,10 @@
 """The last step: instructions with registers become a `Program`, without needless branches."""
 
 from dataclasses import replace
+from typing import NamedTuple
 
 from lang.immediates import use_immediates
-from lang.ir import Block
+from lang.ir import Array, Block
 from lang.machine import Code, Label, Lowering, Node, Operand, Register
 from lang.registers import allocate, same_kind
 from lang.schedule import schedule
@@ -14,7 +15,14 @@ from tools.trace.cost import Costs
 OPPOSITE = {"z": "nz", "nz": "z"}
 
 
-Places = list[Position | None]  # where in the source each instruction comes from
+class Origin(NamedTuple):
+    """Where in the source an instruction comes from, and the array that it reads or writes."""
+
+    at: Position | None
+    array: Array | None
+
+
+Places = list[Origin]
 
 
 def emit(program: Block, costs: Costs) -> tuple[Program, Places]:
@@ -178,7 +186,7 @@ class _Writer:
                 operands.append(names[id(node.target)])
             guard = self.operand(node.guard) if node.guard else P0
             k.emit(node.name, list(node.mods), operands, guard)
-            places.append(item.at)
+            places.append(Origin(item.at, item.array))
         return k.program(), places
 
     def copy(self, node: Node) -> Node:

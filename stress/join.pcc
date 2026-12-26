@@ -1,8 +1,11 @@
-// Looks up keys in a hash table with open addressing: `table` has pairs of a key and a number, and
-// the key 0 is an empty place.
+// Looks up keys in a hash table with open addressing: the key 0 is an empty
+// place in `table`.
 
 const EMPTY = 0_u32;
 const MISSING = 0xFFFFFFFF_u32;  // the result for a key that is not in the table
+
+struct Entry { u32 key, number; };
+struct Totals { u32 missing, sum, steps; };  // of all threads
 
 // The end of MurmurHash3, which spreads every bit of the key.
 u32 mixed(u32 h) {
@@ -13,16 +16,16 @@ u32 mixed(u32 h) {
     return h ^ h >> 16;
 }
 
-kernel void join(global u32 *keys, global u32 *table, u32 mask, global u32 *found,
-                 global u32 *totals) {
+kernel void join(global u32 keys[], global Entry table[mask + 1], u32 mask, global u32 found[],
+                 global Totals totals) {
     u32 key = keys[column];
     u32 at = mixed(key) & mask;
     u32 number = 0;
     u32 steps = 1;
     while (true) {
-        u32 there = table[2 * at];
+        u32 there = table[at].key;
         if (there == key) {
-            number = table[2 * at + 1];
+            number = table[at].number;
             break;
         }
         if (there == EMPTY) {
@@ -34,9 +37,9 @@ kernel void join(global u32 *keys, global u32 *table, u32 mask, global u32 *foun
     }
     found[column] = number;
     if (number == MISSING) {
-        atomic_add(totals[0], 1);
+        atomic_add(totals.missing, 1);
     } else {
-        atomic_add(totals[1], number);
+        atomic_add(totals.sum, number);
     }
-    atomic_add(totals[2], steps);
+    atomic_add(totals.steps, steps);
 }
