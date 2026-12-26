@@ -5,7 +5,7 @@
 // between them is the mean of those above, below and beside. The next image traces the other half, so that two images
 // together have a ray for every pixel.
 //
-// Mixing in colors of the last image, moved to where the stone is now, makes the image worse. Most of that is because
+// Mixing the last image into all pixels, moved to where the stone is now, makes them worse. Most of that is because
 // the lamp, its shadows and the light from the water move over the stone, and the rest is because it gets blurred.
 const WIDTH = 320;
 const HEIGHT = 240;

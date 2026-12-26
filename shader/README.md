@@ -82,10 +82,12 @@ each traced pixel. At six places of the round, compared with 64 exact rays for e
 | `cistern` | 30.3 dB | 31.9 dB |
 | `cistern2` | 34.2 dB | 37.5 dB |
 
-**Colors of earlier images do not help.** A numpy model of the scene moved them with exact motion vectors and limited
+**Colors of earlier images do not help where a ray was traced.** A numpy model of the scene moved them with exact motion vectors and limited
 them to the range of the neighbors. At the speed of the scene, one exact ray for each pixel has 39.4 dB, and mixing in
 the last images gave 30 to 38 dB. The lamp, its shadows and the light from the water move over the stone too fast. That
-also speaks against rays with noise and a filter, which need the mean of many images.
+also speaks against rays with noise and a filter, which need the mean of many images. In the pixels between the rays, half
+of the color from the last image gains about 1 dB in the model. `cistern2` does not do this, because a kernel does not
+know the address of the last image.
 
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
