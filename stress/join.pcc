@@ -4,8 +4,8 @@
 const EMPTY = 0_u32;
 const MISSING = 0xFFFFFFFF_u32;  // the result for a key that is not in the table
 
-struct Entry { u32 key, number; };
-struct Totals { u32 missing, sum, steps; };  // of all threads
+struct Entry { u32 key; u32 number; };
+struct Totals { u32 missing; u32 sum; u32 steps; };  // of all threads
 
 // The end of MurmurHash3, which spreads every bit of the key.
 u32 mixed(u32 h) {

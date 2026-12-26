@@ -13,9 +13,9 @@ const GAIN = 400.0;   // the light that makes a pixel half as bright as it can g
 const ATTRACTS = 0xFF60E0FF;  // colors of the centers
 const REPELS = 0xFFFF6060;
 
-struct Point { q16 x, y; };
-struct Speed { q24 x, y; };
-struct Light { u32 red_green, blue; };  // the first has two halves
+struct Point { q16 x; q16 y; };
+struct Speed { q24 x; q24 y; };
+struct Light { u32 red_green; u32 blue; };  // the first has two halves
 
 // Turns around at a wall, where a particle also loses some speed. `lost` is negative.
 q24 bounce(q24 speed, q24 lost) { return speed * lost; }

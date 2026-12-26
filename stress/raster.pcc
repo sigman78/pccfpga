@@ -7,13 +7,15 @@ const TILE_BITS = 4;
 const TILE = 1 << TILE_BITS;      // width and height of a tile
 const TILES = WIDTH / TILE;       // in a row of the image
 
-struct Box { u8 left, top, right, bottom; };  // in pixels
+struct Box { u8 left; u8 top; u8 right; u8 bottom; };  // in pixels
 
 // a * x + b * y + c for a pixel
-struct Plane { q24 a, b; q16 c; };
+struct Plane { q24 a; q24 b; q16 c; };
 
 struct Triangle {
-    Plane edges[3], depth, light;
+    Plane edges[3];
+    Plane depth;
+    Plane light;
     u32 color;
 };
 

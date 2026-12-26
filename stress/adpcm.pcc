@@ -1,6 +1,6 @@
 const LAST_STEP = 88;  // of the table `steps`
 
-struct Header { i16 sample, step; };  // where a block starts
+struct Header { i16 sample; i16 step; };  // where a block starts
 
 // Decodes sound in the format IMA ADPCM. Each thread decodes a block of its own: a header with the
 // first sample and the index of the first step, and then two samples in each byte.

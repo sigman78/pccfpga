@@ -1179,6 +1179,8 @@ def test_mistakes_with_records(body, message):
         ("struct A { u32 a; }; struct A { u32 b; };", "there already is a record `A`"),
         ("struct A { Thing a; };", "unknown type `Thing`"),
         ("struct A { uniform u32 a; };", "the type of an element"),
+        ("struct A { u32 a, b; };", "each field has its own type; write `u32 a; u32 ...;`"),
+        ("struct A { u32 a[2], b; };", "each field has its own type"),
         ("struct A { u32 a[]; };", "the size must be a constant integer"),
         ("struct A { u32 a[column]; };", "is not constant"),
         ("struct A { u32 a[0]; };", "a length must be an integer above 0"),

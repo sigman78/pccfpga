@@ -175,7 +175,7 @@ kernel void draw(global Triangle triangles[count], global u32 image[], i32 count
 
 - **`struct`** names the fields of a record. It stands outside of functions, also in an included file. A field has the type
   of an element or is a record itself, and it may be an array whose lengths are constants. In a record that is only a value, it
-  may also be a vector or a `bool`.
+  may also be a vector or a `bool`. Each field has its own type in front: `i32 a, b;` is an error.
 - **With `global` or `shared`, a record is a place in memory.** Its fields are read and written on
   their own.
 - **A parameter without `[]`** takes a single record, such as `triangles[n].edges[0]`. From the host it is an address.

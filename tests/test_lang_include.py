@@ -56,7 +56,7 @@ def test_an_included_function_is_like_one_in_the_file(files):
 
 def test_records_of_an_included_file(files):
     use = "kernel void test(global Edge a[], global u32 out[]) { out[column] = a[column].b[1]; }"
-    edge = "const N = 2; struct Edge { u32 a, b[N]; };"
+    edge = "const N = 2; struct Edge { u32 a; u32 b[N]; };"
     path = files(main=f'#include "a.pcc"\n{use}', a=edge)
     assert words(path) == words(files(alone=f"{edge} {use}"))
     files(main=f'#include "a.pcc"\nstruct Edge {{ u32 c; }};\n{use}')

@@ -16,23 +16,28 @@ const TILE = 1 << TILE_BITS;      // width and height of a tile, in pixels
 const PIXEL_BITS = 4;
 const PIXEL = 1 << PIXEL_BITS;  // on the screen, positions count sixteenths of a pixel
 
-struct Point { q16 x, y, z; };
+struct Point { q16 x; q16 y; q16 z; };
 
 struct Corner {
-    Point place, normal;
-    q16 u, v;
+    Point place;
+    Point normal;
+    q16 u;
+    q16 v;
 };
 
 // A row of a matrix. The last number is added.
-struct Row { q16 x, y, z, more; };
+struct Row { q16 x; q16 y; q16 z; q16 more; };
 
 // What the host computes for the object. `x`, `y` and `w` give x * w, y * w and w on the screen.
 struct Object {
-    Row x, y, w;
-    Point to_light, halfway;  // the second is between the ways to the light and to the eye
+    Row x;
+    Row y;
+    Row w;
+    Point to_light;
+    Point halfway;  // between the ways to the light and to the eye
 };
 
-struct Pixel { i32 x, y; };  // in sixteenths
+struct Pixel { i32 x; i32 y; };  // in sixteenths
 
 // What changes across a triangle: 1/w, and all others divided by w
 const INVERSE = 0;
@@ -44,9 +49,9 @@ const BLUE = 5;
 const VALUES = 6;
 
 // a * column + b * row + c, which is at least 0 inside
-struct Edge { i32 a, b, c; };
+struct Edge { i32 a; i32 b; i32 c; };
 
-struct Slope { q24 x, y, start; };
+struct Slope { q24 x; q24 y; q24 start; };
 
 struct Triangle {
     Edge edges[3];

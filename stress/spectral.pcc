@@ -14,24 +14,30 @@
 // center, the size as its radius, and all points that are at least `limit` from the center in the
 // direction of the axis.
 struct Shape {
-    q24 index_a, index_b;  // for glass, whose index is a + b / wavelength^2
-    q24 x, y, axis_x, axis_y;
-    q24 size, limit;
+    q24 index_a;  // for glass, whose index is a + b / wavelength^2
+    q24 index_b;
+    q24 x;
+    q24 y;
+    q24 axis_x;
+    q24 axis_y;
+    q24 size;
+    q24 limit;
 };
 
-struct Lamp { q24 x, y, axis_x, axis_y, width, spread; };
+struct Lamp { q24 x; q24 y; q24 axis_x; q24 axis_y; q24 width; q24 spread; };
 
 struct Band { u32 color; q24 bend; };  // of the spectrum. `bend` is 1 / wavelength^2
 
-struct Ray { q24 x, y, dx, dy; };
+struct Ray { q24 x; q24 y; q24 dx; q24 dy; };
 
 struct Path {
-    u32 random, band;  // the band may be NO_PATH
+    u32 random;
+    u32 band;          // may be NO_PATH
     i32 last;          // the shape where the ray starts
     u32 started;
 };
 
-struct Light { u32 x, y, z; };  // CIE XYZ
+struct Light { u32 x; u32 y; u32 z; };  // CIE XYZ
 
 // The kind of a shape: its material, two flags, and in bits 8 to 31 the part of the light that
 // goes on

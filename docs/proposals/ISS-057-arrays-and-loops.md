@@ -130,9 +130,14 @@ kernel(8, 8) void count(global u8 pixels[][PIXELS], global u32 bins[BINS]) {
 ## 5. Records
 ```c
 struct Shape {
-    q24 index_a, index_b;
-    q24 x, y, axis_x, axis_y;
-    q24 size, limit;
+    q24 index_a;
+    q24 index_b;
+    q24 x;
+    q24 y;
+    q24 axis_x;
+    q24 axis_y;
+    q24 size;
+    q24 limit;
 };
 ```
 

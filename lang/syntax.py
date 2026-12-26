@@ -509,12 +509,12 @@ class Parser:
         while not self.accept("}"):
             token = self.accept("bool", *VECTORS)
             kind = token.text if token else self.element()
-            while True:
-                field = self.name("the name of a field")
-                lengths = self.lengths() if self.next.text == "[" else ((), False)
-                fields.append(Field(field.at, kind, field.text, *lengths))
-                if not self.accept(","):
-                    break
+            field = self.name("the name of a field")
+            lengths = self.lengths() if self.next.text == "[" else ((), False)
+            fields.append(Field(field.at, kind, field.text, *lengths))
+            if self.next.text == ",":
+                message = f"each field has its own type; write `{kind} {field.text}; {kind} ...;`"
+                raise CompileError(message, self.next.at)
             self.expect(";")
         self.expect(";")
         return Struct(name.at, name.text, tuple(fields))
