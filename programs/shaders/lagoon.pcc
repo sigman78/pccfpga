@@ -48,9 +48,9 @@ f16 distance_to_lines(vec2 point, uniform f16 turn) {
 // The light that the waves gather on the ground, from 0 to about 1.5. It does not follow the real waves,
 // which would need many rays for each pixel.
 f16 web(vec2 at) {
-    uniform f16 first = phase(0.14);
-    uniform f16 second = -phase(0.07);
-    uniform f16 third = phase(0.045);
+    f16 first = phase(0.14);
+    f16 second = -phase(0.07);
+    f16 third = phase(0.045);
     vec2 point = stirred(at, at, first);
     f16 sum = distance_to_lines(point, first);
     point = stirred(at, point, second);

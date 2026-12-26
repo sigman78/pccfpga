@@ -64,7 +64,7 @@ BY = """
 f16 by(f16 a, const Wave w, const i32 n) {
     const HALF = w.to.x / 2.0;
     const i32 ROWS[] = { 4, 5 };
-    return ROWS[n] > 3 ? a * w.count * (HALF * 2.0) : 0.0;
+    return if (ROWS[n] > 3) a * w.count * (HALF * 2.0) else 0.0;
 }
 """
 
@@ -131,7 +131,7 @@ def test_a_loop_that_needs_no_row_stays_a_loop():
 def test_a_row_behind_the_table_is_no_mistake_in_code_that_never_runs():
     body = """u32 s = frame; for (n, w in WAVES) {{
         if ({0}) s += TWO[n]; else s ^= 1;
-        s += {0} ? TWO[n] : 5;
+        s += if ({0}) TWO[n] else 5;
         if ({0} && TWO[n] == 30) s *= 3;
     }} return s;"""
     before = WAVES + "const u32 TWO[] = { 10, 30 };"

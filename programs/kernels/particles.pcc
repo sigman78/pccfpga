@@ -88,7 +88,7 @@ kernel void splat(global Point position[], global Speed speed[],
     u32 lower = u32.bits(y) >> 12 & 15;
     ivec2 corner = ivec2(i32(x), i32(y));
     for (n in 0..<4) {
-        u32 part = ((n & 1) != 0 ? right : 16 - right) * ((n & 2) != 0 ? lower : 16 - lower);
+        u32 part = (if ((n & 1) != 0) right else 16 - right) * (if ((n & 2) != 0) lower else 16 - lower);
         ivec2 p = corner + ivec2(n & 1, n >> 1);
         atomic_add(light[p].red_green, (red * part >> 4) + ((green * part >> 4) << 16));
         atomic_add(light[p].blue, blue * part >> 4);
@@ -114,7 +114,7 @@ kernel void show(global Light light[ivec2(width, _)], global u32 image[ivec2(wid
     u32 color = rgb8(exposed(red, 0.03), exposed(green, 0.03), exposed(blue, 0.08));
     for (n, place in center) {
         i32 away = max(abs(i32(place.x) - column), abs(i32(place.y) - row));
-        if (away == 1) color = strength[n] > 0.0 ? ATTRACTS : REPELS;  // a small ring
+        if (away == 1) color = if (strength[n] > 0.0) ATTRACTS else REPELS;  // a small ring
     }
     image[pixel] = color;
     light[pixel].red_green = faded(red) | faded(green) << 16;

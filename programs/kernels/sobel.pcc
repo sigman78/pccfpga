@@ -18,7 +18,7 @@ i32 level(q16 strength) {
 kernel(TILE, 4) void sobel(global u32 source[ivec2(SIZE, SIZE)],
                            global u32 result[ivec2(SIZE, SIZE)]) {
     shared q16 tile[SPAN * SPAN];
-    uniform ivec2 corner = ivec2(workgroup_x, workgroup_y) * TILE;
+    ivec2 corner = ivec2(workgroup_x, workgroup_y) * TILE;
     for (u32 n in share(0..<SPAN * SPAN)) {
         i32 y = i32(n / SPAN);
         i32 x = i32(n) - y * SPAN;

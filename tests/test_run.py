@@ -101,7 +101,7 @@ def test_images_of_a_scene_with_memory(tmp_path, capsys):
         "kernel void sum(global u32 image[], u32 frame, q16 time, u32 buttons,\n"
         "                global u32 memory[]) {\n"
         "    i32 i = row * 8 + column;\n"
-        "    u32 all = frame == 0 ? 0 : memory[i];\n"
+        "    u32 all = if (frame == 0) 0 else memory[i];\n"
         "    memory[i] = all + frame;\n"
         "    image[2 * i] = 0xFF000000 + all + frame;\n"
         "    image[2 * i + 1] = 0xFF000000 + all + frame;\n}\n"

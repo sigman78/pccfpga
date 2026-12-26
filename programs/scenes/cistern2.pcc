@@ -98,13 +98,13 @@ f16 beams(vec3 from, vec3 ray, f16 begin, f16 end, uniform f16 other_x, uniform 
     f16 inverse = rcp(rx*rx + rz*rz + 0.01);
     f16 sum = 0.0;
     for (n in 0..<2) {
-        f16 x = (TOP - from.y) * SLANT_X + from.x - (n != 0 ? other_x : 0.0);
-        f16 z = (TOP - from.y) * SLANT_Z + from.z - (n != 0 ? other_z : 1.0);
+        f16 x = (TOP - from.y) * SLANT_X + from.x - (if (n != 0) other_x else 0.0);
+        f16 z = (TOP - from.y) * SLANT_Z + from.z - (if (n != 0) other_z else 1.0);
         f16 t = (x * rx + z * rz) * -inverse;
         f16 mx = rx * t + x;
         f16 mz = rz * t + z;
         f16 inside = clamp(min(end - t, t - begin) * 6.0 + 0.5, 0.0, 1.0);
-        sum += (n != 0 ? other : 1.0) * max(HOLE - (mx*mx + mz*mz), 0.0) * inside;
+        sum += (if (n != 0) other else 1.0) * max(HOLE - (mx*mx + mz*mz), 0.0) * inside;
     }
     return sum;
 }
@@ -117,48 +117,48 @@ f16 gap(vec3 v, uniform vec3 axis) {
 
 kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
     // Where we are. A round takes 25.6 seconds.
-    uniform q16 way = q16.bits(u32.bits(time) * 10 >> 8 & 0xFFFF) * ROUND;
-    uniform f16 first = f16(way - AHEAD) * ANGLE;
-    uniform f16 last = f16(way - LAST) * ANGLE;
-    uniform f16 turn1 = clamp(first, 0.0, 0.25);
-    uniform f16 turn2 = clamp(last, 0.0, 0.25);
-    uniform q16 z = min(way, AHEAD) + q16((sin(turn1) - cos(turn2)) * RADIUS + 0.5);
-    uniform q16 x = clamp(way - ROUND * 0.5, 0.0, AHEAD) + q16((sin(turn2) - cos(turn1)) * RADIUS - 0.25);
-    uniform vec3 eye = vec3(f16(fract(x * 0.5) * 2.0 - 1.0), CAMERA, f16(fract(z * 0.5 - 0.18) * 2.0 - 0.64));
+    q16 way = q16.bits(u32.bits(time) * 10 >> 8 & 0xFFFF) * ROUND;
+    f16 first = f16(way - AHEAD) * ANGLE;
+    f16 last = f16(way - LAST) * ANGLE;
+    f16 turn1 = clamp(first, 0.0, 0.25);
+    f16 turn2 = clamp(last, 0.0, 0.25);
+    q16 z = min(way, AHEAD) + q16((sin(turn1) - cos(turn2)) * RADIUS + 0.5);
+    q16 x = clamp(way - ROUND * 0.5, 0.0, AHEAD) + q16((sin(turn2) - cos(turn1)) * RADIUS - 0.25);
+    vec3 eye = vec3(f16(fract(x * 0.5) * 2.0 - 1.0), CAMERA, f16(fract(z * 0.5 - 0.18) * 2.0 - 0.64));
 
     // The axes of the rings
-    uniform f16 a1 = spin(time, 60);
-    uniform f16 a2 = spin(time, 40);
-    uniform f16 a3 = spin(time, 80);
-    uniform vec3 axis1 = vec3(cos(a1), sin(a1), 0.0);
-    uniform vec3 axis2 = vec3(sin(a2) * 0.6, 0.8, cos(a2) * 0.6);
-    uniform vec3 axis3 = vec3(sin(a3) * 0.8, cos(a3) * 0.8, 0.6);
+    f16 a1 = spin(time, 60);
+    f16 a2 = spin(time, 40);
+    f16 a3 = spin(time, 80);
+    vec3 axis1 = vec3(cos(a1), sin(a1), 0.0);
+    vec3 axis2 = vec3(sin(a2) * 0.6, 0.8, cos(a2) * 0.6);
+    vec3 axis3 = vec3(sin(a3) * 0.8, cos(a3) * 0.8, 0.6);
 
     // On lines and circles, a point further on lies in the direction that the way has halfway there.
-    uniform f16 to_lamp = heading(first, last, 0.1015);
-    uniform vec3 ahead = vec3(sin(to_lamp) * 0.95, axis2.x * 0.06 + 0.11, cos(to_lamp) * 0.95);
-    uniform f16 ahead2 = dot(ahead, ahead);
-    uniform vec3 lamp = eye + ahead;
-    uniform f16 view = heading(first, last, 0.0624);
+    f16 to_lamp = heading(first, last, 0.1015);
+    vec3 ahead = vec3(sin(to_lamp) * 0.95, axis2.x * 0.06 + 0.11, cos(to_lamp) * 0.95);
+    f16 ahead2 = dot(ahead, ahead);
+    vec3 lamp = eye + ahead;
+    f16 view = heading(first, last, 0.0624);
 
     // The second beam that can be seen. It fades out and in while we turn from one to another. This ends before the
     // position jumps back by 2 cells. After that, the second beam is the first one, and a new one fades in.
-    uniform f16 other_x = view > 0.125 ? 2.0 : 0.0;
-    uniform f16 other_z = view > 0.125 ? 1.0 : 3.0;
-    uniform f16 other = min(min(abs(view - 0.125) * 28.0, eye.z * 4.0 + 2.56), 1.0);
-    uniform f16 cy = cos(view);
-    uniform f16 sy = sin(view);
-    uniform f16 wave1 = spin(time, 70);
-    uniform f16 wave2 = spin(time, 90);
-    uniform f16 wave3 = wave1 + wave2;
+    f16 other_x = if (view > 0.125) 2.0 else 0.0;
+    f16 other_z = if (view > 0.125) 1.0 else 3.0;
+    f16 other = min(min(abs(view - 0.125) * 28.0, eye.z * 4.0 + 2.56), 1.0);
+    f16 cy = cos(view);
+    f16 sy = sin(view);
+    f16 wave1 = spin(time, 70);
+    f16 wave2 = spin(time, 90);
+    f16 wave3 = wave1 + wave2;
 
     // One wide ray for the block, which stops where one of its pixels could hit something
     f16 left = f16(column * BLOCK_X) * PIXEL - (WIDTH - 1) * 0.5 * PIXEL;
-    uniform f16 top = f16(workgroup_y * BLOCK_Y) * -PIXEL + ((HEIGHT - 1) * 0.5 * PIXEL + TILT);
+    f16 top = f16(workgroup_y * BLOCK_Y) * -PIXEL + ((HEIGHT - 1) * 0.5 * PIXEL + TILT);
     f16 t0 = 0.02;
     f16 beam = NOWHERE;  // how far the nearest beam is that this block may see
     {
-        uniform f16 dy = top - (BLOCK_Y - 1) * 0.5 * PIXEL;
+        f16 dy = top - (BLOCK_Y - 1) * 0.5 * PIXEL;
         f16 dx = left + (BLOCK_X - 1) * 0.5 * PIXEL;
         f16 k = rsq(dx*dx + (dy*dy + 1.0));
         vec3 ray = vec3((dx * cy + sy) * k, dy * k, (cy - dx * sy) * k);
@@ -173,8 +173,8 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
         }
         t0 = max(t0 - 0.02, 0.02);
         for (n in 0..<2) {
-            uniform f16 bx = (n != 0 ? other_x : 0.0) - (eye.x + 0.12);
-            uniform f16 bz = (n != 0 ? other_z : 1.0) - (eye.z - 0.09);
+            f16 bx = (if (n != 0) other_x else 0.0) - (eye.x + 0.12);
+            f16 bz = (if (n != 0) other_z else 1.0) - (eye.z - 0.09);
             f16 side = bx * ray.z - bz * ray.x;
             if (side * side < 0.12) beam = min(beam, bx * ray.x + bz * ray.z);
         }
@@ -187,8 +187,8 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
     vec3 c1 = vec3(0.0, 0.0, 0.0);
     vec3 c2 = vec3(0.0, 0.0, 0.0);
     for (j in 0..<BLOCK_Y) {
-        uniform f16 dy = f16(j) * -PIXEL + top;
-        uniform i32 i = j + i32(frame) & 1;  // the pixel of this row that has a ray
+        f16 dy = f16(j) * -PIXEL + top;
+        i32 i = j + i32(frame) & 1;  // the pixel of this row that has a ray
         {
             {
                 f16 dx = f16(i) * PIXEL + left;
@@ -230,13 +230,13 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
                         on = back;
                         t = max(t, water);
                     }
-                    t = march(from, on, ray.y, t, wet ? NOWHERE : water);
+                    t = march(from, on, ray.y, t, if (wet) NOWHERE else water);
                     if (wet || t < water) break;
                     wet = true;
                     t = water;
                     n--;
                 }
-                far2 = j == 0 ? t : far1;
+                far2 = if (j == 0) t else far1;
                 far1 = t;
                 vec3 p = vec3(from.x + on.x * t, abs(ray.y * t + CAMERA), from.z + on.z * t);
 
@@ -245,12 +245,12 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
                 bool along_x = cos(p.x) > cos(p.z);
                 f16 ny = up * (-1.0 / HALF);
                 f16 flat = 1.0 - ny * ny;  // 0 at the top of a vault, where it changes its sign
-                if ((along_x ? on.x : on.z) > 0.0) flat = -flat;
+                if ((if (along_x) on.x else on.z) > 0.0) flat = -flat;
 
                 // Blocks of stone
                 f16 height = p.y * 10.0;
                 f16 course = floor(height);
-                f16 long = (along_x ? p.z : p.x) * 5.0 + course * 0.5;
+                f16 long = (if (along_x) p.z else p.x) * 5.0 + course * 0.5;
                 f16 mortar = max(max(cos(height), cos(long)) * 10.0 - 9.45, 0.0);
                 f16 grain = sin(floor(long) * 0.3 + course * 0.22) * 0.15 + 0.9;
                 f16 clear = rcp(t * t * 0.07 + 1.0);
@@ -262,7 +262,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
                 f16 opening = cos(hx * 0.5) + cos(hz * 0.5 + 0.5);
                 f16 moon = clamp(opening * 10.0 + (HOLE * 49.0 - 20.0), 0.0, 1.0);
                 // `facing` is never below 0.
-                f16 facing = max((along_x ? flat : -flat) * 0.9, up * 4.0 - 0.2) + 0.2;
+                f16 facing = max((if (along_x) flat else -flat) * 0.9, up * 4.0 - 0.2) + 0.2;
                 f16 from_water = max(p.y * -0.22 + 0.1, 0.0) + 0.15;
                 vec3 c = MOON * (moon * facing + from_water);
 
@@ -270,7 +270,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
                 vec3 to = lamp - p;
                 f16 inverse = rsq(dot(to, to));
                 vec3 v = to * inverse;
-                f16 light = (flat * (along_x ? v.x : v.z) + ny * v.y) * 0.9 + 0.15;
+                f16 light = (flat * (if (along_x) v.x else v.z) + ny * v.y) * 0.9 + 0.15;
                 light = light * (inverse * inverse * 0.25) - FAINT;
                 if (light > 0.0) {
                     {
@@ -294,7 +294,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
                 {
                     if (beam < t + 0.5) {
                         if (wet) haze_above = beams(eye, ray, 0.08, water, other_x, other_z, other);
-                        haze = beams(from, on, wet ? water : 0.08, t, other_x, other_z, other);
+                        haze = beams(from, on, if (wet) water else 0.08, t, other_x, other_z, other);
                     }
                 }
                 // The stone is damp and green near the water.
@@ -314,15 +314,15 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
                         // Each ring is a band on a ball, with a half behind the glow and another in front.
                         f16 behind = -1.0;
                         f16 before = -1.0;
-                        uniform vec3 axis = axis1;
-                        uniform f16 radius2 = 0.015625;
+                        vec3 axis = axis1;
+                        f16 radius2 = 0.015625;
                         for (n in 0..<3) {
                             f16 middle = dot(miss, axis);
                             f16 deep = dot(on, axis) * sqrt(max(radius2 - miss2, 0.0001));
-                            f16 wide = radius2 > miss2 ? 0.012 : -1.0;
+                            f16 wide = if (radius2 > miss2) 0.012 else -1.0;
                             behind = max(behind, wide - abs(deep - middle));
                             before = max(before, wide - abs(deep + middle));
-                            axis = n == 0 ? axis2 : axis3;
+                            axis = if (n == 0) axis2 else axis3;
                             radius2 -= 0.0047;
                         }
                         c = mix(c, GOLD, clamp(behind * 112.0, 0.0, 1.0));

@@ -80,14 +80,14 @@ Change change_of(vec3 step, vec3 ray, vec3 normal, vec3 to,
 // The squares of the floor in a part of this row that is `1 / parts` of a pixel high. Its middle is
 // `offset` below that of the row, in q24.
 f16 squares_of_floor(f16 x, uniform i32 offset, const f16 parts) {
-    uniform q24 down = q24.bits((2 * row - (height - 1)) * HALF_PIXEL + offset);
-    uniform q24 floor_z = rcp_q24(q16(down));
-    uniform f16 z = f16(floor_z);
+    q24 down = q24.bits((2 * row - (height - 1)) * HALF_PIXEL + offset);
+    q24 floor_z = rcp_q24(q16(down));
+    f16 z = f16(floor_z);
     f16 far = z * PIXEL;
-    uniform f16 deep = z * z * (PIXEL / parts);
+    f16 deep = z * z * (PIXEL / parts);
     // The phase of two squares is 32 bits, so 2^7 for each bit of q24.
-    uniform i32 half_pixel = i32.bits(u32.bits(floor_z * q24.bits(HALF_PIXEL)) << 7);
-    uniform i32 phase_z = i32.bits(u32.bits(floor_z) << 7);
+    i32 half_pixel = i32.bits(u32.bits(floor_z * q24.bits(HALF_PIXEL)) << 7);
+    i32 phase_z = i32.bits(u32.bits(floor_z) << 7);
     i32 phase_x = (2 * column - (width - 1)) * half_pixel;
     return squares_of_phase(phase_x - 0x40000000, max(abs(x) * deep, far))
          * squares_of_phase(phase_z - 0x40000000, deep);
@@ -103,7 +103,7 @@ vec3 background(f16 x, f16 y, vec3 center, f16 floor_y) {
         } else {
             pattern = squares_of_floor(x, 0, 1.0);
         }
-        uniform f16 z = -rcp(y);
+        f16 z = -rcp(y);
         f16 far = z * PIXEL;
         vec2 footprint = vec2(max(abs(x) * (z * far), far), z * far);
         f16 level = MIDDLE - CONTRAST * pattern;
@@ -114,20 +114,20 @@ vec3 background(f16 x, f16 y, vec3 center, f16 floor_y) {
 }
 
 pixel u32 ball_smooth(f16 x, f16 y) {
-    uniform f16 height_of_jump = max(wave(0.41, 0.9, 0.0, 0.0), wave(0.41, 0.9, 0.0, 0.5));  // |sin|
-    uniform vec3 center = vec3(wave(0.13, 1.1, 0.0, 0.0), height_of_jump, 3.0);
-    uniform f16 floor_y = -1.0 - center.y;  // from the center of the ball
+    f16 height_of_jump = max(wave(0.41, 0.9, 0.0, 0.0), wave(0.41, 0.9, 0.0, 0.5));  // |sin|
+    vec3 center = vec3(wave(0.13, 1.1, 0.0, 0.0), height_of_jump, 3.0);
+    f16 floor_y = -1.0 - center.y;  // from the center of the ball
 
     // As in `ball.pcc`: the ray hits the ball where `root` is positive.
     q24 exact_x = q24.bits((2 * column - (width - 1)) * HALF_PIXEL);
-    uniform q24 exact_y = q24.bits(((height - 1) - 2 * row) * HALF_PIXEL);
-    uniform q24 center_x = q24(center.x);
-    uniform q24 center_y = q24(center.y);
-    uniform q24 rest = center_x * center_x + center_y * center_y + 8.0;
-    uniform q24 middle = exact_y * center_y + 3.0;
-    uniform q24 start = middle * middle - (exact_y * exact_y + 1.0) * rest;
-    uniform q24 slope = center_x * middle * 2.0;
-    uniform q24 bend = center_x * center_x - rest;
+    q24 exact_y = q24.bits(((height - 1) - 2 * row) * HALF_PIXEL);
+    q24 center_x = q24(center.x);
+    q24 center_y = q24(center.y);
+    q24 rest = center_x * center_x + center_y * center_y + 8.0;
+    q24 middle = exact_y * center_y + 3.0;
+    q24 start = middle * middle - (exact_y * exact_y + 1.0) * rest;
+    q24 slope = center_x * middle * 2.0;
+    q24 bend = center_x * center_x - rest;
     f16 root = f16((exact_x * bend + slope) * exact_x + start);
 
     // Only pixels at the outline need both the ball and what is behind it.

@@ -4,10 +4,10 @@ const ROUNDS = 32;
 const PIXEL = 3.0 / height;  // the size of one: the image is 3 high
 
 pixel u32 julia(f16 x, f16 y) {
-    uniform q24 real = q24(wave(0.03, 0.7885, 0.0, 0.25));
-    uniform q24 imaginary = q24(wave(0.03, 0.7885, 0.0, 0.0));
-    uniform q24 limit = real + 4.0;
-    uniform q24 step = PIXEL;  // f16 would be too coarse
+    q24 real = q24(wave(0.03, 0.7885, 0.0, 0.25));
+    q24 imaginary = q24(wave(0.03, 0.7885, 0.0, 0.0));
+    q24 limit = real + 4.0;
+    q24 step = PIXEL;  // f16 would be too coarse
     q24 zx = column * step - (width - 1) / 2 * PIXEL;
     q24 zy = row * -step + (height - 1) / 2 * PIXEL;
 

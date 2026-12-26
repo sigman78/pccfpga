@@ -49,6 +49,7 @@ const Box BOXES[] = {
     { vec3(0.335, -0.703, -0.395), 0.958, -0.287, vec3(0.297, 0.297, 0.297) },
     { vec3(-0.324, -0.405, 0.256), 0.955, 0.296, vec3(0.297, 0.595, 0.297) },
 };
+const Box ROOM = { vec3(0.0), 1.0, 0.0, vec3(1.0) };
 
 // A ray in the space of a box, which goes from -1 to 1 there, and where the ray is inside
 struct Pass { vec3 from; vec3 ray; vec3 enter; f16 near; f16 far; };
@@ -77,10 +78,10 @@ const FOCUS = RADIUS * GLASS / (2.0 * (GLASS - 1.0));  // from its middle to whe
 
 // The same for a box that is known only at run time
 Pass through_any(vec3 from, vec3 ray, uniform bool tall) {
-    uniform vec3 middle = tall ? BOXES[1].middle : BOXES[0].middle;
-    uniform f16 c = tall ? BOXES[1].cos : BOXES[0].cos;
-    uniform f16 s = tall ? BOXES[1].sin : BOXES[0].sin;
-    uniform f16 up = tall ? 1.0 / 0.595 : 1.0 / 0.297;
+    vec3 middle = if (tall) BOXES[1].middle else BOXES[0].middle;
+    f16 c = if (tall) BOXES[1].cos else BOXES[0].cos;
+    f16 s = if (tall) BOXES[1].sin else BOXES[0].sin;
+    f16 up = if (tall) 1.0 / 0.595 else 1.0 / 0.297;
     vec3 o = turned(from - middle, c, s) * vec3(1.0 / 0.297, up, 1.0 / 0.297);
     vec3 d = turned(ray, c, s) * vec3(1.0 / 0.297, up, 1.0 / 0.297);
     vec3 inverse = clamp(rcp(d), -1000.0, 1000.0);
@@ -97,8 +98,8 @@ Hit look(vec3 from, vec3 ray) {
     f16 t = min(min(leave.x, leave.z), leave.y);
     vec3 to = ray * t + from;
     Hit hit = { BACK * MAP, to.x, to.y };
-    if (t == leave.y) hit = { ray.y > 0.0 ? CEILING * MAP : FLOOR * MAP, to.x, to.z };
-    else if (t == leave.x) hit = { ray.x > 0.0 ? RIGHT * MAP : LEFT * MAP, to.z, to.y };
+    if (t == leave.y) hit = { if (ray.y > 0.0) CEILING * MAP else FLOOR * MAP, to.x, to.z };
+    else if (t == leave.x) hit = { if (ray.x > 0.0) RIGHT * MAP else LEFT * MAP, to.z, to.y };
     for (n, box in BOXES) {
         Pass pass = through(from, ray, box);
         if (pass.near < min(pass.far, t)) {
@@ -107,8 +108,8 @@ Hit look(vec3 from, vec3 ray) {
             const i32 FIRST = (n + 1) * FACES * MAP;
             if (t == pass.enter.y) hit = { FIRST + FLOOR * MAP, at.x, at.z };
             else if (t == pass.enter.x)
-                hit = { pass.ray.x > 0.0 ? FIRST + LEFT * MAP : FIRST + RIGHT * MAP, at.z, at.y };
-            else hit = { pass.ray.z > 0.0 ? FIRST + CEILING * MAP : FIRST + BACK * MAP, at.x, at.y };
+                hit = { if (pass.ray.x > 0.0) FIRST + LEFT * MAP else FIRST + RIGHT * MAP, at.z, at.y };
+            else hit = { if (pass.ray.z > 0.0) FIRST + CEILING * MAP else FIRST + BACK * MAP, at.x, at.y };
         }
     }
     return hit;
@@ -120,19 +121,20 @@ Hit cast(vec3 from, vec3 ray, uniform i32 own) {
     vec3 leave = abs(inverse) - from * inverse;
     f16 t = min(min(leave.x, leave.z), leave.y);
     vec3 to = ray * t + from;
-    Hit hit = { ray.z > 0.0 ? BACK * MAP : DARK, to.x, to.y };
-    if (t == leave.y) hit = { ray.y > 0.0 ? CEILING * MAP : FLOOR * MAP, to.x, to.z };
-    else if (t == leave.x) hit = { ray.x > 0.0 ? RIGHT * MAP : LEFT * MAP, to.z, to.y };
+    Hit hit = { if (ray.z > 0.0) BACK * MAP else DARK, to.x, to.y };
+    if (t == leave.y) hit = { if (ray.y > 0.0) CEILING * MAP else FLOOR * MAP, to.x, to.z };
+    else if (t == leave.x) hit = { if (ray.x > 0.0) RIGHT * MAP else LEFT * MAP, to.z, to.y };
     for (n in 1..=2) {
         if (own != n) {
             Pass pass = through_any(from, ray, n == 2);
             if (pass.near < min(pass.far, t) && pass.far > 0.01) {
                 t = pass.near;
                 vec3 at = pass.ray * t + pass.from;
-                uniform i32 first = n * (FACES * MAP);
-                hit = { first + (pass.ray.z > 0.0 ? CEILING * MAP : BACK * MAP), at.x, at.y };
+                i32 first = n * (FACES * MAP);
+                hit = { first + (if (pass.ray.z > 0.0) CEILING * MAP else BACK * MAP), at.x, at.y };
                 if (t == pass.enter.y) hit = { first + FLOOR * MAP, at.x, at.z };
-                else if (t == pass.enter.x) hit = { first + (pass.ray.x > 0.0 ? LEFT * MAP : RIGHT * MAP), at.z, at.y };
+                else if (t == pass.enter.x)
+                    hit = { first + (if (pass.ray.x > 0.0) LEFT * MAP else RIGHT * MAP), at.z, at.y };
                 if (t < 0.004) hit.face = DARK;
             }
         }
@@ -164,7 +166,7 @@ f16 even(uniform i32 n, uniform u32 step) { return f16(q24.bits(u32(n) * step + 
 
 // A vector with `u` and `v` along a face, and `w` along the axis across it
 vec3 along(uniform i32 axis, f16 u, f16 v, f16 w) {
-    return vec3(axis == 0 ? w : u, axis == 1 ? w : v, axis == 0 ? u : axis == 1 ? v : w);
+    return vec3(if (axis == 0) w else u, if (axis == 1) w else v, match (axis) { 0 => u, 1 => v, else => w });
 }
 
 // The same for the eye, which also sees the lamp
@@ -175,16 +177,16 @@ vec3 seen(global f16 maps[], uniform i32 copy, Hit hit) {
 }
 
 kernel void cornell_glass(global u32 image[], u32 frame, q16 time, u32 buttons, global f16 memory[]) {
-    uniform u32 half = min(frame, 2 * ROUNDS);  // Two images are a round. Each has half of the rows.
-    uniform i32 round = i32(half >> 1);
-    uniform i32 old = (round & 1) * COPY;
-    uniform vec3 eye = vec3(sin(f16(fract(time * 0.07))) * 0.8, sin(f16(fract(time * 0.05))) * 0.35 + 0.1,
-                            cos(f16(fract(time * 0.04))) * 0.4 - 3.7);
-    uniform f16 closer = rcp(-1.0 - eye.z);
-    uniform i32 group = (workgroup_y * (WIDTH / (8 * BLOCK_X)) + workgroup_x) * 2 + i32(half & 1);
-    uniform i32 line = group >> 2;
-    uniform i32 face = line >> 5;
-    uniform i32 body = face * 13 >> 6;  // face / FACES
+    u32 half = min(frame, 2 * ROUNDS);  // Two images are a round. Each has half of the rows.
+    i32 round = i32(half >> 1);
+    i32 old = (round & 1) * COPY;
+    vec3 eye = vec3(sin(f16(fract(time * 0.07))) * 0.8, sin(f16(fract(time * 0.05))) * 0.35 + 0.1,
+                    cos(f16(fract(time * 0.04))) * 0.4 - 3.7);
+    f16 closer = rcp(-1.0 - eye.z);
+    i32 group = (workgroup_y * (WIDTH / (8 * BLOCK_X)) + workgroup_x) * 2 + i32(half & 1);
+    i32 line = group >> 2;
+    i32 face = line >> 5;
+    i32 body = face * 13 >> 6;  // face / FACES
     i32 number = (group & SIDE / 8 - 1) * 8 + thread_x;
     i32 texel = (line * SIDE + number) * TEXEL;
 
@@ -192,7 +194,7 @@ kernel void cornell_glass(global u32 image[], u32 frame, q16 time, u32 buttons, 
     i32 place = workgroup_y * (BLOCK_Y * WIDTH) + column;
     f16 x = f16(2 * column + 1 - WIDTH) * (PIXEL * 0.5);
     for (j in 0..<BLOCK_Y) {
-        uniform f16 y = f16(HEIGHT - 1 - 2 * (workgroup_y * BLOCK_Y + j)) * (PIXEL * 0.5);
+        f16 y = f16(HEIGHT - 1 - 2 * (workgroup_y * BLOCK_Y + j)) * (PIXEL * 0.5);
         vec3 color = vec3(0.0);
         if (abs(x) < 1.0 && abs(y) < 1.0 && round > 0)
             color = film(seen(memory, old,
@@ -202,14 +204,14 @@ kernel void cornell_glass(global u32 image[], u32 frame, q16 time, u32 buttons, 
 
     // Then the ball, if the block is near it, and after its rows one more step for the light. Both follow two rays, so
     // they share the code.
-    uniform f16 shrink = (-1.0 - eye.z) * rcp(BALL.z - eye.z);
-    uniform f16 left = f16(workgroup_x * 16 + 8 - WIDTH) * (PIXEL * 0.5) - (BALL.x - eye.x) * shrink - eye.x;
-    uniform f16 above = f16(HEIGHT - BLOCK_Y - 2 * BLOCK_Y * workgroup_y) * (PIXEL * 0.5)
-                        - (BALL.y - eye.y) * shrink - eye.y;
-    uniform bool near_ball = max(abs(left), abs(above)) < 0.31 && round > 0;
-    for (j in (near_ball ? 0 : BLOCK_Y)..=BLOCK_Y) {
-        uniform bool drawing = j < BLOCK_Y;
-        uniform f16 y = f16(HEIGHT - 1 - 2 * (workgroup_y * BLOCK_Y + j)) * (PIXEL * 0.5);
+    f16 shrink = (-1.0 - eye.z) * rcp(BALL.z - eye.z);
+    f16 left = f16(workgroup_x * 16 + 8 - WIDTH) * (PIXEL * 0.5) - (BALL.x - eye.x) * shrink - eye.x;
+    f16 above = f16(HEIGHT - BLOCK_Y - 2 * BLOCK_Y * workgroup_y) * (PIXEL * 0.5)
+                - (BALL.y - eye.y) * shrink - eye.y;
+    bool near_ball = max(abs(left), abs(above)) < 0.31 && round > 0;
+    for (j in (if (near_ball) 0 else BLOCK_Y)..=BLOCK_Y) {
+        bool drawing = j < BLOCK_Y;
+        f16 y = f16(HEIGHT - 1 - 2 * (workgroup_y * BLOCK_Y + j)) * (PIXEL * 0.5);
         if (drawing || round < ROUNDS) {
             vec3 start = vec3(x, y, -1.0);
             vec3 way = vec3((x - eye.x) * closer, (y - eye.y) * closer, 1.0);
@@ -224,7 +226,7 @@ kernel void cornell_glass(global u32 image[], u32 frame, q16 time, u32 buttons, 
             vec3 front = vec3(0.0);     // where the glass begins
             f16 part = 1.0;             // of the light that comes along the ray
             f16 lamp_part = 0.0;        // the same if it comes from the lamp
-            uniform i32 own = drawing ? 0 : body;
+            i32 own = if (drawing) 0 else body;
             if (drawing) {
                 // Pixels beside the ball get nonsense here, and nobody uses it.
                 vec3 straight = way * inverse;
@@ -244,24 +246,21 @@ kernel void cornell_glass(global u32 image[], u32 frame, q16 time, u32 buttons, 
                 part = 0.96 - g2 * g2 * 0.96;
                 lamp_part = part;
             } else {
-                uniform vec3 middle = body == 0 ? vec3(0.0) : body == 1 ? BOXES[0].middle : BOXES[1].middle;
-                uniform f16 c = body == 0 ? 1.0 : body == 1 ? BOXES[0].cos : BOXES[1].cos;
-                uniform f16 s = body == 0 ? 0.0 : body == 1 ? -BOXES[0].sin : -BOXES[1].sin;
-                uniform vec3 size = body == 0 ? vec3(1.0) : body == 1 ? BOXES[0].size : BOXES[1].size;
+                Box on = match (body) { 0 => ROOM, 1 => BOXES[0], else => BOXES[1] };  // a way back turns by -sin
                 // Bits for each face: the axis along which it looks, and if it is on the negative side of its body
-                uniform i32 axis = 0x290a4250_i32 >> 2 * face & 3;
-                uniform f16 place_on = (0x2525_i32 >> face & 1) != 0 ? -1.0 : 1.0;
-                uniform f16 away = body == 0 ? -place_on : place_on;
-                uniform vec3 normal = turned(along(axis, 0.0, 0.0, away), c, s);
-                uniform f16 v = f16(line & SIDE - 1) * (1.996 / (SIDE - 1)) - 0.998;
-                uniform vec3 lamp = vec3(even(round + 1, 3679390609) * (2.0 * LAMP_X) - LAMP_X, 1.0,
-                                         even(round + 1, 3152041523) * (2.0 * LAMP_Z) - LAMP_Z);
-                uniform f16 square = even(round + 1, 2700274805);
-                uniform f16 turn = even(round + 1, 2313257605);
-                uniform f16 flat = sqrt(square);
+                i32 axis = 0x290a4250_i32 >> 2 * face & 3;
+                f16 place_on = if ((0x2525_i32 >> face & 1) != 0) -1.0 else 1.0;
+                f16 away = if (body == 0) -place_on else place_on;
+                vec3 normal = turned(along(axis, 0.0, 0.0, away), on.cos, -on.sin);
+                f16 v = f16(line & SIDE - 1) * (1.996 / (SIDE - 1)) - 0.998;
+                vec3 lamp = vec3(even(round + 1, 3679390609) * (2.0 * LAMP_X) - LAMP_X, 1.0,
+                                 even(round + 1, 3152041523) * (2.0 * LAMP_Z) - LAMP_Z);
+                f16 square = even(round + 1, 2700274805);
+                f16 turn = even(round + 1, 2313257605);
+                f16 flat = sqrt(square);
                 // `j - BLOCK_Y` is 0. Without it, the compiler does all this before the loop, and needs more registers.
                 f16 u = f16(number + (j - BLOCK_Y)) * (1.996 / (SIDE - 1)) - 0.998;
-                from = turned(along(axis, u, v, place_on) * size, c, s) + middle;
+                from = turned(along(axis, u, v, place_on) * on.size, on.cos, -on.sin) + on.middle;
                 vec3 to = lamp - from;
                 f16 near = rcp(max(dot(to, to), 0.1));
                 f16 lit = max(dot(to, normal), 0.0) * to.y * near * near * (4.0 * LAMP_X * LAMP_Z / 3.14159);
@@ -271,9 +270,10 @@ kernel void cornell_glass(global u32 image[], u32 frame, q16 time, u32 buttons, 
                 f16 off = dot(to_ball, to_ball) - ahead * ahead * near;
                 f16 width = 1.0 - ahead * sqrt(near) * (1.0 / FOCUS);
                 f16 bundle = width * width + 0.01;
-                if (off < RADIUS * RADIUS) lit = off < RADIUS * RADIUS * bundle ? lit * rcp(bundle) : 0.0;
+                if (off < RADIUS * RADIUS) lit = if (off < RADIUS * RADIUS * bundle) lit * rcp(bundle) else 0.0;
                 front = from;
-                mirrored = turned(along(axis, flat * cos(turn), flat * sin(turn), away * sqrt(1.0 - square)), c, s);
+                mirrored = turned(along(axis, flat * cos(turn), flat * sin(turn), away * sqrt(1.0 - square)),
+                                  on.cos, -on.sin);
                 ray = to;
                 part = 0.0;
                 lamp_part = lit;
@@ -287,8 +287,8 @@ kernel void cornell_glass(global u32 image[], u32 frame, q16 time, u32 buttons, 
                     else if (hit.face != DARK && part > 0.0) color += light_at(memory, old, hit) * part;
                     from = front;
                     ray = mirrored;
-                    part = round > 0 ? 1.0 - part : 0.0;
-                    lamp_part = drawing ? part : 0.0;
+                    part = if (round > 0) 1.0 - part else 0.0;
+                    lamp_part = if (drawing) part else 0.0;
                 }
             }
             if (drawing) {
@@ -297,8 +297,8 @@ kernel void cornell_glass(global u32 image[], u32 frame, q16 time, u32 buttons, 
                     image[place + j * WIDTH] = rgb8(color.r, color.g, color.b);
                 }
             } else {
-                uniform f16 weight = 2.0 * rcp(f16(round + 2));
-                uniform vec3 paint = face == LEFT ? RED : face == RIGHT ? GREEN : WHITE;
+                f16 weight = 2.0 * rcp(f16(round + 2));
+                vec3 paint = match (face) { LEFT => RED, RIGHT => GREEN, else => WHITE };
                 vec3 before = vec3(0.0);
                 if (round > 0) before = load(memory, old + texel);
                 vec3 now = before + (color * paint - before) * weight;

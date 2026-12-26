@@ -55,23 +55,23 @@ kernel(TILE, 4) void tile(global Triangle triangles[], global u32 counts[TILES *
         colors[ivec2(thread_x, y)] = BACKGROUND;
         nearest_key[ivec2(thread_x, y)] = NOTHING;
     }
-    uniform i32 bin = TILES * workgroup_y + workgroup_x;
-    uniform i32 listed = i32(counts[bin]);
+    i32 bin = TILES * workgroup_y + workgroup_x;
+    i32 listed = i32(counts[bin]);
     q16 x = q16(column) + 0.5;
     ivec2 corner = ivec2(workgroup_x, workgroup_y) * TILE;
     for (n in 0..<listed) {
-        uniform i32 t = i32(bins[bin, n]);
+        i32 t = i32(bins[bin, n]);
         q16 edge0 = along(triangles[t].edges[0], x);
         q16 edge1 = along(triangles[t].edges[1], x);
         q16 edge2 = along(triangles[t].edges[2], x);
         q16 depth = along(triangles[t].depth, x);
         q16 light = along(triangles[t].light, x);
-        uniform q24 down0 = triangles[t].edges[0].b;
-        uniform q24 down1 = triangles[t].edges[1].b;
-        uniform q24 down2 = triangles[t].edges[2].b;
-        uniform q24 down_depth = triangles[t].depth.b;
-        uniform q24 down_light = triangles[t].light.b;
-        uniform u32 color = triangles[t].color;
+        q24 down0 = triangles[t].edges[0].b;
+        q24 down1 = triangles[t].edges[1].b;
+        q24 down2 = triangles[t].edges[2].b;
+        q24 down_depth = triangles[t].depth.b;
+        q24 down_light = triangles[t].light.b;
+        u32 color = triangles[t].color;
         for (line in share_y(0..<TILE)) {
             ivec2 p = ivec2(thread_x, line);
             q16 y = q16(corner.y + line) + 0.5;

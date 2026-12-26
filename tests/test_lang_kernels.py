@@ -189,18 +189,18 @@ def test_the_right_side_loads_only_if_it_decides():
     """`i < n && a[i]` is a common way to stay in range, so it must not load out of range."""
     data = np.arange(10, dtype=np.uint32)
     parameters = ", global u32 data[]"
-    body = "out[i] = i < 10 && data[i] > 4 ? 1 : 0;"
+    body = "out[i] = if (i < 10 && data[i] > 4) 1 else 0;"
     assert output(body, data, parameters=parameters) == [int(4 < i < 10) for i in range(THREADS)]
-    body = "out[i] = i >= 10 || data[i] > 4 ? 1 : 0;"
+    body = "out[i] = if (i >= 10 || data[i] > 4) 1 else 0;"
     assert output(body, data, parameters=parameters) == [int(i > 4) for i in range(THREADS)]
-    body = "out[i] = i < 10 ? data[i] : 99;"
+    body = "out[i] = if (i < 10) data[i] else 99;"
     assert output(body, data, parameters=parameters) == [*range(10), *[99] * 54]
     body = "u32 a = 5; if (i < 10) a = data[i]; out[i] = a;"
     assert output(body, data, parameters=parameters) == [*range(10), *[5] * 54]
     body = "u32 a = 0; for (n in i..<10) a += data[n]; out[i] = a;"
     assert output(body, data, parameters=parameters) == [sum(range(i, 10)) for i in range(THREADS)]
     with pytest.raises(MemoryFault):
-        output("u32 a = data[i]; out[i] = i < 10 ? a : 99;", data, parameters=parameters)
+        output("u32 a = data[i]; out[i] = if (i < 10) a else 99;", data, parameters=parameters)
 
 
 def test_loads_stay_between_the_stores():
@@ -392,7 +392,7 @@ def test_an_image_takes_a_position():
         ivec2 p = pixel;
         ivec2 q = min(p + ivec2(1, 2), ivec2(9, 7));
         p.x += 3;
-        ivec2 step = i > 9 ? ivec2(1, 0) : ivec2(0, 1);
+        ivec2 step = if (i > 9) ivec2(1, 0) else ivec2(0, 1);
         for (n in 0..<11) q += step;
         u32 total = a[p] ^ at(a, q) ^ a[turned(pixel)] ^ a[(p & 3) * 2 - ivec2(0, p.y & 1)];
         out[i] = total + mine[ivec2(7, 1) - thread_pixel] + tiles[thread_y].colors[ivec2(2, 1)];"""
@@ -889,7 +889,7 @@ def test_the_simulator_checks_each_access_against_its_own_array(body, message):
     [
         ("n", (9,), 9),
         ("n * 2 + 1", (4,), 9),
-        ("n > 4 ? n : 9", (3,), 9),
+        ("if (n > 4) n else 9", (3,), 9),
         ("max(n, 9)", (3,), 9),
         ("n, 3", (3,), 9),
         ("_, n", (3,), 1024 - 100),  # up to the end of the buffer
@@ -974,7 +974,7 @@ def test_rows_cost_the_same_as_by_hand():
         ("a[1, 4] = 1;", "the index 4 is too large: the length is 4"),
         ("a[3, 0] = 1;", "the index 3 is too large: the length is 3"),
         ("a[-1, 0] = 1;", "the index -1 is in front of the array"),
-        ("a[thread > 0 ? 1 : 3, 0] = 1;", "the index 3 is too large"),
+        ("a[if (thread > 0) 1 else 3, 0] = 1;", "the index 3 is too large"),
         ("a[1] = 1;", "this is a whole row"),
         ("u32 b = a[1];", "an array is no value"),
         ("a[1, 2, 0] = 1;", "only an array has elements"),
@@ -1318,7 +1318,7 @@ def test_a_chain_of_conditions_needs_one_instruction_for_each(op):
     )
     loads = " ".join(f"q16 b{n} = a[i ^ {n}];" for n in range(4))  # a load in it needs a branch
     condition = f" {op} ".join(f"b{n} {limit}" for n, limit in enumerate(limits))
-    body = f"{loads} out[i] = {condition} ? 5 : 7;"
+    body = f"{loads} out[i] = if ({condition}) 5 else 7;"
     found = output(body, data, parameters=ONE_ARRAY)
     assert {5, 7} == set(found)
     program = kernel(f"{INDEX} {body}", "global u32 out[]" + ONE_ARRAY).program()

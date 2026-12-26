@@ -48,21 +48,22 @@ TWINS = {
             b.sea.at.x += b.sea.height; b.color += 3; b.sea.slope.yx = b.sea.at;
         }
         b.sails = !b.sails;
-        return b.sails ? b.color : u32.bits(b.sea.slope.y - b.sea.at.y);""",
+        return if (b.sails) b.color else u32.bits(b.sea.slope.y - b.sea.at.y);""",
         """vec2 a = vec2(x, y); vec2 b = vec2(y, x); f16 c = x; u32 d = 7; bool e = x > 0.0;
         for (n in 0..<frame % 8) { a.x += c; d += 3; b.yx = a; }
         e = !e;
-        return e ? d : u32.bits(b.y - a.y);""",
+        return if (e) d else u32.bits(b.y - a.y);""",
     ),
     "a whole record of two": (
         """Sea s = { vec2(x, y), vec2(0.0), 1.0 }; Sea t = { vec2(y), vec2(x), x };
-        Sea best = x > y ? s : t; s = best; s.height += 1.0;
-        s = y > 0.0 ? s : { best.slope, s.at, 3.0 };
+        Sea best = if (x > y) s else t; s = best; s.height += 1.0;
+        s = if (y > 0.0) s else { best.slope, s.at, 3.0 };
         return u32.bits(s.at.x + s.slope.y * s.height);""",
         """vec2 a = vec2(x, y); vec2 b = vec2(0.0); f16 c = 1.0;
-        a = x > y ? a : vec2(y); b = x > y ? b : vec2(x); c = x > y ? c : x;
+        a = if (x > y) a else vec2(y); b = if (x > y) b else vec2(x); c = if (x > y) c else x;
         vec2 d = b; f16 e = c + 1.0;
-        vec2 f = y > 0.0 ? a : d; vec2 g = y > 0.0 ? b : a; f16 h = y > 0.0 ? e : 3.0;
+        vec2 f = if (y > 0.0) a else d; vec2 g = if (y > 0.0) b else a;
+        f16 h = if (y > 0.0) e else 3.0;
         return u32.bits(f.x + g.y * h);""",
     ),
 }
@@ -186,13 +187,13 @@ def test_a_kernel_reads_and_writes_the_fields_one_by_one():
         ("@ s.height.x = x; return 0;", "only a vector has elements"),
         ("@ s.at.xy.x = x; return 0;", "only an element or a field can be changed here"),
         ("@ s += s; return 0;", "`+` needs numbers, not Sea"),
-        ("@ return s == s ? 1 : 0;", "`==` needs numbers, not Sea; compare the fields"),
+        ("@ return if (s == s) 1 else 0;", "`==` needs numbers, not Sea; compare the fields"),
         ("@ return u32.bits(-s);", "`-` needs a number, not Sea"),
         ("@ return u32(sin(s));", "`sin` needs a number, not Sea; take a field, such as .at"),
         ("@ return u32(vec2(s, x).x);", "must be f16 but is Sea; take a field"),
-        ("@ return s ? 1 : 0;", "a condition must be bool but is Sea; take a field"),
+        ("@ return if (s) 1 else 0;", "a condition must be bool but is Sea; take a field"),
         ("@ return s;", "the result must be u32 but is Sea"),
-        ("@ s = x > y ? s : 1.0; return 0;", "must be Sea but is a number"),
+        ("@ s = if (x > y) s else 1.0; return 0;", "must be Sea but is a number"),
         ("@ Boat b = { s, 1, true }; b.sea = b; return 0;", "must be Sea but is Boat"),
         ("const Sea C = { vec2(1.0), vec2(1.0), 1.0 }; C.at.x = x; return 0;", "is constant"),
         ("const Sea C = { vec2(x), vec2(1.0), 1.0 }; return 0;", "`x` is a variable"),

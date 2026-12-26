@@ -40,14 +40,14 @@ u32 packed(vec3 color) { return rgb8(color.r, color.g, color.b); }
 u32 floor_pixel(f16 level) { return packed(floor_color(level, 1.0, vec3(0.0))); }
 
 pixel u32 ball(f16 x, f16 y) {
-    uniform f16 height_of_jump = max(wave(0.41, 0.9, 0.0, 0.0), wave(0.41, 0.9, 0.0, 0.5));  // |sin|
-    uniform vec3 center = vec3(wave(0.13, 1.1, 0.0, 0.0), height_of_jump, 3.0);
-    uniform f16 floor_y = -1.0 - center.y;  // from the center of the ball
+    f16 height_of_jump = max(wave(0.41, 0.9, 0.0, 0.0), wave(0.41, 0.9, 0.0, 0.5));  // |sin|
+    vec3 center = vec3(wave(0.13, 1.1, 0.0, 0.0), height_of_jump, 3.0);
+    f16 floor_y = -1.0 - center.y;  // from the center of the ball
 
     // The ray is (x, y, 1). It hits the ball where |s * ray - center| = 1, which has a solution if
     // along^2 - |ray|^2 * rest is positive. In a row, that is a polynomial of x.
-    uniform f16 rest = dot(center.xy, center.xy) + 8.0;  // |center|^2 - 1, with 3 * 3 = 9
-    uniform f16 middle = y*center.y + center.z;  // `along` at x = 0
+    f16 rest = dot(center.xy, center.xy) + 8.0;  // |center|^2 - 1, with 3 * 3 = 9
+    f16 middle = y*center.y + center.z;  // `along` at x = 0
     f16 root = (x * (center.x*center.x - rest) + 2.0*center.x*middle) * x
              + (middle*middle - (y*y + 1.0)*rest);
 
@@ -62,7 +62,7 @@ pixel u32 ball(f16 x, f16 y) {
         if (to.y < HORIZON) {
             f16 t = (floor_y - normal.y) * rcp(to.y);
             vec2 floor_xz = to.xz * t + normal.xz;
-            f16 level = is_bright(floor_xz.x + center.x, floor_xz.y + center.z) ? LIGHT : DARK;
+            f16 level = if (is_bright(floor_xz.x + center.x, floor_xz.y + center.z)) LIGHT else DARK;
             if (in_shadow(floor_xz.x, floor_y, floor_xz.y)) level *= SHADOW;
             color = floor_color(level, MIRROR, tint);
         } else {
@@ -76,13 +76,13 @@ pixel u32 ball(f16 x, f16 y) {
     }
 
     if (y < HORIZON) {
-        uniform f16 floor_z = -rcp(y);
+        f16 floor_z = -rcp(y);
         f16 floor_x = x * floor_z;
         // There are only four colors, so they are ready before the row starts.
         bool bright = is_bright(floor_x, floor_z);
-        u32 color = bright ? floor_pixel(LIGHT) : floor_pixel(DARK);
+        u32 color = if (bright) floor_pixel(LIGHT) else floor_pixel(DARK);
         if (in_shadow(floor_x - center.x, floor_y, floor_z - center.z))
-            color = bright ? floor_pixel(LIGHT * SHADOW) : floor_pixel(DARK * SHADOW);
+            color = if (bright) floor_pixel(LIGHT * SHADOW) else floor_pixel(DARK * SHADOW);
         return color;
     }
     return packed(sky_color(y, 1.0, vec3(0.0)));

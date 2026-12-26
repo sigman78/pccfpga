@@ -139,7 +139,7 @@ class Open:
 
 @dataclass(frozen=True)
 class Either:
-    """`condition ? 1 : 0`: its type comes from where it is used, as for a constant."""
+    """`if (condition) 1 else 0`: its type comes from where it is used, as for a constant."""
 
     condition: Value
     first: "Fraction | Either"
@@ -380,7 +380,7 @@ class Checker:
             elif in_memory(type_):
                 hint = "only a parameter or a shared array can be used here"
             if "bool" in (type_, value.type):
-                hint = "compare it, such as a != 0" if type_ == "bool" else "write a ? 1 : 0"
+                hint = "compare it, such as a != 0" if type_ == "bool" else "write if (a) 1 else 0"
             raise self.error(f"{what} must be {type_} but is {value.type}; {hint}", at)
         return value
 
@@ -444,6 +444,8 @@ class Checker:
                 return self.call(node)
             case syntax.Choice():
                 return self.choice(node, type_)
+            case syntax.Match():
+                return self.match_(node, type_)
             case syntax.Braces():
                 return self.braces(node, type_)
             case syntax.Elements():
@@ -484,20 +486,53 @@ class Checker:
         second, b = self.side(node.second, type_, runs=may_be(condition, False))
         self.graph.at = node.at
         if self.uses_memory(first, second):
-            return self.branch(condition, (first, a), (second, b), node.at)
+            return self.branch(condition, (first, a), (second, b), node.at, node.word)
         self.graph.block.items += first.items + second.items
         if isinstance(a, Exact) and isinstance(b, Exact):
             if condition.op == "CONST":
                 return a if condition.imm else b
             return Either(condition, a, b)
-        a, b = self.pair("?", a, b, node.at)
+        a, b = self.pair(node.word, a, b, node.at)
         pairs = zip(leaves(a), leaves(b), strict=True)
         return rebuilt(a, iter([self.select(condition, *both) for both in pairs]))
+
+    def match_(self, node: syntax.Match, type_: str = "") -> Result:
+        """The same as an `if` with another one behind each `else`. The value is found once."""
+        name, seen = "value of match", set()  # nobody can write a name with a space
+        if node.value:
+            for case in node.cases:
+                if (number := self.written_number(case.what)) is None:
+                    continue
+                if number in seen:
+                    raise self.error(f"there already is a case for {show(number)}", case.at)
+                seen.add(number)
+            value = self.expression(node.value)
+            self.names.append({name: Local(name, "", True, value, constant=True)})
+        found = node.other
+        for case in reversed(node.cases):
+            what = case.what
+            if node.value:
+                what = Binary(case.at, "==", Name(node.value.at, name), what)
+            found = syntax.Choice(case.at, what, case.value, found, "match")
+        result = self.expression(found, type_)
+        if node.value:
+            self.names.pop()
+        return result
+
+    def written_number(self, node: syntax.Expression) -> Fraction | None:
+        """A number, or a constant outside of functions, but not the counter of a loop."""
+        if isinstance(node, Unary) and node.op == "-":
+            number = self.written_number(node.value)
+            return None if number is None else -number
+        if isinstance(node, Name) and node.name in self.source_constants:
+            value = None if self.find(node.name) else self.source_constant(node.name)
+            return value if isinstance(value, Fraction) else None
+        return node.value if isinstance(node, Number) else None
 
     def side(
         self, node: syntax.Expression, type_: str = "", runs: bool = True
     ) -> tuple[Block, Result]:
-        """A value that may not be needed, and what computes it, for `? :`, `&&` and `||`."""
+        """A value that may not be needed, and what computes it: for `if`, `match`, `&&`, `||`."""
         block = Block()
         old, before = self.into(block), self.runs
         self.runs = before and runs
@@ -516,6 +551,7 @@ class Checker:
         first: tuple[Block, Result],
         second: tuple[Block, Result],
         at: Position,
+        word: str = "",
     ) -> Result:
         """Run only one side, because a load can be out of range and `atomic_add` has effects."""
         sides = [first, second]
@@ -525,7 +561,7 @@ class Checker:
                 old = self.into(block)
                 sides[n] = block, self.typed(value, self.need_type(other, at).type, at)
                 self.into(old)
-        a, b = self.pair("?", sides[0][1], sides[1][1], at)
+        a, b = self.pair(word, sides[0][1], sides[1][1], at)
         item = self.graph.add(If(condition, first[0], second[0]))
         ends = [block.items for block, _ in sides]
         pairs = list(zip(leaves(a), leaves(b), strict=True))
@@ -1268,7 +1304,7 @@ class Checker:
         values = [self.expression(a) for a in node.arguments]
         for value, argument in zip(values, node.arguments, strict=True):
             if isinstance(value, Value) and value.type == "bool":
-                message = f"`{node.name}` needs a number, not bool; write a ? 1 : 0"
+                message = f"`{node.name}` needs a number, not bool; write if (a) 1 else 0"
                 raise self.error(message, argument.at)
             if isinstance(value, Fields):
                 message = f"`{node.name}` needs a number, not {value.type}"

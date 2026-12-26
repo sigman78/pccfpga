@@ -205,8 +205,8 @@ sea.at.x += 0.5;
 
 - **Without `global` or `shared`,** a record is a value. Variables, parameters, results and constants can be one.
 - **`{ a, b, c }` makes one** where something says which record it is: a variable, a parameter, a result, or a field around it. All
-  fields must be there. In `? :` it can be one side or both.
-- **A record is copied as a whole** with `=`, and chosen with `? :`. There are no operators for whole records.
+  fields must be there. It can also be a side of [`if` or `match`](#choosing-a-value).
+- **A record is copied as a whole** with `=`, and chosen with `if` or `match`. There are no operators for whole records.
 - **They cost nothing.** Each field is a value of its own, as in a vector. What nobody reads is not computed, and some
   fields may be the same for 8 threads while others are not. `uniform` in front of a record promises it for all fields.
 - **Memory and values do not mix.** `Edge edge = edges[n]` is an error: read the fields that are needed, such as
@@ -216,13 +216,13 @@ sea.at.x += 0.5;
 ## Types
 `u32`, `i32`, `f16`, fixed-point `q16` and `q24` with 16 and 24 bits behind the point, and `bool`. The hardware knows no fixed-point (DEC-095): the
 compiler turns these two into `i32` and chooses the shifts. Nothing is converted by itself: write `a != 0` for a
-condition, and `c ? 1 : 0` for a number.
+condition, and `if (c) 1 else 0` for a number.
 
 | Write | For |
 | :--- | :--- |
 | `i32(a)`, `i32.rnd(a)` | A conversion that rounds down or half up. From `f16`, it clamps to the limits of the type. Between the others, it wraps |
 | `u32.bits(a)` | The same bits as another type |
-| `uniform f16 a = ...;` | A promise that `a` is the same for 8 neighboring pixels. The compiler checks it. Without `uniform`, it finds out by itself |
+| `uniform f16 a = ...;` | A promise that `a` is the same for 8 neighboring pixels. The compiler checks it. Without `uniform`, it finds out by itself and makes the same program, so a variable seldom needs it. In front of a [parameter](#functions-and-other-files), it stops a call that would be slow |
 
 ## Vectors
 `vec2`, `vec3` and `vec4` hold 2 to 4 `f16`, and `ivec2` holds 2 `i32`:
@@ -264,6 +264,34 @@ while (count < 32) {
   counter after a loop that pixels leave in different rounds, although it is uniform inside the loop.
 - **A variable needs a value on every way** to the place that reads it. The compiler checks this.
 - **There is no code after** `return`, `break` or `continue` in the same block.
+
+### Choosing a value
+```c
+f16 up = if (tall) 1.7 else 3.4;
+
+vec3 paint = match (face) { LEFT => RED, RIGHT => GREEN, else => WHITE };
+
+i32 axis = match {                       // the first condition that is true
+    side < FLOOR => 0,
+    side == FLOOR || front => 1,
+    else => 2,
+};
+
+Box on = match (body) { 0 => ROOM, 1 => { middle, 1.0, 0.0, size }, else => BOXES[1] };
+```
+
+- **`if (a) b else c`** is one of two values. Neither of them can be such an `if` again: for more than two, there is `match`.
+  As a part of a larger value it needs `( )`, as in `x - (if (a) 1.0 else 0.0)`.
+- **`match (value) { ... }`** compares with `==`, from the first case to the last. The value is computed once. Two cases with
+  the same number are an error.
+- **`match { ... }`** has a condition in each case.
+- **`else` is required,** and comes last in a `match`. So there always is a value.
+- **All values have one type.** It can also be a vector or a record, where `{ }` works as usual.
+- **They choose values, not statements.** For those, there is the other `if`.
+- **`a ? b : c`** is an error that names the new forms.
+- **What they cost:** a `match` is the same program as an `if` in each `else` of the one before. All values are
+  [computed](#where-it-differs-from-c), unless one uses memory. Look at the listing if a program must be short: a `match` between
+  whole vectors can need more instructions than one for each element that differs.
 
 ## Literals
 | Type | Suffix |
@@ -360,7 +388,7 @@ kernel void draw(global u32 image[], global u32 bricks[]) {
 | `time` | `q16` | Seconds |
 
 ## Operators and functions
-Operators are those of C: `+ - * / % & | ^ ~ << >>`, `== != < <= > >=`, `&& || !` and `c ? a : b`. Assignments with
+Operators are those of C: `+ - * / % & | ^ ~ << >>`, `== != < <= > >=`, and `&& || !`. Assignments with
 `=`, `+=`, `++` and so on are statements.
 
 | Function | Result |
@@ -392,7 +420,7 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | `a + 0.0`, `a - 0.0`, `a * 1.0` | Are `a`, with no instruction. For `f16`, C would turn -0.0 into 0.0 in the first one, and the instruction would turn denormals into 0 and change the bits of a NaN |
 | Fixed-point `a * b` | Rounds half up. `T.mul` rounds down without `.rnd` |
 | `a << b` | Uses the low 5 bits of `b` |
-| `c ? a : b`, `a && b` | Both sides are computed, unless one uses memory. This changes no result, and `i < n && a[i] > 0` never reads out of range |
+| `if (c) a else b`, `match`, `a && b` | All sides are computed, unless one uses memory. This changes no result, and `i < n && a[i] > 0` never reads out of range |
 
 ## What the compiler does for speed
 | Where | What |

@@ -16,8 +16,8 @@ pixel u32 lattice(f16 x, f16 y) {
     q24 ray_y = q24(way_y * inverse);
     q24 ray_z = q24(0.894427191 * inverse);
     // The camera starts between the balls and moves by half a unit per second.
-    uniform q24 start = -UNIT;
-    uniform q24 start_z = q24.bits(u32.bits(time) << 14) + start;
+    q24 start = -UNIT;
+    q24 start_z = q24.bits(u32.bits(time) << 14) + start;
 
     q16 travelled = 0.0;  // also with UNIT for 1 unit
     u32 count = 0;

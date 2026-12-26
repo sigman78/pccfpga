@@ -1350,7 +1350,7 @@ def optimize(program: Block) -> None:
 
 
 def expand_choices(program: Block) -> None:
-    """A uniform `c ? a : b` needs a branch, because SEL cannot write an sGPR (DEC-034)."""
+    """A uniform choice needs a branch, because SEL cannot write an sGPR (DEC-034)."""
 
     def visit(block: Block) -> None:
         kept: list[Item] = []

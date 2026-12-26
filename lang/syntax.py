@@ -12,7 +12,7 @@ VECTORS = {"vec2": 2, "vec3": 3, "vec4": 4, POSITION: 2}  # and how many element
 SMALL = ("u8", "i8", "u16", "i16")  # elements of an array only
 SPACES = ("global", "shared")
 SHARES = ("share", "share_x", "share_y")  # the part of a range for each thread, in a `for`
-FLOW = {"if", "else", "for", "while", "do", "break", "continue", "return"}
+FLOW = {"if", "else", "match", "for", "while", "do", "break", "continue", "return"}
 NEVER = {"goto", "switch", "float", "double", "int", "unsigned"}
 KEYWORDS = {
     "const",
@@ -41,6 +41,7 @@ BINARY = [
     ["+", "-"],
     ["*", "/", "%"],
 ]
+DECIDES = {op for level in (0, 1, 5, 6) for op in BINARY[level]}  # these give a bool
 ASSIGN = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
 
 TOKEN = re.compile(
@@ -49,7 +50,7 @@ TOKEN = re.compile(
     r"|(?P<number>(?:0[xX][0-9a-fA-F]+|(?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
     r"(?:_(?P<suffix>[A-Za-z]\w*(?:\.\d+)?))?)"
     r"|(?P<name>[A-Za-z_]\w*)"
-    r"|(?P<symbol><<=|>>=|\+\+|--|\.\.[<=]?|&&|\|\||<<|>>|[-+*/%&|^=!<>]=|[-+*/%&|^~!<>=?:;,.(){}\[\]])",
+    r"|(?P<symbol><<=|>>=|=>|\+\+|--|\.\.[<=]?|&&|\|\||<<|>>|[-+*/%&|^=!<>]=|[-+*/%&|^~!<>=?:;,.(){}\[\]])",
     re.DOTALL,
 )
 
@@ -101,12 +102,32 @@ class Call:
 
 @dataclass(frozen=True)
 class Choice:
-    """`condition ? first : second`"""
+    """`if (condition) first else second` as a value, or a case of `match` and all after it"""
 
     at: Position
     condition: "Expression"
     first: "Expression"
     second: "Expression"
+    word: str = "if"  # or match, for errors
+
+
+@dataclass(frozen=True)
+class Case:
+    """`what => value`. `what` is a condition if `match` has no value to compare with."""
+
+    at: Position
+    what: "Expression"
+    value: "Expression"
+
+
+@dataclass(frozen=True)
+class Match:
+    """`match (value) { 1 => a, 2 => b, else => c }`, or `match { condition => a, else => b }`"""
+
+    at: Position
+    value: "Expression | None"
+    cases: tuple[Case, ...]
+    other: "Expression"
 
 
 @dataclass(frozen=True)
@@ -149,7 +170,8 @@ class Braces:
     values: tuple["Expression", ...]
 
 
-Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements | Index | Braces
+Expression = Number | Name | Unary | Binary | Call | Choice | Match | Truth
+Expression |= Elements | Index | Braces
 Lengths = tuple[Expression | None, ...]  # of an array and its rows. None is unknown
 
 
@@ -574,6 +596,9 @@ class Parser:
             return self.block()
         if self.next.text in ("if", "for", "while", "do"):
             return getattr(self, f"{self.next.text}_")(self.advance().at)
+        if self.next.text == "match":
+            message = "`match` only gives a value; to choose between statements, use `if`"
+            raise CompileError(message, self.next.at)
         if token := self.accept("return"):
             found = Return(token.at, None if self.next.text == ";" else self.expression())
         elif token := self.accept("break", "continue"):
@@ -693,12 +718,52 @@ class Parser:
     # Expressions --------------------------------------------------------------------------------
 
     def expression(self) -> Expression:
-        condition = self.binary(0)
-        if not (token := self.accept("?")):
-            return condition
-        first = self.expression()
-        self.expect(":")
-        return Choice(token.at, condition, first, self.expression())
+        if token := self.accept("if"):
+            return self.choice(token.at)
+        found = self.binary(0)
+        if self.next.text == "?":
+            message = "there is no `a ? b : c`; write `if (a) b else c`, or `match` for more"
+            raise CompileError(message, self.next.at)
+        return found
+
+    def choice(self, at: Position) -> Choice:
+        """`if (a) b else c`. To keep it readable, neither side is another one."""
+        condition, first = self.condition(), self.expression()
+        if not self.accept("else"):
+            if self.next.text == ";":
+                raise CompileError("an `if` that gives a value needs an `else`", at)
+            raise self.error("`else`")
+        second = self.expression()
+        for side in (first, second):
+            if isinstance(side, Choice):
+                message = "an `if` directly inside of another; write `match { a => b, else => c }`"
+                raise CompileError(message, side.at)
+        return Choice(at, condition, first, second)
+
+    def match_(self, at: Position) -> Match:
+        value = self.condition() if self.next.text == "(" else None
+        self.expect("{")
+        cases: list[Case] = []
+        while not self.accept("else"):
+            if self.next.text == "}":
+                message = "`match` needs `else => ...` at its end, so that it always has a value"
+                raise CompileError(message, self.next.at)
+            start, what = self.next.at, self.expression()
+            decides = isinstance(what, Binary) and what.op in DECIDES
+            if value and (decides or isinstance(what, Unary) and what.op == "!"):
+                message = "this `match` compares with a value; for conditions, use `match { ... }`"
+                raise CompileError(message, start)
+            self.expect("=>")
+            cases.append(Case(start, what, self.expression()))
+            if self.next.text != "}":
+                self.expect(",")
+        self.expect("=>")
+        other = self.expression()
+        self.accept(",")
+        if self.next.text != "}":
+            raise self.error("`}`, because `else` is the last case,")
+        self.expect("}")
+        return Match(at, value, tuple(cases), other)
 
     def binary(self, level: int) -> Expression:
         if level == len(BINARY):
@@ -746,6 +811,10 @@ class Parser:
                 if self.next.text != "}":
                     self.expect(",")
             return Braces(token.at, tuple(values))
+        if self.accept("match"):
+            return self.match_(token.at)
+        if token.text == "if":
+            raise CompileError("put an `if` that is only a part of a value in ( )", token.at)
         if token.kind == "number":
             self.advance()
             digits, _, suffix = token.text.partition("_")

@@ -113,7 +113,7 @@ i32 most(i32 a, i32 b, i32 c) { return max(max(a, b), c); }
 void set_edge(global Edge edge, i32 a, i32 b, i32 x, i32 y) {
     edge.a = a * PIXEL;
     edge.b = b * PIXEL;
-    edge.c = a * (PIXEL/2 - x) + b * (PIXEL/2 - y) - (a > 0 || a == 0 && b > 0 ? 0 : 1);
+    edge.c = a * (PIXEL/2 - x) + b * (PIXEL/2 - y) - (if (a > 0 || a == 0 && b > 0) 0 else 1);
 }
 
 // Pixels in q16 from sixteenths
@@ -174,9 +174,9 @@ kernel void setup(global u16 indices[count, 3], global Pixel screen[],
 
 // A value of a triangle at a pixel.
 q24 value_at(global Slope slope, i32 x, i32 y) {
-    uniform q24 slope_x = slope.x;
-    uniform q24 slope_y = slope.y;
-    uniform q24 start = slope.start;
+    q24 slope_x = slope.x;
+    q24 slope_y = slope.y;
+    q24 start = slope.start;
     return slope_x * x + start + slope_y * y;
 }
 
@@ -193,25 +193,25 @@ void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, c
         colors[ivec2(thread_x, y)] = BACKGROUND;
         nearest_key[ivec2(thread_x, y)] = 0;
     }
-    uniform i32 bin = workgroup_y * (width >> TILE_BITS) + workgroup_x;
-    uniform i32 listed = min(i32(counts[bin]), capacity);
+    i32 bin = workgroup_y * (width >> TILE_BITS) + workgroup_x;
+    i32 listed = min(i32(counts[bin]), capacity);
     ivec2 corner = ivec2(workgroup_x, workgroup_y) * TILE;
     i32 x = corner.x + thread_x;
     i32 first_y = corner.y + thread_y;
     for (n in 0..<listed) {
-        uniform i32 t = i32(bins[bin, n]);
-        uniform i32 b0 = triangles[t].edges[0].b;
-        uniform i32 b1 = triangles[t].edges[1].b;
-        uniform i32 b2 = triangles[t].edges[2].b;
+        i32 t = i32(bins[bin, n]);
+        i32 b0 = triangles[t].edges[0].b;
+        i32 b1 = triangles[t].edges[1].b;
+        i32 b2 = triangles[t].edges[2].b;
         i32 e0 = triangles[t].edges[0].a * x
                + (b0 * first_y + triangles[t].edges[0].c);
         i32 e1 = triangles[t].edges[1].a * x
                + (b1 * first_y + triangles[t].edges[1].c);
         i32 e2 = triangles[t].edges[2].a * x
                + (b2 * first_y + triangles[t].edges[2].c);
-        uniform i32 down0 = b0 * workgroup_height;
-        uniform i32 down1 = b1 * workgroup_height;
-        uniform i32 down2 = b2 * workgroup_height;
+        i32 down0 = b0 * workgroup_height;
+        i32 down1 = b1 * workgroup_height;
+        i32 down2 = b2 * workgroup_height;
         for (line in share_y(0..<TILE)) {
             ivec2 p = ivec2(thread_x, line);
             if ((e0 | e1 | e2) >= 0) {
@@ -223,7 +223,7 @@ void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, c
                     q16 w = rcp_q16(inverse);
                     q16 u = q16.mul.rnd(value_at(triangles[t].slopes[U], x, y), w);
                     q16 v = q16.mul.rnd(value_at(triangles[t].slopes[V], x, y), w);
-                    i32 texture = t < split ? 0 : TEXTURE * TEXTURE;
+                    i32 texture = if (t < split) 0 else TEXTURE * TEXTURE;
                     u32 color = bilinear(textures, texture, TEXTURE, u, v);
                     colors[p] = lit(color,
                         q16.mul.rnd(value_at(triangles[t].slopes[RED], x, y), w),

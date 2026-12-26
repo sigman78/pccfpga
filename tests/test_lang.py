@@ -204,7 +204,7 @@ def test_shader_parameters():
         ("const A = 3_i32;", "A - 4", "i32", 0xFFFFFFFF),  # the type of the literal
         ("const i32 A = 3;", "A - 4", "i32", 0xFFFFFFFF),
         ("const q16 A = 1.5;", "u32.bits(A)", "u32", 0x18000),
-        ("const bool A = 3 > 2;", "A ? 1 : 2", "u32", 1),
+        ("const bool A = 3 > 2;", "if (A) 1 else 2", "u32", 1),
         ("const B = 2 * A; const A = 4;", "A + B", "u32", 12),  # in any order, like functions
         ("const f16 A = sin(0.25);", "A", "f16", 0x3C00),
         ("const vec2 A = vec2(1.0, 2.0);", "A.y + dot(A, A)", "f16", 0x4700),
@@ -471,20 +471,20 @@ def test_a_product_keeps_its_own_rounding_in_a_sum(name):
         ("vec2 a; a.x = x; return u32(a.y);", "`a.y` has no value yet"),
         ("return u32(x.x);", "only a vector has elements"),
         ("return u32(vec2(x, y));", "`u32` needs a number; take an element"),
-        ("return vec2(x, y) < vec2(y, x) ? 1 : 0;", "compare the elements"),
+        ("return if (vec2(x, y) < vec2(y, x)) 1 else 0;", "compare the elements"),
         ("return u32((vec2(x, y) + vec3(x)).x);", "`+` cannot mix vec2 and vec3"),
         ("return u32((vec2(x, y) & vec2(x)).x);", "`&` needs integers, not vec2"),
         ("return u32(dot(x, y));", "`dot` needs a vector"),
         ("uniform vec2 a = vec2(y, x); return 0;", "`a.y` is uniform, but this value is varying"),
         ("if (1) return 0; return 1;", "a condition must be bool but is a number"),
         ("if (frame) return 0; return 1;", "compare it, such as a != 0"),
-        ("return x < y;", "the result must be u32 but is bool; write a ? 1 : 0"),
+        ("return x < y;", "the result must be u32 but is bool; write if (a) 1 else 0"),
         ("return u32(x + (x < y));", "`+` needs numbers, not bool"),
         ("bool a = true; return u32(a < true);", "`<` needs numbers, not bool"),
-        ("return frame < row ? 1 : 0;", "`<` needs one type on both sides, not u32 and i32"),
-        ("return u32(x < y);", "`u32` needs a number, not bool; write a ? 1 : 0"),
+        ("return if (frame < row) 1 else 0;", "`<` needs one type on both sides, not u32 and i32"),
+        ("return u32(x < y);", "`u32` needs a number, not bool; write if (a) 1 else 0"),
         ("return u32(max(x < y, true));", "`max` needs a number, not bool"),
-        ("return (x < y ? 1 : 0) + (x > y ? 1 : 0);", "nothing here says which type 1 has"),
+        ("return (if (x < y) 1 else 0) + (if (y > x) 1 else 0);", "says which type 1 has"),
         ("break; return 0;", "`break` is not in a loop"),
         ("if (x > y) return 0;", "must end with `return` on every way"),
         ("while (x > y) return 0;", "must end with `return` on every way"),
@@ -594,14 +594,115 @@ def image(body: str, before: str = "") -> list[int]:
         ("%s < 2 || column > 9", lambda n: n < 2 or n > 9),
         ("(column < 5) != (column > 2)", lambda n: (n < 5) != (n > 2)),
         ("(column < 5) == true", lambda n: n < 5),
-        ("%s < 5 ? column > 1 : column > 8", lambda n: n > (1 if n < 5 else 8)),
+        ("if (%s < 5) column > 1 else column > 8", lambda n: n > (1 if n < 5 else 8)),
     ],
 )
 @pytest.mark.parametrize("value", ["column", "f16(column)", "q16(column)"])
 def test_varying_conditions(condition, holds, value):
     condition = condition.replace("%s", value)
-    assert image(f"return ({condition}) ? 1 : 0;") == [int(holds(n)) for n in range(16)]
+    assert image(f"return if ({condition}) 1 else 0;") == [int(holds(n)) for n in range(16)]
     assert image(f"if ({condition}) return 1; return 0;") == [int(holds(n)) for n in range(16)]
+
+
+# `if` and `match` as values ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value, wanted",
+    [
+        ("if (column < 5) 7 else 9", lambda n: 7 if n < 5 else 9),
+        ("1 + (if (column < 5) 7_u32 else 9) * 2", lambda n: 15 if n < 5 else 19),
+        ("match (column) { 3 => 30, 5 => 50, else => 7 }", lambda n: {3: 30, 5: 50}.get(n, 7)),
+        ("match (column) { 3 => 30, 5 => 50, else => 7, }", lambda n: {3: 30, 5: 50}.get(n, 7)),
+        ("match (row) { 0 => 30, 5 => 50, else => 7 }", lambda n: 30),
+        ("match (column) { B => 30, A => 50, else => 7 }", lambda n: {4: 30, 3: 50}.get(n, 7)),
+        ("match (column - 2) { -1 => 3, -2 => 5, else => 7 }", lambda n: {1: 3, 0: 5}.get(n, 7)),
+        # The first one that is true
+        ("match { column < 3 => 1, column < 9 => 2, else => 3 }", lambda n: 1 + (n > 2) + (n > 8)),
+        ("match { column < 9 => 2, column < 3 => 1, else => 3 }", lambda n: 2 + (n > 8)),
+        ("match { else => 4 }", lambda n: 4),
+        ("match (column) { else => 4 }", lambda n: 4),
+        ("match (column < 5) { true => 1, else => 2 }", lambda n: 1 + (n > 4)),
+        ("match (A) { 3 => u32(column), 4 => 9, else => 8 }", lambda n: n),
+        # In each other. The inner one has its own value.
+        (
+            "match (column & 3) { 1 => match (row) { 0 => 5, else => 7 }, 2 => 8, else => 9 }",
+            lambda n: {1: 5, 2: 8}.get(n & 3, 9),
+        ),
+        (
+            "match (match (column & 1) { 0 => 2_i32, else => 3 }) { 2 => 5, 3 => 6, else => 7 }",
+            lambda n: 5 + (n & 1),
+        ),
+        ("if (column < 9) match { row > 3 => 1, else => 2 } else 3", lambda n: 2 + (n > 8)),
+        ("match (column) { 3 => if (row == 0) 1 else 2, else => 3 }", lambda n: 1 if n == 3 else 3),
+        ("u32(match (row) { 3 => vec2(4.0), else => vec2(6.0, 7.0) }.y)", lambda n: 7),
+        ("match (column) { 3 => 1_u32, else => 2 } + 10", lambda n: 11 if n == 3 else 12),
+    ],
+)  # fmt: skip
+def test_if_and_match_give_values(value, wanted):
+    before = "const A = 3; const B = A + 1;\n"
+    assert image(f"return {value};", before) == [wanted(n) for n in range(16)]
+
+
+def test_a_record_from_if_and_match():
+    before = "struct Way { vec2 to; u32 steps; };\nconst Way STAY = { vec2(0.0), 2 };\n"
+    before += "const Way WAYS[] = { { vec2(1.0, 5.0), 3 }, { vec2(3.0, 4.0), 6 } };\n"
+    body = """Way a = match (column) { 1 => WAYS[0], 2 => { vec2(9.0), 4 }, else => STAY };
+        Way b = if (column < 8) { vec2(2.0), if (column < 4) 10 else 20 } else WAYS[1];
+        return u32(a.to.y) + a.steps * 16 + u32(b.to.y) * 256 + b.steps * 4096;"""
+    wanted = []
+    for n in range(16):
+        (y, steps), (z, more) = {1: (5, 3), 2: (9, 4)}.get(n, (0, 2)), (2, 10) if n < 4 else (2, 20)
+        z, more = (z, more) if n < 8 else (4, 6)
+        wanted.append(y + steps * 16 + z * 256 + more * 4096)
+    assert image(body, before) == wanted
+
+
+def test_match_costs_as_much_as_statements():
+    """And its value is found once."""
+    match = "u32 a = match (column * row) { 1 => frame, 2 => 7, else => 9 }; return a;"
+    nested = """i32 n = column * row; u32 b = if (n == 2) 7 else 9;
+        u32 a = if (n == 1) frame else b; return a;"""
+    lengths = [len(shader(body).program(16, 8).instrs) for body in (match, nested)]
+    assert lengths[0] == lengths[1]
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ("return x > y ? 1 : 0;", "there is no `a ? b : c`; write `if (a) b else c`, or `match`"),
+        ("return u32(x > y ? 1.0 : x);", "there is no `a ? b : c`"),
+        ("return if (x > y) 1;", "an `if` that gives a value needs an `else`"),
+        ("return u32(if (x > y) x);", "expected `else` but found `)`"),
+        ("return if (x > y) 1 else if (x > 0.0) 2 else 3;", "directly inside of another"),
+        ("return if (x > y) if (x > 0.0) 2 else 3 else 1;", "directly inside of another"),
+        ("return if (x > y) 1 else (if (x > 0.0) 2 else 3);", "directly inside of another"),
+        ("return 1 + if (x > y) 1 else 2;", "that is only a part of a value in ( )"),
+        ("return if (x) 1 else 2;", "a condition must be bool but is f16"),
+        ("return if (x > y) frame else row;", "`if` needs one type on both sides, not u32 and i32"),
+        ("return match (row) { 1 => 2 };", "`match` needs `else => ...` at its end"),
+        ("return match (row) { };", "`match` needs `else => ...` at its end"),
+        ("return match (row) { else => 2, 1 => 3 };", "because `else` is the last case"),
+        ("return match (row) { 1 => 2 2 => 3, else => 4 };", "expected `,` but found `2`"),
+        ("return match (row) { 1: 2, else => 4 };", "expected `=>` but found `:`"),
+        ("return match (row) { row > 1 => 2, else => 4 };", "for conditions, use `match { ... }`"),
+        ("return match { 1 => 2, else => 4 };", "a condition must be bool but is a number"),
+        ("return match (row) { 1 => 2, 2 => 3, 1 => 4, else => 5 };", "already is a case for 1"),
+        ("const i32 A = 1; return match (row) { x => 2, else => 5 };", "not i32 and f16"),
+        ("return match (row) { 1 => frame, else => row };", "`match` needs one type on both sides"),
+        ("return match (vec2(x, y)) { vec2(x) => 1, else => 2 };", "compare the elements"),
+        ("match (row) { 1 => 2, else => 3 }; return 0;", "`match` only gives a value"),
+        ("match { x > y => 2, else => 3 }; return 0;", "`match` only gives a value"),
+        ("u32 match = 1; return match;", "expected a name but found `match`"),
+    ],
+)  # fmt: skip
+def test_mistakes_in_if_and_match(body, message):
+    assert message in error(body)
+
+
+def test_two_constants_with_the_same_number_are_one_case():
+    body = "return match (row) { A => 1, B => 2, else => 3 };"
+    assert "already is a case for 4" in error(body, "const A = 4; const B = 2 * 2;\n")
 
 
 NUMBERS = {
@@ -619,13 +720,13 @@ def test_uniform_conditions(type_):
         "a < b && b != c",
         "a < b || !(a == c)",
         "(a < b) != (a < c)",
-        "a < b ? b < c : c < b",
+        "if (a < b) b < c else c < b",
     )
     body = "u32 bits = 0;"
     for name, bits in (("a", "p"), ("b", "q"), ("c", "3_i32")):
         body += f" {type_} {name} = {type_}.bits({bits});"
     for n, form in enumerate(forms):
-        body += f" if ({form}) bits |= {1 << n}; bits |= ({form}) ? {1 << 16 + n} : 0;"
+        body += f" if ({form}) bits |= {1 << n}; bits |= if ({form}) {1 << 16 + n} else 0;"
     text = "param u32 p = %d; param u32 q = %d; pixel u32 test(f16 x, f16 y) { BODY return bits; }"
     text = text.replace("BODY", body)
     for a in NUMBERS[type_]:
@@ -785,8 +886,10 @@ def test_values_that_swap_in_a_loop():
 
 
 def test_a_choice_between_constants_gets_its_type_from_its_context():
-    assert image("return u32.bits(x > 0.0 ? 1.5_f16 : 2.0);") == [0x4000] * 8 + [0x3E00] * 8
-    assert image("return u32.bits(q16(1.0_f16 * (x > 0.0 ? 3 : -(y > 9.0 ? 1 : 2))));") == [
+    assert image("return u32.bits(if (x > 0.0) 1.5_f16 else 2.0);") == [0x4000] * 8 + [0x3E00] * 8
+    assert image(
+        "return u32.bits(q16(1_f16 * (if (x > 0.0) 3 else -(if (y > 9.0) 1 else 2))));"
+    ) == [
         *[-2 << 16 & 0xFFFFFFFF] * 8,
         *[3 << 16] * 8,
     ]
@@ -813,7 +916,7 @@ def test_a_uniform_condition_for_single_lanes():
             if (a && column > 3) r++;
             a = frame == i + 1;
         }
-        return a || column > 9 ? r + 1 : 0;"""
+        return if (a || column > 9) r + 1 else 0;"""
     assert image(body) == [0] * 10 + [1] * 6
 
 
@@ -823,7 +926,7 @@ def test_more_conditions_than_predicates():
     body += " ".join(f"bool c{n} = column > {n};" for n in range(8))
     body += "u32 r = 0; for (u32 i in 0..<2) {"
     body += " ".join(f"if (b{n}) r += {1 << n}; b{n} = !b{n};" for n in range(4))
-    body += " ".join(f"r += c{n} ? 16 : 0;" for n in range(8)) + "} return r;"
+    body += " ".join(f"r += if (c{n}) 16 else 0;" for n in range(8)) + "} return r;"
     assert image(body) == [15 + 32 * min(n, 8) for n in range(16)]
 
 
@@ -847,7 +950,7 @@ def test_more_conditions_than_predicates():
         ("normalize(vec2(0.0, -3.0)).y", -1),
         ("max(v, 2.5).x", 2.5),
         ("mix(v, w, 0.5).y", 3.5),
-        ("(v.x > 0.0 ? v : w).y", 2),
+        ("(if (v.x > 0.0) v else w).y", 2),
         ("vec4(v.yz, 7.0, 8.0).w", 8),
         ("vec4(9.0).z", 9),
         ("turned(v).x", 3),
@@ -1130,12 +1233,24 @@ class RandomFlow(Random):
         self.count += 1
         return f"v{self.count}"
 
+    def choice(self, a: str, b: str) -> str:
+        """`if` or `match`. Neither side of an `if` can be another one."""
+        rng, test = self.rng, self.condition(0)
+        kind = "match" if "(if" in (a[:3], b[:3]) else rng.choice(["if", "if", "match", "value"])
+        if kind == "if":
+            return f"(if ({test}) {a} else {b})"
+        if kind == "match":
+            return f"match {{ {test} => {a}, {self.condition(0)} => {b}, else => {a} }}"
+        value = rng.choice(["column & 3", "row & 3", "i32(p & 3)"])
+        numbers = rng.sample(range(5), 2)
+        return f"match ({value}) {{ {numbers[0]} => {a}, {numbers[1]} => {b}, else => {b} }}"
+
     def condition(self, depth: int = 1) -> str:
         rng = self.rng
         if depth and rng.random() < 0.4:
             a, b = self.condition(depth - 1), self.condition(depth - 1)
             forms = [f"({a} && {b})", f"({a} || {b})", f"!{a}", f"({a} != {b})", f"({a} == {b})"]
-            return rng.choice([*forms, f"({self.condition(0)} ? {a} : {b})"])
+            return rng.choice([*forms, self.choice(a, b)])
         if self.bools and rng.random() < 0.3:
             return rng.choice(self.bools)
         if rng.random() < 0.6:  # often true for some lanes only, or for some rows only
@@ -1148,7 +1263,7 @@ class RandomFlow(Random):
     def value(self, type_: str, depth: int) -> str:
         if depth and self.rng.random() < 0.1:
             a, b = self.value(type_, depth - 1), self.value(type_, depth - 1)
-            return f"({self.condition(0)} ? {a} : {b})"
+            return self.choice(a, b)
         return super().value(type_, depth)
 
     def block(self, depth: int, loops: int, inner: bool = True) -> str:
@@ -1256,7 +1371,7 @@ class RandomVectors(RandomFlow):
                 "{a} + {b}", "{a} - {b}", "{a} * {b} + {c}", "{a} * {k} + {b}", "max({a}, {b})",
                 "min({a}, {k})", "{b} - {a} * {k}",
                 "{a} * {b} - {c}", "{c} - {a} * ({k} * {b})",
-                "({test} ? {a} : {b})", "cos({a})", "{bits}",
+                "(if ({test}) {a} else {b})", "cos({a})", "{bits}",
                 "f16(i32({a}))", "{a} * {b}", "f16.bits(u32.bits({a}))",
             ]
         )  # fmt: skip
