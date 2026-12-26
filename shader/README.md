@@ -131,6 +131,33 @@ an image when the light is done. What made that possible:
 more loads miss the cache. The light takes 4 and 16 times as long to settle. With 64 × 64 points it is then as bright as with 32 × 32. So both
 scenes keep 32 × 32.
 
+[`scenes/island.pcc`](../programs/scenes/island.pcc) is an island with a castle, in 1,007 words. The sun, the sky and the moon light it
+through *spherical harmonics*, which are waves on a sphere: any light from far away is roughly a sum of the first 16 of them.
+
+- **The first 68 images, or 1.5 s, look around.** The scene makes a map of 128 × 128 heights, and looks from every point in 32 directions
+  of the compass, at 8 heights each. It keeps 16 numbers for each point: how much light the point gets from each harmonic, after what the
+  land hides. The first 8 images show only sky and sea, so
+  `just run island` needs `--images 10` to show land. The full light needs 68, which is quicker on the board.
+- **Then light costs 16 products for each point,** wherever the sun is, and soft shadows are part of them. Each image does this for half of
+  the map. The shadows are always soft, because 16 harmonics cannot hold a sharp edge.
+- **A thread draws a whole column,** from near to far. Each step along the map serves all pixels of the column that it reaches.
+- **The light is there twice,** as in `cornell`: one copy is made while the other is seen.
+
+[`scenes/lanterns.pcc`](../programs/scenes/lanterns.pcc) is a dark hall with 64 moving lamps, in 998 words. If every pixel looked at every
+lamp, an image would take 14 million cycles. It takes 1.1 million, because lamps are first sorted into tiles, which is called *forward+*:
+
+- **A tile is a warp.** It has 16 × 30 pixels, and its lists are in `LDS`, in less than 2 KB, so that all 8 warps fit. So one kernel makes the lists and draws with them, and nothing
+  is a frame late. The 8 threads test 8 pillars, balls or lamps at a time, and `atomic_add` gives each its place in a list.
+- **There are two lists of lights:** one for the floor or the ceiling, and one for pillars and balls. On average they have 6 and 4 lamps.
+- **A mask of depths** keeps lamps out that are in the empty space between a near pillar and a far one. The tile sets a bit for each unit
+  of depth where it has a surface, and a lamp must reach one of these.
+- **The lists lose nothing:** `tests/test_lanterns.py` puts all lamps into all lists, and the image is the same on every bit.
+- **Work is shared where one cannot see it.** Lamps light 2 × 2 pixels at once, and pillars meet each column of the tile only once. Edges, the
+  pattern of the stone and the lamps themselves are exact in every pixel.
+- **The horizon is between two tiles,** so none has both the floor and the ceiling.
+
+While FIRE2 or a direction button of the board is held, colors show how many lights each tile has: blue for none, green for 10, and red for 20 and more.
+
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.
@@ -155,6 +182,8 @@ one. `blobs` and `lattice` by hand became shorter after they were measured with 
 | `ball_smooth` | 59.5 | 897,000 to 1,038,000 | 77 | - | - | `ball` without jagged edges (2026-12-26) |
 | `cornell`, a scene | 59.6 | 423,000 to 1,297,000 | 61 | - | - | The Cornell box. The slowest images are those of the first 9 s, while its light changes (2026-12-26) |
 | `cornell_glass`, a scene | 57.3 | 650,000 to 1,592,000 | 50 | - | - | The same with a ball of glass, over 30 s. 59.4 images per second after the first 10 s (2026-12-26) |
+| `island`, a scene | 59.3 | 613,000 to 1,823,000 | 43 | - | - | An island lit by spherical harmonics, over 61 s. After the first 1.5 s an image takes 885,000 to 1,116,000 cycles (2026-12-26) |
+| `lanterns`, a scene | 59.5 | 1,011,000 to 1,312,000 | 61 | - | - | A dark hall with 64 moving lamps, sorted into tiles, over 70 s (2026-12-26) |
 | `storm` | 55.1 | 1,452,000 to 1,454,000 | 55 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
 | `lagoon` | 49.1 | 1,626,000 to 1,628,000 | 49 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
 | `cistern2`, a scene | 41.1 | 1,619,000 to 2,287,000 | 35 | - | - | The same flight with better rays for half of the pixels. Over a whole round of 25.6 s |

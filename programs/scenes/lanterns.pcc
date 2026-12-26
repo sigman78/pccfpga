@@ -1,0 +1,389 @@
+// A dark hall with 64 moving lamps, each of which costs time only in the tiles that it reaches (forward+)
+//
+// No pixel has the time to look at all lamps. So the image is cut into tiles of 16 x 30 pixels, one for each warp, and
+// a warp first finds out what matters in its tile. Its 8 threads share this work:
+//
+//   1. Which pillars and balls can be seen in the tile? They go into lists.
+//   2. How far away is the floor or the ceiling here, and how far are the pillars and balls?
+//   3. Which lamps reach the one, and which the other? That makes two lists of lights.
+//   4. Which lamps, and which of their mirror images in the floor, can be seen themselves?
+//
+// Then it draws its pixels with these lists only, 16 at a time, so that each lamp is read once for all of them. The
+// lists lose nothing: with all lamps in all of them, the image is the same and takes 12 times as long.
+// While FIRE2 or a direction button of the board is held, colors show how many lights each tile has, from blue for none
+// to red for 20.
+const WIDTH = 320;
+const HEIGHT = 240;
+const BLOCK_X = 2;
+const BLOCK_Y = 30;
+
+const LAMPS = 64;
+const PILLARS = 32;
+const BALLS = 16;
+// What the lists can hold. With 2048 bytes of LDS at most, all 8 warps of a core can run at once.
+const MOST_BALLS = 8;
+const MOST_PILLARS = 8;
+const MOST_GLOWS = 22;
+
+// All places are seen from the eye: x to the right, y up and z ahead.
+const SPREAD = 1.1 / HEIGHT;    // of the rays, for each pixel
+const HORIZON = 89.5;           // its row, between two tiles
+const FLOOR = -0.55;
+const CEILING = 1.25;
+const FAR = 15.0;
+const REACH = 1.3;              // of a lamp
+const APART = 2.4;              // pillars along the hall
+const PILLAR = 0.26;            // its radius
+const BALL = 0.20;
+
+struct Pillar { f16 x; f16 z; };
+struct Ball { f16 x; f16 y; f16 z; };
+struct Light { f16 x; f16 y; f16 z; f16 r; f16 g; f16 b; };
+// A lamp on the screen, or its mirror image, where z is 0. `size` and `high` are 1 / its width and height.
+struct Glow { f16 x; f16 y; f16 z; f16 size; f16 r; f16 g; f16 b; f16 high; };
+struct Eye { f16 x; q16 z; f16 c; f16 s; };
+struct Lamp { vec3 at; vec3 color; };
+struct Range { vec2 low; vec2 high; };  // of y and z, or of the rays of a tile in x and y
+struct Hit { f16 t; vec3 normal; };  // The normal is as long as the radius.
+
+vec3 seen_from(Eye eye, f16 x, f16 y, f16 ahead) {
+    x -= eye.x;
+    return vec3(x * eye.c - ahead * eye.s, y, x * eye.s + ahead * eye.c);
+}
+
+// Things that come again and again along the hall
+f16 ahead_of(Eye eye, q16 z) { return f16(fract((z - eye.z) * (1.0 / 16.0))) * 16.0 - 1.2; }
+
+f16 even(i32 n, q24 step) { return f16(fract(q24.bits(n * i32.bits(step)))); }
+
+Lamp lamp_at(i32 n, Eye eye, q16 time) {
+    f16 a = even(n, 0.618034);
+    f16 b = even(n, 0.754878);
+    f16 lane = f16(i32(even(n, 0.333334) * 3.0) - 1) * 2.7;
+    f16 x = lane + sin(f16(fract(time * 0.07 + q16(a)))) * 0.85;
+    f16 y = sin(f16(fract(time * 0.11 + q16(b)))) * 0.5 + 0.2;
+    // Each one stays around its own place in the hall, so they never crowd together.
+    f16 ahead = ahead_of(eye, q16(n) * 0.25 + q16(sin(f16(fract(time * 0.05 + q16(b) * 5.0)))) * 1.2);
+    f16 power = min(min(FAR - 0.5 - ahead, ahead + 1.2), 1.0);
+    vec3 hue = vec3(abs(b * 6.0 - 3.0) - 1.0, 2.0 - abs(b * 6.0 - 2.0), 2.0 - abs(b * 6.0 - 4.0));
+    return { seen_from(eye, x, y, ahead), (clamp(hue, 0.0, 1.0) * 0.9 + 0.1) * power };
+}
+
+// Can a ball around this place be seen between these rays?
+bool between(f16 a, f16 z, f16 radius, f16 low, f16 high) {
+    return a - low * z > radius * -1.25 && a - high * z < radius * 1.25;
+}
+
+f16 outside(f16 a, f16 low, f16 high) { return max(max(low - a, a - high), 0.0); }
+
+void list_light(shared Light lights[], shared u32 count[], i32 which, Lamp lamp, Range range) {
+    f16 y = outside(lamp.at.y, range.low.x, range.high.x);
+    f16 z = outside(lamp.at.z, range.low.y, range.high.y);
+    if (y * y + z * z < REACH * REACH * 1.05) {
+        i32 n = i32(atomic_add(count[which], 1));
+        lights[n].x = lamp.at.x;
+        lights[n].y = lamp.at.y;
+        lights[n].z = lamp.at.z;
+        lights[n].r = lamp.color.r;
+        lights[n].g = lamp.color.g;
+        lights[n].b = lamp.color.b;
+    }
+}
+
+void list_glow(shared Glow glows[], shared u32 count[], Lamp lamp, f16 y, f16 tall, Range tile) {
+    f16 closer = rcp(max(lamp.at.z, 0.1));
+    f16 size = closer * 0.2;
+    f16 sx = lamp.at.x * closer;
+    f16 sy = y * closer;
+    if (lamp.at.z > 0.2 && outside(sx, tile.low.x, tile.high.x) < size
+        && outside(sy, tile.low.y, tile.high.y) * tall < size) {
+        i32 n = i32(atomic_add(count[3], 1));
+        if (n < MOST_GLOWS) {
+            f16 fog = 1.0 - lamp.at.z * (1.0 / FAR);
+            glows[n].x = sx;
+            glows[n].y = sy;
+            glows[n].z = if (tall < 1.0) 0.0 else lamp.at.z;
+            glows[n].size = rcp(size);
+            glows[n].high = rcp(size) * tall;
+            glows[n].r = lamp.color.r * fog;
+            glows[n].g = lamp.color.g * fog;
+            glows[n].b = lamp.color.b * fog;
+        }
+    }
+}
+
+// How far away the floor or the ceiling is in a row
+f16 plane_at(f16 y) { return min(rcp(max(max(y * (1.0 / CEILING), y * (1.0 / FLOOR)), 0.01)), FAR); }
+
+// Where a ray meets a pillar or a ball, if it is closer than what it has met before. All numbers are measured from the
+// middle of the thing, because f16 is too coarse for the usual formula. For a pillar, y and qy are 0.
+Hit meet(Hit hit, f16 x, f16 y, vec2 q, f16 z, f16 radius, f16 yy) {
+    if (abs(q.x) < radius * 1.25) {
+        f16 inverse = rcp(x * x + yy);
+        f16 e = (q.x * x + q.y * y) * inverse;
+        f16 ox = x * e - q.x;
+        f16 oy = y * e - q.y;
+        f16 inside = radius * radius - (ox * ox + oy * oy + e * e);
+        f16 back = sqrt(max(inside, 0.0) * inverse);
+        f16 t = z + e - back;
+        if (inside > 0.0 && t < hit.t) {
+            hit.t = t;
+            hit.normal = vec3(ox - x * back, oy - y * back, e - back);
+        }
+    }
+    return hit;
+}
+
+// The light of one lamp on a point of the floor or the ceiling. Only x differs within a row.
+f16 on_plane(f16 x, f16 lamp_x, f16 rest) {
+    f16 dx = lamp_x - x;
+    f16 square = dx * dx + rest;
+    f16 near = max(square * (-1.0 / REACH / REACH) + 1.0, 0.0);
+    return near * near * rsq(square);
+}
+
+f16 on_thing(vec3 at, vec3 normal, vec3 lamp) {
+    vec3 to = lamp - at;
+    f16 square = dot(to, to);
+    f16 facing = dot(to, normal);  // A little light also comes around the thing.
+    f16 near = max(square * (-1.0 / REACH / REACH) + 1.0, 0.0);
+    return near * near * rsq(square) * max(facing * 2.4, facing * -0.4);
+}
+
+f16 glow_at(f16 x, f16 glow_x, f16 size, f16 dy) {
+    f16 dx = (x - glow_x) * size;
+    f16 g = max(1.0 - (dx * dx + dy), 0.0);
+    g = g * g;
+    f16 h = g * g;
+    h = h * h;
+    return h * h * 3.0 + g * 0.25;
+}
+
+// A film curve with the curve of the display
+f16 film(f16 a) { return a * rcp(a * 0.981 + 0.125); }
+
+kernel void lanterns(global u32 image[], u32 frame, q16 time, u32 buttons) {
+    shared Pillar pillars[MOST_PILLARS];
+    shared Ball balls[MOST_BALLS];
+    shared Light plane_lights[LAMPS];
+    shared Light thing_lights[LAMPS];
+    shared Glow glows[MOST_GLOWS];
+    shared f16 ends[8, 2];
+    shared u32 count[8];  // balls, lights of the plane, lights of the things, glows, pillars
+    count[thread_x] = 0;
+    barrier();
+
+    f16 turn = sin(f16(fract(time * 0.031))) * 0.06;
+    q16 along = time * 0.6;
+    Eye eye = { sin(f16(fract(time * 0.023))) * 0.25, along, cos(turn), sin(turn) };
+
+    i32 left = workgroup_x * (8 * BLOCK_X);
+    i32 top = workgroup_y * BLOCK_Y;
+    f16 x_low = (f16(left) - 159.5) * SPREAD;
+    f16 y_high = (HORIZON - f16(top)) * SPREAD;
+    Range tile = { vec2(x_low, y_high - (BLOCK_Y - 1) * SPREAD),
+                   vec2(x_low + (8 * BLOCK_X - 1) * SPREAD, y_high) };
+    vec2 x = vec2(0.0, SPREAD) + (f16(column * BLOCK_X) - 159.5) * SPREAD;  // Each thread draws 2 pixels at a time.
+
+    // 1. The pillars and the balls that can be seen
+    f16 part = f16(fract(along * (1.0 / APART)));
+    for (row in 0..<PILLARS / 8) {
+        vec3 at = seen_from(eye, f16(row) * 2.4 - 3.6, 0.0, (f16(thread_x) - part) * APART);
+        if (at.z > -0.2 && between(at.x, at.z, PILLAR, tile.low.x, tile.high.x)) {
+            i32 to = i32(atomic_add(count[4], 1));
+            if (to < MOST_PILLARS) {
+                pillars[to].x = at.x;
+                pillars[to].z = at.z;
+            }
+        }
+    }
+    for (i in 0..<BALLS / 8) {
+        i32 n = i * 8 + thread_x;
+        f16 a = even(n, 0.618034);
+        f16 jump = sin(f16(fract(time * 0.21 + q16(a) * 3.0)) * 0.5);
+        f16 lane = f16(n & 3) * 1.3 - 1.95;
+        f16 side = lane + even(n, 0.754878) * 0.2 - 0.1;
+        vec3 at = seen_from(eye, side, FLOOR + BALL + jump * 0.6, ahead_of(eye, q16(n)));
+        if (at.z > 0.5 && between(at.x, at.z, BALL, tile.low.x, tile.high.x)
+            && between(at.y, at.z, BALL, tile.low.y, tile.high.y)) {
+            i32 to = i32(atomic_add(count[0], 1));
+            if (to < MOST_BALLS) {
+                balls[to].x = at.x;
+                balls[to].y = at.y;
+                balls[to].z = at.z;
+            }
+        }
+    }
+    barrier();
+    i32 all_balls = min(i32(count[0]), MOST_BALLS);
+
+    // A pillar is the same in all rows. So each ray meets it only once for the tile.
+    Hit start = { FAR, vec3(0.0) };
+    Hit p0 = start;
+    Hit p1 = start;
+    for (n in 0..<min(i32(count[4]), MOST_PILLARS)) {
+        f16 z = pillars[n].z;
+        p0 = meet(p0, x.x, 0.0, vec2(pillars[n].x - x.x * z, 0.0), z, PILLAR, 1.0);
+        p1 = meet(p1, x.y, 0.0, vec2(pillars[n].x - x.y * z, 0.0), z, PILLAR, 1.0);
+    }
+    ends[thread_x, 0] = p0.t;
+    ends[thread_x, 1] = p1.t;
+    barrier();
+
+    // 2. How far the floor or the ceiling reaches in this tile, and how far the things
+    f16 z0 = plane_at(tile.low.y);
+    f16 z1 = plane_at(tile.high.y);
+    f16 z_low = min(z0, z1);
+    f16 z_high = max(z0, z1);
+    f16 y0 = tile.low.y * z0;
+    f16 y1 = tile.high.y * z1;
+    Range plane = { vec2(min(y0, y1), z_low), vec2(max(y0, y1), z_high) };
+    f16 near = FAR;
+    f16 far = 0.0;
+    // One bit for each unit of depth where a pillar or a ball is. So a lamp between two of them does not count.
+    u32 seen = 0;
+    for (n in 0..<16) {
+        f16 z = ends[0, n];
+        if (z < z_high) {
+            near = min(near, z);
+            far = max(far, z);
+            seen |= 8_u32 << i32(z);
+        }
+    }
+    for (n in 0..<all_balls) {
+        f16 z = balls[n].z;
+        near = min(near, z - BALL);
+        f16 back = z + BALL * 0.6;  // From the side, one sees a little more than the front half.
+        far = max(far, back);
+        seen |= 8_u32 << i32(back) | 8_u32 << i32(z - BALL);
+    }
+    Range round = { vec2(max(min(tile.low.y * near, tile.low.y * far), FLOOR), near),
+                    vec2(min(max(tile.high.y * near, tile.high.y * far), CEILING), far) };
+
+    // 3. and 4. The lamps. The barriers keep the lists in one order, however the threads run. Sums of f16 depend on it.
+    for (i in 0..<LAMPS / 8) {
+        Lamp lamp = lamp_at(i * 8 + thread_x, eye, time);
+        if (between(lamp.at.x, lamp.at.z, REACH, tile.low.x, tile.high.x)) {
+            list_light(plane_lights, count, 1, lamp, plane);
+            u32 reached = 15_u32 << i32(lamp.at.z + REACH);
+            if ((seen & reached) != 0) list_light(thing_lights, count, 2, lamp, round);
+        }
+        list_glow(glows, count, lamp, lamp.at.y, 1.0, tile);
+        barrier();
+        if (tile.low.y < 0.0) list_glow(glows, count, lamp, 2.0 * FLOOR - lamp.at.y, 0.3, tile);
+        barrier();
+    }
+    i32 all_plane = i32(count[1]);
+    i32 all_round = i32(count[2]);
+    i32 all_glows = min(i32(count[3]), MOST_GLOWS);
+
+    vec3 plane_light = vec3(0.0);
+    vec3 thing_light = vec3(0.0);
+    bool was_plane = false;
+    bool was_thing = false;
+    for (j in 0..<BLOCK_Y) {
+        f16 y = y_high - f16(j) * SPREAD;
+        f16 t = plane_at(y);
+        Hit h0 = p0;
+        Hit h1 = p1;
+        for (n in 0..<all_balls) {
+            f16 z = balls[n].z;
+            f16 qy = balls[n].y - y * z;
+            if (abs(qy) < BALL * 1.25) {
+                f16 yy = y * y + 1.0;
+                h0 = meet(h0, x.x, y, vec2(balls[n].x - x.x * z, qy), z, BALL, yy);
+                h1 = meet(h1, x.y, y, vec2(balls[n].x - x.y * z, qy), z, BALL, yy);
+            }
+        }
+        bool thing0 = h0.t < t;
+        bool thing1 = h1.t < t;
+        vec3 light0 = vec3(0.0);
+        vec3 light1 = vec3(0.0);
+        vec2 shine = vec2(0.0);
+        bool again = (j & 1) == 0;  // Light changes slowly. So 2 x 2 pixels of a surface share it.
+
+        // The floor and the ceiling
+        bool is_plane = !(thing0 && thing1);
+        if (is_plane) {
+            vec2 px = x * t;
+            if (again || !was_plane) {
+                plane_light = vec3(0.0);
+                f16 middle = px.x + t * (SPREAD * 0.5);
+                for (n in 0..<all_plane) {
+                    f16 up = abs(plane_lights[n].y - y * t);
+                    f16 dz = plane_lights[n].z - t;
+                    f16 rest = up * up + dz * dz;
+                    if (rest < REACH * REACH) {
+                        f16 k = on_plane(middle, plane_lights[n].x, rest);
+                        plane_light += k * (vec3(plane_lights[n].r, plane_lights[n].g, plane_lights[n].b) * up);
+                    }
+                }
+            }
+            // Its pattern: squares of two kinds of stone. Far away, they become one.
+            f16 sharp = 800.0 * rcp(t * t);
+            vec2 u = fract((px * eye.c + (t * eye.s + eye.x)) * 1.25) - 0.5;
+            vec2 v = fract(px * (eye.s * -1.25) + (t * eye.c * 1.25 + f16(fract(along * 1.25)))) - 0.5;
+            vec2 stone = clamp(u * v * sharp, -1.0, 1.0) * max(0.45 - t * 0.04, 0.0) + 0.55;
+            light0 = plane_light * stone.x;
+            light1 = plane_light * stone.y;
+            if (y < 0.0) shine = 0.75 - stone * 0.5;
+        }
+        // Pillars and balls
+        bool is_thing = thing0 || thing1;
+        if (is_thing) {
+            if (again || !was_thing) {
+                Hit h = if (thing0) h0 else h1;
+                vec3 at = vec3(x.x * h.t, y * h.t, h.t);
+                thing_light = vec3(0.0);
+                for (n in 0..<all_round) {
+                    f16 k = on_thing(at, h.normal, vec3(thing_lights[n].x, thing_lights[n].y, thing_lights[n].z));
+                    thing_light += k * vec3(thing_lights[n].r, thing_lights[n].g, thing_lights[n].b);
+                }
+            }
+            if (thing0) { light0 = thing_light; shine.x = 0.0; }
+            if (thing1) { light1 = thing_light; shine.y = 0.0; }
+        }
+        was_plane = is_plane;
+        was_thing = is_thing;
+        vec2 depth = vec2(min(h0.t, t), min(h1.t, t));
+        vec2 red = vec2(light0.r, light1.r);
+        vec2 green = vec2(light0.g, light1.g);
+        vec2 blue = vec2(light0.b, light1.b);
+
+        // Fog, and a little light from nowhere
+        vec2 fog = 1.0 - depth * (1.0 / FAR);
+        red = red * fog + 0.004;
+        green = green * fog + 0.004;
+        blue = blue * fog + 0.008;
+
+        // The lamps themselves, and how the floor mirrors them
+        for (n in 0..<all_glows) {
+            f16 dy = (y - glows[n].y) * glows[n].high;
+            dy = dy * dy;
+            if (dy < 1.0) {
+                f16 size = glows[n].size;
+                f16 z = glows[n].z;
+                f16 gx = glows[n].x;
+                vec2 g = vec2(glow_at(x.x, gx, size, dy), glow_at(x.y, gx, size, dy));
+                if (z == 0.0) {
+                    g = g * shine;
+                } else {
+                    g = vec2(if (z < depth.x) g.x else 0.0, if (z < depth.y) g.y else 0.0);
+                }
+                red += g * glows[n].r;
+                green += g * glows[n].g;
+                blue += g * glows[n].b;
+            }
+        }
+        if (buttons != 0) {
+            // From blue for no light to red for 20 and more
+            f16 heat = min(f16(all_plane + all_round) * 0.05, 1.0);
+            red = red * 0.5 + heat * heat * 0.4;
+            green = green * 0.5 + (heat - heat * heat) * 0.6;
+            blue = blue * 0.5 + (1.0 - heat) * 0.1;
+        }
+        i32 at = (top + j) * WIDTH + column * BLOCK_X;
+        image[at] = rgb8(film(red.x), film(green.x), film(blue.x));
+        image[at + 1] = rgb8(film(red.y), film(green.y), film(blue.y));
+    }
+}
