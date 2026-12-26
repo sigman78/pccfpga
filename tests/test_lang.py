@@ -9,6 +9,7 @@ from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from lang import emit, machine, registers
@@ -87,6 +88,22 @@ def test_shaders_equal_those_written_by_hand(path, frame, at):
         assert pixels == by_hand
     assert counters.instructions <= counters_by_hand.instructions * 1.1
     assert compiled.about
+
+
+def test_ball_smooth_is_like_many_rays():
+    """Its image is close to `ball` with 16 rays for each pixel, and `ball` with one ray is not."""
+    width, height, rays = 80, 56, 4
+    folder = ROOT / "programs/shaders"
+
+    def drawn(name: str, scale: int) -> np.ndarray:
+        shader = CompiledShader.load(folder / f"{name}.pcc")
+        pixels, _ = simulate(shader, width * scale, height * scale, 0, 3 * SECOND)
+        channels = np.array(pixels, np.uint32).view(np.uint8).reshape(-1, width * scale, 4)
+        return channels[:, :, :3].astype(float)
+
+    many = drawn("ball", rays).reshape(height, rays, width, rays, 3).mean((1, 3))
+    smooth, jagged = (((drawn(n, 1) - many) ** 2).mean() for n in ("ball_smooth", "ball"))
+    assert smooth < 0.1 * jagged
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)

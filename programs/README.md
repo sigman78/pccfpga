@@ -72,6 +72,7 @@ names, because the compiler does not change them.
 | `julia` | Shader | yes | yes | A Julia set that changes |
 | `ball` | Shader | yes | yes | A mirror ball that jumps on a floor of squares |
 | `lattice` | Shader | yes | yes | A flight through endless balls |
+| `ball_smooth` | Shader | | yes | `ball` without jagged edges, from formulas and not from more rays |
 | `lagoon` | Shader | | yes | Gentle waves over dunes of sand |
 | `storm` | Shader | | yes | Waves that break into foam |
 | `cistern` | Scene | | yes | A flight through a drowned hall |

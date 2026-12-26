@@ -115,6 +115,10 @@ one. `blobs` and `lattice` by hand became shorter after they were measured with 
 | `cistern2`, a scene | 41.1 | 1,619,000 to 2,287,000 | 35 | - | - | The same flight with better rays for half of the pixels. Over a whole round of 25.6 s |
 | `cistern`, a scene | 38.5 | 1,855,000 to 2,401,000 | 33 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
 
+`ball_smooth` is not in the table, because it did not run on the board yet. It draws `ball` without jagged edges. In simulation, two
+cores at 80 MHz take 899,000 to 993,000 cycles for an image, so 80 images per second would be possible, and the display shows them all. Against an
+image with 256 rays for each pixel it has 42.6 to 45.0 dB. `ball` has 25.7 to 28.2 dB, and 25 rays for each pixel give 42.0 to 43.5 dB.
+
 `storm` and `lagoon` exist only in the kernel language. They share
 [`parts/sea.pcc`](../programs/shaders/parts/sea.pcc). Their pixels have no `if`, so every image takes about the same time. They were not measured
 with one core, and neither were the scenes.

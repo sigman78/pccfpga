@@ -1,0 +1,176 @@
+// The mirror ball of `ball.pcc` without jagged edges: one ray for each pixel, and formulas for the rest.
+//
+// Each pixel knows its footprint: how far the point that its ray hits moves from one pixel to the next.
+// Squares, shadow, horizon and outline are averaged over the footprint by a formula. Far squares become
+// an even brown, as they would with endlessly many rays. Only where the footprint is long and thin, one
+// formula is not enough. There, four parts of it are added: of a far row, and in the mirror.
+//
+// The scene is that of `ball.pcc`, which explains the geometry. The outline and the squares of the
+// floor are computed in fixed-point, because errors of f16 would be a good part of a pixel.
+
+#include <reciprocal.pcc>
+
+const vec3 TO_LIGHT = vec3(-0.48, 0.74, -0.47);
+const HORIZON = -0.03;  // rays that go down more than this hit the floor
+const MIDDLE = 0.675;   // the mean light of the squares of the floor
+const CONTRAST = 0.275;  // and how far they are from it
+const SHADOW = 0.35;    // what is left of their light in the shadow
+const MIRROR = 0.7;     // and in the ball
+const FAR = -0.2;        // rows above this are cut into parts
+// The middles of four parts of the footprint in the mirror
+const vec2 CORNERS[] = { vec2(-0.25, -0.25), vec2(0.25, -0.25), vec2(-0.25, 0.25), vec2(0.25, 0.25) };
+const PIXEL = 1.0 / height;
+const OUTLINE = 5.0 * PIXEL;  // `root` changes by less than this in half a pixel
+const i32 HALF_PIXEL = floor(8388608 / height);  // in q24
+// Where the middles of the parts of a far row are, from the middle of the row. Also in q24
+const i32 PARTS[] = {
+    floor(-0.375 * 16777216 / height), floor(-0.125 * 16777216 / height),
+    floor(0.125 * 16777216 / height), floor(0.375 * 16777216 / height),
+};
+
+// From -1 to 1: the mean of a wave with squares of length 1, over a part with this width.
+// `to_edge` is the way to the next edge, and negative in every other square.
+f16 mean_of_squares(f16 to_edge, f16 width) {
+    return clamp(to_edge * 2.0 * rcp(width), -1.0, 1.0) * clamp(2.0 - width, 0.0, 1.0);
+}
+
+// The same for a place in f16
+f16 squares(f16 at, f16 width) {
+    return mean_of_squares(abs(fract(at * 0.5 - 0.25) - 0.5) * 2.0 - 0.5, width);
+}
+
+// And in fixed-point, where 32 bits are two squares, so that nothing has to cut them off
+f16 squares_of_phase(i32 phase, f16 width) {
+    return mean_of_squares(0.5 - f16(q24.bits(abs(phase) >> 7)), width);
+}
+
+// How much of the light arrives, for a point that is measured from the center of the ball
+f16 light_at(f16 x, f16 y, f16 z, vec2 width) {
+    f16 near = x * TO_LIGHT.x + (z * TO_LIGHT.z + y * TO_LIGHT.y);
+    f16 inside = near*near - (x*x + (z*z + (y*y - 1.0)));
+    // `inside` changes by this much over the footprint
+    f16 change = abs(near * TO_LIGHT.x - x) * width.x + abs(near * TO_LIGHT.z - z) * width.y;
+    f16 covered = clamp(inside * 0.5 * rcp(change) + 0.5, 0.0, 1.0);
+    return 1.0 - covered * (1.0 - SHADOW);
+}
+
+vec3 floor_color(f16 level, f16 mirror, vec3 tint) {
+    return vec3(0.9, 0.78, 0.59) * (level * mirror) + tint;
+}
+
+vec3 sky_color(f16 up, f16 mirror, vec3 tint) {  // brighter at the horizon
+    vec3 horizon = vec3(0.67, 0.78, 0.94) * mirror + tint;
+    return vec3(-0.86, -0.63, -0.16) * mirror * max(up, 0.0) + horizon;
+}
+
+// What a change of the ray by `step` changes at the place where its reflection meets the floor,
+// and in how far the reflection goes up.
+struct Change { vec2 floor_xz; f16 up; };
+
+Change change_of(vec3 step, vec3 ray, vec3 normal, vec3 to,
+                 f16 depth, f16 one_by_depth, f16 s, f16 t, f16 one_by_up) {
+    f16 toward = dot(normal, step);
+    vec3 of_normal = ray * (s * toward * one_by_depth) + step * s;
+    f16 of_depth = -(dot(ray, of_normal) + toward);
+    vec3 of_to = step + (normal * of_depth + of_normal * depth) * 2.0;
+    f16 of_t = -(of_normal.y + of_to.y * t) * one_by_up;
+    return { of_normal.xz + of_to.xz * t + to.xz * of_t, of_to.y };
+}
+
+// The squares of the floor in a part of this row that is `1 / parts` of a pixel high. Its middle is
+// `offset` below that of the row, in q24.
+f16 squares_of_floor(f16 x, uniform i32 offset, const f16 parts) {
+    uniform q24 down = q24.bits((2 * row - (height - 1)) * HALF_PIXEL + offset);
+    uniform q24 floor_z = rcp_q24(q16(down));
+    uniform f16 z = f16(floor_z);
+    f16 far = z * PIXEL;
+    uniform f16 deep = z * z * (PIXEL / parts);
+    // The phase of two squares is 32 bits, so 2^7 for each bit of q24.
+    uniform i32 half_pixel = i32.bits(u32.bits(floor_z * q24.bits(HALF_PIXEL)) << 7);
+    uniform i32 phase_z = i32.bits(u32.bits(floor_z) << 7);
+    i32 phase_x = (2 * column - (width - 1)) * half_pixel;
+    return squares_of_phase(phase_x - 0x40000000, max(abs(x) * deep, far))
+         * squares_of_phase(phase_z - 0x40000000, deep);
+}
+
+vec3 background(f16 x, f16 y, vec3 center, f16 floor_y) {
+    if (y < HORIZON) {
+        f16 pattern;
+        if (y > FAR) {  // here a row is so deep that it needs several parts
+            pattern = 0.0;
+            for (offset in PARTS) pattern += squares_of_floor(x, offset, PARTS.length);
+            pattern *= 1.0 / PARTS.length;
+        } else {
+            pattern = squares_of_floor(x, 0, 1.0);
+        }
+        uniform f16 z = -rcp(y);
+        f16 far = z * PIXEL;
+        vec2 footprint = vec2(max(abs(x) * (z * far), far), z * far);
+        f16 level = MIDDLE - CONTRAST * pattern;
+        level *= light_at(x * z - center.x, floor_y, z - center.z, footprint);
+        return floor_color(level, 1.0, vec3(0.0));
+    }
+    return sky_color(y, 1.0, vec3(0.0));
+}
+
+pixel u32 ball_smooth(f16 x, f16 y) {
+    uniform f16 height_of_jump = max(wave(0.41, 0.9, 0.0, 0.0), wave(0.41, 0.9, 0.0, 0.5));  // |sin|
+    uniform vec3 center = vec3(wave(0.13, 1.1, 0.0, 0.0), height_of_jump, 3.0);
+    uniform f16 floor_y = -1.0 - center.y;  // from the center of the ball
+
+    // As in `ball.pcc`: the ray hits the ball where `root` is positive.
+    q24 exact_x = q24.bits((2 * column - (width - 1)) * HALF_PIXEL);
+    uniform q24 exact_y = q24.bits(((height - 1) - 2 * row) * HALF_PIXEL);
+    uniform q24 center_x = q24(center.x);
+    uniform q24 center_y = q24(center.y);
+    uniform q24 rest = center_x * center_x + center_y * center_y + 8.0;
+    uniform q24 middle = exact_y * center_y + 3.0;
+    uniform q24 start = middle * middle - (exact_y * exact_y + 1.0) * rest;
+    uniform q24 slope = center_x * middle * 2.0;
+    uniform q24 bend = center_x * center_x - rest;
+    f16 root = f16((exact_x * bend + slope) * exact_x + start);
+
+    // Only pixels at the outline need both the ball and what is behind it.
+    vec3 color = vec3(0.0);
+    if (root < OUTLINE) color = background(x, y, center, floor_y);
+    if (root > -OUTLINE) {
+        f16 along = x * center.x + f16(middle);
+        // How much `root` changes from one pixel to the next
+        vec2 grows = (center.xy * along - vec2(x, y) * f16(rest)) * (2.0 * PIXEL);
+        f16 covered = clamp(root * rsq(dot(grows, grows)) + 0.5, 0.0, 1.0);
+
+        root = max(root, 0.004);  // at the outline itself, the footprint has no end
+        f16 one_by_depth = rsq(root);
+        f16 depth = root * one_by_depth;
+        f16 s = f16(rest) * rcp(along + depth);
+        vec3 ray = vec3(x, y, 1.0);
+        vec3 normal = vec3(x*s - center.x, y*s - center.y, s - center.z);
+        vec3 to = normal * (2.0*depth) + ray;  // the reflection
+        vec3 tint = vec3(0.1, 0.04, 0.14);
+
+        f16 one_by_up = rcp(min(to.y, HORIZON));
+        f16 t = (floor_y - normal.y) * one_by_up;
+        Change right = change_of(vec3(PIXEL, 0.0, 0.0), ray, normal, to,
+                                 depth, one_by_depth, s, t, one_by_up);
+        Change up = change_of(vec3(0.0, PIXEL, 0.0), ray, normal, to,
+                              depth, one_by_depth, s, t, one_by_up);
+        vec2 footprint = max(abs(right.floor_xz), abs(up.floor_xz));
+        vec2 at = to.xz * t + normal.xz;
+        f16 pattern = 0.0;
+        for (corner in CORNERS) {
+            vec2 place = at + center.xz + right.floor_xz * corner.x + up.floor_xz * corner.y;
+            pattern += squares(place.x, footprint.x * 0.5) * squares(place.y, footprint.y * 0.5);
+        }
+        f16 level = MIDDLE - CONTRAST * 0.25 * pattern;
+        level *= light_at(at.x, floor_y, at.y, footprint);
+        f16 below = clamp((HORIZON - to.y) * rcp(abs(right.up) + abs(up.up)) + 0.5, 0.0, 1.0);
+        vec3 mirrored = mix(sky_color(to.y, MIRROR, tint), floor_color(level, MIRROR, tint), below);
+
+        f16 spot = max(dot(normal, TO_LIGHT), 0.0);  // where the ball mirrors the light
+        spot *= spot;
+        spot *= spot;
+        spot *= spot;
+        color = mix(color, spot * 0.5 + mirrored, covered);
+    }
+    return rgb8(color.r, color.g, color.b);
+}
