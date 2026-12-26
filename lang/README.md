@@ -40,7 +40,7 @@ const PIXELS = 1024;  // for each workgroup
 // The threads of a workgroup share its pixels, and then the bins.
 kernel(8, 8) void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
     shared u32 mine[BINS];
-    for (n in share(0..BINS)) mine[n] = 0;
+    for (n in share(0..<BINS)) mine[n] = 0;
     barrier();
     for (value in share(pixels[workgroup_x])) atomic_add(mine[value], 1);
     barrier();
@@ -86,21 +86,23 @@ host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 
 ### Loops
 ```c
-for (n in 0..count) { }              // 0 to count - 1, and nothing if count is 0 or less
-for (u32 n in 0..count) { }          // the same with a type
-for (bits in 0..8 step 2) { }        // 0, 2, 4, 6
+for (n in 0..<count) { }             // 0 to count - 1, and nothing if count is 0 or less
+for (y in top..=bottom) { }          // top to bottom, with both
+for (u32 n in 0..<count) { }         // with a type
+for (bits in 0..<8 step 2) { }       // 0, 2, 4, 6
 for (key in keys) { }                // the elements of an array
 for (n, key in keys) { }             // with their numbers
 for (value in matrix[row]) { }       // the elements of a row
 ```
 
-- **The end is never part of a range.** `first..last + 1` includes `last`. A range only counts up, so `5..3` is an
-  error, and its step is a constant above 0. `>>` binds less than `+`, so write `(a >> 4)..(b >> 4) + 1`.
+- **The dots say what happens to the end:** `..<` leaves it out, and `..=` includes it. `..` alone is an error.
+- **A range only counts up,** so `5..<3` is an error, and its step is a constant above 0.
 - **The type is optional.** Without it, a counter has the type of the limits, or `i32` if they are constants without one.
 - **The limits and the array are found once,** before the first round. Nothing can assign to the counter, which ends with the
   loop.
 - **A counter never wraps around,** not even close to the largest number. If a step above 1 meets an end that is unknown or that
-  close, each round takes one more instruction for it.
+  close, each round takes one more instruction for it. `..=` cannot include the largest number of its type: as a constant that is
+  an error, and at run time the loop has no rounds.
 - **An element that is a number is a copy,** read once at the start of a round. It cannot be changed: a write goes to
   `keys[n]`. A record or a row is a place, so `shape.x = 1` writes to memory.
 - **A loop over a table** of constants is [written out](#tables), and its names are constants.
@@ -111,10 +113,10 @@ for (value in matrix[row]) { }       // the elements of a row
 
 ### Sharing a loop
 ```c
-for (n in share(0..count)) { }       // each number goes to one thread of the workgroup
+for (n in share(0..<count)) { }      // each number goes to one thread of the workgroup
 for (n, x in share(mine)) { }        // the same for the elements of an array
-for (x in share_x(0..16)) { }        // to one column of threads
-for (y in share_y(0..16)) { }        // to one row of threads
+for (x in share_x(0..<16)) { }       // to one column of threads
+for (y in share_y(0..<16)) { }       // to one row of threads
 ```
 
 - **Thread `t` of `T`** gets the numbers `t`, `t + T`, `t + 2 * T` and so on of the range. `share` counts all threads of the
@@ -309,12 +311,13 @@ for (n, wave in WAVES) height += height_of(at, wave) * SIZES[n];
 - **`const T NAME[] = { ... };`** is a table. Its rows are numbers, vectors or records, and each follows the rules of a constant. The
   number of rows is counted, or checked if it stands in `[ ]`. `NAME.length` is a constant.
 - **A table is in no memory.** It exists only in the compiler, and each row costs as much as if it stood in its place.
-- **A loop over a table is always written out,** however long it is, so a long table makes a long program. In each round, the
-  row and its number are constants. `break`, `continue` and `barrier()` work as in other loops.
+- **A loop over a table is always written out,** however long it is, so a long table makes a long program. If it does not fit
+  into the instruction memory, the error names the loop. In each round, the row and its number are constants. `break`, `continue`
+  and `barrier()` work as in other loops.
 - **A row must be known when the program is compiled:** `WAVES[1]`, or `WAVES[n]` with the counter of a loop with constant limits,
   which is then written out as well, up to 1024 rounds. For any other number, use an array from the host.
 - **A row that is not there is an error,** unless constants alone show that the code never runs, as in
-  `for (n in 0..8) if (n < SIZES.length) use(SIZES[n]);`. A condition that threads decide does not count.
+  `for (n in 0..<8) if (n < SIZES.length) use(SIZES[n]);`. A condition that threads decide does not count.
 - **`const` in front of a parameter** demands an argument that is known when the program is compiled, such as a row. In the function
   it is a constant. That makes nothing faster, because constants are followed through calls anyway, but it finds mistakes.
 

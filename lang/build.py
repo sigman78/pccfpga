@@ -16,6 +16,7 @@ def finish(program: Block, graph: Graph, checker: Checker, fast: bool) -> None:
         find_varying(block)
     if fast:
         optimize(program)
+    program.written = checker.written
     # Whether a value is uniform is known only now. A PHI that nothing reads does not count.
     read = {id(p) for i in walk(program) if isinstance(i, Set) for p, _ in i.moves}
     for promise in checker.promises:

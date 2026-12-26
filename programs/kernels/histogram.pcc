@@ -6,7 +6,7 @@ const PIXELS = 1024;  // for each workgroup
 // The threads of a workgroup share its pixels, and then the bins.
 kernel(8, 8) void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
     shared u32 mine[BINS];
-    for (n in share(0..BINS)) mine[n] = 0;
+    for (n in share(0..<BINS)) mine[n] = 0;
     barrier();
     for (value in share(pixels[workgroup_x])) atomic_add(mine[value], 1);
     barrier();

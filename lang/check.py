@@ -25,6 +25,7 @@ from lang.ir import (
     Scope,
     Set,
     Value,
+    Written,
     copied,
     machine,
     walk,
@@ -48,6 +49,7 @@ from sim.core import pack
 
 COMPARE = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
 ALU = {"+": "ADD", "-": "SUB", "&": "AND", "|": "OR", "^": "XOR", "<<": "SHL", ">>": "SHR"}
+LARGEST = {"u32": (1 << 32) - 1, "i32": (1 << 31) - 1}
 MAX_DEPTH = 100
 MAX_ROUNDS, MAX_UNROLLED = 8, 40  # rounds and operations of a loop that is unrolled
 MAX_KNOWN = 1024  # rounds of one that must be, and also the instructions of a program
@@ -242,6 +244,7 @@ class Checker:
         self.promises: list[Promise] = []
         self.shared_bytes = 0  # of all arrays in LDS
         self.spare: list[Block] = []  # code that never runs, but must be correct
+        self.written: list[Written] = []
         self.for_rows: dict[int, Value] = {}  # by id: what finds a row and was not written
         self.source_constants: dict[str, syntax.Constant] = {}  # those outside of functions
         self.constants: dict[str, Result] = {}  # the values of those that were needed so far
@@ -1505,7 +1508,8 @@ class Checker:
             if wrong not in INTEGERS:
                 raise self.error(f"a range counts in i32 or u32, not {wrong}", at)
         if isinstance(start, Fraction) and isinstance(end, Fraction) and start > end:
-            message = f"a range only counts up, but this is {show(start)}..{show(end)}"
+            dots = "..=" if node.includes_end else "..<"
+            message = f"a range only counts up, but this is {show(start)}{dots}{show(end)}"
             raise self.error(message, node.end.at)
         step = Fraction(1)
         if node.step:
@@ -1516,8 +1520,18 @@ class Checker:
                 raise self.error("the step must be a constant integer above 0", node.step.at)
         first = self.typed(start, type_, node.start.at, "the start of the range")
         last = self.typed(end, type_, node.end.at, "the end of the range")
-        limits = known_number(first), known_number(last)
-        return self.counted(node, node.names[0].name, type_, *limits, step, node.body)
+        begin, stop = known_number(first), known_number(last)
+        if node.includes_end:
+            stop = self.behind(stop, type_, node.end.at)
+        return self.counted(node, node.names[0].name, type_, begin, stop, step, node.body)
+
+    def behind(self, last: Value | Fraction, type_: str, at: Position) -> Value | Fraction:
+        """The end of a range that includes `last`."""
+        if isinstance(last, Value):
+            return self.graph.binary("ADD", last, self.graph.constant(type_, 1))
+        if last == LARGEST[type_]:
+            raise self.error(f"a range cannot include {show(last)}, the largest {type_}", at)
+        return last + 1
 
     def counted(
         self,
@@ -1534,7 +1548,7 @@ class Checker:
         The counter could wrap around if it steps over an end that is close to the largest number.
         If that is not known to be impossible, the distance to the end is tested instead.
         """
-        at, largest = node.at, (1 << 32 if type_ == "u32" else 1 << 31) - 1
+        at, largest = node.at, LARGEST[type_]
         if node.share:
             name, start, end, step, body = self.shared_out(
                 node, name, type_, start, end, step, body, largest
@@ -1640,7 +1654,13 @@ class Checker:
             self.names.pop()
             if self.dead is not None:
                 break
+        self.write_down(node.at, n + 1, around)
         self.close(around)
+
+    def write_down(self, at: Position, rounds: int, around: Open) -> None:
+        """Remember a loop that was written out, in case that the program is too long."""
+        size = sum(isinstance(i, Value) for i in walk(around.scope.body))
+        self.written.append(Written(at, rounds, size))
 
     def round(self, node: syntax.Block, around: Open) -> None:
         """One round of a loop that ends with `around`."""
@@ -1654,7 +1674,7 @@ class Checker:
         """The same for the elements of an array."""
         at = node.start.at
         if not isinstance(array, Buffer) or not array.lengths:
-            raise self.error("a loop needs an array, or a range such as 0..count", at)
+            raise self.error("a loop needs an array, or a range such as 0..<count", at)
         if array.image:
             raise self.error("this loop needs a list, but the array takes positions", at)
         end, element = self.length(array, at), node.names[-1]
@@ -1701,7 +1721,7 @@ class Checker:
         exits = [(s, len(s.exits)) for s in self.opened()]
         names, calls = self.names, self.calls
         lists = [names, calls, self.breaks, self.returns, self.stack, self.finding]
-        lists += [self.promises, self.spare]
+        lists += [self.promises, self.spare, self.written]
         lengths = [(found, len(found)) for found in lists]
         breaks, left = self.breaks, [(s, s.left) for s in self.opened()]
         others = self.loops, self.dead, self.runs, self.shared_bytes
@@ -1745,7 +1765,10 @@ class Checker:
             return False
         go_back = self.bookmark()
 
+        count = 0
+
         def rounds() -> bool:
+            nonlocal count
             for n in range((MAX_KNOWN if must else MAX_ROUNDS) + 1):
                 if n or node.first:
                     condition = self.condition(node.condition)
@@ -1754,6 +1777,7 @@ class Checker:
                     if not condition.imm:
                         return n > 0  # without a round, the body would not be checked
                 self.round(node.body, around)
+                count += 1
                 if self.dead is not None or must and not self.runs:
                     return True
                 if node.step:
@@ -1767,6 +1791,8 @@ class Checker:
 
         around = self.open()
         if rounds():
+            if must:
+                self.write_down(node.at, count, around)
             self.close(around)
             return True
         go_back()
@@ -1955,6 +1981,7 @@ class Checker:
         Another kernel may use them, so they may need the size of a workgroup.
         """
         self.workgroup = self.workgroup or (8, 8)
+        written = len(self.written)
         for constant in self.source_constants.values():
             if constant.at.source in sources:
                 self.source_constant(constant.name)
@@ -1982,6 +2009,7 @@ class Checker:
                     values.append(some_value.whole)
                 places = [p.at for p in function.parameters]
                 self.apart(partial(self.inline, function, values, places))
+        del self.written[written:]  # none of it is in the program
 
     def some_constant(self, value: Value) -> Value:
         """A 1 in place of a value, for code that never runs."""

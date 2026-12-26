@@ -49,7 +49,7 @@ TOKEN = re.compile(
     r"|(?P<number>(?:0[xX][0-9a-fA-F]+|(?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
     r"(?:_(?P<suffix>[A-Za-z]\w*(?:\.\d+)?))?)"
     r"|(?P<name>[A-Za-z_]\w*)"
-    r"|(?P<symbol><<=|>>=|\+\+|--|\.\.|&&|\|\||<<|>>|[-+*/%&|^=!<>]=|[-+*/%&|^~!<>=?:;,.(){}\[\]])",
+    r"|(?P<symbol><<=|>>=|\+\+|--|\.\.[<=]?|&&|\|\||<<|>>|[-+*/%&|^=!<>]=|[-+*/%&|^~!<>=?:;,.(){}\[\]])",
     re.DOTALL,
 )
 
@@ -254,7 +254,7 @@ class Repeat:
 
 @dataclass(frozen=True)
 class Each:
-    """`for (n in start..end step 2)`, or `for (n, element in array)` with no end."""
+    """`for (n in start..<end step 2)`, or `for (n, element in array)` with no end."""
 
     at: Position
     type: str | None
@@ -264,6 +264,7 @@ class Each:
     step: Expression | None
     body: Block
     share: str = ""  # one of SHARES
+    includes_end: bool = False  # `..=`
 
 
 @dataclass(frozen=True)
@@ -632,7 +633,9 @@ class Parser:
         typed |= self.names_a_record() and self.tokens[self.index + 2].text == "in"
         name, after = self.tokens[self.index + typed :][:2]
         if name.kind != "name" or after.text not in ("in", ","):
-            message = "a loop is `for (n in 0..count)` or `for (x in array)`; `while` does the rest"
+            message = (
+                "a loop is `for (n in 0..<count)` or `for (x in array)`; `while` does the rest"
+            )
             raise CompileError(message, self.next.at)
         start = self.next.at
         kind = self.type(records=True) if typed else None
@@ -647,7 +650,10 @@ class Parser:
             share = self.advance().text
             self.expect("(")
         first, end, step = self.expression(), None, None
-        if dots := self.accept(".."):
+        if self.next.text == "..":
+            message = "does `..` include the end? Write `..<` if not, or `..=` if it does"
+            raise CompileError(message, self.next.at)
+        if dots := self.accept("..<", "..="):
             if len(names) > 1:
                 raise CompileError("a range has only one name, an array may have two", dots.at)
             end = self.expression()
@@ -656,7 +662,8 @@ class Parser:
             self.expect(")")
         self.expect(")")
         found = tuple(Name(n.at, n.text) for n in names)
-        return Each(at, kind, found, first, end, step, self.branch(), share)
+        includes_end = bool(dots) and dots.text == "..="
+        return Each(at, kind, found, first, end, step, self.branch(), share, includes_end)
 
     def assignment(self) -> Assign | Store:
         name = self.name("a statement")

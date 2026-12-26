@@ -30,7 +30,7 @@ kernel void move(global Point position[], global Speed speed[], global f16 inver
     q24 speed_x = speed[i].x;
     q24 speed_y = speed[i].y;
     f16 lightness = inverse_mass[i];
-    for (step in 0..steps) {
+    for (step in 0..<steps) {
         f16 force_x = 0.0;
         f16 force_y = 0.0;
         for (n, place in center) {
@@ -87,7 +87,7 @@ kernel void splat(global Point position[], global Speed speed[],
     u32 right = u32.bits(x) >> 12 & 15;  // sixteenths of the light
     u32 lower = u32.bits(y) >> 12 & 15;
     ivec2 corner = ivec2(i32(x), i32(y));
-    for (n in 0..4) {
+    for (n in 0..<4) {
         u32 part = ((n & 1) != 0 ? right : 16 - right) * ((n & 2) != 0 ? lower : 16 - lower);
         ivec2 p = corner + ivec2(n & 1, n >> 1);
         atomic_add(light[p].red_green, (red * part >> 4) + ((green * part >> 4) << 16));

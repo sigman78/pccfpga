@@ -26,7 +26,7 @@ from sim.core import KernelDescriptor
 
 SOURCE = """kernel void tables(global u32 out[]) {
     i32 first = (thread >> 3) * 128;
-    for (n in first..first + 128) {
+    for (n in first..<first + 128) {
         i32 at = 2 * (8 * (1024 * workgroup_x + n) + (thread & 7));
         f16 one = f16.bits(0x3C00 + n);
         f16 two = f16.bits(0x4000 + n);

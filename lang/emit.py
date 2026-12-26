@@ -4,10 +4,10 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from lang.immediates import use_immediates
-from lang.ir import Array, Block
+from lang.ir import Array, Block, Value, walk
 from lang.machine import Code, Label, Lowering, Node, Operand, Register
 from lang.registers import allocate, same_kind
-from lang.schedule import schedule
+from lang.schedule import MOVABLE, schedule
 from lang.source import CompileError, Position
 from sim.asm import P0, C, Kernel, Pred, Program, Reg, bitcast
 from tools.trace.cost import Costs
@@ -27,14 +27,50 @@ Places = list[Origin]
 
 def emit(program: Block, costs: Costs) -> tuple[Program, Places]:
     # The allocator changes nodes, so each try has its own.
-    code, numbers = _number(_lower(program))
+    code = _lower(program)
+    check_length(program, _at_least(code), costs, "at least ")
+    code, numbers = _number(code)
     try:
         faster = _number(schedule(_lower(program), costs))
     except CompileError:  # values that live longer need more registers
         faster = None
     if faster and len(faster[0]) <= len(code):  # they may also need copies, or loads again
         code, numbers = faster
+    check_length(program, sum(isinstance(i, Node) for i in code), costs)
     return _Writer(numbers).write(code)
+
+
+def _at_least(code: Code) -> int:
+    """How many instructions stay for sure. The registers decide about copies and branches."""
+    count, reached = 0, True
+    for item in code:
+        if isinstance(item, Label):
+            reached = True
+        elif reached:
+            count += item.name in MOVABLE and item.name != "COPY"
+            reached = item.name != "EXIT" and (item.name != "BRA" or bool(item.mods))
+    return count
+
+
+def check_length(program: Block, count: int, costs: Costs, about: str = "") -> None:
+    """Refuse a program that does not fit, and name the loop that makes it long."""
+    room = costs.target.imem_depth
+    if count <= room:
+        return
+    message = f"the program has {about}{count} instructions, but there is room for {room}"
+    loops: dict[Position, tuple[int, int]] = {}  # a function has its loops at each of its calls
+    for at, rounds, size in program.written:
+        before = loops.get(at, (0, 0))
+        loops[at] = before[0] + size, before[1] + rounds
+    # The outer one of two loops comes later. It is the better answer if both are equally long.
+    longest = max(reversed(loops), key=lambda at: loops[at][0], default=None)
+    operations = sum(isinstance(i, Value) for i in walk(program))
+    if longest and 2 * loops[longest][0] > operations:
+        rounds = loops[longest][1]
+        message += f"; this loop is written out, which makes {rounds} rounds in all"
+        raise CompileError(message, longest)
+    at = next((i.at for i in walk(program) if isinstance(i, Value) and i.at), None)
+    raise CompileError(message, at) if at else ValueError(message)
 
 
 def _lower(program: Block) -> Code:

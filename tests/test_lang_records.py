@@ -44,13 +44,13 @@ TWINS = {
     ),
     "a record in a record": (
         """Boat b = { { vec2(x, y), vec2(y, x), x }, 7, x > 0.0 };
-        for (n in 0..frame % 8) {
+        for (n in 0..<frame % 8) {
             b.sea.at.x += b.sea.height; b.color += 3; b.sea.slope.yx = b.sea.at;
         }
         b.sails = !b.sails;
         return b.sails ? b.color : u32.bits(b.sea.slope.y - b.sea.at.y);""",
         """vec2 a = vec2(x, y); vec2 b = vec2(y, x); f16 c = x; u32 d = 7; bool e = x > 0.0;
-        for (n in 0..frame % 8) { a.x += c; d += 3; b.yx = a; }
+        for (n in 0..<frame % 8) { a.x += c; d += 3; b.yx = a; }
         e = !e;
         return e ? d : u32.bits(b.y - a.y);""",
     ),
@@ -80,7 +80,7 @@ def test_functions_take_and_return_records():
     functions = """
     Sea add(Sea s, f16 by) { s.height += by; s.at.y -= s.height; return s; }
     Sea found(uniform u32 from) {
-        for (n in from..20) if (n % 8 == 5) return { vec2(f16(n), 2.0), vec2(0.0), 1.0 };
+        for (n in from..<20) if (n % 8 == 5) return { vec2(f16(n), 2.0), vec2(0.0), 1.0 };
         return { vec2(0.0), vec2(0.0), 0.0, };
     }
     """

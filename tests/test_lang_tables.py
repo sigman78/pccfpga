@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from lang import registers
 from lang.kernel import CompiledKernel
 from lang.source import CompileError, Source
 from shader.unit import SECOND, simulate
@@ -101,11 +102,11 @@ def test_a_loop_over_a_table_is_written_out_however_long_it_is():
 @pytest.mark.parametrize(
     "loop",
     [
-        "for (n in 0..T.length) s = (s ^ T[n]) * 3;",
-        "for (n in 0..T.length) s = (s ^ row_of(n)) * 3;",
+        "for (n in 0..<T.length) s = (s ^ T[n]) * 3;",
+        "for (n in 0..<T.length) s = (s ^ row_of(n)) * 3;",
         "i32 n = 0; while (n < T.length) { s = (s ^ T[n]) * 3; n++; }",
-        "for (n in 0..T.length step 1) { for (k in 0..2) if (k == 1) s = (s ^ T[n]) * 3; }",
-        "for (n in 0..T.length) for (k in n..n + 1) s = (s ^ T[k]) * 3;",
+        "for (n in 0..<T.length step 1) { for (k in 0..<2) if (k == 1) s = (s ^ T[n]) * 3; }",
+        "for (n in 0..<T.length) for (k in n..<n + 1) s = (s ^ T[k]) * 3;",
     ],
 )
 def test_a_counter_can_choose_the_row(loop, count):
@@ -120,8 +121,8 @@ def test_a_counter_can_choose_the_row(loop, count):
 
 def test_a_loop_that_needs_no_row_stays_a_loop():
     """Only the inner loop is written out."""
-    body = "u32 s = 0; for (k in 0..frame % 32) for (n in 0..3) s = (s ^ MASKS[n]) * 3; return s;"
-    plain = "u32 s = 0; for (k in 0..frame % 32) {" + "".join(
+    body = "u32 s = 0; for (k in 0..<frame % 32) for (n in 0..<3) s = (s ^ MASKS[n]) * 3; return s;"
+    plain = "u32 s = 0; for (k in 0..<frame % 32) {" + "".join(
         f"s = (s ^ {m}) * 3;" for m in (0xFF, 0xF0F0, 1 << 20)
     )
     assert words(shader(body, WAVES)) == words(shader(f"{plain} }} return s;"))
@@ -144,13 +145,13 @@ def test_a_row_behind_the_table_is_no_mistake_in_code_that_never_runs():
     [
         ("i32 n = 0; while (n < C[1]) { s += 3; n++; }", 60),
         ("i32 n = 0; while (n < C[2]) { s += 3; n++; }", 0),
-        ("for (n in 0..C[3]) s += 3;", 9),
-        ("for (n in 0..8) { if (n >= C.length) break; s += C[n]; }", 28),
-        ("for (n in 0..8) { if (n >= C.length) continue; s += C[n]; }", 28),
-        ("for (n in 0..8) { if (column > 99) break; if (n > 3) break; s += C[n]; }", 28),
+        ("for (n in 0..<C[3]) s += 3;", 9),
+        ("for (n in 0..<8) { if (n >= C.length) break; s += C[n]; }", 28),
+        ("for (n in 0..<8) { if (n >= C.length) continue; s += C[n]; }", 28),
+        ("for (n in 0..<8) { if (column > 99) break; if (n > 3) break; s += C[n]; }", 28),
         ("i32 n = 0; while (true) { s += C[n]; n++; if (n == 4) break; }", 28),
         ("i32 n = 0; do { s += C[n]; n++; } while (n < C.length && C[n] != 0);", 25),
-        ("for (n in 0..0) s += C[n];", 0),
+        ("for (n in 0..<0) s += C[n];", 0),
         ("for (i32 c in C) s += c;", 28),
         ("for (Pair p in PAIRS) s += p.a * p.b;", 14),
     ],
@@ -205,7 +206,7 @@ class Walk:
                 (name, op, number), inner = rest
                 text += f"if ({name} {op} {number}) {{ {self.source(inner)} }} "
             elif kind == "loop":
-                text += f"for ({rest[0]} in 0..{rest[1]}) {{ {self.source(rest[2])} }} "
+                text += f"for ({rest[0]} in 0..<{rest[1]}) {{ {self.source(rest[2])} }} "
             else:
                 text += f"{kind}; "
         return text
@@ -264,7 +265,7 @@ def test_random_loops_read_the_rows_that_python_reads(seed):
 
 def test_a_wrong_row_that_an_inner_loop_never_reaches():
     """Both trees must accept it, though only one of them writes out short loops anyway."""
-    body = """u32 s = 0; for (n in 0..3) for (k in 0..3) {
+    body = """u32 s = 0; for (n in 0..<3) for (k in 0..<3) {
         if (k != 9) break;
         s += MASKS[n + 1];
     } return s;"""
@@ -307,9 +308,9 @@ def test_a_shader_parameter_can_start_with_a_row():
         ("return MASKS[x];", "a row must be u32 or i32, not f16"),
         ("return MASKS[column];", "the row of a table must be known"),
         ("return MASKS[frame % 2];", "the row of a table must be known"),
-        ("for (n in 0..frame % 4) if (MASKS[n] == 1) return 1; return 0;", "must be known"),
-        ("for (n in 0..4) if (MASKS[n] == 1) return 1; return 0;", "the index 3 is too large"),
-        ("u32 s = 0; for (n in 0..2000) s += MASKS[n & 1]; return s;", "must be known"),
+        ("for (n in 0..<frame % 4) if (MASKS[n] == 1) return 1; return 0;", "must be known"),
+        ("for (n in 0..<4) if (MASKS[n] == 1) return 1; return 0;", "the index 3 is too large"),
+        ("u32 s = 0; for (n in 0..<2000) s += MASKS[n & 1]; return s;", "must be known"),
         ("if (column == 9) return MASKS[3_u32]; return 0;", "the index 3 is too large"),
         ("return atomic_add(MASKS[0], 1);", "a table is constant and cannot be changed"),
         ("return MASKS;", "a table is no value; take a row, such as [0]"),
@@ -389,3 +390,66 @@ def test_random_programs_with_their_constants_in_a_table(seed):
     listed = ", ".join(rows) or "{ 1, 1, 1, 1, 1 }"
     table = f"struct Row {{ {fields} }}; const Row T[] = {{ {listed} }};"
     assert words(shader(body, f"{PARAMETERS} {table}")) == words(plain)
+
+
+# Programs that are too long (ISS-070) -------------------------------------------------------------
+
+
+def table(count: int, name: str = "T") -> str:
+    return f"const u32 {name}[] = {{ {', '.join(str(7919 * n + 1) for n in range(count))} }};\n"
+
+
+LONG = "x = (x ^ x >> 3) * 5; " * 400
+
+
+@pytest.mark.parametrize(
+    "before, body, loop, rounds",
+    [
+        (table(700), "for (t in T) x = (x ^ t) * 3;", "for (t in T)", 700),
+        (table(700), "for (n in 0..<700) x = (x ^ T[n]) * 3;", "for (n in", 700),
+        (table(40), "for (a in T) for (b in T) x = (x ^ a) * b;", "for (a in T)", 40),
+        (
+            table(100) + "u32 stir(u32 x) { for (t in T) x = (x ^ t) * 3; return x; }",
+            "for (k in 0..<frame % 8) { " + "x = stir(x); " * 9 + "}",
+            "for (t in T)",
+            900,
+        ),
+        # Neither a short loop nor one that is not in the program is to blame.
+        (table(3), f"for (t in T) x += t; {LONG}", None, 0),
+        (table(900) + "u32 no(u32 x) { for (t in T) x = (x ^ t) * 3; return x; }", LONG, None, 0),
+    ],
+)
+def test_a_program_that_is_too_long_names_its_longest_loop(before, body, loop, rounds):
+    text = error(f"u32 x = frame + u32(column); {body} return x;", before)
+    message, line, mark = text.split("\n")[:3]
+    assert re.search(r"has at least \d+ instructions, but there is room for 1024", message)
+    if loop is None:
+        assert "loop" not in message
+        return
+    assert message.endswith(f"; this loop is written out, which makes {rounds} rounds in all")
+    assert line[mark.index("^") :].startswith(loop)
+
+
+def test_a_program_may_fill_the_whole_memory():
+    """The number in the error is exact as soon as only a few instructions are missing."""
+
+    def body(count: int) -> str:
+        return "u32 x = frame + u32(column); " + "x = x * 5 ^ x; " * count + "return x;"
+
+    rest = len(shader(body(100)).program(16, 8).lines) - 200
+    most = (1024 - rest) // 2
+    assert len(shader(body(most)).program(16, 8).lines) == 2 * most + rest
+    assert "instructions, but there is room for 1024" in error(body(most + 1))
+
+
+def test_many_constants_are_loaded_again_at_once(monkeypatch):
+    """Each round has a constant of its own. Placing all registers again for each took minutes."""
+    tries = []
+    start = registers.Allocation.__init__
+    monkeypatch.setattr(
+        registers.Allocation, "__init__", lambda *a: (tries.append(1), start(*a))[1]
+    )
+    found = shader("u32 x = frame; for (t in T) x = (x ^ t) * 3; return x;", table(300))
+    assert len(found.program(16, 8).lines) > 900
+    assert len(tries) < 20
+    agree(shader("u32 x = frame; for (t in T) x = (x ^ t) * 3; return x;", table(90)), 1)

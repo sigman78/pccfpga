@@ -111,7 +111,7 @@ void draw(global Light film[], i32 width, q16 scale, q24 x, q24 y, q24 dx, q24 d
         i32 at = i32(low) * next_along + i32(place) * next_across;
         random = next(random);
         u32 chance = random >> 12;
-        for (n in 0..2) {
+        for (n in 0..<2) {
             u32 part = n == 0 ? 256 - second : second;
             atomic_add(film[at].x, (red * length >> 4) * part + chance >> 20);
             atomic_add(film[at].y, (green * length >> 4) * part + chance >> 20);
@@ -146,7 +146,7 @@ kernel void trace(global Shape shapes[count], global u32 kinds[count], global La
     u32 started = paths[i].started;
     uniform u32 key = mixed(seed);
 
-    for (bounce in 0..bounces) {
+    for (bounce in 0..<bounces) {
         if (band == NO_PATH) {
             if (started >= starts) break;
             // Wavelengths and places at the lamp are spread evenly over all paths, from a random

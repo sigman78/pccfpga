@@ -26,6 +26,7 @@ is, and `mods` has the type of the instruction, which is i32 for both.
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from math import prod
+from typing import NamedTuple
 
 from lang.source import Position
 from sim import f16
@@ -115,9 +116,18 @@ class Set:
     moves: list[tuple[Value, Value]] = field(default_factory=list)
 
 
+class Written(NamedTuple):
+    """A loop whose rounds stand one after the other because something in them must be known."""
+
+    at: Position
+    rounds: int
+    size: int  # operations in all rounds, before anything is optimized
+
+
 @dataclass(eq=False)
 class Block:
     items: list["Item"] = field(default_factory=list)
+    written: list[Written] = field(default_factory=list)  # only in that of a whole program
 
 
 @dataclass(eq=False)

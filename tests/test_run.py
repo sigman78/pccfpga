@@ -86,7 +86,7 @@ def test_shaders_and_scenes(tmp_path, capsys):
     source.write_text(
         "const WIDTH = 16; const HEIGHT = 8; const BLOCK_X = 2; const BLOCK_Y = 1;\n"
         "kernel void stripes(global u32 image[], u32 frame, q16 time, u32 buttons) {\n"
-        "    for (i in 0..BLOCK_X)\n"
+        "    for (i in 0..<BLOCK_X)\n"
         "        image[row * WIDTH + column * BLOCK_X + i] = 0xFF0000FF;\n}\n"
     )
     assert main([str(source), "--scale", "1"]) == 0

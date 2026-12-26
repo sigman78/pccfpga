@@ -163,8 +163,8 @@ kernel void setup(global u16 indices[count, 3], global Pixel screen[],
         slope.start = start;
     }
 
-    for (tile_y in (top >> TILE_BITS)..(bottom >> TILE_BITS) + 1) {
-        for (tile_x in (left >> TILE_BITS)..(right >> TILE_BITS) + 1) {
+    for (tile_y in (top >> TILE_BITS)..=(bottom >> TILE_BITS)) {
+        for (tile_x in (left >> TILE_BITS)..=(right >> TILE_BITS)) {
             i32 bin = tile_y * (width >> TILE_BITS) + tile_x;
             i32 slot = i32(atomic_add(counts[bin], 1));
             if (slot < capacity) bins[bin, slot] = u32(t);
@@ -189,7 +189,7 @@ void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, c
           i32 width, i32 capacity, i32 split) {
     shared u32 colors[ivec2(TILE, TILE)];
     shared u32 nearest_key[ivec2(TILE, TILE)];  // 1/w in the upper half, then see LAST_KEY
-    for (y in share_y(0..TILE)) {
+    for (y in share_y(0..<TILE)) {
         colors[ivec2(thread_x, y)] = BACKGROUND;
         nearest_key[ivec2(thread_x, y)] = 0;
     }
@@ -198,7 +198,7 @@ void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, c
     ivec2 corner = ivec2(workgroup_x, workgroup_y) * TILE;
     i32 x = corner.x + thread_x;
     i32 first_y = corner.y + thread_y;
-    for (n in 0..listed) {
+    for (n in 0..<listed) {
         uniform i32 t = i32(bins[bin, n]);
         uniform i32 b0 = triangles[t].edges[0].b;
         uniform i32 b1 = triangles[t].edges[1].b;
@@ -212,7 +212,7 @@ void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, c
         uniform i32 down0 = b0 * workgroup_height;
         uniform i32 down1 = b1 * workgroup_height;
         uniform i32 down2 = b2 * workgroup_height;
-        for (line in share_y(0..TILE)) {
+        for (line in share_y(0..<TILE)) {
             ivec2 p = ivec2(thread_x, line);
             if ((e0 | e1 | e2) >= 0) {
                 i32 y = corner.y + line;
@@ -236,7 +236,7 @@ void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, c
             e2 += down2;
         }
     }
-    for (y in share_y(0..TILE)) {
+    for (y in share_y(0..<TILE)) {
         ivec2 p = ivec2(thread_x, y);
         image[corner + p] = colors[p];
         keys[corner + p] = nearest_key[p];

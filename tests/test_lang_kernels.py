@@ -136,7 +136,7 @@ def test_every_part_of_an_address():
     before = "u32 at(global u32 a[], i32 n) { return a[n + 1]; }"
     body = """
         u32 total = data[7] + data[39999 - i] + data[i * 3 + 20000] + at(data, i * 2);
-        for (n in 0..20) total += data[(n + i) * 5 + workgroup_x] ^ data[100 - n * 2];
+        for (n in 0..<20) total += data[(n + i) * 5 + workgroup_x] ^ data[100 - n * 2];
         i32 n = 40;
         while (n > i) { total = total * 3 + data[n * workgroup_width + n - 5]; n -= 3; }
         out[i] = total;"""
@@ -154,9 +154,9 @@ def test_every_part_of_an_address():
 @pytest.mark.parametrize(
     "loop, sums",
     [
-        ("for (k in 0..workgroup_x - 1) {}", (0, 0)),  # limits -1 and 0
-        ("for (u32 k in 0..u32(workgroup_x * 20)) {}", (0, 210)),
-        ("for (k in 3..workgroup_x * 12) {}", (0, 72)),
+        ("for (k in 0..<workgroup_x - 1) {}", (0, 0)),  # limits -1 and 0
+        ("for (u32 k in 0..<u32(workgroup_x * 20)) {}", (0, 210)),
+        ("for (k in 3..<workgroup_x * 12) {}", (0, 72)),
         ("i32 k = 0; while (k <= workgroup_x * 12 - 1) {{ {} k++; }}", (0, 78)),
         ("i32 k = workgroup_x * 12 - 1; while (k >= 0) {{ {} k--; }}", (0, 78)),
     ],
@@ -180,7 +180,7 @@ def test_no_load_if_no_thread_needs_it():
     body = """
         u32 a = 5;
         if (i > 99) a = data[4000000];
-        for (k in 0..20) if (i > 99) a += data[4000000 + k];
+        for (k in 0..<20) if (i > 99) a += data[4000000 + k];
         out[i] = a;"""
     assert output(body, data, parameters=", global u32 data[]") == [5] * THREADS
 
@@ -197,7 +197,7 @@ def test_the_right_side_loads_only_if_it_decides():
     assert output(body, data, parameters=parameters) == [*range(10), *[99] * 54]
     body = "u32 a = 5; if (i < 10) a = data[i]; out[i] = a;"
     assert output(body, data, parameters=parameters) == [*range(10), *[5] * 54]
-    body = "u32 a = 0; for (n in i..10) a += data[n]; out[i] = a;"
+    body = "u32 a = 0; for (n in i..<10) a += data[n]; out[i] = a;"
     assert output(body, data, parameters=parameters) == [sum(range(i, 10)) for i in range(THREADS)]
     with pytest.raises(MemoryFault):
         output("u32 a = data[i]; out[i] = i < 10 ? a : 99;", data, parameters=parameters)
@@ -206,7 +206,7 @@ def test_the_right_side_loads_only_if_it_decides():
 def test_loads_stay_between_the_stores():
     body = """
         out[i] = 1; u32 a = out[i]; out[i] = a + 1; u32 b = out[i]; out[i] += a * 10 + b;
-        for (u32 n in 0..12) { u32 c = out[i]; out[i] = c + n; }"""
+        for (u32 n in 0..<12) { u32 c = out[i]; out[i] = c + n; }"""
     assert output(body) == [2 + 10 + 2 + 66] * THREADS
 
 
@@ -328,7 +328,7 @@ def test_functions_take_arrays_and_give_nothing():
         ("if (thread > 3) barrier();", "some threads may not get to this barrier"),
         ("if (thread > 3) return; barrier();", "some threads may not get to this barrier"),
         (
-            "for (n in 0..99) { if (n > thread) break; barrier(); }",
+            "for (n in 0..<99) { if (n > thread) break; barrier(); }",
             "some threads may not get to this barrier",
         ),
         ("return 1;", "`return` in a void function has none"),
@@ -363,8 +363,8 @@ def test_arrays_with_rows():
         mine[0, thread] = 1;
         barrier();
         u32 total = a[i & 3, 2, i >> 1] + third(a[1, i & 3]) + corner(a[2], i & 3) + a[3, 5, 31];
-        for (n in 0..a[0].length) total += a[1, n, u32(i) & 31];
-        for (n in 0..23) total += b[n + 1, i >> 2] ^ b[n, i & 31];
+        for (n in 0..<a[0].length) total += a[1, n, u32(i) & 31];
+        for (n in 0..<23) total += b[n + 1, i >> 2] ^ b[n, i & 31];
         out[i] = total + mine[1, thread] + mine[0, 2] + u32(mine[0].length);"""
     a, b = data.reshape(4, 6, 32), data.reshape(24, 32)
     wanted = []
@@ -393,7 +393,7 @@ def test_an_image_takes_a_position():
         ivec2 q = min(p + ivec2(1, 2), ivec2(9, 7));
         p.x += 3;
         ivec2 step = i > 9 ? ivec2(1, 0) : ivec2(0, 1);
-        for (n in 0..11) q += step;
+        for (n in 0..<11) q += step;
         u32 total = a[p] ^ at(a, q) ^ a[turned(pixel)] ^ a[(p & 3) * 2 - ivec2(0, p.y & 1)];
         out[i] = total + mine[ivec2(7, 1) - thread_pixel] + tiles[thread_y].colors[ivec2(2, 1)];"""
     parameters = ", global u32 a[ivec2(SIZE.x, SIZE.y)], global Tile tiles[]"
@@ -467,32 +467,42 @@ LIMITS = [0, 7, -5, 12, TOP - 30, TOP, BOTTOM, BOTTOM + 9]
 @pytest.mark.parametrize(
     "written, numbers",
     [
-        ("0..i", lambda i: range(i)),
-        ("i..9", lambda i: range(i, 9)),
-        ("i - 40..i - 30", lambda i: range(i - 40, i - 30)),
-        ("0..5", lambda i: range(5)),
-        ("0..0", lambda i: range(0)),
-        ("0..20 step 3", lambda i: range(0, 20, 3)),
-        ("-7..20 step 9", lambda i: range(-7, 20, 9)),
-        ("i..70 step 7", lambda i: range(i, 70, 7)),
-        ("0..i step 4", lambda i: range(0, i, 4)),
-        ("i * 3..i * 4 + 1 step 5", lambda i: range(i * 3, i * 4 + 1, 5)),
+        ("0..<i", lambda i: range(i)),
+        ("i..<9", lambda i: range(i, 9)),
+        ("i - 40..<i - 30", lambda i: range(i - 40, i - 30)),
+        ("0..<5", lambda i: range(5)),
+        ("0..<0", lambda i: range(0)),
+        ("0..<20 step 3", lambda i: range(0, 20, 3)),
+        ("0..=i", lambda i: range(i + 1)),
+        ("i..=9", lambda i: range(i, 10)),
+        ("i..=i", lambda i: range(i, i + 1)),
+        ("a[4]..=a[5]", lambda i: range(0)),  # nothing is behind the largest number
+        ("a[4]..=a[5] - 1", lambda i: range(TOP - 30, TOP)),
+        ("-2..=-2", lambda i: range(-2, -1)),
+        ("0..=20 step 4", lambda i: range(0, 21, 4)),
+        ("0..=20 step 3", lambda i: range(0, 21, 3)),
+        ("i & 3..=i >> 2 step 2", lambda i: range(i & 3, (i >> 2) + 1, 2)),
+        ("2147483600..=2147483646 step 2", lambda i: range(TOP - 47, TOP, 2)),
+        ("-7..<20 step 9", lambda i: range(-7, 20, 9)),
+        ("i..<70 step 7", lambda i: range(i, 70, 7)),
+        ("0..<i step 4", lambda i: range(0, i, 4)),
+        ("i * 3..<i * 4 + 1 step 5", lambda i: range(i * 3, i * 4 + 1, 5)),
         (
-            "a[(i & 3) * 2]..a[(i & 3) * 2 + 1] step 2",
+            "a[(i & 3) * 2]..<a[(i & 3) * 2 + 1] step 2",
             lambda i: range(*LIMITS[(i & 3) * 2 :][:2], 2),
         ),
-        ("a[4]..a[5]", lambda i: range(TOP - 30, TOP)),
-        ("a[4]..a[5] step 7", lambda i: range(TOP - 30, TOP, 7)),
-        ("a[4]..a[5] step 2147483647", lambda i: range(TOP - 30, TOP, TOP)),
-        ("a[6]..a[5] step 1000000000", lambda i: range(BOTTOM, TOP, 10**9)),
-        ("2147483600..2147483647 step 10", lambda i: range(TOP - 47, TOP, 10)),
-        ("2147483640..2147483647", lambda i: range(TOP - 7, TOP)),
-        ("TOP - i..2147483647 step 9", lambda i: range(TOP - i, TOP, 9)),
-        ("TOP - i..2147483638 step 9", lambda i: range(TOP - i, TOP - 9, 9)),
-        ("4294967200_u32..4294967295 step 11", lambda i: range(2**32 - 96, 2**32 - 1, 11)),
-        ("u32.bits(-1 - i)..4294967295 step 4", lambda i: range(2**32 - 1 - i, 2**32 - 1, 4)),
-        ("4294967290_u32..4294967295", lambda i: range(2**32 - 6, 2**32 - 1)),
-        ("u32(i)..64 step 5_u32", lambda i: range(i, 64, 5)),
+        ("a[4]..<a[5]", lambda i: range(TOP - 30, TOP)),
+        ("a[4]..<a[5] step 7", lambda i: range(TOP - 30, TOP, 7)),
+        ("a[4]..<a[5] step 2147483647", lambda i: range(TOP - 30, TOP, TOP)),
+        ("a[6]..<a[5] step 1000000000", lambda i: range(BOTTOM, TOP, 10**9)),
+        ("2147483600..<2147483647 step 10", lambda i: range(TOP - 47, TOP, 10)),
+        ("2147483640..<2147483647", lambda i: range(TOP - 7, TOP)),
+        ("TOP - i..<2147483647 step 9", lambda i: range(TOP - i, TOP, 9)),
+        ("TOP - i..<2147483638 step 9", lambda i: range(TOP - i, TOP - 9, 9)),
+        ("4294967200_u32..<4294967295 step 11", lambda i: range(2**32 - 96, 2**32 - 1, 11)),
+        ("u32.bits(-1 - i)..<4294967295 step 4", lambda i: range(2**32 - 1 - i, 2**32 - 1, 4)),
+        ("4294967290_u32..<4294967295", lambda i: range(2**32 - 6, 2**32 - 1)),
+        ("u32(i)..<64 step 5_u32", lambda i: range(i, 64, 5)),
     ],
 )
 def test_a_range_counts_like_that_of_python(written, numbers):
@@ -522,11 +532,11 @@ def test_a_range_is_fixed_before_its_first_round():
     body = """
         i32 end = 5;
         i32 total = 0;
-        for (n in 0..end) { end += n; total += 1; }
-        for (n in end..end + 3) {
-            for (n in n..n + 2) total += n;
+        for (n in 0..<end) { end += n; total += 1; }
+        for (n in end..<end + 3) {
+            for (n in n..<n + 2) total += n;
             if (n == end + 1) continue;
-            for (step in 0..9 step 4) {
+            for (step in 0..<9 step 4) {
                 i32 in = step;
                 if (in > i) break;
                 total += in * 1000;
@@ -555,7 +565,7 @@ def test_loops_over_arrays():
         }"""
     body = """
         shared u32 mine[16];
-        for (n in thread..16 step 16) mine[n] = u32(n * i);
+        for (n in thread..<16 step 16) mine[n] = u32(n * i);
         barrier();
         u32 total = sum(grid[1], 6);
         for (n, x in mine) total = total * 3 + x * u32(n);
@@ -590,11 +600,12 @@ def test_loops_over_arrays():
 @pytest.mark.parametrize(
     "loop, start, end, step",
     [
-        ("n in 0..count", "0", "count", 1),
-        ("n in 0..4", "0", "4", 1),
-        ("n in 0..99 step 3", "0", "99", 3),
-        ("n in i..count", "i", "count", 1),
-        ("n in i..400 step 64", "i", "400", 64),
+        ("n in 0..<count", "0", "count", 1),
+        ("n in 0..<4", "0", "4", 1),
+        ("n in 0..<99 step 3", "0", "99", 3),
+        ("n in i..<count", "i", "count", 1),
+        ("n in i..=count", "i", "count + 1", 1),
+        ("n in i..<400 step 64", "i", "400", 64),
         ("n, x in a", "0", "count", 1),
     ],
 )
@@ -612,45 +623,56 @@ def test_a_loop_costs_the_same_as_by_hand(loop, start, end, step):
 @pytest.mark.parametrize(
     "body, message",
     [
-        ("for (i32 n = 0; n < 9; n++) { }", "a loop is `for (n in 0..count)`"),
-        ("i32 n; for (n = 0; n < 9; n++) { }", "a loop is `for (n in 0..count)`"),
+        ("for (i32 n = 0; n < 9; n++) { }", "a loop is `for (n in 0..<count)`"),
+        ("i32 n; for (n = 0; n < 9; n++) { }", "a loop is `for (n in 0..<count)`"),
         ("for (;;) { }", "`while` does the rest"),
-        ("for (n in 0..3) n = 1;", "`n` counts the rounds of its loop and cannot be changed"),
-        ("for (n in 0..3) n++;", "`n` counts the rounds of its loop and cannot be changed"),
+        ("for (n in 0..<3) n = 1;", "`n` counts the rounds of its loop and cannot be changed"),
+        ("for (n in 0..<3) n++;", "`n` counts the rounds of its loop and cannot be changed"),
         ("for (n, x in a) n += 1;", "`n` counts the rounds of its loop"),
         (
             "for (n, x in a) x = 1;",
             "`x` is only a copy; write to the array itself, with `for (n, x in ...)`",
         ),
         ("for (x in rows[1]) x = 1;", "`x` is only a copy"),
-        ("for (n in 0..3) { } out[0] = u32(n);", "unknown name `n`"),
-        ("for (n in 5..3) { }", "a range only counts up, but this is 5..3"),
-        ("for (n in 0..1.5) { }", "1.5 is not an integer"),
-        ("for (n in 0..1.5_q16) { }", "a range counts in i32 or u32, not q16"),
-        ("for (q16 n in 0..3) { }", "a range counts in i32 or u32, not q16"),
-        ("for (n in pixel..pixel) { }", "a range counts in i32 or u32, not ivec2"),
-        ("for (n in 0..a) { }", "an array is no value"),
-        ("for (n in column..3_u32) { }", "the end of the range must be i32 but is u32"),
-        ("for (u32 n in 0..column) { }", "the end of the range must be u32 but is i32"),
-        ("for (u32 n in -1..3) { }", "-1 does not fit"),
-        ("for (n in 0..9 step 0) { }", "the step must be a constant integer above 0"),
-        ("for (n in 0..9 step -1) { }", "the step must be a constant integer above 0"),
-        ("for (n in 0..9 step column) { }", "the step must be a constant integer above 0"),
-        ("for (n in 0..9 step 1.0_f16) { }", "the step must be a constant integer above 0"),
-        ("for (n in 9) { }", "a loop needs an array, or a range such as 0..count"),
-        ("for (n in column) { }", "a loop needs an array, or a range such as 0..count"),
-        ("for (n in one) { }", "a loop needs an array, or a range such as 0..count"),
+        ("for (n in 0..<3) { } out[0] = u32(n);", "unknown name `n`"),
+        ("for (n in 5..<3) { }", "a range only counts up, but this is 5..<3"),
+        ("for (n in 5..=4) { }", "a range only counts up, but this is 5..=4"),
+        (
+            "for (n in 0..3) { }",
+            "does `..` include the end? Write `..<` if not, or `..=` if it does",
+        ),
+        ("for (n in share(0..3)) { }", "does `..` include the end?"),
+        ("for (n in 0..=2147483647) { }", "cannot include 2147483647, the largest i32"),
+        ("for (u32 n in 9..=0xFFFFFFFF) { }", "cannot include 4294967295, the largest u32"),
+        ("for (n in 0..=1.5) { }", "1.5 is not an integer"),
+        ("for (n in 0..=1.5_q16) { }", "a range counts in i32 or u32, not q16"),
+        ("for (n in 0..<1.5) { }", "1.5 is not an integer"),
+        ("for (n in 0..<1.5_q16) { }", "a range counts in i32 or u32, not q16"),
+        ("for (q16 n in 0..<3) { }", "a range counts in i32 or u32, not q16"),
+        ("for (n in pixel..<pixel) { }", "a range counts in i32 or u32, not ivec2"),
+        ("for (n in 0..<a) { }", "an array is no value"),
+        ("for (n in column..<3_u32) { }", "the end of the range must be i32 but is u32"),
+        ("for (u32 n in 0..<column) { }", "the end of the range must be u32 but is i32"),
+        ("for (u32 n in -1..<3) { }", "-1 does not fit"),
+        ("for (n in 0..<9 step 0) { }", "the step must be a constant integer above 0"),
+        ("for (n in 0..<9 step -1) { }", "the step must be a constant integer above 0"),
+        ("for (n in 0..<9 step column) { }", "the step must be a constant integer above 0"),
+        ("for (n in 0..<9 step 1.0_f16) { }", "the step must be a constant integer above 0"),
+        ("for (n in 9) { }", "a loop needs an array, or a range such as 0..<count"),
+        ("for (n in column) { }", "a loop needs an array, or a range such as 0..<count"),
+        ("for (n in one) { }", "a loop needs an array, or a range such as 0..<count"),
         ("for (x in out) { }", "nothing says how long this array is"),
         ("for (x in image) { }", "this loop needs a list, but the array takes positions"),
-        ("for (n, x in 0..3) { }", "a range has only one name, an array may have two"),
+        ("for (n, x in 0..<3) { }", "a range has only one name, an array may have two"),
         ("for (i32 n, x in a) { }", "two names take no type"),
         ("for (n, n in a) { }", "there already is a `n`"),
         ("for (i32 x in a) { }", "`x` must be i32 but is u32"),
         ("for (u32 r in rows) { }", "`r` is a row and takes no type"),
-        ("for (n in 0..3 { }", "expected `)`"),
-        ("for (n in 0..3) i32 n = 4;", None),
-        ("u32 in = 1; u32 step = 2; for (step in 0..step step 2) out[in] = step;", None),
-        ("for (n in 0..3) { i32 k = n; k++; out[k] = 1; }", None),
+        ("for (n in 0..<3 { }", "expected `)`"),
+        ("for (n in 0..<3) i32 n = 4;", None),
+        ("for (n in 5..<5) { }", None),
+        ("u32 in = 1; u32 step = 2; for (step in 0..<step step 2) out[in] = step;", None),
+        ("for (n in 0..<3) { i32 k = n; k++; out[k] = 1; }", None),
     ],
 )
 def test_mistakes_with_loops(body, message):
@@ -664,26 +686,30 @@ def test_mistakes_with_loops(body, message):
 
 
 SHARED_RANGES = [
-    ("0..32", range(32)),  # the same rounds for all, written out or not
-    ("0..320", range(320)),
-    ("5..5 + 64 step 2", range(5, 69, 2)),
-    ("0_u32..48", range(48)),
-    ("0..0", range(0)),
-    ("0..3", range(3)),  # some threads get nothing
-    ("0..50", range(50)),
-    ("-9..50 step 3", range(-9, 50, 3)),
-    ("0..a[1]", range(7)),
-    ("0..a[3] + 30 step 4", range(0, 42, 4)),
-    ("a[2]..a[3]", range(-5, 12)),
-    ("a[3]..a[2]", range(0)),
-    ("a[4]..a[5]", range(TOP - 30, TOP)),
-    ("a[4]..a[5] step 7", range(TOP - 30, TOP, 7)),
-    ("a[5]..a[1]", range(0)),  # the first number of a thread would wrap around
-    ("a[5] - 3..a[5]", range(TOP - 3, TOP)),
-    ("2147483600..2147483647 step 10", range(TOP - 47, TOP, 10)),
-    ("a[6]..a[7]", range(BOTTOM, BOTTOM + 9)),
-    ("a[6]..a[5] step 100000000", range(BOTTOM, TOP, 10**8)),
-    ("4294967280_u32..4294967295", range(2**32 - 16, 2**32 - 1)),
+    ("0..<32", range(32)),  # the same rounds for all, written out or not
+    ("0..<320", range(320)),
+    ("0..=31", range(32)),
+    ("0..=64 step 2", range(0, 65, 2)),
+    ("a[2]..=a[3]", range(-5, 13)),
+    ("a[6]..=a[7]", range(BOTTOM, BOTTOM + 10)),
+    ("5..<5 + 64 step 2", range(5, 69, 2)),
+    ("0_u32..<48", range(48)),
+    ("0..<0", range(0)),
+    ("0..<3", range(3)),  # some threads get nothing
+    ("0..<50", range(50)),
+    ("-9..<50 step 3", range(-9, 50, 3)),
+    ("0..<a[1]", range(7)),
+    ("0..<a[3] + 30 step 4", range(0, 42, 4)),
+    ("a[2]..<a[3]", range(-5, 12)),
+    ("a[3]..<a[2]", range(0)),
+    ("a[4]..<a[5]", range(TOP - 30, TOP)),
+    ("a[4]..<a[5] step 7", range(TOP - 30, TOP, 7)),
+    ("a[5]..<a[1]", range(0)),  # the first number of a thread would wrap around
+    ("a[5] - 3..<a[5]", range(TOP - 3, TOP)),
+    ("2147483600..<2147483647 step 10", range(TOP - 47, TOP, 10)),
+    ("a[6]..<a[7]", range(BOTTOM, BOTTOM + 9)),
+    ("a[6]..<a[5] step 100000000", range(BOTTOM, TOP, 10**8)),
+    ("4294967280_u32..<4294967295", range(2**32 - 16, 2**32 - 1)),
 ]
 
 
@@ -727,11 +753,11 @@ def test_threads_share_an_array():
         }"""
     body = """
         shared u32 mine[workgroup_width * workgroup_height * 2];
-        for (n in share(0..mine.length)) mine[n] = u32(n * n);
+        for (n in share(0..<mine.length)) mine[n] = u32(n * n);
         barrier();
         u32 total = sum(a, 21);
         for (n, x in share(mine)) { total = total * 5 + x; barrier(); mine[n] = total; barrier(); }
-        for (y in share_y(0..4)) for (x in share_x(0..WIDTH)) total ^= u32(y * 100 + x);
+        for (y in share_y(0..<4)) for (x in share_x(0..<WIDTH)) total ^= u32(y * 100 + x);
         out[i] = total + u32(workgroup_width);"""
     a, wanted = np.arange(21, dtype=np.uint32) * 77 % 1000, []
     for i in range(THREADS):
@@ -789,14 +815,14 @@ def test_a_launch_must_have_the_size_that_the_kernel_says(launch):
 @pytest.mark.parametrize(
     "size, body, message",
     [
-        ("", "for (n in share(0..64)) { }", "`share` needs the size of the workgroup"),
-        ("", "for (n in share_y(0..64)) { }", "`share_y` needs the size of the workgroup"),
-        ("(8, 2)", "for (n in share(0..64)) n = 1;", "`n` counts the rounds of its loop"),
-        ("(8, 2)", "for (n in share(0..a)) n = 1;", "`n` counts the rounds of its loop"),
-        ("(8, 2)", "for (n in share(0..64) step 2) { }", "expected `)`"),
+        ("", "for (n in share(0..<64)) { }", "`share` needs the size of the workgroup"),
+        ("", "for (n in share_y(0..<64)) { }", "`share_y` needs the size of the workgroup"),
+        ("(8, 2)", "for (n in share(0..<64)) n = 1;", "`n` counts the rounds of its loop"),
+        ("(8, 2)", "for (n in share(0..<a)) n = 1;", "`n` counts the rounds of its loop"),
+        ("(8, 2)", "for (n in share(0..<64) step 2) { }", "expected `)`"),
         ("(8, 2)", "for (n in share(9)) { }", "a loop needs an array, or a range"),
-        ("(8, 2)", "for (n in share(0..a step 200000000)) { }", "this step is too large to share"),
-        ("(8, 2)", "u32 share = 4; for (n in share..9_u32) { }", None),
+        ("(8, 2)", "for (n in share(0..<a step 200000000)) { }", "this step is too large to share"),
+        ("(8, 2)", "u32 share = 4; for (n in share..<9_u32) { }", None),
         ("(8, 1)", "shared u32 mine[workgroup_width]; mine[thread] = 1;", None),
         ("(5, 2)", "", "a workgroup has 8, 16, ... or 64 threads, not 10"),
         ("(16, 8)", "", "a workgroup has 8, 16, ... or 64 threads, not 128"),
@@ -814,7 +840,7 @@ def test_mistakes_with_share(size, body, message):
 
 def test_a_function_that_shares_is_checked_without_a_size():
     """Another kernel of the file has one, and this kernel does not use the function."""
-    before = "void clear(shared u32 list[n], i32 n) { for (k in share(0..n)) list[k] = 0; }"
+    before = "void clear(shared u32 list[n], i32 n) { for (k in share(0..<n)) list[k] = 0; }"
     kernel("out[0] = 1;", before=before).program()
     assert "`share` needs the size" in error("shared u32 mine[8]; clear(mine, 8);", before=before)
 
@@ -839,8 +865,8 @@ def launch_in_one_buffer(body: str, parameters: str, *places: int, before: str =
         ("a[column] = at(b, column);", None),
         ("a[column] = at(a, column) + at(b, column + 9);", "element 16 of `b`"),
         ("a[column] = at(b, 0) + at(a, column + 1);", "element 8 of `a`"),
-        ("for (n in 0..17) a[column] = b[n];", "element 16 of `b`"),
-        ("for (n in 0..16) a[column] = b[n];", None),
+        ("for (n in 0..<17) a[column] = b[n];", "element 16 of `b`"),
+        ("for (n in 0..<16) a[column] = b[n];", None),
         ("shared u32 c[8]; shared u32 d[8]; c[thread + 1] = 1; d[thread] = 1;", "element 8 of `c`"),
         ("shared u32 c[8]; shared u32 d[8]; d[thread - 1] = 1;", "element -1 of `d`"),
         ("shared u32 c[8]; shared u32 d[8]; d[thread] = 1; c[thread] = 1;", None),
@@ -937,8 +963,8 @@ def test_rows_cost_the_same_as_by_hand():
     by_hand = "a[at + width]", "a[at]", "a[at + 1]"
     flat = "i32 at = row * width + column; " + sum_of.format(*by_hand)
     assert names(rows, "global u32 a[_, width]") == names(flat, "global u32 a[]")
-    rows = "for (n in 0..4) a[thread_y + 2 * n, thread_x] = 5;"
-    flat = "i32 at = 16 * thread_y + thread_x; for (n in 0..4) a[at + 32 * n] = 5;"
+    rows = "for (n in 0..<4) a[thread_y + 2 * n, thread_x] = 5;"
+    flat = "i32 at = 16 * thread_y + thread_x; for (n in 0..<4) a[at + 32 * n] = 5;"
     assert names(rows, "global u32 a[_, 16]") == names(flat, "global u32 a[]")
 
 
@@ -1039,7 +1065,7 @@ def test_records_lie_in_memory_as_in_c():
         i32 total = i32(a[i].kind) + i32.bits(a[i].place) + a[i].last + i32(a[i].small);
         total += both(a[i].pairs[1]) + all(a[i].pairs, 2) + a[i].pairs[i & 1].b;
         total += i32(a[i].table[1, 2]) + i32(a[i].table[i & 1, i >> 5]) + a[5].last;
-        for (k in 0..a[i].pairs.length) total += a[k].pairs[k].b;
+        for (k in 0..<a[i].pairs.length) total += a[k].pairs[k].b;
         out[i] = u32(total);"""
     wanted = []
     for i, item in enumerate(data):
@@ -1156,7 +1182,7 @@ def test_records_cost_the_same_as_by_hand():
         ("take(a[0]);", "`pair` must be global Pair but is global Item"),
         ("take(a[0].pairs);", "`pair` must be global Pair but is global Pair []"),
         ("one = 1;", "a record cannot be changed, only its fields"),
-        ("one.a = 1; one.b += 2; one.b++; for (n in 0..99) one.a = u32(n);", None),
+        ("one.a = 1; one.b += 2; one.b++; for (n in 0..<99) one.a = u32(n);", None),
     ],
 )
 def test_mistakes_with_records(body, message):
@@ -1192,7 +1218,7 @@ def test_mistakes_in_records(before, message):
 
 
 def test_a_counter_may_be_outside_where_nothing_runs():
-    body = "u32 t = 0; for (n in 0..4) if (n > 0) t += a[n - 1]; out[i] = t;"
+    body = "u32 t = 0; for (n in 0..<4) if (n > 0) t += a[n - 1]; out[i] = t;"
     data = np.array([5, 6, 7], np.uint32)
     assert output(body, data, parameters=", global u32 a[3]") == [18] * THREADS
 
@@ -1223,7 +1249,7 @@ def test_a_barrier_in_a_loop_of_all_threads():
     body = """
         shared u32 ring[16];
         ring[thread] = u32(thread);
-        for (n in 0..11) {
+        for (n in 0..<11) {
             barrier();
             u32 next = ring[(thread + 1) & 15];
             barrier();
@@ -1266,7 +1292,7 @@ def names_in_the_loop(body: str) -> list[str]:
 )
 def test_a_value_that_follows_the_counter_is_one_addition(value):
     data = (np.arange(THREADS) * 99_999 - 5_000).astype(np.int32)
-    body = f"q16 s = 0.0; for (n in 0..20) {{ q16 y = {value}; s ^= y; }}"
+    body = f"q16 s = 0.0; for (n in 0..<20) {{ q16 y = {value}; s ^= y; }}"
     body = body.replace("s ^= y", "s = max(s * 0.5, y)") + " out[i] = u32.bits(s);"
     output(body, data, parameters=ONE_ARRAY)
     names = names_in_the_loop(body)
@@ -1276,7 +1302,7 @@ def test_a_value_that_follows_the_counter_is_one_addition(value):
 
 def test_arrays_with_the_same_index_share_a_pointer():
     body = """shared u32 b[1024]; shared u32 c[1024];
-        for (n in 0..16) { b[i + 64 * n] = u32(i); c[i + 64 * n] = u32(n); }
+        for (n in 0..<16) { b[i + 64 * n] = u32(i); c[i + 64 * n] = u32(n); }
         out[i] = b[i] + c[i + 64 * 15];"""
     output(body)
     assert names_in_the_loop(body).count("ADD") <= 3  # the pointer, `n` and its count
@@ -1394,8 +1420,8 @@ class RandomKernel(RandomVectors):
             step = rng.choice(["", "", f" step {rng.randrange(2, 5)}"])
             if self.sized and rng.random() < 0.6:
                 part = rng.choice(["share", "share_x", "share_y"])
-                return f"for ({k} in {part}({start}..{limit}{step})) {body}"
-            return f"for ({rng.choice(['', 'i32 '])}{k} in {start}..{limit}{step}) {body}"
+                return f"for ({k} in {part}({start}..<{limit}{step})) {body}"
+            return f"for ({rng.choice(['', 'i32 '])}{k} in {start}..<{limit}{step}) {body}"
         if rng.random() < 0.5:  # the step comes first, or `continue` would leave it out
             step = rng.randrange(1, 4)
             return f"i32 {k} = {start}; while ({k} < {limit}) {{ {k} += {step}; {body} }}"
@@ -1436,7 +1462,7 @@ class RandomKernel(RandomVectors):
     def body(self) -> str:
         start = "f16 h = f16(i) * 0.25 - 3.0; f16 g = f16(thread) * -0.5;"
         start += " q24 q = -1.625; q16 s = 2.5; u32 p = 0x12345678;"
-        start += " for (n in 0..4) mine[i * 4 + n] = u32(n);"
+        start += " for (n in 0..<4) mine[i * 4 + n] = u32(n);"
         if self.shaped:
             start = start.replace("mine[i * 4 + n]", "mine[i, n]")
         first = " ".join(self.statement(0, 0) for _ in range(3))

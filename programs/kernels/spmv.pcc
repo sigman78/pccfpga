@@ -3,6 +3,6 @@
 kernel void spmv(global u32 first[], global u16 place[], global q16 value[], global q16 x[],
                  global q16 y[]) {
     q16 sum = 0.0;
-    for (k in first[column]..first[column + 1]) sum = q16.fma(value[k], x[place[k]], sum);
+    for (k in first[column]..<first[column + 1]) sum = q16.fma(value[k], x[place[k]], sum);
     y[column] = sum;
 }

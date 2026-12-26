@@ -114,7 +114,7 @@ f16 beams(vec3 from, vec3 ray, f16 begin, f16 end, uniform f16 other_x, uniform 
     f16 rz = ray.y * -SLANT_Z + ray.z;
     f16 inverse = rcp(rx*rx + rz*rz + 0.01);
     f16 sum = 0.0;
-    for (n in 0..2) {
+    for (n in 0..<2) {
         f16 x = (TOP - from.y) * SLANT_X + from.x - (n != 0 ? other_x : 0.0);
         f16 z = (TOP - from.y) * SLANT_Z + from.z - (n != 0 ? other_z : 1.0);
         f16 t = (x * rx + z * rz) * -inverse;
@@ -189,7 +189,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
             n--;
         }
         t0 = max(t0 - 0.02, 0.02);
-        for (n in 0..2) {
+        for (n in 0..<2) {
             uniform f16 bx = (n != 0 ? other_x : 0.0) - (eye.x + 0.12);
             uniform f16 bz = (n != 0 ? other_z : 1.0) - (eye.z - 0.09);
             f16 side = bx * ray.z - bz * ray.x;
@@ -205,12 +205,12 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
     f16 haze = 0.0;
     f16 haze_above = 0.0;  // the part in front of the water
     uniform i32 age = 0;   // in rows, 0 or 1
-    for (j in 0..BLOCK_Y) {
+    for (j in 0..<BLOCK_Y) {
         uniform f16 dy = f16(j) * -PIXEL + top;
         bool wet = false;
         u32 color = 0;
         f16 nearest = NOWHERE;
-        for (i in 0..BLOCK_X) {
+        for (i in 0..<BLOCK_X) {
             if (!wet) {
                 f16 dx = f16(i) * PIXEL + left;
                 f16 k = rsq(dx*dx + (dy*dy + 1.0));
@@ -297,7 +297,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
                         f16 s = 0.05;
                         f16 open = 1.0;
                         f16 far = rcp(inverse);
-                        for (n in 0..3) {
+                        for (n in 0..<3) {
                             f16 d = stone(p + v * s);
                             open = min(open, (d * 10.0 + 0.1) * rcp(s));
                             s = min(d * 2.0 + (s + 0.05), far);
@@ -336,7 +336,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
                         f16 before = -1.0;
                         uniform vec3 axis = axis1;
                         uniform f16 radius2 = 0.015625;
-                        for (n in 0..3) {
+                        for (n in 0..<3) {
                             f16 middle = dot(miss, axis);
                             f16 deep = dot(on, axis) * sqrt(max(radius2 - miss2, 0.0001));
                             f16 wide = radius2 > miss2 ? 0.012 : -1.0;

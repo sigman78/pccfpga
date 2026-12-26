@@ -11,6 +11,7 @@ not enough sGPRs, some constants are loaded again next to each use, which costs 
 
 from collections import defaultdict
 from dataclasses import replace
+from heapq import heapify, heappop, heappush
 
 from lang.machine import Code, Label, Node, Operand, Register
 from lang.source import CompileError
@@ -57,34 +58,33 @@ def _flow(code: Code, lanes: bool) -> tuple[list[Node], list[list[int]]]:
 
 
 class Allocation:
-    def __init__(self, code: Code):
-        self.nodes, self.follow = _flow(code, lanes=False)
-        _, by_lane = _flow(code, lanes=True)
+    """Numbers for the registers of one kind. The other kinds change nothing about them."""
+
+    def __init__(self, code: Code, kind: str):
+        self.kind = kind
+        self.nodes, self.follow = _flow(code, lanes=kind != "s")
         self.index: dict[int, int] = {}
         self.all: list[Register] = []
         self.numbers: dict[int, int] = {}  # by the id of a register
         writes, reads = [], []
         for node in self.nodes:
-            used = [o.reg for o in node.reads if isinstance(o.reg, Register)]
-            if node.guard and isinstance(node.guard.reg, Register):
-                used.append(node.guard.reg)
-            if node.keeps:
+            used = self.read_by(node)
+            if node.keeps and node.result.kind == kind:
                 used.append(node.result)
             reads.append(sum({1 << self.number(r) for r in used}))
-            writes.append(1 << self.number(node.result) if node.result else 0)
-        scalars = sum(1 << n for n, reg in enumerate(self.all) if reg.kind == "s")
-        self.live = [
-            warp & scalars | lane & ~scalars
-            for warp, lane in zip(
-                self.liveness(writes, reads, self.follow),
-                self.liveness(writes, reads, by_lane),
-                strict=True,
-            )
-        ]
+            written = node.result and node.result.kind == kind
+            writes.append(1 << self.number(node.result) if written else 0)
+        self.live = self.liveness(writes, reads, self.follow)
         self.group = list(range(len(self.all)))  # registers with the same number
         self.conflicts = self.find_conflicts(writes)
         self.join_copies()
         self.color()
+
+    def read_by(self, node: Node) -> list[Register]:
+        """The registers of this kind that a node reads, and its guard."""
+        operands = [*node.reads, *([node.guard] if node.guard else [])]
+        found = [o.reg for o in operands if isinstance(o.reg, Register)]
+        return [reg for reg in found if reg.kind == self.kind]
 
     def number(self, reg: Register) -> int:
         if id(reg) not in self.index:
@@ -136,7 +136,7 @@ class Allocation:
 
     def join_copies(self) -> None:
         for node in self.nodes:
-            if not same_kind(node):
+            if not self.is_copy(node):
                 continue
             source = node.reads[0].reg
             a, b = self.find(self.number(node.result)), self.find(self.number(source))
@@ -153,35 +153,48 @@ class Allocation:
         for n in range(len(self.all)):
             if self.find(n) == n:
                 pools[self.pool(self.all[n])].append(n)
-        used = {"v": 0, "s": 0, "p": 0}
+        used = 0
         chosen: dict[int, int] = {}
-        for (kind, *_), members in sorted(pools.items()):
-            left, order = set(members), []
-            mask = sum(1 << n for n in members)
-            while left:  # the last ones have the most conflicts among each other
-                least = min(left, key=lambda n: ((self.conflicts[n] & mask).bit_count(), n))
-                order.append(least)
-                left.remove(least)
-                mask &= ~(1 << least)
-            first = used[kind] if kind == "v" else 0
-            most = first
-            for n in reversed(order):
+        for _, members in sorted(pools.items()):
+            first = most = used  # a number belongs to one pool
+            for n in reversed(self.fewest_first(members)):
                 taken = {chosen[m] for m in _bits(self.conflicts[n]) if m in chosen}
                 number = first
                 while number in taken:
                     number += 1
                 chosen[n], most = number, max(most, number + 1)
-                if number >= LIMITS[kind]:
-                    self.fail(kind, self.all[n])
-            used[kind] = max(used[kind], most)
+                if number >= LIMITS[self.kind]:
+                    self.fail(self.all[n])
+            used = most
         for n, reg in enumerate(self.all):
             self.numbers[id(reg)] = chosen[self.find(n)]
 
-    def fail(self, kind: str, reg: Register) -> None:
+    def fewest_first(self, members: list[int]) -> list[int]:
+        """Take away the one with the fewest conflicts among those that are left, again and again.
+
+        So the last ones have the most conflicts among each other.
+        """
+        left = sum(1 << n for n in members)
+        count = {n: (self.conflicts[n] & left).bit_count() for n in members}
+        heap, order = [(count[n], n) for n in members], []
+        heapify(heap)
+        while heap:
+            conflicts, n = heappop(heap)
+            if not left >> n & 1 or conflicts != count[n]:
+                continue  # it was taken, or it is in the heap again with fewer
+            order.append(n)
+            left ^= 1 << n
+            for other in _bits(self.conflicts[n] & left):
+                count[other] -= 1
+                heappush(heap, (count[other], other))
+        return order
+
+    def fail(self, reg: Register) -> None:
+        kind = self.kind
         if kind == "p":
-            raise TooMany(self.longest(reg))
-        if kind == "s" and (constant := self.constant()):
-            raise TooMany(constant)
+            raise TooMany([self.longest(reg)])
+        if kind == "s" and (constants := self.constants()):
+            raise TooMany(constants[: self.at_least(constants)])
         limit = f"there are {LIMITS[kind]} registers"
         message = f"too many {NAMES[kind]} are needed at the same time: {limit}"
         # A mask or a constant has no source, so take the start of the program.
@@ -195,18 +208,17 @@ class Allocation:
         for n, node in enumerate(self.nodes):
             for other in _bits(self.live[n]):
                 lives[other] += 1
-            for o in [*node.reads, *([node.guard] if node.guard else [])]:
-                if isinstance(o.reg, Register):
-                    uses[self.number(o.reg)] += 1
+            for read in self.read_by(node):
+                uses[self.number(read)] += 1
         mine = self.number(reg)
-        near = [n for n, r in enumerate(self.all) if r.kind == "p" and not r.short]
+        near = [n for n, r in enumerate(self.all) if not r.short]
         near = [n for n in near if n == mine or self.conflicts[self.find(mine)] >> self.find(n) & 1]
         if not near:
             raise ValueError("no predicate can go to a vGPR")
         return self.all[max(near, key=lambda n: (lives[n] / (1 + uses[n]), -n))]
 
-    def constant(self) -> Register | None:
-        """The constant that is cheapest to load again: read rarely, and not in inner loops."""
+    def constants(self) -> list[Register]:
+        """Those that can be loaded again. The cheapest are read rarely, and not in inner loops."""
         inside = [0] * len(self.nodes)  # loops around each node
         for n, to in enumerate(self.follow):
             for start in (t for t in to if t <= n):
@@ -215,46 +227,79 @@ class Allocation:
         cost: dict[int, int] = defaultdict(int)
         for n, node in enumerate(self.nodes):
             for o in node.reads:
-                if isinstance(o.reg, Register):
+                if isinstance(o.reg, Register) and o.reg.kind == self.kind:
                     cost[self.number(o.reg)] += 10 ** inside[n]
         found = [
             self.number(n.result)
             for n in self.nodes
             if n.name == "MOVI" and n.result.constant and not n.result.short
         ]
-        return self.all[min(found, key=lambda n: (cost[n], n))] if found else None
+        return [self.all[n] for n in sorted(found, key=lambda n: (cost[n], n))]
+
+    def at_least(self, constants: list[Register]) -> int:
+        """How many of the constants must go, in this order, before the others can fit.
+
+        Values that are there at the same time need different registers, except for copies. The
+        constants get short registers in return, which are not counted, so it may take more.
+        """
+        copies = sum({1 << self.number(n.result) for n in self.nodes if self.is_copy(n)})
+        gone, count = 0, 0
+        for live in self.live:
+            while (live & ~copies & ~gone).bit_count() > LIMITS[self.kind]:
+                if count == len(constants):
+                    return count
+                gone |= 1 << self.number(constants[count])
+                count += 1
+        return max(count, 1)
+
+    def is_copy(self, node: Node) -> bool:
+        return same_kind(node) and node.result.kind == self.kind
 
 
 class TooMany(Exception):
-    """There are not enough registers, unless this one lives somewhere else."""
+    """There are not enough registers, unless these live somewhere else."""
 
-    def __init__(self, reg: Register):
+    def __init__(self, regs: list[Register]):
         super().__init__("too few registers")
-        self.reg = reg
+        self.regs = regs
 
 
 def allocate(code: Code) -> tuple[Code, dict[int, int]]:
-    """The code, perhaps with some registers replaced, and the number of each register."""
-    while True:
-        try:
-            return code, Allocation(code).numbers
-        except TooMany as e:
-            code = (_keep_in_vgpr if e.reg.kind == "p" else _load_again)(code, e.reg)
+    """The code, perhaps with some registers replaced, and the number of each register.
+
+    What replaces a predicate needs vGPRs, and what replaces a constant needs only sGPRs. So a kind
+    that is done stays done.
+    """
+    numbers: dict[int, int] = {}
+    for kind in "psv":
+        while True:
+            try:
+                numbers |= Allocation(code, kind).numbers
+                break
+            except TooMany as e:
+                code = _keep_in_vgpr(code, *e.regs) if kind == "p" else _load_again(code, e.regs)
+    return code, numbers
 
 
-def _load_again(code: Code, reg: Register) -> Code:
-    load = next(n for n in code if isinstance(n, Node) and n.result is reg)
+def _load_again(code: Code, regs: list[Register]) -> Code:
+    turn = {id(reg): n for n, reg in enumerate(regs)}
+    loads: dict[int, Node] = {}
+    for n in code:
+        if isinstance(n, Node) and id(n.result) in turn:
+            loads.setdefault(id(n.result), n)
+    dropped = {id(load) for load in loads.values()}
     found: Code = []
     for item in code:
-        if item is load:
+        if id(item) in dropped:
             continue
         if isinstance(item, Node):
             nodes = [item, *item.edge, *item.other]
-            if any(o.reg is reg for n in nodes for o in n.reads):
+            read = {id(o.reg): o.reg for n in nodes for o in n.reads if id(o.reg) in turn}
+            for reg in sorted(read.values(), key=lambda reg: turn[id(reg)]):
                 short = replace(reg, short=True)
                 for n in nodes:
                     n.reads = [replace(o, reg=short) if o.reg is reg else o for o in n.reads]
-                found.append(Node("MOVI", (), short, [], load.imm, at=item.at))
+                found.append(Node("MOVI", (), short, [], loads[id(reg)].imm, at=item.at))
         found.append(item)
     return found
 
