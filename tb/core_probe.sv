@@ -39,8 +39,8 @@ module core_probe #(
     input logic [SLOT_BITS-1:0] line_slot,
     input logic result,
     input logic [SLOT_BITS-1:0] result_slot,
-    // The last write of an instruction
-    // or its end, if it accessed memory and writes nothing. Both can be there at once.
+    // The last write of an instruction, or its end if it writes nothing: one that accessed memory, and
+    // one of the pipeline. Both can be there at once.
     input logic [1:0] write,
     input logic [1:0][ID_BITS-1:0] write_id,
     input logic [1:0][31:0] bid_x,
@@ -141,7 +141,7 @@ bind gpu_core core_probe #(
     .line_slot(memory.entry.step.slot),
     .result(memory.aligned_valid && memory.aligned.last),
     .result_slot(memory.aligned.slot),
-    .write({silent_valid, write_valid && write.last}),
+    .write({done[1], write_valid && write.last}),
     .write_id({finished.warp, finished.entry, write.warp, write.entry}),
     .bid_x({positions[finished.warp].bid_x, positions[write.warp].bid_x}),
     .bid_y({positions[finished.warp].bid_y, positions[write.warp].bid_y}),

@@ -10,9 +10,9 @@ no limit is changed, the copy takes exactly as many cycles as the unit. A change
 also come from another order of the warps, and up to 5% in `matmul`, whose warps share their lines.
 Means are geometric.
 
-*Slots 4* and *gaps* are how the core was before DEC-088. *Slots* and *entries* could be built much
-like this. *Lines*, *atomic* and *copy* use memories with as many ports as they like, so they are
-upper bounds.
+*Slots 4* and *gaps* are how the core was before DEC-088, and DEC-125 took away the rest of the
+gaps. *Slots* and *entries* could be built much like this. *Lines*, *atomic* and *copy* use memories
+with as many ports as they like, so they are upper bounds.
 
 ## One limit at a time
 - **Slots 4:** 4 memory instructions at a time instead of 8 (`SLOTS`).
@@ -20,7 +20,8 @@ upper bounds.
 - **Lines:** all lanes that use the same line of `GLOB` or `CONST` pass the memory unit in one
   cycle, and a store sends one request for each word.
 - **Atomic:** an `ATOM_ADD` in `GLOB` takes one cycle for each lane after its line is there.
-- **Gaps:** a store waits for the write port, although it writes no register.
+- **Gaps:** each access waits until the pipeline writes nothing at all, also a store, and also if
+  the pipeline writes the other kind of register.
 - **Entries 8:** 8 instructions of each warp in the scoreboard instead of 4.
 - **Copy:** a line is copied into the cache in one cycle, when all of it is there.
 - **SDRAM:** the SDRAM and its clock are twice as fast.
@@ -29,61 +30,61 @@ upper bounds.
 
 | Program | Cycles | Slots 4 | Slots 16 | Lines | Atomic | Gaps | Entries 8 | Copy | SDRAM | 1 later | 2 later |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sad | 63,787 | +34% | - | +3% | - | +1% | +1% | - | -1% | - | -1% |
-| histogram.hand | 21,969 | +12% | -1% | -10% | -18% | - | - | - | -8% | - | - |
-| bfs | 32,043 | +3% | -1% | - | -5% | - | -1% | - | -6% | +2% | +3% |
-| scan | 22,664 | +4% | -1% | -1% | - | - | -2% | - | -1% | +1% | +2% |
-| scan_shuffle | 6,593 | +4% | -2% | -4% | - | +3% | - | -2% | -2% | - | +1% |
-| bitonic | 27,361 | +33% | -9% | -1% | - | - | -2% | - | -1% | - | +2% |
-| bitonic_shuffle | 9,999 | +7% | -1% | -1% | - | +2% | -1% | - | -1% | - | +1% |
-| sobel.hand | 75,524 | +10% | -2% | -1% | - | +3% | -2% | - | -1% | +2% | +1% |
-| raster.hand | 91,356 | +14% | -3% | - | - | +1% | +2% | - | -4% | +3% | +2% |
-| sphere_trace | 52,478 | - | - | - | - | - | - | - | - | +4% | +8% |
-| particles | 507,803 | +5% | - | -2% | -2% | - | -1% | - | -9% | +1% | - |
-| mesh | 588,783 | +7% | -1% | - | - | - | -2% | - | -2% | - | - |
-| spectral | 1,261,598 | +2% | - | - | -8% | +1% | -4% | - | -4% | +1% | +2% |
-| gradient_blocks | 7,085 | +9% | -5% | -1% | - | - | - | - | - | - | +1% |
-| matmul.hand | 130,585 | +42% | -4% | +9% | - | - | -1% | - | -8% | - | +1% |
-| matmul_tuned | 121,594 | +47% | -4% | - | - | - | - | - | -8% | +1% | +1% |
-| mandelbrot | 85,111 | +2% | -1% | - | - | - | - | - | - | +4% | +7% |
-| plasma_blocks | 10,628 | +4% | - | -1% | - | - | - | - | - | +4% | +7% |
-| gradient.hand | 15,100 | - | - | - | - | +4% | +1% | - | -6% | - | +1% |
-| plasma.hand | 37,610 | -1% | - | +2% | - | +2% | +8% | - | - | +5% | +9% |
+| sad | 62,535 | +37% | -2% | +1% | - | +3% | +1% | - | - | +1% | +1% |
+| histogram.hand | 21,894 | +12% | -1% | -11% | -19% | +1% | - | - | -8% | - | - |
+| bfs | 32,045 | +3% | -1% | - | -5% | - | -1% | - | -6% | +1% | +3% |
+| scan | 22,383 | +4% | -1% | -1% | - | +2% | -2% | - | -1% | +1% | +2% |
+| scan_shuffle | 6,242 | +7% | -2% | -1% | - | +8% | - | +1% | -2% | +2% | +3% |
+| bitonic | 26,951 | +31% | -7% | -1% | - | +2% | -3% | - | -1% | +1% | +1% |
+| bitonic_shuffle | 9,920 | +8% | -1% | -2% | - | +3% | -1% | -1% | -1% | - | +1% |
+| sobel.hand | 74,716 | +10% | -1% | - | - | +5% | -2% | - | -1% | - | +2% |
+| raster.hand | 88,120 | +15% | -2% | - | - | +5% | +3% | - | -4% | +3% | +1% |
+| sphere_trace | 52,379 | - | - | - | - | - | - | - | - | +4% | +8% |
+| particles | 491,069 | +3% | - | -2% | -2% | +3% | -1% | - | -9% | +1% | +1% |
+| mesh | 565,210 | +6% | -1% | - | - | +5% | -1% | - | -2% | - | +1% |
+| spectral | 1,243,367 | +1% | -2% | - | -8% | +2% | -5% | - | -4% | +1% | +3% |
+| gradient_blocks | 6,909 | +5% | -5% | -1% | - | +3% | - | - | - | - | +1% |
+| matmul.hand | 127,276 | +42% | -4% | +7% | - | +3% | - | - | -8% | - | +1% |
+| matmul_tuned | 119,100 | +48% | -3% | -1% | - | +2% | - | - | -8% | - | +3% |
+| mandelbrot | 84,935 | +1% | -1% | - | - | +1% | - | - | - | +4% | +7% |
+| plasma_blocks | 10,456 | -1% | - | -1% | - | +2% | - | - | - | +4% | +8% |
+| gradient.hand | 15,100 | -1% | - | - | - | +4% | +1% | - | -6% | - | +1% |
+| plasma.hand | 37,610 | - | - | +2% | - | +2% | +8% | - | - | +5% | +9% |
 | blobs.hand | 44,894 | - | - | - | - | +1% | +3% | - | - | +6% | +11% |
 | julia.hand | 92,477 | - | - | - | - | +4% | +1% | - | - | +1% | +3% |
 | ball.hand | 77,262 | - | - | +1% | - | +1% | +1% | - | - | +1% | +3% |
-| **Mean of the stress kernels** | | +10% | -2% | -1% | -3% | +1% | -1% | - | -3% | +1% | +2% |
-| **Mean of the examples** | | +19% | -3% | +1% | - | - | - | - | -3% | +2% | +3% |
+| **Mean of the stress kernels** | | +10% | -2% | -1% | -3% | +3% | -1% | - | -3% | +1% | +2% |
+| **Mean of the examples** | | +17% | -3% | +1% | - | +2% | - | - | -3% | +2% | +4% |
 | **Mean of the shaders** | | - | - | - | - | +2% | +3% | - | -1% | +3% | +5% |
 
 ## Several at once
 | Program | Cycles | Slots 4, gaps | Slots 16, lines | Lines, atomic | All but the SDRAM |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| sad | 63,787 | +34% | +4% | +3% | +4% |
-| histogram.hand | 21,969 | +12% | -12% | -29% | -30% |
-| bfs | 32,043 | +3% | -1% | -5% | -7% |
-| scan | 22,664 | +4% | -2% | -1% | -4% |
-| scan_shuffle | 6,593 | +5% | -6% | -4% | -6% |
-| bitonic | 27,361 | +36% | -9% | -1% | -13% |
-| bitonic_shuffle | 9,999 | +11% | -2% | -1% | -3% |
-| sobel.hand | 75,524 | +13% | -2% | -1% | -4% |
-| raster.hand | 91,356 | +18% | -3% | - | -3% |
-| sphere_trace | 52,478 | - | - | - | - |
-| particles | 507,803 | +5% | -2% | -4% | -5% |
-| mesh | 588,783 | +8% | -2% | - | -4% |
-| spectral | 1,261,598 | +3% | -1% | -9% | -13% |
-| gradient_blocks | 7,085 | +9% | -6% | -1% | -6% |
-| matmul.hand | 130,585 | +41% | +2% | +9% | +2% |
-| matmul_tuned | 121,594 | +47% | -2% | - | -2% |
-| mandelbrot | 85,111 | +2% | -1% | - | - |
-| plasma_blocks | 10,628 | +4% | -1% | -1% | -1% |
+| sad | 62,535 | +37% | +1% | +1% | +2% |
+| histogram.hand | 21,894 | +12% | -12% | -29% | -30% |
+| bfs | 32,045 | +3% | -1% | -5% | -7% |
+| scan | 22,383 | +6% | -2% | -1% | -4% |
+| scan_shuffle | 6,242 | +11% | -3% | -1% | -3% |
+| bitonic | 26,951 | +38% | -7% | -1% | -11% |
+| bitonic_shuffle | 9,920 | +12% | -2% | -2% | -2% |
+| sobel.hand | 74,716 | +15% | -2% | - | -3% |
+| raster.hand | 88,120 | +22% | -3% | - | -3% |
+| sphere_trace | 52,379 | +1% | - | - | - |
+| particles | 491,069 | +9% | -1% | -4% | -5% |
+| mesh | 565,210 | +12% | -1% | - | -3% |
+| spectral | 1,243,367 | +4% | -1% | -9% | -14% |
+| gradient_blocks | 6,909 | +12% | -6% | -1% | -6% |
+| matmul.hand | 127,276 | +45% | -1% | +7% | -2% |
+| matmul_tuned | 119,100 | +50% | -8% | -1% | -7% |
+| mandelbrot | 84,935 | +2% | -1% | - | - |
+| plasma_blocks | 10,456 | +5% | -1% | -1% | -1% |
 | gradient.hand | 15,100 | +8% | - | - | - |
 | plasma.hand | 37,610 | +2% | +2% | +2% | +8% |
 | blobs.hand | 44,894 | +3% | - | - | +3% |
 | julia.hand | 92,477 | +4% | - | - | +1% |
 | ball.hand | 77,262 | +1% | +1% | +1% | +1% |
-| **Mean of the stress kernels** | | +11% | -3% | -4% | -7% |
-| **Mean of the examples** | | +19% | -2% | +1% | -2% |
+| **Mean of the stress kernels** | | +13% | -3% | -4% | -7% |
+| **Mean of the examples** | | +21% | -3% | +1% | -3% |
 | **Mean of the shaders** | | +3% | - | - | +3% |
 
 ## While the display shows an image
@@ -91,29 +92,29 @@ Compared with the real unit, also with an image.
 
 | Program | Cycles | Slots 4, gaps | Slots 16 | Lines | SDRAM |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| sad | 66,730 | +31% | - | +2% | -5% |
-| histogram.hand | 23,657 | +10% | -1% | -9% | -11% |
-| bfs | 34,334 | +1% | -1% | -1% | -12% |
-| scan | 22,757 | +8% | - | - | +1% |
-| scan_shuffle | 6,753 | +11% | -1% | -2% | -4% |
-| bitonic | 27,367 | +36% | -8% | - | - |
-| bitonic_shuffle | 10,102 | +10% | - | -1% | +1% |
-| sobel.hand | 79,545 | +13% | -1% | -1% | -4% |
-| raster.hand | 94,834 | +17% | -5% | - | -7% |
-| sphere_trace | 52,478 | - | - | - | - |
-| particles | 548,082 | +5% | - | -3% | -14% |
-| mesh | 612,664 | +9% | -2% | - | -5% |
-| spectral | 1,329,853 | +3% | - | - | -7% |
-| gradient_blocks | 7,964 | +1% | -5% | -1% | -11% |
-| matmul.hand | 142,744 | +42% | -5% | +9% | -13% |
-| matmul_tuned | 132,271 | +47% | -3% | - | -12% |
-| mandelbrot | 85,322 | +2% | -1% | - | - |
-| plasma_blocks | 10,818 | +2% | - | - | -2% |
+| sad | 64,498 | +36% | - | +1% | -2% |
+| histogram.hand | 23,615 | +10% | -1% | -9% | -11% |
+| bfs | 34,478 | +1% | -1% | -1% | -12% |
+| scan | 22,688 | +8% | - | -1% | -1% |
+| scan_shuffle | 6,574 | +14% | -1% | -1% | -7% |
+| bitonic | 27,054 | +37% | -7% | - | -1% |
+| bitonic_shuffle | 10,072 | +10% | - | -1% | -3% |
+| sobel.hand | 78,855 | +14% | - | - | -4% |
+| raster.hand | 89,741 | +24% | - | - | -5% |
+| sphere_trace | 52,379 | +1% | - | - | - |
+| particles | 522,374 | +10% | - | -2% | -12% |
+| mesh | 590,032 | +13% | -2% | - | -5% |
+| spectral | 1,314,114 | +5% | - | - | -8% |
+| gradient_blocks | 7,553 | +7% | -11% | - | -8% |
+| matmul.hand | 139,838 | +45% | -4% | +6% | -14% |
+| matmul_tuned | 131,783 | +47% | -4% | -2% | -14% |
+| mandelbrot | 85,168 | +2% | -1% | - | - |
+| plasma_blocks | 10,760 | +2% | - | - | -2% |
 | gradient.hand | 17,131 | +3% | - | -3% | -14% |
 | plasma.hand | 40,503 | - | - | - | -6% |
 | blobs.hand | 46,321 | +4% | - | - | -1% |
 | julia.hand | 92,804 | +4% | - | - | - |
 | ball.hand | 78,655 | +1% | - | - | -1% |
-| **Mean of the stress kernels** | | +11% | -1% | -1% | -5% |
-| **Mean of the examples** | | +17% | -3% | +1% | -8% |
+| **Mean of the stress kernels** | | +14% | -1% | -1% | -6% |
+| **Mean of the examples** | | +19% | -4% | +1% | -8% |
 | **Mean of the shaders** | | +2% | - | -1% | -5% |

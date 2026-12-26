@@ -37,9 +37,10 @@ picture shows one of the two cores, and one of its 4 physical lanes.
   enough for the next reader to find it in the register.
 - **A number in the place of `rs2`** (ISA-090) takes the same way into the lanes as the constant of `MOVI`.
 - **A branch**, or an instruction that writes `EXEC`, stops fetch for its warp until x1.
-- **Memory results** have no write port of their own. They wait for a cycle in which no other instruction writes, and
-  after 8 cycles they stop the pipeline to get one. A store, or an `ATOM_ADD` without a destination, writes nothing
-  and does not wait (DEC-088).
+- **Memory results** have no write port of their own. They wait for a cycle in which the pipeline writes no register of
+  the same kind, vGPR or sGPR, and after 8 cycles they stop the pipeline to get one (DEC-125). So the result of a vector
+  load can be written next to a scalar instruction, a `CMP` or a branch. A store, or an `ATOM_ADD` without a destination,
+  writes nothing and does not wait (DEC-088).
 - **`EXIT`** frees its warp slot at write, and the dispatcher can use it for the next workgroup.
 
 ### One physical lane

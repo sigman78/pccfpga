@@ -250,6 +250,7 @@ class _Access(NamedTuple):
 
     result: int  # when it can be written
     writes: int  # cycles that this takes, or 0
+    waits_for: tuple[deque[tuple[int, int]], ...]  # what the pipeline writes in the same registers
     warp: _Warp
     number: int
 
@@ -296,7 +297,8 @@ class Replay:
         self.stops: list[tuple[int, int]] = []  # when a warp has ended, and its row
         self.accesses: deque[_Access] = deque()
         self.used = 0  # slots of the memory unit
-        self.writing: deque[tuple[int, int]] = deque()  # when the pipeline writes
+        # When something is in the last stage of the pipeline, by the register that it writes
+        self.writing: dict[str, deque[tuple[int, int]]] = {kind: deque() for kind in ("v", "s", "")}
         self.conflicts: dict[tuple[int, int], bool] = {}
         self.beats_end = 0  # of the instruction that has the pipeline
         self.result = Estimate(0, 0, Counter(), Counter(), Counter())
@@ -425,11 +427,14 @@ class Replay:
             written = self.memory.access(step, end)
             if self.memory.bus.free != free:
                 bus = (int(max(free, end)), int(self.memory.bus.free))
-            writes = use.result_beats or self.store_waits
-            self.accesses.append(_Access(written, writes, warp, choice.number))
+            kind, writes = use.result_kind, use.result_beats or self.store_waits
+            waits_for = (self.writing[kind],) if kind else ()
+            if self.store_waits:
+                waits_for = tuple(self.writing.values())
+            self.accesses.append(_Access(written, writes, waits_for, warp, choice.number))
         else:
             warp.done[choice.number] = end + self.latency[use.result]
-            self.writing.append((start + use.extra + COMMIT, end + COMMIT))
+            self.writing[use.result_kind].append((start + use.extra + COMMIT, end + COMMIT))
         if self.schedule:
             ready = start if why == "write" else max(warp.end, min(start, choice.ready))
             result.schedule.append(
@@ -473,15 +478,17 @@ class Replay:
             if self.has_room():
                 launch_at = self.launch(launch_at)
 
-            # The oldest memory result is written, if the pipeline leaves a gap. If none comes for
-            # some time, nothing gets the pipeline until the cycle after the write.
+            # The oldest memory result is written, if the pipeline does not write the same kind of
+            # register (DEC-125). If it does so for some time, nothing gets the pipeline until the
+            # cycle after the write.
             held_now = waiting >= 0 and now - waiting >= self.patience
             if self.accesses and self.accesses[0].result <= now:
                 access = self.accesses[0]
                 waiting = now if waiting < 0 else waiting
-                while self.writing and self.writing[0][1] <= now:
-                    self.writing.popleft()
-                if not access.writes or not self.writing or self.writing[0][0] > now:
+                for writing in access.waits_for:
+                    while writing and writing[0][1] <= now:
+                        writing.popleft()
+                if not any(writing and writing[0][0] <= now for writing in access.waits_for):
                     waiting = -1
                     written += 1
                     if written >= access.writes:

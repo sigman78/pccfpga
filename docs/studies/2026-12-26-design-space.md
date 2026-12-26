@@ -8,8 +8,8 @@ no other version, with ISA 2.1.
 
 | Part | Now |
 | :--- | :--- |
-| `GLOB` and `CONST` serve 16 bytes in one cycle | Being built (ISS-044) |
-| Less strict write port | Being built (ISS-067, B) |
+| `GLOB` and `CONST` serve 16 bytes in one cycle | Built on the branch `feat/glob-port`, and left out: it misses the clock (section 7) |
+| Less strict write port (ISS-067, B) | Built (DEC-125), see section 7 |
 | `PHYS_LANES` = 8 does not build | ISS-071 |
 | 16 warps | ISS-051. They need the larger cache as well |
 | 8 KB cache, 16 `SLOTS`, one core with two pipelines, the KV260 | Not scheduled. This page has the numbers |
@@ -34,7 +34,7 @@ The scripts and results are not in git. They were in `build/design-scan/`.
 | **Yosys** | LUTs after synthesis, before placement | The core of today has 28,700 there and 31,400 when placed |
 | **Estimate** | Everything about two pipelines in one core, and all of the KV260 | The model with two pipelines is the old one to the cycle if it has only one. It was never built. For programs with little memory it is 2 to 7% faster than two real cores, so it may be a little too good |
 
-- **No clock was measured.** Nothing was placed. Every gain in cycles can be lost again in MHz.
+- **No clock was measured,** except for what was built (section 7). Nothing else was placed. Every gain in cycles can be lost again in MHz.
 - **`cistern` is a sample** of 1 in 10 workgroups, or 1 in 3 where 16 warps matter, because the small one has too few warps to fill such a core.
 - **Negative numbers are fewer cycles.** *Speed* is the other way round: more is better. All means are geometric.
 
@@ -198,3 +198,28 @@ Model, one core, all programs. They are the ones to build next.
 - **32 bytes at once give no more than 16.** A beat has 4 lanes, and 4 words are 16 bytes.
 - **Lanes of one beat are enough.** Then the groups of `LDS` (DEC-093) can be used as they are.
 - **One request for several small elements in a word gives nothing more,** although the programs then send 1.4% fewer writes.
+
+## 7. What was built
+RTL, all programs of `just measure --all`, against the core before. Means are over the plain names.
+
+| | One core | Two cores | Model, one core |
+| :--- | ---: | ---: | ---: |
+| Less strict write port (DEC-125) | -1.6 | -1.4 | -1.6 |
+| 16 bytes at once, lanes of a beat, against the row above | -1.1 | -1.1 | -1.2 |
+
+Placements of the whole unit, two cores at 80 MHz, seeds 1 to 8. At least 6 of 8 must reach every clock (DEC-083):
+
+| | Reach every clock | Core: slowest / median / fastest | Did not end in 30 minutes | LUTs |
+| :--- | ---: | ---: | ---: | ---: |
+| Before | 7 of 8 | 80.4 / 81.1 / 83.4 MHz | 1 | 69,809 |
+| Less strict write port | **6 of 8** | 81.0 / 83.8 / 84.4 MHz | 2 | 70,007 |
+| And 16 bytes at once | **4 of 8, too few** | 74.0 / 80.4 / 83.0 MHz | 1 | 71,551 |
+
+- **The write port is worth it.** All of its placements that ended reach 80 MHz. That the median is higher does not mean that it makes the
+  core faster: a new netlist alone can move the clock by some MHz.
+- **The 16 bytes are not, as they are.** They gain 1.1% and miss the clock. In all three placements that fail, the slowest path is
+  `core.x` to `core.paused`. It is not new: it was the slowest one in two placements before. The branch `feat/glob-port` keeps the RTL.
+- **`cornell`,** a scene that was written later and reads a lot of memory, says the same. With two cores, the write port saves it 3.2%
+  to 3.7% of the cycles, and the 16 bytes 1.2% to 1.6% more.
+
+**Not known yet:** the cycles on the board. Those above are from simulation.

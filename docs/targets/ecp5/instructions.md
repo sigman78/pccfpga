@@ -30,7 +30,7 @@ missing, because nothing follows it.
 | `LD`, `ATOM_ADD` (`u32 lds`) | scalar | 1 | 22 | 6 | 2.5 |
 | `ATOM_ADD` (`u32 glob`) | scalar | 1 | 22 | 6 | 7 |
 | `LD` (`b32 glob`, `b32 const`, `u8 glob`, `u8 const`, `i8 glob`, `i8 const`, `u16 glob`, `u16 const`, `i16 glob`, `i16 const`, `f16 glob`, `f16 const`), `ATOM_ADD` (`u32 lds`) | vector | 4 / 2 | 32 / 30 | 6 | 8 |
-| `LD` (`b32 lds`, `u8 lds`, `i8 lds`, `u16 lds`, `i16 lds`, `f16 lds`) | vector | 4 / 2 | 28 / 24 | 6 | 4.1 / 3 |
+| `LD` (`b32 lds`, `u8 lds`, `i8 lds`, `u16 lds`, `i16 lds`, `f16 lds`) | vector | 4 / 2 | 28 / 24 | 6 | 4 / 3 |
 | `ST` (`b32 glob`, `u8 glob`, `u16 glob`, `f16 glob`) | vector | 4 / 2 | - | 6 | 8 |
 | `ST` (`b32 lds`, `u8 lds`, `u16 lds`, `f16 lds`) | vector | 4 / 2 | - | 6 | 4 / 2.9 |
 | `ATOM_ADD` (`u32 glob`) | vector | 4 / 2 | 74 / 72 | 6 | 56 |

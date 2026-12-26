@@ -319,19 +319,37 @@ def test_a_finished_load_is_not_starved(target, tmp_path):
     assert load < len(lines) / 3
 
 
+LOAD, SCALAR_LOAD = "LD.b32.glob v6, [s2 + v7 + 0]", "LD.b32.glob s6, [s2 + sr_zero + 0]"
+BUSY = {
+    "vgpr": "ADD.u32 v{n}, sr_lane_id, s0",
+    "two beats at once": "ADD.f16 v{n}, c_f16_one, c_f16_one",
+    "sgpr": "ADD.u32 s{m}, s0, s0",
+    "predicate": "CMP.u32.lt p{m}, v7, s0",
+    "nothing": "NOP",
+}
+
+
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize(
-    ("access", "waits"),
+    ("access", "busy", "waits"),
     [
-        ("ST.b32.glob [s2 + v7 + 0], v7", False),
-        ("ATOM_ADD.u32.glob sr_zero, [s2 + v7 + 0], c_one", False),
-        ("ATOM_ADD.u32.glob v6, [s2 + v7 + 0], c_one", True),
+        ("ST.b32.glob [s2 + v7 + 0], v7", "vgpr", False),
+        ("ATOM_ADD.u32.glob sr_zero, [s2 + v7 + 0], c_one", "vgpr", False),
+        ("ATOM_ADD.u32.glob v6, [s2 + v7 + 0], c_one", "vgpr", True),
+        (LOAD, "vgpr", True),
+        (LOAD, "two beats at once", True),
+        (LOAD, "sgpr", False),
+        (LOAD, "predicate", False),
+        (LOAD, "nothing", False),
+        (SCALAR_LOAD, "sgpr", True),
+        (SCALAR_LOAD, "vgpr", False),
+        (SCALAR_LOAD, "predicate", False),
     ],
 )
-def test_only_a_register_needs_the_write_port(target, access, waits, tmp_path):
-    """DEC-088: an access without a destination finishes while the pipeline writes in each cycle."""
-    busy = "\n".join(f"ADD.u32 v{n % 6}, sr_lane_id, s0" for n in range(30))
-    source = f"MOVI s2, {BASE}\nMOVI s0, 1\nSHL.u32 v7, sr_tid_x, c_two\n{access}\n{busy}\nEXIT"
+def test_an_access_waits_only_for_its_kind_of_register(target, access, busy, waits, tmp_path):
+    """DEC-088 and DEC-125: it finishes while the pipeline writes no register, or another kind."""
+    text = "\n".join(BUSY[busy].format(n=n % 6, m=3 + n % 3) for n in range(30))
+    source = f"MOVI s2, {BASE}\nMOVI s0, 1\nSHL.u32 v7, sr_tid_x, c_two\n{access}\n{text}\nEXIT"
     run_source(source, tmp_path, target=target, block=(64, 1), vgprs=8, times=True)
     lines = (tmp_path / "rtl.jsonl").read_text(encoding="utf-8").splitlines()
     records = [record for record in map(json.loads, lines) if "cycles" in record]

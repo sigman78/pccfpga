@@ -1,7 +1,7 @@
 # Simulator & Verification Specification
 
-Rev: 0.21
-Last changed: 2026.12.25
+Rev: 0.22
+Last changed: 2026.12.26
 
 IDs follow `docs/conventions.md`.
 
@@ -42,7 +42,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - Every estimate names its profile and says that it is an estimate. The costs of `ecp5_85f` are measured on the RTL, and those of other profiles are guesses. (DEC-077)
 - **SIM-015** **Co-Simulation:** The core has a commit port, `commit_t` in `rtl/core_pkg.sv`. For each commit, the test bench runs the next instruction of the same warp in the simulator and compares the two bit for bit. (DEC-073)
   - A commit describes one whole instruction, whatever its number of beats. It has the contents of a SIM-007 record, plus the instruction word and the value of `sr_clock` that the instruction saw (SIM-008).
-  - Two instructions can commit in the same cycle, if one of them accessed memory and writes no register. So the port has two places. (DEC-088)
+  - Two instructions can commit in the same cycle, one of the pipeline and one that accessed memory. So the port has two places, one for each. (DEC-088, DEC-125)
   - It names the warp by workgroup and `sr_warp_id`, not by warp slot. The dispatcher may choose slots as it likes.
   - Every instruction commits exactly once, even if no lane is active. Warps may commit in any order. Instructions of one warp may too, because `seq` gives their program order.
   - `BAR` and `EXIT` commit after everything before them in their warp. Nothing after a `BAR` commits before all warps of the workgroup have committed theirs.
@@ -66,6 +66,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 ---
 
 ## Changelog
+- **0.22** (2026.12.26): Applied DEC-125 to SIM-015: an access commits in its own place, also if it writes a register.
 - **0.21** (2026.12.25): Applied DEC-116: added SIM-017.
 - **0.20** (2026.12.24): Applied DEC-096 and DEC-098: no register halves in SIM-002, SIM-007 and SIM-015, and no `stage` in SIM-013.
 - **0.19** (2026.12.24): Applied DEC-093 to SIM-006: the RTL has banks. The counters did not change.

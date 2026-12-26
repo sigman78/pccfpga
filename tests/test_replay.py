@@ -38,6 +38,15 @@ PROGRAMS = {
     + "EXIT",
     # No gap for the store, so that the pipeline has to stop
     "hold": f"{ADDRESSES}ST.b32.glob [s0 + v0 + 0], v0\n" + "MUL.u32 v3, v0, v0\n" * 12 + "EXIT",
+    # Results from memory that meet all kinds of writes (DEC-125)
+    "kinds of registers": ADDRESSES
+    + "".join(
+        f"LD.b32.glob v{n}, [s0 + v0 + {256 * n}]\nLD.b32.glob s{n}, [s0 + sr_zero + {256 * n}]\n"
+        + f"ADD.u32 s{n + 8}, s0, s0\nADD.u32 s{n + 16}, s0, s0\nCMP.u32.lt p{n}, v0, s0\n"
+        + "ADD.f16 v7, c_f16_one, c_f16_one\nMUL.u32 v7, v0, v0\nNOP\n"
+        for n in LINES
+    )
+    + "EXIT",
     "atomics": f"{ADDRESSES}ATOM_ADD.u32.glob v1, [s0 + v0 + 0], c_one\n"
     "ATOM_ADD.u32.glob s2, [s0 + sr_zero + 512], c_one\nADD.u32 v2, v1, s2\nEXIT",
     "LDS": "SHL.u32 v0, sr_tid_x, c_two\nST.b32.lds [v0 + sr_zero + 0], v0\nBAR\n"

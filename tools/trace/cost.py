@@ -143,6 +143,7 @@ class Use:
     is_last: bool  # it waits for everything before it in its warp
     result: str  # the latency of its result, also if `unit` says how long a branch takes
     result_beats: int  # that it takes to write what was loaded. 0: it has no destination
+    result_kind: str  # the registers that it writes: v for vGPR, s for sGPR, or none
 
 
 class CostModel:
@@ -187,7 +188,8 @@ class CostModel:
         if len([r for r in sources.values() if r[0] == third[:1] and r != third]) == 2:
             extra = min(1, occupancy["third_vgpr"]) if scalar else occupancy["third_vgpr"]
         is_memory = i.name in MEMORY
-        wide = is_memory and not scalar and any(r[0] == "v" for r in writes)
+        kind = "".join(r[0] for r in writes if r[0] in "vs" and r[1:].isdigit())
+        wide = is_memory and not scalar and kind == "v"
         return Use(
             beats + extra,
             extra,
@@ -197,7 +199,8 @@ class CostModel:
             is_memory,
             i.name in ("BAR", "EXIT"),
             "alu" if unit in ("branch", "exec", "barrier") else unit,
-            beats if wide else int(any(r[1:].isdigit() for r in writes)),
+            beats if wide else int(kind != ""),
+            kind,
         )
 
     def _unit(self, i: Instr) -> str:

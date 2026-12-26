@@ -51,8 +51,9 @@ core:  # limits and times of the core and of the memory behind it
   atomic: 7       # cycles for each lane of an ATOM_ADD in GLOB
   lds_sum: 4      # until an ATOM_ADD in LDS has written its sum. Other accesses to LDS wait for that
   whole_lines: 0  # 1: lanes that use the same line of GLOB or CONST pass at once, except for ATOM_ADD
-  hold: 8         # cycles that a memory result waits for a gap, before the pipeline stops for it
-  store_waits: 0  # 1: a store waits for such a gap, too, although it writes no register
+  hold: 8         # cycles that a memory result waits for the write port, before the pipeline stops for it
+  store_waits: 0  # 1: every access waits until nothing is in the last stage, also a store. 0: only for
+                  # instructions that write the same kind of register (DEC-125)
   # The SDRAM has 16 bits and runs at 100 MHz: 2 of its clocks are 1.5 cycles, and refreshes add 2%.
   transfer: 1.53  # cycles of the bus for each word of `MEM_BUS_WIDTH`
   # To close a row and open another takes 6 clocks, or 4.5 cycles. The model has whole ones.

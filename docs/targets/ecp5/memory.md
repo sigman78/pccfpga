@@ -30,9 +30,9 @@ board does, so a miss takes about one cycle more there.
 
 | Access | Latency | with display | max | Each | with display | MB/s | Limit |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| `LD.glob` scalar, hit | 22 | 22 | 22 | 2.8 | 2.8 | 109 | 8 at a time |
-| `LD.glob` 1 lane, hit | 23 | 23 | 23 | 3.0 | 3.0 | 98 | 8 at a time |
-| `LD.glob` 2 lanes, hit | 24 | 24 | 24 | 3.2 | 3.2 | 187 | 8 at a time |
+| `LD.glob` scalar, hit | 22 | 22 | 22 | 2.8 | 2.8 | 108 | 8 at a time |
+| `LD.glob` 1 lane, hit | 23 | 23 | 23 | 3.0 | 3.0 | 100 | 8 at a time |
+| `LD.glob` 2 lanes, hit | 24 | 24 | 24 | 3.1 | 3.1 | 192 | 8 at a time |
 | `LD.glob` 4 lanes, hit | 26 | 26 | 26 | 4.0 | 4.0 | 300 | Memory unit |
 | `LD.glob` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
 | `LD.glob` scalar, miss | 51 | 51 | 551 | 14.5 | 16.1 | 21 | SDRAM |
@@ -42,8 +42,8 @@ board does, so a miss takes about one cycle more there.
 | `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 173 | 173 | 677 | 133.2 | 149.2 | 18 | SDRAM |
 | `LD.const` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
 | `LD.const` 8 lanes, miss, same line | 59 | 59 | 563 | 16.2 | 18.1 | 148 | Memory unit |
-| `LD.lds` scalar | 22 | 22 | 22 | 2.8 | 2.8 | 109 | 8 at a time |
-| `LD.lds` 8 lanes | 24 | 24 | 24 | 3.2 | 3.2 | 761 | 8 at a time |
+| `LD.lds` scalar | 22 | 22 | 22 | 2.7 | 2.7 | 109 | 8 at a time |
+| `LD.lds` 8 lanes | 24 | 24 | 24 | 3.1 | 3.1 | 768 | 8 at a time |
 | `ST.glob` 1 lane | 22 | 22 | 22 | 3.4 | 4.2 | 87 | Several |
 | `ST.glob` 8 lanes, same line | 29 | 29 | 353 | 13.9 | 15.1 | 173 | SDRAM |
 | `ST.glob` 8 lanes, same line, each access in another row | 29 | 29 | 298 | 17.5 | 19.5 | 137 | SDRAM |
@@ -71,9 +71,9 @@ The same runs with 8 warps and without the display.
 
 | Access | `SLOTS` | `WAITING` | `QUEUE` | `FILLS` | `REQUESTS` | crossing | copying | steps | moves | rows | idle |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `LD.glob` scalar, hit | 64% | 0% | 0% | 1% | 0% | 0% | 1% | 35% | 2% | 0% | 97% |
-| `LD.glob` 1 lane, hit | 66% | 0% | 0% | 1% | 0% | 0% | 1% | 32% | 1% | 0% | 98% |
-| `LD.glob` 2 lanes, hit | 67% | 0% | 0% | 1% | 0% | 0% | 1% | 61% | 1% | 0% | 98% |
+| `LD.glob` scalar, hit | 62% | 0% | 0% | 1% | 0% | 0% | 1% | 35% | 2% | 0% | 97% |
+| `LD.glob` 1 lane, hit | 66% | 0% | 0% | 1% | 0% | 0% | 1% | 33% | 1% | 0% | 98% |
+| `LD.glob` 2 lanes, hit | 68% | 0% | 0% | 1% | 0% | 0% | 1% | 63% | 1% | 0% | 98% |
 | `LD.glob` 4 lanes, hit | 75% | 1% | 0% | 0% | 0% | 0% | 1% | 99% | 1% | 0% | 98% |
 | `LD.glob` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 98% |
 | `LD.glob` scalar, miss | 93% | 0% | 0% | 93% | 0% | 34% | 56% | 7% | 83% | 15% | 1% |
@@ -84,7 +84,7 @@ The same runs with 8 warps and without the display.
 | `LD.const` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 98% |
 | `LD.const` 8 lanes, miss, same line | 93% | 51% | 51% | 0% | 0% | 0% | 49% | 49% | 73% | 13% | 12% |
 | `LD.lds` scalar | 63% | 0% | 0% | 0% | 0% | 0% | 0% | 36% | 0% | 0% | 99% |
-| `LD.lds` 8 lanes | 66% | 0% | 0% | 0% | 0% | 0% | 0% | 63% | 0% | 0% | 99% |
+| `LD.lds` 8 lanes | 67% | 0% | 0% | 0% | 0% | 0% | 0% | 64% | 0% | 0% | 99% |
 | `ST.glob` 1 lane | 56% | 0% | 0% | 0% | 0% | 0% | 0% | 32% | 42% | 4% | 53% |
 | `ST.glob` 8 lanes, same line | 92% | 42% | 0% | 0% | 42% | 42% | 0% | 58% | 86% | 11% | 1% |
 | `ST.glob` 8 lanes, same line, each access in another row | 94% | 54% | 0% | 0% | 54% | 54% | 0% | 46% | 68% | 30% | 1% |

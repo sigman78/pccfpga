@@ -1,7 +1,7 @@
 # Proposal: `f16` comparisons in one beat, and a less strict write port
 
 Issue: ISS-067.
-Status: proposed. Nothing is built, and all numbers are estimates.
+Status: B is built (DEC-125), and A is proposed. All numbers are the estimates from before.
 They come from the study in `docs/studies/2026-12-25-isa.md`, with ISA 2.1.
 
 **Goal:** the same programs, without a change of the ISA, in fewer cycles.
@@ -29,8 +29,8 @@ unit, one thread at a time. In `cistern`, `MIN` and `MAX` alone take 14% of the 
 predicates. A scalar instruction writes another block RAM than a vector load.
 
 - **It needs** one term for each kind of register, instead of one for all.
-- **To check:** the scoreboard learns of a finished load in the same cycle. Whether two results can be reported at once has
-  to be seen first, and it may be the reason for the strict rule.
+- **Checked:** the scoreboard takes two finished instructions in one cycle, one from the pipeline and one from memory. So
+  the strict rule had no reason but the shared register in front of the write ports.
 
 ## 4. The risk
 The clock and the space. The chip is 84% full, and no part of this was synthesized. A is the larger one.

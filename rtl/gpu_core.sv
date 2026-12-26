@@ -214,8 +214,9 @@ module gpu_core
   logic [1:0] done;
   op_t [STAGES:1] x;  // stage registers, further below
   /* verilator lint_off UNUSEDSIGNAL */
-  op_t written, write;  // `written` is `write` in the next cycle
+  op_t write;  // what leaves the pipeline
   op_t finished;  // what leaves the memory unit
+  op_t vgpr_write, sgpr_write;  // what writes each kind of register: one of these two
   /* verilator lint_on UNUSEDSIGNAL */
 
   scoreboard #(
@@ -428,11 +429,13 @@ module gpu_core
 
   // Writeback, further below
   logic write_valid;
-  logic write_register;
   logic [LANES-1:0] write_lanes, write_preds;
-  logic [LANES-1:0] high_write_lanes;  // of the next beat. 0 without `two_beats`
-  logic [LANES-1:0][31:0] write_data;
-  logic [LANES-1:0][15:0] high_write_data;
+  logic [LANES-1:0] vgpr_lanes;  // 0 if no vGPR is written
+  logic [LANES-1:0] high_vgpr_lanes;  // of the next beat. 0 without `two_beats`
+  logic [LANES-1:0][31:0] vgpr_data;
+  logic [LANES-1:0][15:0] high_vgpr_data;
+  logic sgpr_valid;
+  logic [31:0] sgpr_data;
   logic [31:0] sgpr_data_a, sgpr_data_b;
 
   for (genvar n = 0; n < LANES; n++) begin : g_lane
@@ -531,14 +534,13 @@ module gpu_core
     for (genvar m = 0; m < BANKS; m++) begin : g_bank
       logic [3:0] we;
       logic [31:0] wdata;
-      assign we = {4{write_register && is_vgpr(write.instr.rd)
-          && (write_lanes[n] && (BANKS == 1 || write.beat[0] == 1'(m))
-          || m == 1 && high_write_lanes[n])}};
-      assign wdata = m == 1 && write.decoded.two_beats ? 32'(high_write_data[n]) : write_data[n];
+      assign we = {4{vgpr_lanes[n] && (BANKS == 1 || vgpr_write.beat[0] == 1'(m))
+          || m == 1 && high_vgpr_lanes[n]}};
+      assign wdata = m == 1 && vgpr_write.decoded.two_beats ? 32'(high_vgpr_data[n]) : vgpr_data[n];
       ram_1r1w #(
           .DEPTH(VGPR_WORDS)
       ) vgprs_a (
-          .waddr(vgpr_address(write.base, write.instr.rd, 3'(32'(write.beat) / BANKS))),
+          .waddr(vgpr_address(vgpr_write.base, vgpr_write.instr.rd, 3'(32'(vgpr_write.beat) / BANKS))),
           .raddr(vgpr_address(beat.base, vgpr_a, row)),
           .rdata(banks_a[m]),
           .*
@@ -546,7 +548,7 @@ module gpu_core
       ram_1r1w #(
           .DEPTH(VGPR_WORDS)
       ) vgprs_b (
-          .waddr(vgpr_address(write.base, write.instr.rd, 3'(32'(write.beat) / BANKS))),
+          .waddr(vgpr_address(vgpr_write.base, vgpr_write.instr.rd, 3'(32'(vgpr_write.beat) / BANKS))),
           .raddr(vgpr_address(beat.base, vgpr_b, row)),
           .rdata(banks_b[m]),
           .*
@@ -555,14 +557,13 @@ module gpu_core
   end
 
   logic [3:0] sgpr_we;
-  assign write_register = write_valid && write.decoded.writes_rd;
-  assign sgpr_we = {4{write_register && is_sgpr(write.instr.rd) && write_lanes[0]}};
+  assign sgpr_we = {4{sgpr_valid}};
   ram_1r1w #(
       .DEPTH(WARPS << SGPR_BITS)
   ) sgprs_a (
       .we(sgpr_we),
-      .waddr({write.warp, SGPR_BITS'(write.instr.rd)}),
-      .wdata(write_data[0]),
+      .waddr({sgpr_write.warp, SGPR_BITS'(sgpr_write.instr.rd)}),
+      .wdata(sgpr_data),
       .raddr({beat.warp, sgpr_a}),
       .rdata(sgpr_data_a),
       .*
@@ -571,8 +572,8 @@ module gpu_core
       .DEPTH(WARPS << SGPR_BITS)
   ) sgprs_b (
       .we(sgpr_we),
-      .waddr({write.warp, SGPR_BITS'(write.instr.rd)}),
-      .wdata(write_data[0]),
+      .waddr({sgpr_write.warp, SGPR_BITS'(sgpr_write.instr.rd)}),
+      .wdata(sgpr_data),
       .raddr({beat.warp, sgpr_b}),
       .rdata(sgpr_data_b),
       .*
@@ -672,8 +673,9 @@ module gpu_core
 
   // Memory --------------------------------------------------------------------------------------
   //
-  // Finished beats are written when the pipeline leaves a gap. If none comes for 8 cycles, `hold`
-  // makes one. A store, or an atomic addition without a destination, writes nothing and needs no gap.
+  // A finished beat is written in a cycle in which the pipeline writes no register of the same kind,
+  // vGPR or sGPR (DEC-125). If none comes for 8 cycles, `hold` makes one. A store, or an atomic
+  // addition without a destination, writes nothing and does not wait.
 
   op_t accesses[SLOTS];
   /* verilator lint_off UNUSEDSIGNAL */
@@ -682,6 +684,7 @@ module gpu_core
   logic [SLOT_BITS-1:0] push_slot, lsu_slot, lsu_fault_slot;
   logic [SLOT_BITS:0] issued, next_issued;  // memory instructions that are not finished
   logic lsu_valid, lsu_take, lsu_write, lsu_last, x2_push;
+  logic writes_vgpr, writes_sgpr;  // the last stage of the pipeline does
   logic [2:0] lsu_beat;
   logic [3:0] lsu_age;
   logic [WARP_SIZE-1:0] lsu_lanes;
@@ -697,7 +700,8 @@ module gpu_core
   assign next_issued = issued + (SLOT_BITS + 1)'(issue && is_memory[choice])
       - (SLOT_BITS + 1)'(done[1]);
   assign hold = lsu_age[3];
-  assign lsu_write = lsu_valid && access.decoded.writes_rd && !x_valid[STAGES];
+  assign lsu_write = lsu_valid && access.decoded.writes_rd
+      && !(is_vgpr(access.instr.rd) ? writes_vgpr : writes_sgpr);
   assign lsu_take = lsu_write || lsu_valid && !access.decoded.writes_rd;
   assign lds_slot = x2.warp;
   assign push_access = '{
@@ -788,26 +792,44 @@ module gpu_core
 
   assign done[0] = x_valid[STAGES-2] && x[STAGES-2].last;
 
-  always_comb begin
-    written = x[STAGES];
-    if (lsu_write) begin
-      written = access;
-      written.beat = lsu_beat;
-      written.last = lsu_last;
-    end
-  end
-
+  // The last stage and the memory unit can write in the same cycle, if one writes a vGPR and the other
+  // an sGPR, or if the last stage writes no register: a branch, or a CMP, which writes predicates.
   always_ff @(posedge clk) begin
-    write <= written;
-    finished <= access;
-    done[1] <= lsu_take && lsu_last && !rst;  // one cycle late, because `lsu_last` is
-    write_valid <= (lsu_write || x_valid[STAGES]) && !rst;
-    write_lanes <= of_beat(lsu_write ? lsu_lanes : x[STAGES].lanes, written.beat);
-    high_write_lanes <= !lsu_write && is_double(x[STAGES].decoded.two_beats)
-        ? of_beat(x[STAGES].lanes, x[STAGES].beat + 1) : '0;
-    write_data <= lsu_write ? lsu_data : result;
-    high_write_data <= high_result;
+    writes_vgpr <= x_valid[STAGES-1] && x[STAGES-1].decoded.writes_rd
+        && is_vgpr(x[STAGES-1].instr.rd) && !rst;
+    writes_sgpr <= x_valid[STAGES-1] && x[STAGES-1].decoded.writes_rd
+        && is_sgpr(x[STAGES-1].instr.rd) && !rst;
+
+    write <= x[STAGES];
+    write_valid <= x_valid[STAGES] && !rst;
+    write_lanes <= of_beat(x[STAGES].lanes, x[STAGES].beat);
     write_preds <= pred_result;
+    finished <= access;
+    finished.beat <= lsu_beat;
+    done[1] <= lsu_take && lsu_last && !rst;  // one cycle late, because `lsu_last` is
+
+    vgpr_write <= x[STAGES];
+    vgpr_lanes <= of_beat(x[STAGES].lanes, x[STAGES].beat);
+    vgpr_data <= result;
+    high_vgpr_lanes <= is_double(x[STAGES].decoded.two_beats)
+        ? of_beat(x[STAGES].lanes, x[STAGES].beat + 1) : '0;
+    high_vgpr_data <= high_result;
+    if (!writes_vgpr) begin
+      vgpr_write <= access;
+      vgpr_write.beat <= lsu_beat;
+      vgpr_lanes <= lsu_write && is_vgpr(access.instr.rd) ? of_beat(lsu_lanes, lsu_beat) : '0;
+      vgpr_data <= lsu_data;
+      high_vgpr_lanes <= '0;
+    end
+    sgpr_write <= writes_sgpr ? x[STAGES] : access;
+    sgpr_valid <= writes_sgpr ? x[STAGES].lanes[0]
+        : lsu_write && is_sgpr(access.instr.rd) && lsu_lanes[0];
+    sgpr_data <= writes_sgpr ? result[0] : lsu_data[0];
+    if (rst) begin
+      vgpr_lanes <= '0;
+      high_vgpr_lanes <= '0;
+      sgpr_valid <= 1'b0;
+    end
   end
 
   assign pred_waddr = {write.warp, write.instr.rd[2:0]};
@@ -838,14 +860,15 @@ module gpu_core
 
   // Commit port ---------------------------------------------------------------------------------
   //
-  // Assembled over the beats, and removed by synthesis if nobody reads it. The beats of an access can
-  // lie between those of another instruction, so each kind has its own record. An access that writes
-  // no register finishes beside them.
+  // Assembled over the beats, and removed by synthesis if nobody reads it. The pipeline and the memory
+  // unit can finish an instruction in the same cycle, so each has its own record.
 
   commit_t [1:0] partial;
-  commit_t record, silent;
-  logic write_is_access, silent_valid;
+  commit_t record, access_record;
+  logic access_taken;
   logic [WARP_SIZE-1:0] access_lanes;
+  logic [LANES-1:0][31:0] pipeline_data, access_beat;
+  logic [LANES-1:0] high_lanes;
   logic [WARP_SIZE-1:0][31:0] access_addr, access_data;
 
   /* verilator lint_off UNUSEDSIGNAL */
@@ -869,45 +892,44 @@ module gpu_core
   endfunction
 
   always_comb begin
-    record = partial[write_is_access];
-    if (write.beat == '0) begin
-      record = header(write, positions[write.warp]);
-    end
-    for (int n = 0; n < LANES; n++)
-      if (write_lanes[n]) begin
-        if (write.decoded.writes_rd) begin
-          record.rd_lanes[3'(32'(write.beat)*LANES+n)] = 1'b1;
-          record.rd_data[3'(32'(write.beat)*LANES+n)]  = write_data[n];
-        end
-        if (write.decoded.writes_pd) begin
-          record.pd_lanes[3'(32'(write.beat)*LANES+n)] = 1'b1;
-          record.pd_data[3'(32'(write.beat)*LANES+n)]  = write_preds[n];
-        end
+    record = write.beat == '0 ? header(write, positions[write.warp]) : partial[0];
+    for (int n = 0; n < LANES; n++) begin
+      if (write_lanes[n] && write.decoded.writes_rd) begin
+        record.rd_lanes[3'(32'(write.beat)*LANES+n)] = 1'b1;
+        record.rd_data[3'(32'(write.beat)*LANES+n)]  = pipeline_data[n];
       end
-    for (int n = 0; n < LANES; n++)
-      if (high_write_lanes[n] && write.decoded.writes_rd) begin
+      if (write_lanes[n] && write.decoded.writes_pd) begin
+        record.pd_lanes[3'(32'(write.beat)*LANES+n)] = 1'b1;
+        record.pd_data[3'(32'(write.beat)*LANES+n)]  = write_preds[n];
+      end
+      if (high_lanes[n] && write.decoded.writes_rd) begin
         record.rd_lanes[3'((32'(write.beat)+1)*LANES+n)] = 1'b1;
-        record.rd_data[3'((32'(write.beat)+1)*LANES+n)]  = 32'(high_write_data[n]);
+        record.rd_data[3'((32'(write.beat)+1)*LANES+n)]  = 32'(high_vgpr_data[n]);
       end
-    if (write_is_access) begin
-      record.mem_lanes = access_lanes;
-      record.mem_addr = access_addr;
-      record.mem_data = access_data;
     end
-    silent = header(finished, positions[finished.warp]);
-    silent.mem_lanes = access_lanes;
-    silent.mem_addr = access_addr;
-    silent.mem_data = access_data;
+    access_record = finished.beat == '0 ? header(finished, positions[finished.warp]) : partial[1];
+    for (int n = 0; n < LANES; n++)
+      if (finished.decoded.writes_rd && access_lanes[3'(32'(finished.beat)*LANES+n)]) begin
+        access_record.rd_lanes[3'(32'(finished.beat)*LANES+n)] = 1'b1;
+        access_record.rd_data[3'(32'(finished.beat)*LANES+n)]  = access_beat[n];
+      end
+    access_record.mem_lanes = access_lanes;
+    access_record.mem_addr = access_addr;
+    access_record.mem_data = access_data;
   end
 
   always_ff @(posedge clk) begin
-    write_is_access <= lsu_write;
-    silent_valid <= lsu_take && !lsu_write && !rst;
+    pipeline_data <= result;
+    high_lanes <= is_double(x[STAGES].decoded.two_beats)
+        ? of_beat(x[STAGES].lanes, x[STAGES].beat + 1) : '0;
+    access_taken <= lsu_take && !rst;
+    access_beat <= lsu_data;
     access_lanes <= lsu_lanes;
     access_addr <= lsu_all_addr;
     access_data <= lsu_all_data;
-    if (write_valid) partial[write_is_access] <= record;
-    commit <= {silent, record};
-    commit_valid <= {silent_valid, write_valid && write.last} & {2{!rst}};
+    if (write_valid) partial[0] <= record;
+    if (access_taken) partial[1] <= access_record;
+    commit <= {access_record, record};
+    commit_valid <= {done[1], write_valid && write.last} & {2{!rst}};
   end
 endmodule

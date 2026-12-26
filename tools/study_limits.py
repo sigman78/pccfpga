@@ -53,7 +53,12 @@ SINGLE = [
         "an `ATOM_ADD` in `GLOB` takes one cycle for each lane after its line is there",
         (ATOMIC,),
     ),
-    Variant("Gaps", "a store waits for the write port, although it writes no register", (GAPS,)),
+    Variant(
+        "Gaps",
+        "each access waits until the pipeline writes nothing at all, also a store, and also if the "
+        "pipeline writes the other kind of register",
+        (GAPS,),
+    ),
     Variant("Entries 8", "8 instructions of each warp in the scoreboard instead of 4", (ENTRIES,)),
     Variant(
         "Copy", "a line is copied into the cache in one cycle, when all of it is there", (COPY,)
@@ -62,7 +67,7 @@ SINGLE = [
     Variant("1 later", "results of the pipeline come one cycle **later**", (("later", 1),)),
     Variant("2 later", "they come 2 cycles later", (("later", 2),)),
 ]
-BEFORE = (("slots", 4), GAPS)  # the core before DEC-088
+BEFORE = (("slots", 4), GAPS)  # so was the core before DEC-088
 PAIRS = [
     Variant("Slots 4, gaps", "", BEFORE),
     Variant("Slots 16, lines", "", (SLOTS, LINES)),
@@ -97,9 +102,9 @@ no limit is changed, the copy takes exactly as many cycles as the unit. A change
 also come from another order of the warps, and up to 5% in `matmul`, whose warps share their lines.
 Means are geometric.
 
-*Slots 4* and *gaps* are how the core was before DEC-088. *Slots* and *entries* could be built much
-like this. *Lines*, *atomic* and *copy* use memories with as many ports as they like, so they are
-upper bounds.
+*Slots 4* and *gaps* are how the core was before DEC-088, and DEC-125 took away the rest of the
+gaps. *Slots* and *entries* could be built much like this. *Lines*, *atomic* and *copy* use memories
+with as many ports as they like, so they are upper bounds.
 
 """
 
