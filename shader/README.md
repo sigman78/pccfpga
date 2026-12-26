@@ -72,6 +72,23 @@ moonlight falls through openings in the vaults. The work that pixels share makes
 
 It fills 883 of the 1,024 words of program memory.
 
+[`scenes/cistern2.pcc`](scenes/cistern2.pcc) is the same flight with a better image, in 871 words. It traces half of the
+pixels, in a pattern like a chessboard that changes sides with every image, and fills the others with the mean of the
+pixels above, below and beside. The time that this saves goes into precise rays, also in the water, and into a shadow for
+each traced pixel. At six places of the round, compared with 64 exact rays for each pixel:
+
+| Scene | One image | Mean of two images in a row |
+|---|---|---|
+| `cistern` | 30.3 dB | 31.9 dB |
+| `cistern2` | 34.2 dB | 37.5 dB |
+
+**Colors of earlier images do not help where a ray was traced.** A numpy model of the scene moved them with exact motion vectors and limited
+them to the range of the neighbors. At the speed of the scene, one exact ray for each pixel has 39.4 dB, and mixing in
+the last images gave 30 to 38 dB. The lamp, its shadows and the light from the water move over the stone too fast. That
+also speaks against rays with noise and a filter, which need the mean of many images. In the pixels between the rays, half
+of the color from the last image gains about 1 dB in the model. `cistern2` does not do this, because a kernel does not
+know the address of the last image.
+
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.
@@ -95,11 +112,12 @@ one. `blobs` and `lattice` by hand became shorter after they were measured with 
 | compiled | 32.0 | 2,366,000 to 2,654,000 | 30 | 15.0 | 4,719,000 to 5,304,000 | |
 | `storm`, compiled only | 55.1 | 1,452,000 to 1,454,000 | 55 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
 | `lagoon`, compiled only | 49.1 | 1,626,000 to 1,628,000 | 49 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
-| `cistern`, a scene | 38.7 | 1,848,000 to 2,361,000 | 33 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
+| `cistern2`, a scene | 41.1 | 1,619,000 to 2,287,000 | 35 | - | - | The same flight with better rays for half of the pixels. Over a whole round of 25.6 s |
+| `cistern`, a scene | 38.5 | 1,855,000 to 2,401,000 | 33 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
 
 `storm` and `lagoon` exist only in the kernel language, so name their files: `just shader shader/storm.pcc`. They share
 [`parts/sea.pcc`](parts/sea.pcc). Their pixels have no `if`, so every image takes about the same time. They were not measured
-with one core, and neither was `cistern`.
+with one core, and neither were the scenes.
 
 `just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1 --load`
 puts one core on the board. Few placements of one core reach 75 MHz (`docs/targets/ecp5/README.md`), so it needs many
