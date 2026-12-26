@@ -1,0 +1,312 @@
+// The Cornell box with a ball of glass, which bends and reflects light
+//
+// This is cornell.pcc with a ball on the short box. A ray of the camera that meets the ball becomes two: one goes
+// through it, bent when it enters and when it leaves, and one is reflected. For the light maps, the ball is a lens
+// between the lamp and a point. It does not change the light that goes from wall to wall.
+//
+// Light maps hold how bright each surface is: 32 x 32 points for each of the 15 faces that anyone can see. Each
+// image draws the room from them. Two images are a round, in which light goes one step further: every point looks at one place
+// on the lamp and along one ray into the room, and mixes what it finds with what it had. All points of a face use the
+// same direction, so there is no noise, and neighbors load neighbors. After ROUNDS rounds, the maps stay as they are.
+// Only the camera moves on.
+//
+// There are two copies of the maps. A round reads one and writes the other, so it does not matter which part of it is
+// done first. Light is linear and may be brighter than white. The film curve ACES brings it to the display.
+const WIDTH = 320;
+const HEIGHT = 240;
+const BLOCK_X = 1;    // with these blocks, each workgroup has 8 points of the maps
+const BLOCK_Y = 10;
+
+const SIDE = 32;      // points along a face
+const FACES = 5;      // of each body: the room and two boxes
+const ROWS = 3 * FACES * SIDE;
+const TEXEL = 4;      // red, green, blue, and nothing
+const COPY = ROWS * SIDE * TEXEL;
+const MEMORY = 2 * COPY * 2;  // bytes
+const ROUNDS = 256;
+
+// The faces of a body. The room has no front, and nobody sees a box from below, so a room has a ceiling where a box
+// has its front.
+const LEFT = 0;
+const RIGHT = 1;
+const FLOOR = 2;      // of the room, or the top of a box
+const CEILING = 3;    // of the room, or the front of a box
+const BACK = 4;
+const MAP = SIDE * SIDE * TEXEL;
+const DARK = -1;      // no face: out of the room, or below a box
+
+const PIXEL = 2.02 / HEIGHT;  // The room goes from -1 to 1, and its open front fills the image.
+const LAMP_X = 0.234;         // half of its size
+const LAMP_Z = 0.19;
+const vec3 LAMP = vec3(16.0, 12.6, 8.2);
+const vec3 RED = vec3(0.63, 0.065, 0.05);
+const vec3 GREEN = vec3(0.14, 0.45, 0.091);
+const vec3 WHITE = vec3(0.73, 0.73, 0.73);
+
+// It is turned around its middle. `size` is half of it.
+struct Box { vec3 middle; f16 cos; f16 sin; vec3 size; };
+const Box BOXES[] = {
+    { vec3(0.335, -0.703, -0.395), 0.958, -0.287, vec3(0.297, 0.297, 0.297) },
+    { vec3(-0.324, -0.405, 0.256), 0.955, 0.296, vec3(0.297, 0.595, 0.297) },
+};
+
+// A ray in the space of a box, which goes from -1 to 1 there, and where the ray is inside
+struct Pass { vec3 from; vec3 ray; vec3 enter; f16 near; f16 far; };
+
+// `face` is where its map starts
+struct Hit { i32 face; f16 u; f16 v; };
+
+vec3 turned(vec3 v, f16 c, f16 s) { return vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }
+
+Pass through(vec3 from, vec3 ray, const Box box) {
+    vec3 o = turned(from - box.middle, box.cos, box.sin) * vec3(1.0 / box.size.x, 1.0 / box.size.y, 1.0 / box.size.z);
+    vec3 d = turned(ray, box.cos, box.sin) * vec3(1.0 / box.size.x, 1.0 / box.size.y, 1.0 / box.size.z);
+    // Without the limit, a ray along a side would give inf - inf, which is NaN and looks like a hit.
+    vec3 inverse = clamp(rcp(d), -1000.0, 1000.0);
+    vec3 shift = o * inverse;
+    vec3 leave = abs(inverse) - shift;
+    vec3 enter = abs(inverse) * -2.0 + leave;
+    return { o, d, enter, max(max(enter.x, enter.z), enter.y), min(min(leave.x, leave.z), leave.y) };
+}
+
+// The ball lies on the short box.
+const vec3 BALL = vec3(0.335, -0.156, -0.395);
+const RADIUS = 0.25;
+const GLASS = 1.5;                       // refractive index
+const FOCUS = RADIUS * GLASS / (2.0 * (GLASS - 1.0));  // from its middle to where light from far away meets
+
+// The same for a box that is known only at run time
+Pass through_any(vec3 from, vec3 ray, uniform bool tall) {
+    uniform vec3 middle = tall ? BOXES[1].middle : BOXES[0].middle;
+    uniform f16 c = tall ? BOXES[1].cos : BOXES[0].cos;
+    uniform f16 s = tall ? BOXES[1].sin : BOXES[0].sin;
+    uniform f16 up = tall ? 1.0 / 0.595 : 1.0 / 0.297;
+    vec3 o = turned(from - middle, c, s) * vec3(1.0 / 0.297, up, 1.0 / 0.297);
+    vec3 d = turned(ray, c, s) * vec3(1.0 / 0.297, up, 1.0 / 0.297);
+    vec3 inverse = clamp(rcp(d), -1000.0, 1000.0);
+    vec3 shift = o * inverse;
+    vec3 leave = abs(inverse) - shift;
+    vec3 enter = abs(inverse) * -2.0 + leave;
+    return { o, d, enter, max(max(enter.x, enter.z), enter.y), min(min(leave.x, leave.z), leave.y) };
+}
+
+// Where a ray of the camera ends
+Hit look(vec3 from, vec3 ray) {
+    vec3 inverse = rcp(ray);
+    vec3 leave = abs(inverse) - from * inverse;
+    f16 t = min(min(leave.x, leave.z), leave.y);
+    vec3 to = ray * t + from;
+    Hit hit = { BACK * MAP, to.x, to.y };
+    if (t == leave.y) hit = { ray.y > 0.0 ? CEILING * MAP : FLOOR * MAP, to.x, to.z };
+    else if (t == leave.x) hit = { ray.x > 0.0 ? RIGHT * MAP : LEFT * MAP, to.z, to.y };
+    for (n, box in BOXES) {
+        Pass pass = through(from, ray, box);
+        if (pass.near < min(pass.far, t)) {
+            t = pass.near;
+            vec3 at = pass.ray * t + pass.from;
+            const i32 FIRST = (n + 1) * FACES * MAP;
+            if (t == pass.enter.y) hit = { FIRST + FLOOR * MAP, at.x, at.z };
+            else if (t == pass.enter.x)
+                hit = { pass.ray.x > 0.0 ? FIRST + LEFT * MAP : FIRST + RIGHT * MAP, at.z, at.y };
+            else hit = { pass.ray.z > 0.0 ? FIRST + CEILING * MAP : FIRST + BACK * MAP, at.x, at.y };
+        }
+    }
+    return hit;
+}
+
+// Where any other ray ends. `own` is the body where it starts.
+Hit cast(vec3 from, vec3 ray, uniform i32 own) {
+    vec3 inverse = rcp(ray);
+    vec3 leave = abs(inverse) - from * inverse;
+    f16 t = min(min(leave.x, leave.z), leave.y);
+    vec3 to = ray * t + from;
+    Hit hit = { ray.z > 0.0 ? BACK * MAP : DARK, to.x, to.y };
+    if (t == leave.y) hit = { ray.y > 0.0 ? CEILING * MAP : FLOOR * MAP, to.x, to.z };
+    else if (t == leave.x) hit = { ray.x > 0.0 ? RIGHT * MAP : LEFT * MAP, to.z, to.y };
+    for (n in 1..=2) {
+        if (own != n) {
+            Pass pass = through_any(from, ray, n == 2);
+            if (pass.near < min(pass.far, t) && pass.far > 0.01) {
+                t = pass.near;
+                vec3 at = pass.ray * t + pass.from;
+                uniform i32 first = n * (FACES * MAP);
+                hit = { first + (pass.ray.z > 0.0 ? CEILING * MAP : BACK * MAP), at.x, at.y };
+                if (t == pass.enter.y) hit = { first + FLOOR * MAP, at.x, at.z };
+                else if (t == pass.enter.x) hit = { first + (pass.ray.x > 0.0 ? LEFT * MAP : RIGHT * MAP), at.z, at.y };
+                if (t < 0.004) hit.face = DARK;
+            }
+        }
+    }
+    return hit;
+}
+
+vec3 load(global f16 maps[], i32 at) { return vec3(maps[at], maps[at + 1], maps[at + 2]); }
+
+// How bright a face is at a point, from the four around it. `copy` is where the maps start.
+vec3 light_at(global f16 maps[], uniform i32 copy, Hit hit) {
+    f16 x = clamp(hit.u * ((SIDE - 1) * 0.5) + (SIDE - 1) * 0.5, 0.0, SIDE - 1.02);
+    f16 y = clamp(hit.v * ((SIDE - 1) * 0.5) + (SIDE - 1) * 0.5, 0.0, SIDE - 1.02);
+    i32 at = i32(x) * TEXEL + (i32(y) * (SIDE * TEXEL) + hit.face) + copy;
+    vec3 upper = mix(load(maps, at), load(maps, at + TEXEL), fract(x));
+    vec3 lower = mix(load(maps, at + SIDE * TEXEL), load(maps, at + (SIDE + 1) * TEXEL), fract(x));
+    return mix(upper, lower, fract(y));
+}
+
+// The film curve ACES, as Narkowicz has simplified it, for light * 1.3, and the curve of the display (sRGB). Both
+// together are this fraction, up to 0.9 of 255 levels. 0 gives NaN, which `rgb8` turns into 0.
+vec3 film(vec3 light) {
+    vec3 r = rsq(light);
+    return (r * -0.11865 + 7.7303) * rcp(r * (r - 0.60326) + 7.7499);
+}
+
+// Numbers between 0 and 1 that fill a space evenly: multiples of the powers of 1 / 1.1673
+f16 even(uniform i32 n, uniform u32 step) { return f16(q24.bits(u32(n) * step + 0x80000000 >> 8)); }
+
+// A vector with `u` and `v` along a face, and `w` along the axis across it
+vec3 along(uniform i32 axis, f16 u, f16 v, f16 w) {
+    return vec3(axis == 0 ? w : u, axis == 1 ? w : v, axis == 0 ? u : axis == 1 ? v : w);
+}
+
+// The same for the eye, which also sees the lamp
+vec3 seen(global f16 maps[], uniform i32 copy, Hit hit) {
+    vec3 light = light_at(maps, copy, hit);
+    if (hit.face == CEILING * MAP && abs(hit.u) < LAMP_X && abs(hit.v) < LAMP_Z) light = LAMP;
+    return light;
+}
+
+kernel void cornell_glass(global u32 image[], u32 frame, q16 time, u32 buttons, global f16 memory[]) {
+    uniform u32 half = min(frame, 2 * ROUNDS);  // Two images are a round. Each has half of the rows.
+    uniform i32 round = i32(half >> 1);
+    uniform i32 old = (round & 1) * COPY;
+    uniform vec3 eye = vec3(sin(f16(fract(time * 0.07))) * 0.8, sin(f16(fract(time * 0.05))) * 0.35 + 0.1,
+                            cos(f16(fract(time * 0.04))) * 0.4 - 3.7);
+    uniform f16 closer = rcp(-1.0 - eye.z);
+    uniform i32 group = (workgroup_y * (WIDTH / (8 * BLOCK_X)) + workgroup_x) * 2 + i32(half & 1);
+    uniform i32 line = group >> 2;
+    uniform i32 face = line >> 5;
+    uniform i32 body = face * 13 >> 6;  // face / FACES
+    i32 number = (group & SIDE / 8 - 1) * 8 + thread_x;
+    i32 texel = (line * SIDE + number) * TEXEL;
+
+    // Draw a block of the room, without the ball.
+    i32 place = workgroup_y * (BLOCK_Y * WIDTH) + column;
+    f16 x = f16(2 * column + 1 - WIDTH) * (PIXEL * 0.5);
+    for (j in 0..<BLOCK_Y) {
+        uniform f16 y = f16(HEIGHT - 1 - 2 * (workgroup_y * BLOCK_Y + j)) * (PIXEL * 0.5);
+        vec3 color = vec3(0.0);
+        if (abs(x) < 1.0 && abs(y) < 1.0 && round > 0)
+            color = film(seen(memory, old,
+                              look(vec3(x, y, -1.0), vec3((x - eye.x) * closer, (y - eye.y) * closer, 1.0))));
+        image[place + j * WIDTH] = rgb8(color.r, color.g, color.b);
+    }
+
+    // Then the ball, if the block is near it, and after its rows one more step for the light. Both follow two rays, so
+    // they share the code.
+    uniform f16 shrink = (-1.0 - eye.z) * rcp(BALL.z - eye.z);
+    uniform f16 left = f16(workgroup_x * 16 + 8 - WIDTH) * (PIXEL * 0.5) - (BALL.x - eye.x) * shrink - eye.x;
+    uniform f16 above = f16(HEIGHT - BLOCK_Y - 2 * BLOCK_Y * workgroup_y) * (PIXEL * 0.5)
+                        - (BALL.y - eye.y) * shrink - eye.y;
+    uniform bool near_ball = max(abs(left), abs(above)) < 0.31 && round > 0;
+    for (j in (near_ball ? 0 : BLOCK_Y)..=BLOCK_Y) {
+        uniform bool drawing = j < BLOCK_Y;
+        uniform f16 y = f16(HEIGHT - 1 - 2 * (workgroup_y * BLOCK_Y + j)) * (PIXEL * 0.5);
+        if (drawing || round < ROUNDS) {
+            vec3 start = vec3(x, y, -1.0);
+            vec3 way = vec3((x - eye.x) * closer, (y - eye.y) * closer, 1.0);
+            f16 inverse = rsq(dot(way, way));
+            vec3 to_ball = BALL - start;
+            f16 along_way = dot(to_ball, way) * inverse;
+            f16 inside = along_way * along_way - dot(to_ball, to_ball) + RADIUS * RADIUS;
+            vec3 color = vec3(0.0);
+            vec3 from = vec3(0.0);
+            vec3 ray = vec3(0.0);
+            vec3 mirrored = vec3(0.0);
+            vec3 front = vec3(0.0);     // where the glass begins
+            f16 part = 1.0;             // of the light that comes along the ray
+            f16 lamp_part = 0.0;        // the same if it comes from the lamp
+            uniform i32 own = drawing ? 0 : body;
+            if (drawing) {
+                // Pixels beside the ball get nonsense here, and nobody uses it.
+                vec3 straight = way * inverse;
+                f16 root = inside * rsq(inside);
+                front = start + straight * (along_way - root);
+                vec3 normal = (front - BALL) * (1.0 / RADIUS);
+                f16 outer = root * (1.0 / RADIUS);  // cosines outside and inside of the glass
+                f16 square = outer * outer * (1.0 / (GLASS * GLASS)) + (1.0 - 1.0 / (GLASS * GLASS));
+                f16 inner = square * rsq(square);
+                ray = straight * (1.0 / GLASS) + normal * (outer * (1.0 / GLASS) - inner);
+                from = front + ray * (inner * (2.0 * RADIUS));
+                // By symmetry, light leaves the ball at the angle at which it came in.
+                ray = ray * GLASS - (from - BALL) * ((inner * GLASS - outer) * (1.0 / RADIUS));
+                mirrored = straight + normal * (outer * 2.0);
+                f16 grazing = 1.0 - outer;
+                f16 g2 = grazing * grazing;
+                part = 0.96 - g2 * g2 * 0.96;
+                lamp_part = part;
+            } else {
+                uniform vec3 middle = body == 0 ? vec3(0.0) : body == 1 ? BOXES[0].middle : BOXES[1].middle;
+                uniform f16 c = body == 0 ? 1.0 : body == 1 ? BOXES[0].cos : BOXES[1].cos;
+                uniform f16 s = body == 0 ? 0.0 : body == 1 ? -BOXES[0].sin : -BOXES[1].sin;
+                uniform vec3 size = body == 0 ? vec3(1.0) : body == 1 ? BOXES[0].size : BOXES[1].size;
+                // Bits for each face: the axis along which it looks, and if it is on the negative side of its body
+                uniform i32 axis = 0x290a4250_i32 >> 2 * face & 3;
+                uniform f16 place_on = (0x2525_i32 >> face & 1) != 0 ? -1.0 : 1.0;
+                uniform f16 away = body == 0 ? -place_on : place_on;
+                uniform vec3 normal = turned(along(axis, 0.0, 0.0, away), c, s);
+                uniform f16 v = f16(line & SIDE - 1) * (1.996 / (SIDE - 1)) - 0.998;
+                uniform vec3 lamp = vec3(even(round + 1, 3679390609) * (2.0 * LAMP_X) - LAMP_X, 1.0,
+                                         even(round + 1, 3152041523) * (2.0 * LAMP_Z) - LAMP_Z);
+                uniform f16 square = even(round + 1, 2700274805);
+                uniform f16 turn = even(round + 1, 2313257605);
+                uniform f16 flat = sqrt(square);
+                // `j - BLOCK_Y` is 0. Without it, the compiler does all this before the loop, and needs more registers.
+                f16 u = f16(number + (j - BLOCK_Y)) * (1.996 / (SIDE - 1)) - 0.998;
+                from = turned(along(axis, u, v, place_on) * size, c, s) + middle;
+                vec3 to = lamp - from;
+                f16 near = rcp(max(dot(to, to), 0.1));
+                f16 lit = max(dot(to, normal), 0.0) * to.y * near * near * (4.0 * LAMP_X * LAMP_Z / 3.14159);
+                // Behind the ball, a bundle of light has 1 - distance / FOCUS of its width. Around it is shadow.
+                vec3 to_ball = BALL - from;
+                f16 ahead = dot(to_ball, to);
+                f16 off = dot(to_ball, to_ball) - ahead * ahead * near;
+                f16 width = 1.0 - ahead * sqrt(near) * (1.0 / FOCUS);
+                f16 bundle = width * width + 0.01;
+                if (off < RADIUS * RADIUS) lit = off < RADIUS * RADIUS * bundle ? lit * rcp(bundle) : 0.0;
+                front = from;
+                mirrored = turned(along(axis, flat * cos(turn), flat * sin(turn), away * sqrt(1.0 - square)), c, s);
+                ray = to;
+                part = 0.0;
+                lamp_part = lit;
+            }
+            if (!drawing || inside > 0.0) {
+                // Two rays: through the ball and off it, or to the lamp and into the room
+                for (k in 0..<2) {
+                    Hit hit = cast(from, ray, own);
+                    if (hit.face == CEILING * MAP && abs(hit.u) < LAMP_X && abs(hit.v) < LAMP_Z)
+                        color += LAMP * lamp_part;
+                    else if (hit.face != DARK && part > 0.0) color += light_at(memory, old, hit) * part;
+                    from = front;
+                    ray = mirrored;
+                    part = round > 0 ? 1.0 - part : 0.0;
+                    lamp_part = drawing ? part : 0.0;
+                }
+            }
+            if (drawing) {
+                if (inside > 0.0) {
+                    color = film(color);
+                    image[place + j * WIDTH] = rgb8(color.r, color.g, color.b);
+                }
+            } else {
+                uniform f16 weight = 2.0 * rcp(f16(round + 2));
+                uniform vec3 paint = face == LEFT ? RED : face == RIGHT ? GREEN : WHITE;
+                vec3 before = vec3(0.0);
+                if (round > 0) before = load(memory, old + texel);
+                vec3 now = before + (color * paint - before) * weight;
+                i32 to_new = COPY - old + texel;
+                memory[to_new] = now.r;
+                memory[to_new + 1] = now.g;
+                memory[to_new + 2] = now.b;
+            }
+        }
+    }
+}

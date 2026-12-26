@@ -115,9 +115,21 @@ painted: the red and green on the white walls, the soft shadows and the light in
 - **A pixel** needs one ray and one look into a map. The film curve ACES then turns light into color.
 - **Tall blocks save time.** The pixels of a block are in one column, so they share what depends on x only.
 
-In simulation, two cores at 80 MHz take at most 1,280,000 cycles for an image while the light changes, and 1,000,000 afterwards. That is
-enough for the 59.5 images per second of the display. It did not run on the board yet. Finished images have 35.5 to 36.3 dB against 16 rays
+Two cores at 80 MHz take at most 1,297,000 cycles for an image while the light changes, and about 950,000 afterwards. That is
+enough for the 59.5 images per second of the display. Finished images have 35.5 to 36.3 dB against 16 rays
 for each pixel and maps of 160 × 160 points. Nearly all of the difference is at edges, which are jagged, because a pixel has only one ray.
+
+[`scenes/cornell_glass.pcc`](../programs/scenes/cornell_glass.pcc) puts a ball of glass on the short box. Its pixels follow two more rays,
+one through the glass and one off it, and the ball gathers the light of the lamp on the box below. It takes about 1,200,000 cycles for
+an image when the light is done. What made that possible:
+
+- **Only blocks near the ball pay for it.** All others draw the room as before. When every pixel went through code that can also do glass,
+  images took 2,120,000 cycles, although the ball itself needed only 3% of them.
+- **The ball and the light maps share their code,** because the program has 1,019 of the 1,024 words that fit.
+
+**Larger light maps** were tried with `cornell`, without the ball. 64 × 64 points need 8% more cycles, and 128 × 128 about 35%, because
+more loads miss the cache. The light takes 4 and 16 times as long to settle. With 64 × 64 points it is then as bright as with 32 × 32. So both
+scenes keep 32 × 32.
 
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
@@ -140,14 +152,15 @@ one. `blobs` and `lattice` by hand became shorter after they were measured with 
 | `julia` | 59.5 | 406,000 to 931,000 | 85 | 54.6 | 805,000 to 1,860,000 | |
 | `lattice.hand` | 23.1 | 3,262,000 to 3,668,000 | 21 | 10.2 | 6,926,000 to 7,791,000 | A ray that takes up to 20 steps, through endless balls |
 | `lattice` | 32.0 | 2,366,000 to 2,654,000 | 30 | 15.0 | 4,719,000 to 5,304,000 | |
+| `ball_smooth` | 59.5 | 897,000 to 1,038,000 | 77 | - | - | `ball` without jagged edges (2026-12-26) |
+| `cornell`, a scene | 59.6 | 423,000 to 1,297,000 | 61 | - | - | The Cornell box. The slowest images are those of the first 9 s, while its light changes (2026-12-26) |
+| `cornell_glass`, a scene | 57.3 | 650,000 to 1,592,000 | 50 | - | - | The same with a ball of glass, over 30 s. 59.4 images per second after the first 10 s (2026-12-26) |
 | `storm` | 55.1 | 1,452,000 to 1,454,000 | 55 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
 | `lagoon` | 49.1 | 1,626,000 to 1,628,000 | 49 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
 | `cistern2`, a scene | 41.1 | 1,619,000 to 2,287,000 | 35 | - | - | The same flight with better rays for half of the pixels. Over a whole round of 25.6 s |
 | `cistern`, a scene | 38.5 | 1,855,000 to 2,401,000 | 33 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
 
-`ball_smooth` is not in the table, because it did not run on the board yet. It draws `ball` without jagged edges. In simulation, two
-cores at 80 MHz take 899,000 to 993,000 cycles for an image, so 80 images per second would be possible, and the display shows them all. Against an
-image with 256 rays for each pixel it has 42.6 to 45.0 dB. `ball` has 25.7 to 28.2 dB, and 25 rays for each pixel give 42.0 to 43.5 dB.
+`ball_smooth` draws `ball` without jagged edges. Against an image with 256 rays for each pixel it has 42.6 to 45.0 dB. `ball` has 25.7 to 28.2 dB, and 25 rays for each pixel give 42.0 to 43.5 dB.
 
 `storm` and `lagoon` exist only in the kernel language. They share
 [`parts/sea.pcc`](../programs/shaders/parts/sea.pcc). Their pixels have no `if`, so every image takes about the same time. They were not measured

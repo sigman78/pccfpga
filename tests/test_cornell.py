@@ -1,6 +1,7 @@
-"""The light in programs/scenes/cornell.pcc, against rays through the same room in float64."""
+"""The scenes cornell and cornell_glass, against rays through the same rooms in float64."""
 
 import numpy as np
+import pytest
 
 from programs.catalogue import file_of, find_shader
 from shader.unit import SECOND, simulate
@@ -18,6 +19,7 @@ SPACES = [
         ((-0.324, -0.405, 0.256), (0.955, 0.296), (0.297, 0.595, 0.297)),
     )
 ]
+BALL, RADIUS, GLASS = np.array([0.335, -0.156, -0.395]), 0.25, 1.5  # only in cornell_glass
 ALONG = ((2, 1), (0, 2), (0, 1))  # the axes of u and v on a face across x, y and z
 # The axis across each face of the room and of a box, and on which side it is
 SIDES = (((0, -1), (0, 1), (1, -1), (1, 1), (2, 1)), ((0, -1), (0, 1), (1, 1), (2, -1), (2, 1)))
@@ -38,8 +40,10 @@ def cross(body: int, at: np.ndarray, way: np.ndarray) -> tuple[np.ndarray, ...]:
     return start, ray, enter, leave
 
 
-def cast(maps: np.ndarray, at: np.ndarray, way: np.ndarray, own: int = 0) -> np.ndarray:
-    """The light from where each ray ends, which starts at the body `own`."""
+def cast(
+    maps: np.ndarray, at: np.ndarray, way: np.ndarray, own: int = 0, lamp: bool = False
+) -> np.ndarray:
+    """The light from where each ray ends, which starts at the body `own`. `lamp` shows it, too."""
     start, ray, _, leave = cross(0, at, way)
     t, axis, body = leave.min(-1), leave.argmin(-1), np.zeros(len(at), int)
     place = start + ray * t[:, None]
@@ -63,14 +67,36 @@ def cast(maps: np.ndarray, at: np.ndarray, way: np.ndarray, own: int = 0) -> np.
         light[here] += (
             maps[face, y, x + 1] * (1 - lower) + maps[face, y + 1, x + 1] * lower
         ) * right
+    if lamp:
+        there = (body == 0) & (axis == 1) & (place[:, 1] > 0)
+        light[there & (abs(place[:, [0, 2]]) < LAMP_SIZE).all(-1)] = LAMP
     return light
+
+
+def through_the_ball(maps: np.ndarray, at: np.ndarray, way: np.ndarray) -> tuple[np.ndarray, ...]:
+    """Which rays meet the ball, and the light that those see in it and through it."""
+    way = way / np.linalg.norm(way, axis=1)[:, None]
+    ahead = ((BALL - at) * way).sum(-1)
+    inside = ahead**2 - ((BALL - at) ** 2).sum(-1) + RADIUS**2
+    meets = inside > 0
+    at, way, ahead, root = at[meets], way[meets], ahead[meets], np.sqrt(inside[meets])
+    front = at + way * (ahead - root)[:, None]
+    normal, outer = (front - BALL) / RADIUS, (root / RADIUS)[:, None]
+    inner = np.sqrt(1 - (1 - outer**2) / GLASS**2)  # Snell's law
+    ray = way / GLASS + normal * (outer / GLASS - inner)
+    back = front + ray * 2 * RADIUS * inner
+    out = ray * GLASS - (back - BALL) / RADIUS * (inner * GLASS - outer)
+    np.testing.assert_allclose(np.linalg.norm(out, axis=1), 1)
+    part = 0.96 - 0.96 * (1 - outer) ** 4
+    mirrored = cast(maps, front, way + normal * 2 * outer, lamp=True)
+    return meets, cast(maps, back, out, lamp=True) * part + mirrored * (1 - part)
 
 
 def even(n: int) -> list[float]:
     return [(0.5 + n * 1.1673039782614187**-i) % 1 for i in (1, 2, 3, 4)]
 
 
-def next_maps(maps: np.ndarray, number: int) -> np.ndarray:
+def next_maps(maps: np.ndarray, number: int, glass: bool) -> np.ndarray:
     """One round of light."""
     a, b, square, turn = even(number + 1)
     lamp = np.array([(2 * a - 1) * LAMP_SIZE[0], 1, (2 * b - 1) * LAMP_SIZE[1]])
@@ -95,6 +121,13 @@ def next_maps(maps: np.ndarray, number: int) -> np.ndarray:
             _, _, enter, leave = cross(n, at, to)
             near, far = enter.max(-1), leave.min(-1)
             lit[(near < far) & (far > 0.01) & (near < 1)] = 0
+        if glass:  # A lens, behind which light meets at 0.375
+            length = np.linalg.norm(to, axis=1)
+            ahead = ((BALL - at) * to).sum(-1) / length
+            off = ((BALL - at) ** 2).sum(-1) - ahead**2
+            bundle = (1 - ahead / 0.375) ** 2 + 0.01
+            behind = np.where(off < RADIUS**2 * bundle, lit / bundle, 0)
+            lit = np.where(off < RADIUS**2, behind, lit)
         ways = np.tile(turned(way, c, -s), (SIDE**2, 1))
         light = lit[:, None] * LAMP + cast(maps, at, ways, body)
         new[face] = (light * PAINT[face]).reshape(SIDE, SIDE, 3)
@@ -114,47 +147,61 @@ def as_maps(own: bytes) -> np.ndarray:
     return np.frombuffer(bytes(own), "<f2").reshape(2, BODIES * FACES, SIDE, SIDE, 4)[..., :3]
 
 
-def test_the_light(tmp_path):
+GLASSES = pytest.mark.parametrize("glass", [False, True])
+
+
+def name_of(glass: bool) -> str:
+    return "cornell_glass" if glass else "cornell"
+
+
+@GLASSES
+def test_the_light(tmp_path, glass):
     """The first round finds the lamp, and later ones also light from the walls. No pixel is drawn,
     because that takes most of the time."""
-    text, inside = file_of("cornell").read_text(encoding="utf-8"), "abs(x) < 1.0 && "
+    text, inside = file_of(name_of(glass)).read_text(encoding="utf-8"), "abs(x) < 1.0 && "
     assert text.count(inside) == 1
-    (tmp_path / "light.pcc").write_text(text.replace(inside, "abs(x) < 0.0 && "), encoding="utf-8")
+    text = text.replace(inside, "abs(x) < 0.0 && ")
+    (tmp_path / "light.pcc").write_text(text, encoding="utf-8")
     scene = find_shader(str(tmp_path / "light.pcc"))
     maps = np.zeros((BODIES * FACES, SIDE, SIDE, 3))
     own = bytearray(b"\xff" * scene.memory_bytes)  # NaN, which nobody may read
     for number in range(2):
         for half in (0, 1):
             simulate(scene, 320, 240, 2 * number + half, own=own)
-        maps = next_maps(maps, number)
+        maps = next_maps(maps, number, glass)
         wrong = abs(as_maps(own)[1 - number % 2] - maps)
-        # At the edge of a shadow, a point may be on the other side of it.
-        assert np.quantile(wrong, 0.99) < 0.006 and np.sqrt((wrong**2).mean()) < 0.006
+        # At the edge of a shadow, a point may be on the other side of it. Light that the ball
+        # gathers is so bright that one such point changes the mean.
+        assert np.quantile(wrong, 0.99) < 0.006
+        assert glass or np.sqrt((wrong**2).mean()) < 0.006
 
 
-def test_the_image():
+@pytest.mark.parametrize(("glass", "at"), [(False, 5), (True, 5), (True, 28.5)])
+def test_the_image(glass, at):
     """At 5 s, the eye is exactly as high as a row of pixels, so its rays go along the sides of the
     boxes there."""
     maps = np.zeros((BODIES * FACES, SIDE, SIDE, 3))
     for number in range(16):
-        maps = next_maps(maps, number)
+        maps = next_maps(maps, number, glass)
     own = np.zeros((2, BODIES * FACES, SIDE, SIDE, 4), "<f2")
     own[..., :3] = maps
     kept = bytearray(own.tobytes())
-    pixels, _ = simulate(find_shader("cornell"), 320, 240, 600, 5 * SECOND, own=kept)
+    time = round(at * SECOND)
+    pixels, _ = simulate(find_shader(name_of(glass)), 320, 240, 600, time, own=kept)
     assert kept == own.tobytes()  # after 512 images, the light is done
 
-    eye = [np.sin(2 * np.pi * 0.35) * 0.8, np.sin(2 * np.pi * 0.25) * 0.35 + 0.1]
-    eye.append(np.cos(2 * np.pi * 0.2) * 0.4 - 3.7)
+    a, b, c = (2 * np.pi * at * speed for speed in (0.07, 0.05, 0.04))
+    eye = [np.sin(a) * 0.8, np.sin(b) * 0.35 + 0.1, np.cos(c) * 0.4 - 3.7]
     row, column = (a.ravel() for a in np.mgrid[:240, :320])
     x, y = (column - 159.5) * 2.02 / 240, (119.5 - row) * 2.02 / 240
     screen = np.stack([x, y, np.full(len(x), -1.0)], -1)
     way = screen - eye
     way /= way[:, 2:]
-    wanted = film(cast(maps, screen, way))
-    up = np.where(way[:, 1] > 0, way[:, 1], 1e-9)
-    on_ceiling = (screen + way * ((1 - y) / up)[:, None])[:, [0, 2]]
-    wanted[(way[:, 1] > 0) & (abs(on_ceiling) < LAMP_SIZE).all(-1)] = 255
+    light = cast(maps, screen, way, lamp=True)
+    if glass:
+        meets, seen = through_the_ball(maps, screen, way)
+        light[meets] = seen
+    wanted = film(light)
     wanted[(abs(screen[:, :2]) >= 1).any(-1)] = 0
     found = np.array(pixels, "<u4").view(np.uint8).reshape(-1, 4)[:, :3]
     wrong = abs(found - wanted).max(-1).reshape(240, 320)

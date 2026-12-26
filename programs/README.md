@@ -79,6 +79,7 @@ names, because the compiler does not change them.
 | `cistern` | Scene | | yes | A flight through a drowned hall |
 | `cistern2` | Scene | | yes | The same flight with better rays |
 | `cornell` | Scene | | yes | The Cornell box, whose light gets better with every image |
+| `cornell_glass` | Scene | | yes | The Cornell box with a ball of glass, which bends and reflects light |
 
 A *study* is a kernel that is not in the baseline of the counters. `just measure NAME` still runs it, and all others but the
 scenes.
