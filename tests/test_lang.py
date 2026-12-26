@@ -1314,3 +1314,14 @@ def test_a_function_that_nothing_calls_does_not_change_the_program():
     bad = "u32 bad(u32 a) { uniform u32 c = a; return c; }"
     for before in (bad, "u32 good(uniform u32 a) { return a; }" + bad):
         assert "`c` is uniform" in error(body, before)
+
+
+def test_rounds_behind_a_break_that_always_happens_are_dropped():
+    """What they compute was moved to a place that runs, and read a register without a value."""
+    body = """u32 s = 0;
+    for (n in 0..3) { if (column == 3) break; s = s * 3 + 11; }
+    for (k in 0..3) { if (k == 0) break; s = s * 3 + 5; }
+    return s;"""
+    s = shader(body)
+    agree(s, 1)
+    assert simulate(s, 8, 8, 12345, 3 * SECOND)[0][:8] == [143, 143, 143, 0, 143, 143, 143, 143]

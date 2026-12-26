@@ -1055,6 +1055,7 @@ def prepare(program: Block, graph: Graph, fast: bool = True) -> None:
     if fast:
         drop_last_leaves(program)
         splice_scopes(program)
+        drop_copies(program)
         count_exactly(program, graph)
     find_varying(program)
     if fast:
@@ -1308,7 +1309,7 @@ def drop_last_leaves(program: Block) -> None:
 
 
 def splice_scopes(program: Block) -> None:
-    """Replace each scope that nothing leaves by what is in it."""
+    """Replace each scope that nothing leaves by what is in it, and drop what then cannot run."""
     left = {id(item.scope) for item in walk(program) if isinstance(item, Leave)}
 
     def visit(block: Block) -> None:
@@ -1317,6 +1318,8 @@ def splice_scopes(program: Block) -> None:
             for inner in blocks_of(item):
                 visit(inner)
             kept += item.body.items if isinstance(item, Scope) and id(item) not in left else [item]
+            if kept and isinstance(kept[-1], Leave):
+                break  # such as the rounds behind a `break` that always happens
         block.items = kept
 
     visit(program)
