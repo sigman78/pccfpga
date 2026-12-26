@@ -173,7 +173,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
     f16 left = f16(column * BLOCK_X) * PIXEL - (WIDTH - 1) * 0.5 * PIXEL;
     uniform f16 top = f16(workgroup_y * BLOCK_Y) * -PIXEL + ((HEIGHT - 1) * 0.5 * PIXEL + TILT);
     f16 t0 = 0.02;
-    f16 aside = 1.0;  // square of the distance from the next beam, seen from above
+    f16 beam = NOWHERE;  // how far the nearest beam is that this block may see
     {
         uniform f16 dy = top - (BLOCK_Y - 1) * 0.5 * PIXEL;
         f16 dx = left + (BLOCK_X - 1) * 0.5 * PIXEL;
@@ -193,7 +193,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
             uniform f16 bx = (n != 0 ? other_x : 0.0) - (eye.x + 0.12);
             uniform f16 bz = (n != 0 ? other_z : 1.0) - (eye.z - 0.09);
             f16 side = bx * ray.z - bz * ray.x;
-            if (bx * ray.x + bz * ray.z < t0 * 1.4 + 0.5) aside = min(aside, side * side);
+            if (side * side < 0.12) beam = min(beam, bx * ray.x + bz * ray.z);
         }
     }
 
@@ -312,7 +312,7 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) {
                 if (fresh) {
                     haze = 0.0;
                     haze_above = 0.0;
-                    if (aside < 0.12) {
+                    if (beam < t + 0.5) {
                         if (wet) haze_above = beams(eye, ray, 0.08, water, other_x, other_z, other);
                         haze = beams(from, on, wet ? water : 0.08, t, other_x, other_z, other);
                     }
