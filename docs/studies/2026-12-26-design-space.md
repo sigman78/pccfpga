@@ -222,4 +222,5 @@ Placements of the whole unit, two cores at 80 MHz, seeds 1 to 8. At least 6 of 8
 - **`cornell`,** a scene that was written later and reads a lot of memory, says the same. With two cores, the write port saves it 3.2%
   to 3.7% of the cycles, and the 16 bytes 1.2% to 1.6% more.
 
-**Not known yet:** the cycles on the board. Those above are from simulation.
+**On the board,** at 75 MHz, the less strict write port changes the cycles by -1.6% with one core and -1.1% with two, over the same
+programs. That is about as much as in simulation. The baseline in `docs/targets/ecp5/baseline/` has it since 2026-12-26.
