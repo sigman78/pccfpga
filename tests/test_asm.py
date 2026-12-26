@@ -62,8 +62,12 @@ EQUIVALENT = [
     ("AND.u32 v0, v1, 0xFFFFFF00", "AND.u32 v0, v1, -256"),
     ("ADD.f16 v0, v1, 0", "ADD.f16 v0, v1, 0x0000"),
     ("CMP.i32.gt p1, -5, v0", "CMP.i32.lt p1, v0, -5"),
+    ("FMA.f16 v0, v1, 20.25, v2", "FMA.f16 v0, v1, 0x4d10, v2"),
     ("FMA.f16 v0, v1, 20.25_f16, v2", "FMA.f16 v0, v1, 0x4d10, v2"),
-    ("CMP.f16.gt p1, -1_f16, v0", "CMP.f16.lt p1, v0, 0xbc00"),
+    ("ADD.f16 v0, v1, 1", "ADD.f16 v0, v1, 0x3c00"),  # decimal is the value, and hex the bits
+    ("ADD.f16 v0, v1, 0x1", "ADD.f16 v0, v1, 0x0001"),
+    ("ADD.f16 v0, v1, 6e-08", "ADD.f16 v0, v1, 0x0001"),
+    ("CMP.f16.gt p1, -1, v0", "CMP.f16.lt p1, v0, 0xbc00"),
 ]
 
 
@@ -82,9 +86,9 @@ def test_every_f16_has_a_decimal_text():
 
 
 def test_a_number_in_an_instruction_can_be_shown_as_f16():
-    """ISA-090: the type of the instruction says what it is. Infinity and NaN stay bits."""
-    for bits, number in ((0x4D10, "20.25_f16"), (0x8000, "-0.0_f16"), (0x7C00, "0x7c00")):
-        instr = parse(f"ADD.f16 v0, v1, {bits}").instrs[0]
+    """DEC-120: the instruction says the type, so no suffix. Infinity and NaN stay bits."""
+    for bits, number in ((0x4D10, "20.25"), (0x8000, "-0.0"), (1, "6e-08"), (0x7C00, "0x7c00")):
+        instr = parse(f"ADD.f16 v0, v1, {bits:#x}").instrs[0]
         text = format_instr(ISA, instr, numbers=True)
         assert text == f"ADD.f16 v0, v1, {number}"
         assert words(text) == words(format_instr(ISA, instr))
@@ -129,7 +133,7 @@ REJECTED = {
     "ADD.u32 v0, 5, v1": "rs1 must be a register. Only rs2 can be a number",
     "CMP.i32.gt p1, v0, 5": "rs1 must be a register. Only rs2 can be a number",
     "ADD.i32 v0, v1, 32768": "outside -32768..32767",
-    "ADD.f16 v0, v1, -1": "outside 0..65535",
+    "ADD.f16 v0, v1, 0x10000": "outside 0..65535",
     "ADD.i32 v0, v1, 1.5": "not a register",
     "ADD.i32 v0, v1, 1.5_f16": "is no i32",
     "ADD.i32 v0, v1, c_imm": "write the number itself",

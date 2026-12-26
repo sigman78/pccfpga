@@ -369,7 +369,7 @@ FMA.f16 v0, v1, 0x4248, v3
 - An address is `rs1 + rs2 + imm16`, and the text leaves out what adds nothing: an offset of 0, `sr_zero` in `rs2`, and `sr_zero` in both. At least one part stays, so address 0 is `[0]`. `[sr_zero + v0]` keeps its `sr_zero`, because `[v0]` is another word. The assembler also accepts all three parts. (DEC-107)
 - `S` of `FMA` and `F` of `ITOF` and `FTOI` are left out if they are 0. The assembler also accepts a written 0. (DEC-107)
 - `MOVI` immediates are 8-digit hex and all others are decimal. The listing of a compiled program knows the types, and shows the constant of an `f16` as a number: `MOVI s0, 20.25_f16`. (ISA-083)
-- A number in the place of `rs2` stands there itself, in decimal with its sign, or as 4-digit hex with the type `f16`. The name `c_imm` never appears. The assembler accepts either base, and for `u32` and `i32` also the 32 bits that a negative number stands for, such as `0xFFFFFF00`. As for `MOVI`, the listing of a compiled program shows an `f16` as a number, and the assembler accepts that: `FMA.f16 v0, v1, 20.25_f16, v3`. (DEC-118, DEC-119)
+- A number in the place of `rs2` stands there itself, in decimal with its sign, or as 4-digit hex with the type `f16`. The name `c_imm` never appears. The assembler accepts either base for `u32` and `i32`, and also the 32 bits that a negative number stands for, such as `0xFFFFFF00`. With the type `f16`, a decimal number is the value and a hexadecimal one the bits: `1` is `0x3C00`. The listing of a compiled program shows the value, `FMA.f16 v0, v1, 20.25, v3`. It needs no suffix, because the instruction says the type, but the assembler accepts `20.25_f16` as well. (DEC-119, DEC-120)
 - An instruction without a guard has no `@p0`. `BRA.always` is written `BRA`, and `SETEXEC.set` is written `SETEXEC`.
 - The branch offset of `SAVEXEC` and `SETEXEC` is left out if it is 0. The assembler also accepts a written 0. (DEC-068)
 
@@ -390,7 +390,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
-- **2.3** (2026.12.25): Applied DEC-119: a number in the place of `rs2`. Added ISA-090, and changed ISA-010 and ISA-080. Every program of 2.1 keeps its words and their meaning.
+- **2.3** (2026.12.25): Applied DEC-119 and DEC-120: a number in the place of `rs2`, and how its text looks for `f16`. Added ISA-090, and changed ISA-010 and ISA-080. Every program of 2.1 keeps its words and their meaning.
 - **2.2** (2026.12.25): Applied DEC-118: `MOVI` takes a decimal number with the suffix `_f16`, in ISA-080 and ISA-083. No encoding changed.
 - **2.1** (2026.12.25): Applied DEC-107: a shorter canonical text in ISA-080. No encoding changed.
 - **2.0** (2026.12.24): Version 2 (ISS-054). Applied DEC-094 to DEC-099. Withdrew ISA-005, ISA-062, ISA-088 and ISA-089. Changed ISA-012, ISA-020 to ISA-022, ISA-051, ISA-060, ISA-061, ISA-063, ISA-064, ISA-070, ISA-072, ISA-073, ISA-075 and ISA-086.

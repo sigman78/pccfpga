@@ -911,7 +911,8 @@ def test_the_listing_shows_each_line_and_what_runs_per_row():
 
 def test_the_listing_shows_the_constants_of_an_f16_as_numbers():
     text = listing(shader("return u32.bits(x * 20.25 - 0.15) + 12345;"), 16, 8)
-    assert ", 20.25_f16" in text and ", -0.15_f16" in text
+    # The instruction says its type, and MOVI does not (DEC-120).
+    assert ", 20.25, " in text and ", -0.15_f16\n" in text
     assert ", 12345\n" in text  # an integer stays as it is
 
 

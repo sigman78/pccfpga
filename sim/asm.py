@@ -431,8 +431,10 @@ def _f16_bits(text: str, type_: str | None) -> int | None:
 
 
 def _parse_source(isa: Isa, text: str, type_: str | None) -> Reg | int:
-    """A register or a number, which `build_line` allows only as rs2 (ISA-090)."""
-    if (bits := _f16_bits(text, type_)) is not None:
+    """A register or a number, which `build_line` allows only as rs2 (ISA-090). For an f16, a
+    decimal number is the value, with or without the suffix, and a hexadecimal one the bits."""
+    suffix = "_f16" if type_ == "f16" and not text.endswith("_f16") else ""
+    if (bits := _f16_bits(text + suffix, type_)) is not None:
         return bits
     return _parse_operand(isa, "s16", text) if NUMBER.fullmatch(text) else _parse_reg(isa, text)
 
