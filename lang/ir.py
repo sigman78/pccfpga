@@ -310,6 +310,8 @@ class Graph:
             )
             if b.op == "CONST" and b.imm == neutral:
                 return a
+            if op in ("MUL", "AND") and b.op == "CONST" and not b.imm:
+                return self.constant(a.type, 0)
             if op == "AND" and b.op == "CONST":
                 a = self.needed(a, b.imm)
                 if not possible(a) & ~b.imm:

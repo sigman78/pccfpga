@@ -11,9 +11,9 @@ kernel void feedback(global u32 before[ivec2(size, size)], global u32 after[ivec
                      i32 light_x, i32 light_y, u32 light) {
     // Where this pixel was in the last image
     i32 middle = size >> 1;
-    q16 x = q16(column - middle);
-    q16 y = q16(row - middle);
-    q16 from_x = x * along - y * across + q16(middle);
+    i32 x = column - middle;
+    i32 y = row - middle;
+    q16 from_x = x * along + y * -across + q16(middle);
     q16 from_y = x * across + y * along + q16(middle);
     ivec2 p = ivec2(i32(from_x), i32(from_y));
 

@@ -79,7 +79,10 @@ def test_matmul():
         matmul.draw(h)
         assert h.pixels() == matmul.reference(n, n)
     steps = [sum(launch.instructions for launch in h.launches) for h in (host, by_hand)]
-    assert steps[0] <= 1.1 * steps[1] and steps[0] != steps[1]
+    assert steps[0] <= 1.1 * steps[1]
+    # The compiled kernels did run, and not those by hand.
+    vectors = [sum(launch.vector_instructions for launch in h.launches) for h in (host, by_hand)]
+    assert vectors[0] < vectors[1]
 
 
 @pytest.mark.parametrize("module", [histogram, raster, sobel])
@@ -743,6 +746,29 @@ def test_threads_share_an_array():
     size = "(WIDTH, 16 / WIDTH)"
     parameters = ", global u32 a[]"
     assert output(body, a, parameters=parameters, before=before, size=size) == wanted
+
+
+@pytest.mark.parametrize("width, height", [(8, 1), (8, 8), (16, 4), (32, 2), (64, 1)])
+def test_a_warp_is_inside_of_one_row(width, height):
+    """If the kernel says so with its size, the row is uniform."""
+    check_rows(width, height, "uniform")
+
+
+@pytest.mark.parametrize("width, height", [(24, 1), (4, 4), (2, 8), (12, 4)])
+def test_other_warps_have_several_rows(width, height):
+    check_rows(width, height, "")
+    with pytest.raises(CompileError, match="uniform"):
+        check_rows(width, height, "uniform")
+
+
+def check_rows(width: int, height: int, uniform: str) -> None:
+    body = f"{uniform} i32 y = row * 256 + thread_y; out[row * {2 * width} + column] = u32(y);"
+    k = kernel(body, size=f"({width}, {height})")
+    host = Host()
+    out = host.memory.alloc(4 * 4 * width * height)
+    host.launch(k, [out], (width, height), (2, 2))
+    wanted = [y * 256 + y % height for y in range(2 * height) for _ in range(2 * width)]
+    assert host.download(out, len(wanted)).tolist() == wanted
 
 
 @pytest.mark.parametrize("launch", ["stress", "examples", "tree", "display"])

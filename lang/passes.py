@@ -298,24 +298,25 @@ def _without_constant(v: Value, graph: Graph) -> tuple[Value, int]:
     return graph.binary(v.op, a, b, v.products), constant + sign * other
 
 
-def _sum(v: Value, in_loop: bool, graph: Graph) -> _Sum:
+def _sum(v: Value, inside: set[int], graph: Graph) -> _Sum:
+    """`inside`: ids of the values that may change in the loop around it."""
     inner = v
     while inner.op == "BITS" and inner.args[0].type != "f16":
         inner = inner.args[0]
     if inner.op == "CONST":
         return _Sum(inner.imm, [])
     if inner.type in INTEGERS and inner.op in ("ADD", "SUB"):
-        a, b = (_sum(arg, in_loop, graph) for arg in inner.args)
+        a, b = (_sum(arg, inside, graph) for arg in inner.args)
         sign = 1 if inner.op == "ADD" else -1
         return _Sum(a.constant + sign * b.constant, a.terms + [(sign * f, t) for f, t in b.terms])
     if inner.op in ("MUL", "SHL") and inner.args[1].op == "CONST":
-        a, factor = _sum(inner.args[0], in_loop, graph), inner.args[1].imm
+        a, factor = _sum(inner.args[0], inside, graph), inner.args[1].imm
         factor = factor if inner.op == "MUL" else 1 << (factor & 31)
         # More multiplications are worth it only if some of them can move out of a loop.
-        mixed = in_loop and len({t.varying for _, t in a.terms}) == 2
+        mixed = inside and len({(t.varying, id(t) in inside) for _, t in a.terms}) > 1
         if a.constant and len(a.terms) == 1 or mixed:
             return _Sum(a.constant * factor, [(f * factor, t) for f, t in a.terms])
-        if a.constant and inner.varying:  # `(n + 1) * 8` shares its product with `n * 8`
+        if a.constant:  # `(n + 1) * 8` shares its product with `n * 8`
             alone, constant = _without_constant(inner.args[0], graph)
             if constant:
                 return _Sum(constant * factor, [(factor, alone)])
@@ -388,6 +389,10 @@ def split_addresses(program: Block, graph: Graph) -> None:
     def pointer(base: Value, terms: list[tuple[int, Value]], shift: int) -> Value | None:
         """`base` and those terms that change by the same amount in each round, or None."""
         around = loops[-1]
+
+        def stays(product: Value) -> bool:
+            return id(product) in around.inside and not around.inside & set(map(id, product.args))
+
         moving, fixed = [], []
         for factor, value in terms:
             counter, by = value, None
@@ -397,7 +402,7 @@ def split_addresses(program: Block, graph: Graph) -> None:
                     counter, by = by, counter
             if id(counter) in around.steps and (by is None or id(by) not in around.inside):
                 moving.append((factor, value, counter, by))
-            elif id(value) not in around.inside:
+            elif id(value) not in around.inside or value.op == "MUL" and stays(value):
                 fixed.append((factor, value))
         rest = [t for t in terms if t not in fixed and t[1] not in [m[1] for m in moving]]
         if not moving or id(base) in around.inside:
@@ -405,7 +410,9 @@ def split_addresses(program: Block, graph: Graph) -> None:
         key = (id(base), shift, *sorted((f, id(v)) for f, v in terms if (f, v) not in rest))
         if key not in around.pointers:
             block, graph.block = graph.block, Block(around.front)
-            starts, steps = list(fixed), []
+            # A product of what does not change may still stand inside of the loop.
+            starts = [(f, graph.binary("MUL", *v.args) if stays(v) else v) for f, v in fixed]
+            steps = []
             for factor, _, counter, by in moving:
                 start, step = around.steps[id(counter)]
                 if by is None:
@@ -433,7 +440,7 @@ def split_addresses(program: Block, graph: Graph) -> None:
         shift, index = 0, offset
         if offset.op == "SHL" and offset.args[1].op == "CONST":
             index, shift = offset.args[0], offset.args[1].imm
-        found = _sum(index, bool(loops), graph)
+        found = _sum(index, loops[-1].inside if loops else set(), graph)
         uniform = [t for t in found.terms if not t[1].varying]
         varying = [t for t in found.terms if t[1].varying]
         constant = item.imm + (found.constant << shift) & 0xFFFFFFFF

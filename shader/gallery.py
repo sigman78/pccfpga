@@ -50,7 +50,7 @@ def blobs(t: Toy) -> Reg:
     """Three moving charges. The color follows the sum of 1 / distance squared."""
     x, total = t.x(), t.vreg("f16")
     across, square = t.vreg("f16"), t.vreg("f16")
-    t.MOVI(total, 0)
+    before: Reg = C.sr_zero
     for speed_x, speed_y, turn in ((0.11, 0.17, 0.0), (0.13, 0.07, 0.3), (0.05, 0.19, 0.6)):
         with t.setup():
             down = t.sreg("f16")
@@ -59,7 +59,8 @@ def blobs(t: Toy) -> Reg:
         t.SUB.f16(across, x, t.wave(speed_x, 0.55, turn=turn + 0.25))
         t.FMA.f16(square, across, across, down)
         t.SFU.f16.rcp(square, square)
-        t.ADD.f16(total, total, square)
+        t.ADD.f16(total, square, before)
+        before = total
     # 1 / total grows slowly near the charges and fast far away from them.
     t.SFU.f16.rcp(total, total)
     t.FMA.f16(total, total, t.number(6.0), t.phase(0.1))
@@ -263,13 +264,14 @@ def lattice(t: Toy) -> Reg:
     at, total, advance = t.vreg("i32"), t.vreg("f16"), t.vreg("i32")
     t.ADD.u32(everyone, C.sr_exec, C.sr_zero)
     t.label("march")
-    t.MOVI(total, 0)
+    before: Reg = C.sr_zero
     for fixed, start in zip(ways, (C.sr_zero, C.sr_zero, forward), strict=True):
         t.FMA.i32(at, fixed, travelled, start, 16)
         t.AND.u32(at, at, mask)
         t.SUB.i32(at, at, one)
         t.ITOF.i32(gap, at, 16)
-        t.FMA.f16(total, gap, gap, total)
+        t.FMA.f16(total, gap, gap, before)
+        before = total
     t.SFU.f16.rsq(gap, total)
     t.FMA.f16(gap, total, gap, t.number(-0.45))
     t.CMP.f16.gt(going, gap, t.number(0.02))

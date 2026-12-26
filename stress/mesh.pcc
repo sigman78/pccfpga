@@ -195,21 +195,24 @@ void tile(global Triangle triangles[], global u32 counts[], global u16 bins[_, c
     i32 first_y = corner.y + thread_y;
     for (n in 0..listed) {
         uniform i32 t = i32(bins[bin, n]);
+        uniform i32 b0 = triangles[t].edges[0].b;
+        uniform i32 b1 = triangles[t].edges[1].b;
+        uniform i32 b2 = triangles[t].edges[2].b;
         i32 e0 = triangles[t].edges[0].a * x
-               + (triangles[t].edges[0].b * first_y + triangles[t].edges[0].c);
+               + (b0 * first_y + triangles[t].edges[0].c);
         i32 e1 = triangles[t].edges[1].a * x
-               + (triangles[t].edges[1].b * first_y + triangles[t].edges[1].c);
+               + (b1 * first_y + triangles[t].edges[1].c);
         i32 e2 = triangles[t].edges[2].a * x
-               + (triangles[t].edges[2].b * first_y + triangles[t].edges[2].c);
-        uniform i32 down0 = triangles[t].edges[0].b * workgroup_height;
-        uniform i32 down1 = triangles[t].edges[1].b * workgroup_height;
-        uniform i32 down2 = triangles[t].edges[2].b * workgroup_height;
+               + (b2 * first_y + triangles[t].edges[2].c);
+        uniform i32 down0 = b0 * workgroup_height;
+        uniform i32 down1 = b1 * workgroup_height;
+        uniform i32 down2 = b2 * workgroup_height;
         for (line in share_y(0..TILE)) {
             ivec2 p = ivec2(thread_x, line);
-            i32 y = corner.y + line;
             if ((e0 | e1 | e2) >= 0) {
+                i32 y = corner.y + line;
                 q24 inverse = value_at(triangles[t].slopes[INVERSE], x, y);
-                u32 key = u32.bits(inverse) >> 8 << 16 | u32(LAST_KEY - t);
+                u32 key = (u32.bits(inverse) >> 8 << 16) + u32(LAST_KEY - t);
                 if (key > nearest_key[p]) {
                     nearest_key[p] = key;
                     q16 w = rcp_q16(inverse);

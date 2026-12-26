@@ -18,6 +18,7 @@ from sim.asm import Program
 from sim.memory import Limit, Memory
 
 WARP, MOST_THREADS = 8, 64  # ARCH-010
+POWERS = (1, 2, 4, 8)
 SIZES = {"b32": 4, "f16": 2, "u16": 2, "i16": 2, "u8": 1, "i8": 1}
 
 
@@ -88,16 +89,24 @@ class CompiledKernel:
         def special(name: str) -> Result:
             return g.special(f"sr_{name}", "i32")
 
+        def thread_position(axis: str) -> Result:
+            warps = self.size[0] // WARP if self.size else 0  # side by side
+            if fast and axis == "y" and warps and self.size[0] == warps * WARP and warps in POWERS:
+                # Every warp is inside of one row, so the row is uniform.
+                shift = g.constant("u32", warps.bit_length() - 1)
+                return g.bits(g.binary("SHR", g.special("sr_warp_id"), shift), "i32")
+            return special(f"tid_{axis}")
+
         def position(axis: str) -> Result:
             side = special(f"bdim_{axis}")
             if self.size:
                 side = g.constant("i32", self.size["xy".index(axis)])
             start = g.binary("MUL", special(f"bid_{axis}"), side)
-            return g.binary("ADD", start, special(f"tid_{axis}"), products=(True, False))
+            return g.binary("ADD", start, thread_position(axis), products=(True, False))
 
         warp = g.binary("SHL", g.special("sr_warp_id"), g.constant("u32", 3))
         column, row = position("x"), position("y")
-        thread_x, thread_y = special("tid_x"), special("tid_y")
+        thread_x, thread_y = thread_position("x"), thread_position("y")
         built_in: dict[str, Result] = {
             "column": column,
             "row": row,

@@ -1,16 +1,18 @@
 // The kernels of examples/matmul.py in the kernel language.
 
 // c = a x b for n x n matrices, one thread for each element of c.
-kernel void multiply_left(global q24 a[n, n], global q16 b[n, n], global q16 c[n, n],
-                          i32 n) {
+kernel(8, 8)
+void multiply_left(global q24 a[n, n], global q16 b[n, n], global q16 c[n, n],
+                   i32 n) {
     q16 total = 0.0;
     for (i, left in a[row]) total = q16.fma.rnd(left, b[i, column], total);
     c[row, column] = total;
 }
 
 // The same with the formats of a and b exchanged.
-kernel void multiply_right(global q16 a[n, n], global q24 b[n, n], global q16 c[n, n],
-                           i32 n) {
+kernel(8, 8)
+void multiply_right(global q16 a[n, n], global q24 b[n, n], global q16 c[n, n],
+                    i32 n) {
     q16 total = 0.0;
     for (i, left in a[row]) total = q16.fma.rnd(left, b[i, column], total);
     c[row, column] = total;

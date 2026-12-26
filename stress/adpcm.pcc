@@ -10,7 +10,7 @@ kernel void adpcm(global Header headers[], global u8 codes[], global i16 steps[L
     i32 index = headers[column].step;
     for (n in 0..length) {
         u32 code = codes[column * (length >> 1) + (n >> 1)];
-        if ((n & 1) == 1) code = code >> 4;
+        if ((n & 1) != 0) code = code >> 4;
         i32 step = steps[index];
         i32 difference = step >> 3;
         if ((code & 4) != 0) difference += step;

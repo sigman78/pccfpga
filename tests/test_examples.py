@@ -74,14 +74,14 @@ def test_matrix_product():
 
 
 def test_tuned_matrix_product():
-    """The same words from 6 instead of 7 instructions per term, 3 of them vector instead of 5."""
+    """The same words from 6 instead of 7 instructions per term, 2 of them vector instead of 3."""
     n, plain, tuned = 16, Host(16, 16), Host(16, 16)
     result = plain.download(matmul.blur(plain), n * n)
     assert tuned.download(matmul.blur(tuned, matmul_tuned.multiply_kernel), n * n) == result
     terms = n * n // 8 * n  # per launch and warp
     for a, b in zip(plain.launches, tuned.launches, strict=True):
         assert a.instructions - b.instructions >= terms
-        assert a.vector_instructions - b.vector_instructions >= 2 * terms
+        assert a.vector_instructions - b.vector_instructions >= terms
 
 
 def test_matrix_product_needs_a_square_image():

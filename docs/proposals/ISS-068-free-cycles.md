@@ -1,7 +1,7 @@
 # Proposal: What the compiler and the kernels can save today
 
 Issue: ISS-068.
-Status: the changes of the compiler are built, those of the kernels are not. Numbers marked *real* were compiled, simulated and compared. The others are estimates from traces.
+Status: built, except for steps 4 to 6 and `join`. Numbers marked *real* were compiled, simulated and compared. The others are estimates from traces.
 They come from the study in `docs/studies/2026-12-25-isa.md`, with ISA 2.1.
 
 **Goal:** fewer cycles without any change to the hardware.
@@ -49,6 +49,23 @@ The plan was:
   with a constant on the wrong side could do so, too. There are 8 such places in `cistern` and 2 in `spectral`, too few to be worth it.
 
 ## 3. In the kernels
+**Built** (2026-12-25), except for `join`. In the simulator, on top of the steps above:
+
+| Kernel | Change | Cycles, in % |
+| :--- | :--- | :--- |
+| `matmul.pcc` | It says its size, `kernel(8, 8)`, and the compiler does the rest | -26.7 |
+| `matmul` and `matmul_tuned` by hand | The row through `sr_warp_id` | -23 and -29 (RTL, two cores) |
+| `lattice` and `blobs` by hand | The first sum starts from `sr_zero`, without a `MOVI` | -6.2 and -2.2 (RTL, two cores) |
+| `feedback`, `adpcm`, `mesh` | As in the plan below | -2.1, -1.1 and -1.1 |
+
+- **The row is uniform if a kernel says its size** and the width is 8, 16, 32 or 64, because every warp is then inside of one
+  row. This is a rule of the compiler and helps every such kernel: `mesh` and `raster` gained without a change.
+- **Addresses in loops follow it.** The compiler now splits a sum if a part of it stays the same in the loop, and moves products
+  of such parts into the start of a pointer. Without that, `raster` got 2.9% slower.
+- **`join` is not changed.** To add up first needs a sum over a warp, which the language does not have.
+
+The plan was:
+
 | Kernel | Change | Cycles, in % |
 | :--- | :--- | :--- |
 | `matmul`, all versions | Load the row as a scalar, through `sr_warp_id` | -24 to -28 |

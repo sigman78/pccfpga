@@ -1,7 +1,8 @@
 """The same image as matmul, with a shorter inner loop: 6 instructions per term instead of 7.
 
 One scalar index both walks along the row of A and ends the loop, so no loop counter is needed. The
-walk down B is scalar too, which leaves only the two loads and the FMA as vector instructions.
+walk down B is scalar too. A warp is inside of one row, so the load from A is scalar as well, which
+leaves only the load from B and the FMA as vector instructions.
 """
 
 from examples import matmul
@@ -22,12 +23,12 @@ def multiply_kernel(left_type: str, right_type: str) -> Kernel:
     k.MUL.i32(row_bytes, n, C.c_four)
     k.ADD.i32(end, a, row_bytes)
 
-    column, row = k.vreg("i32"), k.vreg("i32")
+    column, row = k.vreg("i32"), k.sreg("i32")
     k.FMA.i32(column, C.sr_bid_x, C.sr_bdim_x, C.sr_tid_x, 0)
-    k.FMA.i32(row, C.sr_bid_y, C.sr_bdim_y, C.sr_tid_y, 0)
+    k.FMA.i32(row, C.sr_bid_y, C.sr_bdim_y, bitcast(C.sr_warp_id, "i32"), 0)
 
     # Addresses: just past this row of A, the top of this column of B, and the result.
-    at_a, at_b, at_c = (k.vreg("i32") for _ in range(3))
+    at_a, at_b, at_c = k.sreg("i32"), k.vreg("i32"), k.vreg("i32")
     k.FMA.i32(at_a, row, row_bytes, end, 0)
     k.FMA.i32(at_b, column, C.c_four, b, 0)
     k.FMA.i32(at_c, column, C.c_four, c, 0)
@@ -36,7 +37,7 @@ def multiply_kernel(left_type: str, right_type: str) -> Kernel:
     along, down = k.sreg("i32"), k.sreg("i32")
     k.SUB.i32(along, C.sr_zero, row_bytes)  # counts up to 0
     k.MOVI(down, 0)
-    x, y, total = k.vreg(left_type), k.vreg(right_type), k.vreg("i32")
+    x, y, total = k.sreg(left_type), k.vreg(right_type), k.vreg("i32")
     k.MOVI(total, 0)
     k.label("term")
     k.LD.b32.glob(x, bitcast(at_a, "u32"), along, 0)

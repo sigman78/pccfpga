@@ -35,14 +35,18 @@ def multiply_kernel(left_type: str, right_type: str) -> Kernel:
     a, b, c = (argument(k, index) for index in range(3))
     n = argument(k, 3, "i32")
     column, row = pixel_position(k)
-    at_a = word_offset(k, C.sr_zero, row, n)  # walks along a row of A
+    # Each warp is inside of one row (host.BLOCK), so one load of A serves all of its lanes.
+    warp_row, at_a = k.sreg("i32"), k.sreg("u32")  # at_a walks along a row of A
+    k.FMA.i32(warp_row, C.sr_bid_y, C.sr_bdim_y, bitcast(C.sr_warp_id, "i32"), 0)
+    k.MUL.i32(warp_row, warp_row, n)
+    k.SHL.u32(at_a, bitcast(warp_row, "u32"), C.c_two)
     at_b = word_offset(k, column, C.sr_zero, n)  # walks down a column of B
     at_c = word_offset(k, column, row, n)
     row_bytes, left = k.sreg("u32"), k.sreg("i32")
     k.MUL.u32(row_bytes, bitcast(n, "u32"), C.c_four)
     k.ADD.i32(left, n, C.sr_zero)
 
-    x, y, total = k.vreg(left_type), k.vreg(right_type), k.vreg("i32")
+    x, y, total = k.sreg(left_type), k.vreg(right_type), k.vreg("i32")
     k.MOVI(total, 0)
     k.label("term")
     k.LD.b32.glob(x, a, at_a, 0)

@@ -51,6 +51,8 @@ kernel(8, 8) void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
 - **`kernel(8, 8)`** says the width and height of a workgroup, as constants. Then a launch with another size is an error, and
   `workgroup_width` and `workgroup_height` are constants too. Without it, the host may choose any size. A kernel needs it
   for `share`, and should have it if its numbers are right for one size only.
+  With a width of 8, 16, 32 or 64, every warp is inside of one row. Then `row` and `thread_y` are uniform, and what depends
+  only on them needs one scalar instruction or load for a warp. `matmul` takes a quarter less time with it.
 - **Parameters** are the words that the host passes, in this order: arrays as `global T name[...]`, and single numbers.
   A number is the same for all threads.
 - **`shared T name[N];`** is an array in `LDS` that a workgroup shares. It stands in the kernel itself, and its lengths
