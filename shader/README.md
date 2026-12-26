@@ -70,31 +70,32 @@ moonlight falls through openings in the vaults. The work that pixels share makes
   computed again.
 - **Water has half the pixels**, because it moves anyway.
 
-It fills 1,016 of the 1,024 words of program memory.
+It fills 883 of the 1,024 words of program memory.
 
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.
 *Compiled* is the same shader in the kernel language, from `shader/NAME.pcc`. Two cores ran at 80 MHz (2026-12-25), and one
-core at 75 MHz (2026-12-24).
+core at 75 MHz (2026-12-24). The compiled shaders have numbers in their instructions with two cores (DEC-119), and not yet with
+one.
 
 | Shader | Images per second, two cores | Cycles per image | Fastest possible, at the slowest image | Images per second, one core | Cycles per image | Shows |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
 | `gradient` | 59.5 | 192,000 to 203,000 | 394 | 59.6 | 177,000 to 186,000 | Integers only. A quarter of the time goes into memory |
-| compiled | 59.6 | 201,000 to 215,000 | 372 | 59.5 | 185,000 to 197,000 | |
+| compiled | 59.5 | 192,000 to 203,000 | 394 | 59.5 | 185,000 to 197,000 | |
 | `plasma` | 59.5 | 210,000 to 225,000 | 354 | 59.5 | 391,000 to 398,000 | Sines and a square root |
-| compiled | 59.5 | 210,000 to 222,000 | 359 | 59.6 | 330,000 to 337,000 | |
+| compiled | 59.6 | 209,000 to 221,000 | 361 | 59.6 | 330,000 to 337,000 | |
 | `blobs` | 59.5 | 227,000 to 236,000 | 339 | 59.6 | 456,000 to 461,000 | Reciprocals |
-| compiled | 59.5 | 216,000 to 226,000 | 353 | 59.5 | 350,000 to 359,000 | |
+| compiled | 59.5 | 213,000 to 226,000 | 354 | 59.5 | 350,000 to 359,000 | |
 | `ball` | 59.6 | 379,000 to 403,000 | 198 | 59.6 | 744,000 to 790,000 | A reflecting ball with shadow, solved exactly |
-| compiled | 59.5 | 246,000 to 263,000 | 304 | 59.5 | 440,000 to 469,000 | |
+| compiled | 59.5 | 243,000 to 259,000 | 308 | 59.5 | 440,000 to 469,000 | |
 | `julia` | 59.5 | 428,000 to 1,003,000 | 79 | 53.1 | 849,000 to 2,005,000 | A fractal with 24 fraction bits, up to 32 rounds, that lanes leave at different times. Its cost changes with its shape |
-| compiled | 59.5 | 406,000 to 929,000 | 86 | 54.6 | 805,000 to 1,860,000 | |
+| compiled | 59.5 | 406,000 to 931,000 | 85 | 54.6 | 805,000 to 1,860,000 | |
 | `lattice` | 21.7 | 3,474,000 to 3,904,000 | 20 | 10.2 | 6,926,000 to 7,791,000 | A ray that takes up to 20 steps, through endless balls |
-| compiled | 31.9 | 2,368,000 to 2,657,000 | 30 | 15.0 | 4,719,000 to 5,304,000 | |
-| `storm`, compiled only | 39.3 | 2,032,000 to 2,037,000 | 39 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
-| `lagoon`, compiled only | 40.0 | 1,995,000 to 2,003,000 | 39 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
-| `cistern`, a scene | 34.0 | 2,114,000 to 2,664,000 | 30 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
+| compiled | 32.0 | 2,366,000 to 2,654,000 | 30 | 15.0 | 4,719,000 to 5,304,000 | |
+| `storm`, compiled only | 55.1 | 1,452,000 to 1,454,000 | 55 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
+| `lagoon`, compiled only | 49.1 | 1,626,000 to 1,628,000 | 49 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
+| `cistern`, a scene | 38.0 | 1,884,000 to 2,406,000 | 33 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
 
 `storm` and `lagoon` exist only in the kernel language, so name their files: `just shader shader/storm.pcc`. They share
 [`parts/sea.pcc`](parts/sea.pcc). Their pixels have no `if`, so every image takes about the same time. They were not measured
