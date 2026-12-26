@@ -6,6 +6,7 @@ just run ball ball.hand                 both versions, that in the kernel langua
 just run my/own.pcc                     one in any other file
 just run mandelbrot --report            an example is also compared with its reference
 just run mesh                           mesh, particles or spectral as on the display, in full size
+just run cornell --images 20            its first 20 images, because it keeps light in memory
 just run shaders                        a whole group: examples, shaders, scenes or motion
 just run ball --board /dev/ttyUSB0      on the board. A shader stays on the display
 just run shaders --board PORT --check   draw on the board, and compare with the simulator
@@ -30,7 +31,7 @@ GROUPS["motion"] = list(MOTION)
 OPTIONS = {
     "image": {"size", "png", "scale", "target", "seed", "check_arrays", "trace", "report"},
     "shader": {"size", "time", "png", "scale"},
-    "scene": {"time", "png", "scale"},
+    "scene": {"time", "png", "scale", "images"},
     "motion": {"images"},
     "image on the board": set[str](),
     "shader on the board": {"check", "seconds", "png"},
@@ -78,7 +79,11 @@ def parse(argv: list[str] | None) -> tuple[argparse.Namespace, dict[str, str]]:
     add("--scale", type=int, help="PNG pixels per pixel")
     add("--size", type=int, nargs=2, metavar=("W", "H"), help="of an example or shader")
     add("--time", type=float, help="of the image of a shader or scene, in seconds")
-    add("--images", type=int, help="of a program in motion, to draw or check (default 2)")
+    add(
+        "--images",
+        type=int,
+        help="to draw or check in motion (default 2), or for a scene with memory (6)",
+    )
     group = parser.add_argument_group("on the board")
     group.add_argument("--check", action="store_true", help="compare with the simulator")
     group.add_argument("--seconds", type=float, help="for each (default 2, in motion 20)")
@@ -129,7 +134,7 @@ def run(args: argparse.Namespace, ways: dict[str, str]) -> bool:
         for name in examples:
             good &= run_kernels.simulate(name, picture(name), size, **options)
         for name in drawn:
-            run_shaders.draw(name, picture(name), size, args.time or 0.0, args.scale)
+            run_shaders.draw(name, picture(name), size, args.time or 0.0, args.scale, args.images)
     if moving:
         seconds = 20 if args.seconds is None else args.seconds
         images = 2 if args.images is None else args.images

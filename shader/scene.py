@@ -4,6 +4,10 @@ A pixel shader computes every pixel alone. A scene is a kernel of the kernel lan
 parameters `(global u32 image[], u32 frame, q16 time, u32 buttons)`. The unit writes these words for
 every image, so a scene runs without the host, too. One thread draws BLOCK_X * BLOCK_Y pixels and
 can share work between them. A workgroup is one warp, which draws 8 blocks next to each other.
+
+A scene may have a fifth parameter `global T memory[...]` and the constant MEMORY, its size in
+bytes. This memory is its own and keeps what one image writes for the next ones. It holds anything
+at the start, so the image with the number 0 must not read it.
 """
 
 from dataclasses import dataclass
@@ -20,6 +24,7 @@ from lang.syntax import Module
 from sim.asm import Program
 
 ARGUMENTS = ("image", "frame", "time", "buttons")
+MEMORY = "memory"  # may follow them
 SIZES = ("WIDTH", "HEIGHT", "BLOCK_X", "BLOCK_Y")  # constants that the file must have
 
 
@@ -32,24 +37,35 @@ class Scene:
     def load(cls, path: Path) -> "Scene":
         scene = cls(CompiledKernel.load(path))
         at = scene.kernel.entry.at
-        if scene.kernel.arguments != ARGUMENTS:
+        if scene.kernel.arguments not in (ARGUMENTS, (*ARGUMENTS, MEMORY)):
             raise CompileError(f"a scene needs the parameters {', '.join(ARGUMENTS)}", at)
+        if (MEMORY in scene.kernel.arguments) != (scene.memory_bytes > 0):
+            raise CompileError("the parameter memory and the constant MEMORY need each other", at)
         width, height, block_x, block_y = scene.sizes
         if width % (WARP * block_x) or height % block_y:
             raise CompileError("the blocks do not fill the image", at)
         return scene
 
+    def _constants(self, names: tuple[str, ...]) -> tuple[int, ...]:
+        constants = self.kernel.module.constants
+        checker = Checker(Module((), (), (), constants, self.kernel.module.structs), Graph(), {})
+        found = {c.name: checker.expression(c.value) for c in constants if c.name in names}
+        values = [found.get(name) for name in names]
+        if not all(isinstance(v, Fraction) and v.denominator == 1 and v > 0 for v in values):
+            message = f"a scene needs the constants {', '.join(names)}, which are whole numbers"
+            raise CompileError(message, self.kernel.entry.at)
+        return tuple(int(v) for v in values if isinstance(v, Fraction))
+
     @cached_property
     def sizes(self) -> tuple[int, ...]:
         """The values of SIZES."""
-        constants = self.kernel.module.constants
-        checker = Checker(Module((), (), (), constants, self.kernel.module.structs), Graph(), {})
-        found = {c.name: checker.expression(c.value) for c in constants if c.name in SIZES}
-        values = [found.get(name) for name in SIZES]
-        if not all(isinstance(v, Fraction) and v.denominator == 1 and v > 0 for v in values):
-            message = f"a scene needs the constants {', '.join(SIZES)}, which are whole numbers"
-            raise CompileError(message, self.kernel.entry.at)
-        return tuple(int(v) for v in values if isinstance(v, Fraction))
+        return self._constants(SIZES)
+
+    @cached_property
+    def memory_bytes(self) -> int:
+        """The size of its own memory, or 0."""
+        has = any(c.name == "MEMORY" for c in self.kernel.module.constants)
+        return self._constants(("MEMORY",))[0] if has else 0
 
     @property
     def about(self) -> str:

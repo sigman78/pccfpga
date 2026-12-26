@@ -1,0 +1,203 @@
+// The Cornell box: real light between red, green and white walls, which gets better with every image
+//
+// Light maps hold how bright each surface is: 32 x 32 points for each of the 15 faces that anyone can see. Each image
+// draws the room from them. Two images are a round, in which light goes one step further: every point looks at one place
+// on the lamp and along one ray into the room, and mixes what it finds with what it had. All points of a face use the
+// same direction, so there is no noise, and neighbors load neighbors. After ROUNDS rounds, the maps stay as they are.
+// Only the camera moves on.
+//
+// There are two copies of the maps. A round reads one and writes the other, so it does not matter which part of it is
+// done first. Light is linear and may be brighter than white. The film curve ACES brings it to the display.
+const WIDTH = 320;
+const HEIGHT = 240;
+const BLOCK_X = 1;    // with these blocks, each workgroup has 8 points of the maps
+const BLOCK_Y = 10;
+
+const SIDE = 32;      // points along a face
+const FACES = 5;      // of each body: the room and two boxes
+const ROWS = 3 * FACES * SIDE;
+const TEXEL = 4;      // red, green, blue, and nothing
+const COPY = ROWS * SIDE * TEXEL;
+const MEMORY = 2 * COPY * 2;  // bytes
+const ROUNDS = 256;
+
+// The faces of a body. The room has no front, and nobody sees a box from below, so a room has a ceiling where a box
+// has its front.
+const LEFT = 0;
+const RIGHT = 1;
+const FLOOR = 2;      // of the room, or the top of a box
+const CEILING = 3;    // of the room, or the front of a box
+const BACK = 4;
+const MAP = SIDE * SIDE * TEXEL;
+const DARK = -1;      // no face: out of the room, or below a box
+
+const PIXEL = 2.02 / HEIGHT;  // The room goes from -1 to 1, and its open front fills the image.
+const LAMP_X = 0.234;         // half of its size
+const LAMP_Z = 0.19;
+const vec3 LAMP = vec3(16.0, 12.6, 8.2);
+const vec3 RED = vec3(0.63, 0.065, 0.05);
+const vec3 GREEN = vec3(0.14, 0.45, 0.091);
+const vec3 WHITE = vec3(0.73, 0.73, 0.73);
+
+// It is turned around its middle. `size` is half of it.
+struct Box { vec3 middle; f16 cos; f16 sin; vec3 size; };
+const Box BOXES[] = {
+    { vec3(0.335, -0.703, -0.395), 0.958, -0.287, vec3(0.297, 0.297, 0.297) },
+    { vec3(-0.324, -0.405, 0.256), 0.955, 0.296, vec3(0.297, 0.595, 0.297) },
+};
+
+// A ray in the space of a box, which goes from -1 to 1 there, and where the ray is inside
+struct Pass { vec3 from; vec3 ray; vec3 enter; f16 near; f16 far; };
+
+// `face` is where its map starts
+struct Hit { i32 face; f16 u; f16 v; };
+
+vec3 turned(vec3 v, f16 c, f16 s) { return vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }
+
+Pass through(vec3 from, vec3 ray, const Box box) {
+    vec3 o = turned(from - box.middle, box.cos, box.sin) * vec3(1.0 / box.size.x, 1.0 / box.size.y, 1.0 / box.size.z);
+    vec3 d = turned(ray, box.cos, box.sin) * vec3(1.0 / box.size.x, 1.0 / box.size.y, 1.0 / box.size.z);
+    // Without the limit, a ray along a side would give inf - inf, which is NaN and looks like a hit.
+    vec3 inverse = clamp(rcp(d), -1000.0, 1000.0);
+    vec3 middle = o * inverse;
+    vec3 enter = -abs(inverse) - middle;
+    vec3 leave = abs(inverse) - middle;
+    return { o, d, enter, max(max(enter.x, enter.z), enter.y), min(min(leave.x, leave.z), leave.y) };
+}
+
+// Where a ray inside of the room ends. `own` is the body where it starts. A ray of the camera starts at none.
+Hit cast(vec3 from, vec3 ray, uniform i32 own, const bool camera) {
+    vec3 inverse = rcp(ray);
+    vec3 leave = abs(inverse) - from * inverse;
+    f16 t = min(min(leave.x, leave.z), leave.y);
+    vec3 to = ray * t + from;
+    Hit hit = { ray.z > 0.0 ? BACK * MAP : DARK, to.x, to.y };
+    if (t == leave.y) hit = { ray.y > 0.0 ? CEILING * MAP : FLOOR * MAP, to.x, to.z };
+    else if (t == leave.x) hit = { ray.x > 0.0 ? RIGHT * MAP : LEFT * MAP, to.z, to.y };
+    for (n, box in BOXES) {
+        if (camera || own != n + 1) {
+            Pass pass = through(from, ray, box);
+            if (pass.near < min(pass.far, t) && (camera || pass.far > 0.01)) {
+                t = pass.near;
+                vec3 at = pass.ray * t + pass.from;
+                const i32 FIRST = (n + 1) * FACES * MAP;
+                if (!camera && t < 0.004) hit.face = DARK;
+                else if (t == pass.enter.y) hit = { FIRST + FLOOR * MAP, at.x, at.z };
+                else if (t == pass.enter.x)
+                    hit = { pass.ray.x > 0.0 ? FIRST + LEFT * MAP : FIRST + RIGHT * MAP, at.z, at.y };
+                else hit = { pass.ray.z > 0.0 ? FIRST + CEILING * MAP : FIRST + BACK * MAP, at.x, at.y };
+            }
+        }
+    }
+    return hit;
+}
+
+vec3 load(global f16 maps[], i32 at) { return vec3(maps[at], maps[at + 1], maps[at + 2]); }
+
+// How bright a face is at a point, from the four around it. `copy` is where the maps start.
+vec3 light_at(global f16 maps[], uniform i32 copy, Hit hit) {
+    f16 x = clamp(hit.u * ((SIDE - 1) * 0.5) + (SIDE - 1) * 0.5, 0.0, SIDE - 1.02);
+    f16 y = clamp(hit.v * ((SIDE - 1) * 0.5) + (SIDE - 1) * 0.5, 0.0, SIDE - 1.02);
+    i32 at = i32(x) * TEXEL + (i32(y) * (SIDE * TEXEL) + hit.face) + copy;
+    vec3 upper = mix(load(maps, at), load(maps, at + TEXEL), fract(x));
+    vec3 lower = mix(load(maps, at + SIDE * TEXEL), load(maps, at + (SIDE + 1) * TEXEL), fract(x));
+    return mix(upper, lower, fract(y));
+}
+
+// The film curve ACES, as Narkowicz has simplified it, for light * 1.3, and the curve of the display (sRGB). Both
+// together are this fraction, up to 0.9 of 255 levels. 0 gives NaN, which `rgb8` turns into 0.
+vec3 film(vec3 light) {
+    vec3 r = rsq(light);
+    return (r * -0.11865 + 7.7303) * rcp(r * (r - 0.60326) + 7.7499);
+}
+
+// Numbers between 0 and 1 that fill a space evenly: multiples of the powers of 1 / 1.1673
+f16 even(uniform i32 n, uniform u32 step) { return f16(q24.bits(u32(n) * step + 0x80000000 >> 8)); }
+
+// A vector with `u` and `v` along a face, and `w` along the axis across it
+vec3 along(uniform i32 axis, f16 u, f16 v, f16 w) {
+    return vec3(axis == 0 ? w : u, axis == 1 ? w : v, axis == 0 ? u : axis == 1 ? v : w);
+}
+
+kernel void cornell(global u32 image[], u32 frame, q16 time, u32 buttons, global f16 memory[]) {
+    uniform u32 half = min(frame, 2 * ROUNDS);  // Two images are a round. Each has half of the rows.
+    uniform i32 round = i32(half >> 1);
+    uniform i32 old = (round & 1) * COPY;
+
+    // Draw a block. The camera looks through the open front, which stays in its place.
+    uniform vec3 eye = vec3(sin(f16(fract(time * 0.07))) * 0.8, sin(f16(fract(time * 0.05))) * 0.35 + 0.1,
+                            cos(f16(fract(time * 0.04))) * 0.4 - 3.7);
+    uniform f16 closer = rcp(-1.0 - eye.z);
+    i32 place = workgroup_y * (BLOCK_Y * WIDTH) + column;
+    for (j in 0..<BLOCK_Y) {
+        uniform f16 y = f16(HEIGHT - 1 - 2 * (workgroup_y * BLOCK_Y + j)) * (PIXEL * 0.5);
+        {
+            f16 x = f16(2 * column + 1 - WIDTH) * (PIXEL * 0.5);
+            vec3 color = vec3(0.0);
+            if (abs(x) < 1.0 && abs(y) < 1.0 && round > 0) {
+                Hit hit = cast(vec3(x, y, -1.0), vec3((x - eye.x) * closer, (y - eye.y) * closer, 1.0), 0, true);
+                bool lamp = hit.face == CEILING * MAP && abs(hit.u) < LAMP_X && abs(hit.v) < LAMP_Z;
+                color = film(light_at(memory, old, hit));
+                if (lamp) color = vec3(1.0);  // much brighter than the film can show
+            }
+            image[place + j * WIDTH] = rgb8(color.r, color.g, color.b);
+        }
+    }
+
+    // One more step for the light, in one row of the maps
+    if (round == ROUNDS) return;
+    uniform i32 group = (workgroup_y * (WIDTH / (8 * BLOCK_X)) + workgroup_x) * 2 + i32(half & 1);
+    uniform i32 line = group >> 2;
+    uniform i32 face = line >> 5;
+    uniform i32 body = face < FACES ? 0 : face < 2 * FACES ? 1 : 2;
+    uniform i32 side = face - body * FACES;
+
+    // The body, and which way the face looks. Along the face go `u` and `v`.
+    uniform vec3 middle = body == 0 ? vec3(0.0) : body == 1 ? BOXES[0].middle : BOXES[1].middle;
+    uniform f16 c = body == 0 ? 1.0 : body == 1 ? BOXES[0].cos : BOXES[1].cos;
+    uniform f16 s = body == 0 ? 0.0 : body == 1 ? -BOXES[0].sin : -BOXES[1].sin;
+    uniform vec3 size = body == 0 ? vec3(1.0) : body == 1 ? BOXES[0].size : BOXES[1].size;
+    uniform i32 axis = side < FLOOR ? 0 : side == FLOOR || line >> 5 == CEILING ? 1 : 2;
+    uniform f16 place_on = side == LEFT || side == CEILING && body != 0 || face == FLOOR ? -1.0 : 1.0;
+    uniform f16 away = body == 0 ? -place_on : place_on;
+    uniform vec3 normal = turned(along(axis, 0.0, 0.0, away), c, s);
+    uniform f16 v = f16(line & SIDE - 1) * (1.996 / (SIDE - 1)) - 0.998;
+
+    // A place on the lamp, and a direction. More of them go straight away from the face, as its light does.
+    uniform vec3 lamp = vec3(even(round + 1, 3679390609) * (2.0 * LAMP_X) - LAMP_X, 1.0,
+                             even(round + 1, 3152041523) * (2.0 * LAMP_Z) - LAMP_Z);
+    uniform f16 square = even(round + 1, 2700274805);
+    uniform f16 turn = even(round + 1, 2313257605);
+    uniform f16 flat = sqrt(square);
+    uniform vec3 way = turned(along(axis, flat * cos(turn), flat * sin(turn), away * sqrt(1.0 - square)), c, s);
+    uniform f16 weight = 2.0 * rcp(f16(round + 2));
+    uniform vec3 paint = face == LEFT ? RED : face == RIGHT ? GREEN : WHITE;
+
+    i32 number = (group & SIDE / 8 - 1) * 8 + thread_x;
+    f16 u = f16(number) * (1.996 / (SIDE - 1)) - 0.998;
+    vec3 at = turned(along(axis, u, v, place_on) * size, c, s) + middle;
+    vec3 to = lamp - at;
+    f16 near = rcp(max(dot(to, to), 0.1));
+    f16 lit = max(dot(to, normal), 0.0) * to.y * near * near * (4.0 * LAMP_X * LAMP_Z / 3.14159);
+    if (lit > 0.0) {
+        for (m, box in BOXES) {
+            if (body != m + 1) {
+                Pass pass = through(at, to, box);
+                if (pass.near < min(pass.far, 1.0) && pass.far > 0.01) lit = 0.0;
+            }
+        }
+    }
+    vec3 light = LAMP * lit;
+    i32 texel = (line * SIDE + number) * TEXEL;
+    vec3 before = vec3(0.0);
+    if (round > 0) {
+        Hit hit = cast(at, way, body, false);
+        if (hit.face != DARK) light += light_at(memory, old, hit);
+        before = load(memory, old + texel);
+    }
+    vec3 now = before + (light * paint - before) * weight;
+    i32 to_new = COPY - old + texel;
+    memory[to_new] = now.r;
+    memory[to_new + 1] = now.g;
+    memory[to_new + 2] = now.b;
+}

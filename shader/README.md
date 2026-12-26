@@ -89,6 +89,36 @@ also speaks against rays with noise and a filter, which need the mean of many im
 of the color from the last image gains about 1 dB in the model. `cistern2` does not do this, because a kernel does not
 know the address of the last image.
 
+### A scene that remembers
+A scene may have memory of its own, which keeps what one image writes for the next ones (DEC-129). It needs a fifth parameter and
+the size in bytes:
+
+```c
+const MEMORY = 245760;
+
+kernel void cornell(global u32 image[], u32 frame, q16 time, u32 buttons, global f16 memory[]) { ... }
+```
+
+- **At the start it holds anything,** so image 0 must not read it.
+- **Workgroups run in any order.** If one image reads what it also writes, the result depends on luck. Two copies in turn avoid
+  that: read one and write the other.
+- **`just run cornell --images 20`** draws the first 20 images with the simulator, all at the same time of the animation, and saves the
+  last one. Without a number, it draws 6.
+
+[`scenes/cornell.pcc`](../programs/scenes/cornell.pcc) is the Cornell box, in 1,008 words. Its light is computed and not
+painted: the red and green on the white walls, the soft shadows and the light in them all come from rays.
+
+- **Light maps** hold how bright each of the 15 visible faces is, at 32 × 32 points, as `f16`. Light may be brighter than white.
+- **Two images are one round.** Every point looks at one place on the lamp and along one ray into the room, and mixes what it finds
+  with what it had. All points of a face use the same direction, so there is no noise. After 256 rounds, or 9 s, the light is
+  done, and only the camera moves on.
+- **A pixel** needs one ray and one look into a map. The film curve ACES then turns light into color.
+- **Tall blocks save time.** The pixels of a block are in one column, so they share what depends on x only.
+
+In simulation, two cores at 80 MHz take at most 1,280,000 cycles for an image while the light changes, and 1,000,000 afterwards. That is
+enough for the 59.5 images per second of the display. It did not run on the board yet. Finished images have 35.5 to 36.3 dB against 16 rays
+for each pixel and maps of 160 × 160 points. Nearly all of the difference is at edges, which are jagged, because a pixel has only one ray.
+
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.

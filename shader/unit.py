@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 
-from shader.scene import Scene
+from shader.scene import ARGUMENTS, Scene
 from shader.toy import BLOCK, FIXED, Shader
 from sim.core import Core, KernelDescriptor, run
 from sim.memory import Memory
@@ -86,11 +86,14 @@ class Layout:
     height: int
     const: int = field(init=False)
     buffers: tuple[int, int, int] = field(init=False)
+    own: int = field(init=False)  # the memory that a scene may have for itself, after all others
 
     def __post_init__(self) -> None:
         if self.width % BLOCK or self.height % BLOCK:
             raise ValueError(f"width and height must be multiples of {BLOCK}")
-        const, *buffers = self.allocate(Memory(size=self.bytes))
+        memory = Memory(size=self.bytes)
+        const, *buffers = self.allocate(memory)
+        object.__setattr__(self, "own", memory.alloc(4, align=4096))
         object.__setattr__(self, "const", const)
         object.__setattr__(self, "buffers", tuple(buffers))
 
@@ -162,6 +165,7 @@ def load_shader(shader: Shader | Scene, layout: Layout, frame: int = 0, time: in
     """Everything that has to be written before images can be drawn."""
     program = shader.program(layout.width, layout.height)
     const = [0] * FIXED + list(shader.parameters)
+    const[len(ARGUMENTS)] = layout.own  # only a scene with its own memory reads it
     const += [0] * (CONST_BYTES // 4 - len(const))
     return [
         *load_kernel(program.words(), launch_of(shader, layout, program.vgpr_count)),
@@ -179,16 +183,26 @@ def simulate(
     buttons: int = 0,
     seed: int | None = None,
     target: str = TARGET,
+    own: bytearray | None = None,
 ) -> tuple[list[int], Counters]:
-    """Draw one image with the simulator."""
+    """Draw one image with the simulator.
+
+    `own` is the memory of a scene that has some, from the image before. This image changes it.
+    """
     layout = Layout(width, height)
-    memory = Memory(size=layout.bytes)
+    size = shader.memory_bytes if isinstance(shader, Scene) else 0
+    memory = Memory(size=layout.bytes + size)
     layout.allocate(memory)
-    const = [layout.buffers[0], frame, time, buttons, 0, 0, 0, 0, *shader.parameters]
+    if size:
+        memory.alloc(size, align=4096)
+        memory.write(layout.own, bytes(own or size))
+    const = [layout.buffers[0], frame, time, buttons, layout.own, 0, 0, 0, *shader.parameters]
     const += [0] * (CONST_BYTES // 4 - len(const))
     memory.write(layout.const, struct.pack(f"<{len(const)}I", *const))
     program = shader.program(width, height)
     kernel = launch_of(shader, layout, program.vgpr_count)
     counters = run(program.words(), kernel, memory, target=target, seed=seed)
+    if own is not None:
+        own[:] = memory.read(layout.own, size)
     data = memory.read(layout.buffers[0], 4 * width * height)
     return list(struct.unpack(f"<{width * height}I", data)), counters

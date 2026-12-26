@@ -17,6 +17,7 @@ just run ball ball.hand                 both versions, that in the kernel langua
 just run my/own.pcc                     one in any other file
 just run mandelbrot --report            an example is also compared with its reference
 just run mesh                           mesh, particles or spectral as on the display, in full size
+just run cornell --images 20            its first 20 images, because it keeps light in memory
 just run shaders                        a whole group: examples, shaders, scenes or motion
 just run ball --board /dev/ttyUSB0      on the board. A shader stays on the display
 just run shaders --board PORT --check   draw on the board, and compare with the simulator
@@ -77,6 +78,7 @@ names, because the compiler does not change them.
 | `storm` | Shader | | yes | Waves that break into foam |
 | `cistern` | Scene | | yes | A flight through a drowned hall |
 | `cistern2` | Scene | | yes | The same flight with better rays |
+| `cornell` | Scene | | yes | The Cornell box, whose light gets better with every image |
 
 A *study* is a kernel that is not in the baseline of the counters. `just measure NAME` still runs it, and all others but the
 scenes.

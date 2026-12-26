@@ -1,5 +1,6 @@
 """Draw shaders and scenes, with the simulator or on the board."""
 
+import struct
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from shader.unit import SECOND, Control, simulate
 
 SIZE = (320, 240)
 CHECKED = ((0, 0.0), (61, 1.0), (1234, 20.6))  # number and time of the images to compare
+FIRST = 6  # images that a scene with memory draws, if nobody says how many
 
 
 def draw(
@@ -19,12 +21,23 @@ def draw(
     size: tuple[int, int] | None = None,
     at: float = 0.0,
     scale: int | None = None,
+    images: int | None = None,
 ) -> None:
-    """One image with the simulator, at a time in seconds."""
+    """One image with the simulator, at a time in seconds.
+
+    A scene with its own memory draws its first `images` all at this time, and the last is saved.
+    """
     shader, frame = find_shader(name), round(at * 59.5)
     if size is None:
         size = (shader.sizes[0], shader.sizes[1]) if isinstance(shader, Scene) else SIZE
-    pixels, counters = simulate(shader, *size, frame, round(at * SECOND))
+    if isinstance(shader, Scene) and shader.memory_bytes:
+        own = bytearray(shader.memory_bytes)
+        for number in range(images or FIRST):
+            pixels, counters = simulate(shader, *size, number, round(at * SECOND), own=own)
+    elif images:
+        raise ValueError(f"--images does nothing for {name}, which has no memory")
+    else:
+        pixels, counters = simulate(shader, *size, frame, round(at * SECOND))
     write_png(png, *size, pixels, scale=scale or max(1, 640 // size[0]))
     each = counters.instructions * 8 / (size[0] * size[1])
     print(f"{name}: {each:.0f} instructions for 8 pixels, saved {png}", flush=True)
@@ -44,12 +57,18 @@ def compare(board, name: str, png: Path) -> bool:
     for frame, at in CHECKED:
         now = round(at * SECOND)
         board.load(shader, frame, now)
+        # As an f16, each half of these words is 0.53.
+        words = (shader.memory_bytes if isinstance(shader, Scene) else 0) // 4
+        own = bytearray(b"\x38" * 4 * words)
+        board.write(board.layout.own, [0x38383838] * words)
         cycles = board.launch(Control.IMAGE)
         counts = counted(board)
         pixels = board.image()
-        wanted, _ = simulate(shader, board.width, board.height, frame, now)
+        wanted, _ = simulate(shader, board.width, board.height, frame, now, own=own)
         wrong = sum(a != b for a, b in zip(pixels, wanted, strict=True))
         verdict = "equal to the simulator" if not wrong else f"{wrong} PIXELS ARE WRONG"
+        if words and struct.pack(f"<{words}I", *board.read(board.layout.own, words)) != own:
+            verdict, wrong = f"{verdict}, but ITS MEMORY IS WRONG", wrong + 1
         print(f"{name}, image {frame}: {verdict}, {cycles:,} cycles")
         print(f"  {counts}", flush=True)
         good &= not wrong

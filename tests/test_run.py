@@ -93,6 +93,26 @@ def test_shaders_and_scenes(tmp_path, capsys):
     assert (read_png(tmp_path / "build/images/small.png") == [255, 0, 0, 255]).all()
 
 
+def test_images_of_a_scene_with_memory(tmp_path, capsys):
+    source = tmp_path / "sum.pcc"
+    source.write_text(
+        "const WIDTH = 16; const HEIGHT = 8; const BLOCK_X = 2; const BLOCK_Y = 1;\n"
+        "const MEMORY = 256;\n"
+        "kernel void sum(global u32 image[], u32 frame, q16 time, u32 buttons,\n"
+        "                global u32 memory[]) {\n"
+        "    i32 i = row * 8 + column;\n"
+        "    u32 all = frame == 0 ? 0 : memory[i];\n"
+        "    memory[i] = all + frame;\n"
+        "    image[2 * i] = 0xFF000000 + all + frame;\n"
+        "    image[2 * i + 1] = 0xFF000000 + all + frame;\n}\n"
+    )
+    for options, red in ([], 15), (["--images", "3"], 3):
+        assert main([str(source), "--scale", "1", *options]) == 0
+        assert (read_png(tmp_path / "build/images/sum.png") == [red, 0, 0, 255]).all()
+    assert main(["cistern", "--images", "3"]) == 1
+    assert "has no memory" in capsys.readouterr().err
+
+
 def test_a_file_that_is_no_scene(tmp_path, capsys):
     (tmp_path / "k.pcc").write_text("kernel void k(global u32 out[]) { out[0] = 1; }")
     assert main(["k.pcc"]) == 1
