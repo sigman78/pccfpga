@@ -10,10 +10,7 @@ import pytest
 from host import fixed, half
 from host.launch import Host
 from host.snippets import arguments
-from sim.asm import C, Kernel
-from sim.sanitizers import RaceError
-from sim.target import DEFAULT_TARGET, load_targets
-from stress import (
+from programs.kernels import (
     COMPILED_ONLY,
     KERNELS,
     STUDY,
@@ -25,7 +22,10 @@ from stress import (
     particles,
     sphere_trace,
 )
-from stress.__main__ import differences, main
+from programs.stress import differences, main
+from sim.asm import C, Kernel
+from sim.sanitizers import RaceError
+from sim.target import DEFAULT_TARGET, load_targets
 from tools import study_f16 as exact
 
 WORD_LIMIT = 150  # per kernel written by hand, so that a person can still read it
@@ -230,12 +230,12 @@ def test_runner(capsys, monkeypatch, tmp_path, small):
     assert "ok" in out and "SHFL" in out
     assert main(["scan_shuffle", "--target", small]) == 0
     assert "ok" in capsys.readouterr().out
-    monkeypatch.setattr("stress.__main__.TRACES", tmp_path)
+    monkeypatch.setattr("programs.stress.TRACES", tmp_path)
     assert main(["scan_shuffle", "--trace"]) == 0
     assert (tmp_path / "scan_shuffle-1.jsonl").exists()
     traced = capsys.readouterr().out.splitlines()[1].split()
     assert traced[:-2] == out.splitlines()[1].split()[:-2]  # the same counters as without a trace
-    monkeypatch.setattr("stress.__main__.IMAGES", tmp_path)
+    monkeypatch.setattr("programs.stress.IMAGES", tmp_path)
     assert main(["sobel", "--png"]) == 0
     assert (tmp_path / "sobel.png").read_bytes().startswith(b"\x89PNG")
     capsys.readouterr()

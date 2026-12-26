@@ -1,7 +1,7 @@
 """Run stress kernels, compare them with their references and show where they strain the ISA.
 
-python -m stress all
-python -m stress bfs --target reference --seed 1
+python -m programs.stress all
+python -m programs.stress bfs --target reference --seed 1
 """
 
 import argparse
@@ -14,9 +14,9 @@ import numpy as np
 
 from host.launch import Arrays, Host
 from host.png import write_png
+from programs.kernels import KERNELS, STUDY
 from sim.core import TRACES
 from sim.target import DEFAULT_TARGET, load_target, load_targets
-from stress import KERNELS, STUDY
 from tools.page import open_page
 from tools.trace.reader import Trace
 from tools.trace.report import write_report

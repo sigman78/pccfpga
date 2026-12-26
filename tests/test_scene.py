@@ -14,7 +14,7 @@ from shader.unit import CONST_BYTES, SECOND, TARGET, Layout, launch_of, load_sha
 from sim.core import run
 from sim.memory import Memory
 
-FILES = sorted((Path(__file__).parent.parent / "shader" / "scenes").glob("*.pcc"))
+FILES = sorted((Path(__file__).parent.parent / "programs" / "scenes").glob("*.pcc"))
 SMALL = """// Stripes
 const WIDTH = 32;
 const HEIGHT = 8;

@@ -105,7 +105,7 @@ Cycles are estimates for one core (`just trace cost`), compared with version 1.
 | 0. Price of dropping `f16x2` | **Done** | +1.8% in the mean of 34 programs. Nearly all of it is `plasma.pcc` (+33%) and `blobs.pcc` (+31%) |
 | 1. ISA, assembler, simulator | **Done** | All 32 shifts of `FMA`, all `f16` values as bytes and integers, and all codes of each field are tested against exact arithmetic |
 | 2. Kernels by hand | **Done** | All 15 examples and stress kernels equal their references |
-| 3. Compiler and its programs | **Done** | All 34 programs together take 0.1% less than version 1 in the mean. `plasma.pcc` takes 20% more and `blobs.pcc` 19% more. `shader-plasma`, `shader-blobs`, `shader-julia` and `shader-ball` take 5% to 9% less |
+| 3. Compiler and its programs | **Done** | All 34 programs together take 0.1% less than version 1 in the mean. `plasma.pcc` takes 20% more and `blobs.pcc` 19% more. By hand, `plasma`, `blobs`, `julia` and `ball` take 5% to 9% less |
 | 3b. Using the new ISA | **Done** | `MUL` and `ADD` became one integer `FMA`, in kernels by hand and in the compiler. Another 0.9% less in the mean, and no program takes longer |
 | 4. RTL, checked against the simulator | **Done** | 263 tests of the core, with every shift of `FMA`, all `f16` numbers as bytes and random programs. The studies of `limits`, `memory`, `instructions` and `bottlenecks` ran again |
 | 5. Size and clock | **Done** | Two cores need 3.7% fewer LUTs and 17% fewer multipliers. The clock is the same. See below |
@@ -133,7 +133,7 @@ Cycles are estimates for one core (`just trace cost`), compared with version 1.
 | Without the compiled `plasma` and `blobs` | -2.5% | -2.1% |
 | `plasma.pcc`, `blobs.pcc` | +19.4%, +19.0% | +18.1%, +18.3% |
 | Shaders by hand: `plasma`, `blobs`, `julia`, `ball` | -9.6%, -8.8%, -7.1%, -5.3% | -9.6%, -8.7%, -7.4%, -5.3% |
-| `gradient`, the example | -9.8% | -9.7% |
+| `gradient_blocks` | -9.8% | -9.7% |
 | `sphere_trace`, which used pairs by hand | +2.2% | +2.0% |
 
 - **Dropping `f16x2` is the only step that costs speed.** Only programs that did nearly all their work on pairs notice it.

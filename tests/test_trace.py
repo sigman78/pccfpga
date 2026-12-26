@@ -10,9 +10,9 @@ from collections import Counter
 
 import pytest
 
-from examples import EXAMPLES
-from examples.__main__ import main as examples_main
 from host.launch import ImageHost
+from programs.images import main as examples_main
+from programs.kernels import IMAGES
 from sim import core as core_module
 from sim.asm import parse
 from sim.core import KernelDescriptor, run_traced
@@ -136,10 +136,10 @@ def test_unusual_files(tmp_path, divergent):
 
 
 @pytest.mark.parametrize("target", ["ecp5_85f", "small", "reference"])
-@pytest.mark.parametrize("name", EXAMPLES)
+@pytest.mark.parametrize("name", IMAGES)
 def test_profile_equals_the_counters(tmp_path, small, name, target):
     host = ImageHost(16, 16, target, trace=tmp_path / name)
-    EXAMPLES[name].draw(host)
+    IMAGES[name].draw(host)
     files = [tmp_path / f"{name}-{n}.jsonl" for n in range(1, len(host.launches) + 1)]
     assert sorted(tmp_path.iterdir()) == files
     for path, launch in zip(files, host.launches, strict=True):
@@ -456,7 +456,7 @@ def test_paths_depend_on_the_order():
 
 def test_warp_analysis_agrees_with_the_counters(tmp_path):
     host = ImageHost(16, 16, trace=tmp_path / "m")
-    EXAMPLES["mandelbrot"].draw(host)
+    IMAGES["mandelbrot"].draw(host)
     analysis = analyze(tmp_path / "m-1.jsonl", WarpAnalysis)
     counters = host.launches[0].counters
     warps = analysis.warps.values()
@@ -500,7 +500,7 @@ def test_state_equals_the_simulator(tmp_path, monkeypatch):
         final[(*warp.group.id, warp.index)] = (lanes, list(warp.sgprs), warp.exec)
 
     monkeypatch.setattr(core_module.Core, "step", spy)
-    EXAMPLES["plasma"].draw(ImageHost(8, 16, trace=tmp_path / "p"))
+    IMAGES["plasma_blocks"].draw(ImageHost(8, 16, trace=tmp_path / "p"))
     trace = Trace(tmp_path / "p-1.jsonl")
     states = {}
     for r in trace:
@@ -819,13 +819,13 @@ def test_reports_open_in_the_browser(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     opened = []
     monkeypatch.setattr("webbrowser.open", opened.append)
-    assert examples_main(["gradient", "--size", "8", "8", "--report"]) == 0
-    page = tmp_path / "build" / "trace" / "gradient-1.html"
+    assert examples_main(["gradient_blocks", "--size", "8", "8", "--report"]) == 0
+    page = tmp_path / "build" / "trace" / "gradient_blocks-1.html"
     assert page.is_file() and opened == [page.as_uri()]
     capsys.readouterr()
-    output_of(capsys, "report", "gradient")
+    output_of(capsys, "report", "gradient_blocks")
     assert len(opened) == 1
-    output_of(capsys, "report", "gradient", "--open")
+    output_of(capsys, "report", "gradient_blocks", "--open")
     assert len(opened) == 2
 
 

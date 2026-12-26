@@ -18,14 +18,14 @@ from lang.listing import listing, loop_of_pixels
 from lang.schedule import schedule
 from lang.shader import CompiledShader, Pixels, interpret
 from lang.source import CompileError, Source
-from shader.gallery import SHADERS
+from programs.shaders.gallery import SHADERS
 from shader.unit import SECOND, simulate
 from sim import f16
 from sim.asm import Program
 from tools.trace.cost import load_costs
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = sorted((ROOT / "shader").glob("*.pcc"))
+FILES = sorted((ROOT / "programs" / "shaders").glob("*.pcc"))
 
 
 def shader(body: str, before: str = "") -> CompiledShader:
@@ -892,7 +892,7 @@ def test_what_both_sides_of_an_if_compute_is_computed_once():
 
 
 def test_an_empty_else_does_not_touch_exec():
-    program = CompiledShader.load(ROOT / "shader/ball.pcc").program(16, 8)
+    program = CompiledShader.load(ROOT / "programs/shaders/ball.pcc").program(16, 8)
     pairs = list(zip(program.instrs, program.instrs[1:], strict=False))
     assert not [a for a, b in pairs if a.name == b.name == "SETEXEC"]
 

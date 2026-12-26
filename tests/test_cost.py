@@ -478,7 +478,7 @@ def test_features():
 
 
 def test_usage_command(capsys):
-    assert usage.main(["--kernels", "scan_shuffle", "gradient"]) == 0
+    assert usage.main(["--kernels", "scan_shuffle", "gradient_blocks"]) == 0
     out = capsys.readouterr().out
     for title in ("OPCODES", "SHIFTS OF FMA", "MOVI IMMEDIATES", "CHAINS", "SCALAR", "PROFILES"):
         assert title in out
@@ -488,7 +488,7 @@ def test_usage_command(capsys):
     with pytest.raises(SystemExit):
         usage.main(["magic"])
     with pytest.raises(SystemExit):
-        usage.main(["scalar", "--kernels", "plasma", "--profile", "magic"])
+        usage.main(["scalar", "--kernels", "plasma_blocks", "--profile", "magic"])
 
 
 def test_usage_shares_add_up():

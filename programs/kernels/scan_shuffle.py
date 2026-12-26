@@ -6,8 +6,8 @@ compared with the trees in LDS.
 
 from host.launch import Arrays, Host
 from host.snippets import arguments, constant
+from programs.kernels.scan import GROUPS, THREADS, reference, values
 from sim.asm import C, Kernel
-from stress.scan import GROUPS, THREADS, reference, values
 
 __all__ = ["reference", "run"]
 

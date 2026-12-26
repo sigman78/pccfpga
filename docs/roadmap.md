@@ -5,7 +5,7 @@ What is done, and what could come next. The numbers are in the documents that ea
 | Part | What it is | Described in |
 | :--- | :--- | :--- |
 | ISA, assembler, simulator | Version 2, with 8 threads in a warp. The proof kernels are `tests/test_kernels_*.py` | `docs/isa.md`, `docs/architecture.md` |
-| Example and stress kernels | Images and small real workloads, each with a reference | `examples/README.md`, `stress/README.md` |
+| Example and stress kernels | Images and small real workloads, each with a reference | `programs/kernels/README.md` |
 | Trace tools | Profiles, estimates, memory, comparison of two runs, reports | `tools/trace/README.md` |
 | RTL | The core with 8 warps, `LDS`, caches and counters. It is checked against the simulator, instruction by instruction | `docs/microarchitecture.md`, `docs/verification.md` |
 | Shader unit | A complete system on the ULX3S, with two cores | `shader/README.md` |

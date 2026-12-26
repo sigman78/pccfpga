@@ -18,10 +18,10 @@ resets everything, and the other buttons are a uniform.
 
 ## Write a shader
 There are two ways. The kernel language is shorter and picks registers and instructions by itself:
-[`lang/README.md`](../lang/README.md). `just shader shader/plasma.pcc` draws a file in it.
+[`lang/README.md`](../lang/README.md). `just shader plasma.pcc` draws a shader in it, and `just shader my/own.pcc` any file.
 
 The other way has full control. A shader is a Python function that emits instructions for one pixel. Add it to
-`shader/gallery.py`:
+`programs/shaders/gallery.py`:
 
 ```python
 def rings(t: Toy) -> Reg:
@@ -58,9 +58,9 @@ kernel void cistern(global u32 image[], u32 frame, q16 time, u32 buttons) { ... 
 
 Each thread draws `BLOCK_X` × `BLOCK_Y` pixels, at `column` and `workgroup_y`. A workgroup is one warp, so whatever
 depends on `workgroup_y` and the time only can be `uniform`. The four constants and the names of the parameters are fixed,
-and the image has one size. Name the file to run it: `just shader shader/scenes/cistern.pcc --board /dev/ttyUSB0`.
+and the image has one size. Its name runs it: `just shader cistern --board /dev/ttyUSB0`.
 
-[`scenes/cistern.pcc`](scenes/cistern.pcc) is a flight through a drowned hall of stone behind a lamp of spinning rings.
+[`scenes/cistern.pcc`](../programs/scenes/cistern.pcc) is a flight through a drowned hall of stone behind a lamp of spinning rings.
 Rays walk through a distance field and are reflected by the water. The lamp throws the shadows of its rings, and
 moonlight falls through openings in the vaults. The work that pixels share makes it possible:
 
@@ -72,7 +72,7 @@ moonlight falls through openings in the vaults. The work that pixels share makes
 
 It fills 883 of the 1,024 words of program memory.
 
-[`scenes/cistern2.pcc`](scenes/cistern2.pcc) is the same flight with a better image, in 871 words. It traces half of the
+[`scenes/cistern2.pcc`](../programs/scenes/cistern2.pcc) is the same flight with a better image, in 871 words. It traces half of the
 pixels, in a pattern like a chessboard that changes sides with every image, and fills the others with the mean of the
 pixels above, below and beside. The time that this saves goes into precise rays, also in the water, and into a shadow for
 each traced pixel. At six places of the round, compared with 64 exact rays for each pixel:
@@ -92,7 +92,7 @@ know the address of the last image.
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.
-*Compiled* is the same shader in the kernel language, from `shader/NAME.pcc`. Two cores ran at 80 MHz (2026-12-25), and one
+*Compiled* is the same shader in the kernel language, from `programs/shaders/NAME.pcc`. Two cores ran at 80 MHz (2026-12-25), and one
 core at 75 MHz (2026-12-24). The compiled shaders have numbers in their instructions with two cores (DEC-119), and not yet with
 one. `blobs` and `lattice` by hand became shorter after they were measured with one core (ISS-068).
 
@@ -115,8 +115,8 @@ one. `blobs` and `lattice` by hand became shorter after they were measured with 
 | `cistern2`, a scene | 41.1 | 1,619,000 to 2,287,000 | 35 | - | - | The same flight with better rays for half of the pixels. Over a whole round of 25.6 s |
 | `cistern`, a scene | 38.5 | 1,855,000 to 2,401,000 | 33 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
 
-`storm` and `lagoon` exist only in the kernel language, so name their files: `just shader shader/storm.pcc`. They share
-[`parts/sea.pcc`](parts/sea.pcc). Their pixels have no `if`, so every image takes about the same time. They were not measured
+`storm` and `lagoon` exist only in the kernel language, so their names need no `.pcc`: `just shader storm`. They share
+[`parts/sea.pcc`](../programs/shaders/parts/sea.pcc). Their pixels have no `if`, so every image takes about the same time. They were not measured
 with one core, and neither were the scenes.
 
 `just shader NAME --board PORT --seconds 10` repeats this, and `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1 --load`

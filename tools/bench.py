@@ -349,7 +349,7 @@ def bench_data(
     return {
         "fields": FIELDS,
         "sizes": f"The examples draw {EXAMPLE_SIZE[0]} x {EXAMPLE_SIZE[1]} images here, smaller "
-        "than their default. stress/README.md has the sizes of the stress kernels.",
+        "than their default. programs/kernels/README.md has the sizes of the stress kernels.",
         "profile": profile,
         "measured": measured,
         "target": costs.base,

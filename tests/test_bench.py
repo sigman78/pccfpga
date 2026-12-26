@@ -207,7 +207,7 @@ def test_address_map(tmp_path):
 
 def test_bench_page(tmp_path, capsys):
     path = tmp_path / "new" / "bench.html"
-    assert bench.main(["--kernels", "bfs", "gradient", "-o", str(path)]) == 0
+    assert bench.main(["--kernels", "bfs", "gradient_blocks", "-o", str(path)]) == 0
     assert capsys.readouterr().out.count("saved as") == 3
     data = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     page = path.read_text(encoding="utf-8")
@@ -215,7 +215,7 @@ def test_bench_page(tmp_path, capsys):
     assert "http" not in page and "PAGE_" not in page  # it works offline
 
     bfs, gradient = data["kernels"]
-    assert (bfs["name"], gradient["name"]) == ("bfs", "gradient")
+    assert (bfs["name"], gradient["name"]) == ("bfs", "gradient_blocks")
     assert len(bfs["starts"]) > 1 and gradient["starts"] == [0]
     for kernel in data["kernels"]:
         assert sum(map(sum, kernel["pipeline"])) == kernel["busy"]

@@ -19,7 +19,7 @@ needs, the results are right. Both cores already share the workgroups of each la
 only helps while a core has nothing to do.
 
 ## 2. The problem
-`stress/display.py` draws `mesh` and `particles` at 320 x 240 on the board, with two cores at 75 MHz. One image takes
+`programs/display.py` draws `mesh` and `particles` at 320 x 240 on the board, with two cores at 75 MHz. One image takes
 several launches, and the host starts each of them over the serial line. Measured over 45 s:
 
 | Program | Images/s | Time of an image | Cores run | Rest | Round trips |
@@ -103,7 +103,7 @@ An image of `mesh` needs 5 entries (4 launches and `SHOW`) or 6 with a kernel th
 matrices, that is about 550 bytes, or 2 ms at 3,000,000 baud, while the cores need 31 ms.
 
 ### In software
-- `Board` gets `submit`, which returns the number of the entry, and `wait` for a number. `stress/display.py` uses them.
+- `Board` gets `submit`, which returns the number of the entry, and `wait` for a number. `programs/display.py` uses them.
 - The same calls run on the simulator, one launch after the other.
 
 ## 5. Step 2: launches that overlap (theoretical)
@@ -153,10 +153,10 @@ in hardware, because the host no longer sees it (TGT-002). A grid of 0 would hav
 ## 7. Plan
 | Step | Work | Goes on if |
 | :---: | :--- | :--- |
-| **0. Software** | Section 3, in `shader/board.py` and `stress/display.py`. Measure both programs again | The host still costs more than 10% of the images/s that the cores allow |
+| **0. Software** | Section 3, in `shader/board.py` and `programs/display.py`. Measure both programs again | The host still costs more than 10% of the images/s that the cores allow |
 | **1a. Decision** | A `DEC` for the entries, the registers and what a fault does | |
 | **1b. RTL** | Section 4. Tests for a full queue, counts that wrap around, `SHOW` while an image waits, a fault in the middle, a reset, and a change between queue and shader | Tests of the shader unit pass, and images are equal to those of the simulator |
 | **1c. Clock** | `just bitstream --check` with two cores at 75 MHz | At least 6 of 8 placements reach every clock (DEC-083) |
-| **1d. Board** | `stress/display.py` with the queue | `mesh` and `particles` reach at least 95% of what the cores allow |
+| **1d. Board** | `programs/display.py` with the queue | `mesh` and `particles` reach at least 95% of what the cores allow |
 
 Steps 2 and 3 have no place in this plan.

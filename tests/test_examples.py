@@ -12,37 +12,39 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from examples import EXAMPLES, gradient, mandelbrot, matmul, matmul_tuned, plasma
-from examples.__main__ import main
 from host import launch as host_launch
 from host.launch import FRAMEBUFFER, ImageHost
 from host.png import write_png
+from programs.images import main
+from programs.kernels import IMAGES, mandelbrot, matmul, matmul_tuned
+from programs.kernels import gradient_blocks as gradient
+from programs.kernels import plasma_blocks as plasma
 from sim.sanitizers import PoisonError
 from sim.target import load_targets
 from tools import study_f16 as exact
 
 # Small, but wide enough for several workgroups in both directions.
 SIZES = {
-    "gradient": (24, 16),
+    "gradient_blocks": (24, 16),
     "matmul": (16, 16),
     "matmul_tuned": (16, 16),
     "mandelbrot": (32, 24),
-    "plasma": (24, 16),
+    "plasma_blocks": (24, 16),
 }
 
 
 @pytest.fixture(scope="module")
 def references():
-    return {name: EXAMPLES[name].reference(*SIZES[name]) for name in EXAMPLES}
+    return {name: IMAGES[name].reference(*SIZES[name]) for name in IMAGES}
 
 
 @pytest.mark.parametrize("seed", [None, 1])
 @pytest.mark.parametrize("target", [*load_targets(), "small"])
-@pytest.mark.parametrize("name", EXAMPLES)
+@pytest.mark.parametrize("name", IMAGES)
 def test_matches_the_reference(name, target, seed, references, small):
     """TGT-001 and SIM-004."""
     host = ImageHost(*SIZES[name], target, seed)
-    EXAMPLES[name].draw(host)
+    IMAGES[name].draw(host)
     assert host.pixels() == references[name]
 
 
@@ -216,7 +218,7 @@ def test_png(tmp_path):
 
 def test_app(tmp_path, capsys, monkeypatch):
     path = tmp_path / "gradient.png"
-    command = ["gradient", "--size", "16", "8", "--scale", "1", "-o", str(path)]
+    command = ["gradient_blocks", "--size", "16", "8", "--scale", "1", "-o", str(path)]
     assert main(command) == 0
     assert "every pixel matches" in capsys.readouterr().out
     expected = gradient.reference(16, 8)
@@ -232,9 +234,9 @@ def test_app_and_targets(tmp_path, capsys, monkeypatch, small):
     options = ["--target", small, "--size", "16", "16"]
     assert main(["all", *options]) == 0
     assert sorted(p.stem for p in (tmp_path / "build").iterdir()) == [
-        "gradient",
+        "gradient_blocks",
         "mandelbrot",
         "matmul",
         "matmul_tuned",
-        "plasma",
+        "plasma_blocks",
     ]

@@ -18,7 +18,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from shader.gallery import SHADERS
+from programs.catalogue import NAMES, load_shader
 from sim.core import KernelDescriptor
 from sim.memory import Memory
 from tb import cosim, unit_run
@@ -249,13 +249,13 @@ def run_program(
 
 
 def run_shader(name: str, setup: Setup) -> Launch:
-    words, kernel, memory = shader_launch(SHADERS[name])
-    return run_program(f"shader-{name}", words, kernel, memory, setup)
+    words, kernel, memory = shader_launch(load_shader(name))
+    return run_program(name, words, kernel, memory, setup)
 
 
 def run(name: str, setup: Setup) -> list[Launch]:
-    if name.startswith("shader-"):
-        return [run_shader(name.removeprefix("shader-"), setup)]
+    if NAMES[name].kind == "shader":
+        return [run_shader(name, setup)]
     return run_kernel(name, setup)
 
 

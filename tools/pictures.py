@@ -2,10 +2,10 @@
 
 Usage: python -m tools.pictures [NAME ...] [--out FOLDER]
 
-`mesh` and `particles` are images of `stress/display.py`, and `ball`, `julia` and `storm` are pixel
-shaders in the kernel language. `spectral` has the scene of `stress/display.py`, but the prism rests
-and nothing fades: RUNS simulations with different random numbers draw light at the same time, and
-one launch shows their sum. The result is always the same.
+`mesh` and `particles` are images of `programs/display.py`, and `ball`, `julia` and `storm` are
+pixel shaders in the kernel language. `spectral` has the scene of `programs/display.py`, but the
+prism rests and nothing fades: RUNS simulations with different random numbers draw light at the same
+time, and one launch shows their sum. The result is always the same.
 """
 
 import argparse
@@ -19,8 +19,9 @@ from host import fixed
 from host.fixed import Q16, Q24
 from host.png import write_png
 from lang.shader import CompiledShader
+from programs import display
+from programs.kernels import spectral
 from shader.unit import SECOND, Layout, simulate
-from stress import display, spectral
 
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT = display.WIDTH, display.HEIGHT
@@ -40,7 +41,7 @@ def demo(name: str) -> list[int]:
 
 
 def shader(name: str) -> list[int]:
-    at, compiled = SHADERS[name], CompiledShader.load(ROOT / "shader" / f"{name}.pcc")
+    at, compiled = SHADERS[name], CompiledShader.load(ROOT / "programs" / "shaders" / f"{name}.pcc")
     return simulate(compiled, WIDTH, HEIGHT, round(at * 59.5), round(at * SECOND))[0]
 
 

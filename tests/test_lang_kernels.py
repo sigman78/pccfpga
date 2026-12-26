@@ -5,16 +5,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from examples import matmul
 from host.launch import Host, ImageHost
 from lang import machine, registers
 from lang.kernel import CompiledKernel, interpret_kernel, kernel_names
 from lang.listing import kernel_listing
 from lang.source import CompileError, Source
+from programs.display import Program, Simulated
+from programs.kernels import histogram, matmul, raster, sobel
 from sim.memory import Memory
 from sim.sanitizers import MemoryFault
-from stress import histogram, raster, sobel
-from stress.display import Program, Simulated
 from tests.test_lang import RandomFlow, RandomVectors
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,7 +71,7 @@ def load(path: str, name: str | None = None) -> CompiledKernel:
 
 
 def test_matmul():
-    n, kernels = 24, CompiledKernel.load_all(ROOT / "examples/matmul.pcc")
+    n, kernels = 24, CompiledKernel.load_all(ROOT / "programs/kernels/matmul.pcc")
     host, by_hand = ImageHost(n, n, instead=kernels), ImageHost(n, n)
     for h in (host, by_hand):
         matmul.draw(h)
@@ -97,7 +96,7 @@ def test_stress_kernels(module):
 
 
 def test_the_host_must_give_enough_lds():
-    count = load("stress/histogram.pcc", "count")
+    count = load("programs/kernels/histogram.pcc", "count")
     assert count.lds_bytes == 1024
     with pytest.raises(ValueError, match="`count` needs 1024 bytes of LDS, not 512"):
         Host(instead=[count]).launch(count, [0, 0], (8, 8), lds=512)
@@ -923,7 +922,7 @@ def every_access_has_its_array(k: CompiledKernel) -> None:
 
 
 def test_every_memory_instruction_knows_its_array():
-    for file in [*(ROOT / "stress").glob("*.pcc"), ROOT / "examples/matmul.pcc"]:
+    for file in [*(ROOT / "programs" / "kernels").glob("*.pcc")]:
         for k in CompiledKernel.load_all(file):
             every_access_has_its_array(k)
 
@@ -1212,10 +1211,12 @@ def test_mistakes_in_a_file():
     assert "must be global u8 []" in error("f(out);", before="void f(global u8 a[]) { }")
     assert "the host cannot pass" in error("", "shared u32 a[]")
     assert "there are no pointers; an array is `global u8 name[]`" in error("", "global u8 *a")
-    names = kernel_names(Source("t", (ROOT / "stress/histogram.pcc").read_text(encoding="utf-8")))
+    names = kernel_names(
+        Source("t", (ROOT / "programs/kernels/histogram.pcc").read_text(encoding="utf-8"))
+    )
     assert names == ["count", "pack"]
     with pytest.raises(CompileError, match="not exactly one kernel, but: count, pack"):
-        load("stress/histogram.pcc")
+        load("programs/kernels/histogram.pcc")
 
 
 def test_a_barrier_in_a_loop_of_all_threads():
@@ -1234,7 +1235,7 @@ def test_a_barrier_in_a_loop_of_all_threads():
 
 
 def test_the_listing_of_a_kernel():
-    text = kernel_listing(load("stress/histogram.pcc", "count"))
+    text = kernel_listing(load("programs/kernels/histogram.pcc", "count"))
     assert "1024 bytes of LDS" in text and "arguments: pixels, bins" in text
     assert "histogram.pcc:10: barrier();" in text
 

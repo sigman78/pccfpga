@@ -1,7 +1,7 @@
 """Show `mesh`, `particles` and `spectral` on the display of the board, in motion and at full size.
 
-Usage: python -m stress.display [NAME ...] --board PORT [--seconds S] [--check]
-       python -m stress.display [NAME ...] [--images N]
+Usage: python -m programs.display [NAME ...] --board PORT [--seconds S] [--check]
+       python -m programs.display [NAME ...] [--images N]
 
 The kernels are those of the stress kernels. Without `--board`, the simulator draws N images into
 build/stress/. All kernels of a program are loaded at once. An image takes several plain launches,
@@ -23,6 +23,8 @@ from host import fixed
 from host.fixed import Q16, Q24
 from host.png import write_png
 from lang.kernel import CompiledKernel
+from programs.kernels import mesh, particles, spectral
+from programs.kernels.spectral import Scene
 from shader.unit import (
     TARGET,
     Control,
@@ -34,8 +36,6 @@ from shader.unit import (
 )
 from sim.core import Core, KernelDescriptor
 from sim.memory import Memory
-from stress import mesh, particles, spectral
-from stress.spectral import Scene
 
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT = 320, 240
@@ -267,8 +267,8 @@ class Simulated:
 
 class OnBoard:
     def __init__(self, port: str):
+        from programs.shaders.gallery import SHADERS
         from shader.board import Board  # needs pyserial
-        from shader.gallery import SHADERS
 
         self.board = Board(port)
         if (self.board.width, self.board.height) != (WIDTH, HEIGHT):

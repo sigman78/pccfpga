@@ -73,7 +73,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `synth/`, `tools/synth.py` | Places and routes the core alone for the ULX3S and reports its size and clock |
 | `synth/ulx3s_shader.sv`, `tools/bitstream.py` | The shader unit on the board, and its bitstream |
 | `synth/floorplan.py` | Where its block RAMs go. A renamed RAM stops the build until its name is changed here too |
-| `shader/` | Shaders in Python (`gallery.py`) and in the kernel language (`*.pcc`), whole scenes (`scenes/`), the DSL around them, and the host of the board. `shader/README.md` |
+| `shader/` | What runs a shader: the DSL for those by hand, scenes, the registers of the shader unit, and the host of the board. `shader/README.md` |
 | `tb/shader_tb.sv`, `tb/shader_sim.py`, `tb/shader_bench.py`, `tb/sdram_model.sv` | The whole shader unit in simulation, driven by a list of host steps |
 | `tb/cosim.py`, `tb/bench.py`, `tb/tb_top.sv` | Co-simulation: build and start it, the cocotb test, and its top module |
 | `tb/core_probe.sv` | Notes when each instruction passes the stages of the core. It reaches into `rtl/gpu_core.sv` and `rtl/lsu.sv` by name, so renaming a signal there breaks the build |
@@ -82,8 +82,10 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
 | `lang/` | The kernel language and its compiler (DEC-087). `lang/README.md` describes the language. Steps: `syntax.py` (parser), `include.py` (other files), `check.py` (types, inlining), `ir.py` (the tree of values and its interpreter), `passes.py` (uniform values, addresses, `FMA`, work out of loops), `machine.py` (`EXEC` and virtual registers), `schedule.py` (order of instructions), `registers.py` (their numbers), `emit.py` (instructions). `shader.py` and `kernel.py` are the ways in, and `build.py` has what they share. `listing.py` prints them next to the source. `prelude.pcc` has the built-in functions written in the language, and `library/` those that a file can include |
 | `host/` | The host side of a kernel in the simulator: launches, NumPy models of the arithmetic, PNG files |
-| `examples/` | Kernels that draw into a framebuffer, with plain Python references |
-| `stress/` | Stress kernels with NumPy references, and what they revealed about the ISA |
+| `programs/` | All programs for the core. `catalogue.py` gives each its name, which all tools use. `programs/README.md` lists them |
+| `programs/kernels/` | Stress kernels and examples with their references, and what they revealed about the ISA |
+| `programs/shaders/`, `programs/scenes/` | Pixel shaders in the kernel language (`*.pcc`) and by hand (`gallery.py`), and whole scenes |
+| `programs/images.py`, `programs/stress.py`, `programs/display.py` | Run the examples, the stress kernels, and three of these in motion |
 | `tools/trace/` | Trace analysis: profile, costs, memory, warps, show, state, diff, HTML report |
 | `tools/usage.py` | What all kernels together use of the ISA |
 | `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |
@@ -101,10 +103,10 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 ### Run and analyze kernels
 | Command | What it does |
 | :--- | :--- |
-| `just example NAME` | Draw an example into `build/`; `all` draws every one. See `examples/README.md` |
-| `just stress` | Run small real workloads that stress the ISA. See `stress/README.md` |
+| `just example NAME` | Draw an example into `build/`; `all` draws every one. See `programs/kernels/README.md` |
+| `just stress` | Run small real workloads that stress the ISA. See `programs/kernels/README.md` |
 | `just shader NAME` | Draw a pixel shader with the simulator or on a ULX3S board. See `shader/README.md` |
-| `just shader FILE.pcc` | The same for a shader or a scene in the kernel language. See `lang/README.md` |
+| `just shader NAME.pcc` | The same for the version in the kernel language. A scene has only one, so it needs no `.pcc`. Any other file works too. See `lang/README.md` |
 | `just compile FILE.pcc` | Show the instructions of such a shader, or of kernels in this language, next to their source lines |
 | `just sim FILE` | Run a `.s` or `.hex` kernel. `--trace` records it in `build/trace` |
 | `just trace [COMMAND NAME]` | List or analyze traces. See `tools/trace/README.md` |
@@ -137,10 +139,10 @@ just sim kernel.hex --target reference --block 8 1 --lds 256 --buffer in.bin --d
 | `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1`, `just measure --cores 1` | With one core and not two. Few of its placements reach 75 MHz. The studies of single instructions, memory, limits and bottlenecks always use one |
 | `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 15 minutes, and 30 if a placement does not end. `--no-counters` leaves out the performance counters, and `--refetched` adds that of refetched lines, for about 930 LUTs with two cores |
 | `just shader --board PORT --check` | Compare the board with the simulator |
-| `just measure [NAME ...]` | Run kernels and shaders on the shader unit, and read from its performance counters what limited them. `--compiled` compares those in the kernel language with the ones by hand, and `FILE.pcc` runs one of them. `--board PORT` does it on the board, `--against FILE` compares with an earlier run, and `--against baseline` with the one in `docs/targets/ecp5/baseline/`. That one is from 75 MHz, as are all simulations, so compare a board only with a bitstream from `just bitstream --mhz 75`: the SDRAM takes more cycles of a faster core. Use this one first, before and after a change |
+| `just measure [NAME ...]` | Run kernels and shaders on the shader unit, and read from its performance counters what limited them. `--compiled` compares those in the kernel language with the ones by hand, and `NAME.pcc` runs one of them. `--board PORT` does it on the board, `--against FILE` compares with an earlier run, and `--against baseline` with the one in `docs/targets/ecp5/baseline/`. That one is from 75 MHz, as are all simulations, so compare a board only with a bitstream from `just bitstream --mhz 75`: the SDRAM takes more cycles of a faster core. Use this one first, before and after a change |
 | `just measure --page` | Make the last full runs the baseline, and write `docs/targets/ecp5/counters.md`. It needs four: `just measure --all` with `--cores 1` and with `--cores 2`, and `just measure --all --board PORT` with a bitstream of each kind. A test fails if the baseline is old |
 | `just check-sfu PORT` | Read all words of the `SFU` tables of each core on the board, and compare them with the simulator (ISS-055). Nothing runs it by itself. Use it if a result on the board is wrong and the simulation is right, before the next load of the bitstream |
-| `just rtl-trace [NAME ...]` | Run kernels, shaders (`shader-ball`) or `.pcc` programs on the shader unit with one core and its SDRAM, save traces with real times, and compare the cycles with the estimates. `just trace report` then draws a time line. `--display` adds the reads of the display, and `--latency N` runs the core alone with a simple memory |
+| `just rtl-trace [NAME ...]` | Run kernels, shaders (`ball`) or their versions in the kernel language (`ball.pcc`) on the shader unit with one core and its SDRAM, save traces with real times, and compare the cycles with the estimates. `just trace report` then draws a time line. `--display` adds the reads of the display, and `--latency N` runs the core alone with a simple memory |
 | `just bottlenecks [NAME ...]` | Say what kernels and shaders wait for on the RTL. Without a name, all of them, and write `docs/targets/ecp5/bottlenecks.md`. Run it after a change to the core or the memory path: a test fails if the page is old |
 | `uv run python -m tools.study_limits [NAME ...]` | Measure what kernels gain if one limit of the core is relaxed, and without a name write `docs/targets/ecp5/limits.md`. The relaxed core is a copy with `tb/limits.patch`. If a change to the RTL no longer fits the patch, a test fails: change the patch as well, or remove it with its test when ISS-046 is closed |
 | `uv run python -m tools.study_instructions` | Measure every instruction on the RTL, write `docs/targets/ecp5/instructions.md` and compare it with `spec/costs.yaml`. Run it after a change to the pipeline: a test fails if the page is old |

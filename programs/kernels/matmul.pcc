@@ -1,4 +1,4 @@
-// The kernels of examples/matmul.py in the kernel language.
+// The kernels of programs/kernels/matmul.py in the kernel language.
 
 // c = a x b for n x n matrices, one thread for each element of c.
 kernel(8, 8)

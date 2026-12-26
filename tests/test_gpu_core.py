@@ -11,9 +11,9 @@ from concurrent.futures import ProcessPoolExecutor
 
 import pytest
 
-import examples
-import stress
 from host.launch import Host, ImageHost
+from programs import kernels
+from programs.stress import differences
 from sim.asm import parse
 from sim.core import Core, KernelDescriptor
 from sim.disasm import disasm
@@ -21,7 +21,6 @@ from sim.isa import IllegalInstruction, load
 from sim.memory import Memory
 from sim.sanitizers import SimError
 from sim.target import load_target
-from stress.__main__ import differences
 from tb import cosim
 from tb.dram_model import BusError
 from tests import test_kernels_basic, test_kernels_f16, test_kernels_fixed, test_kernels_groups
@@ -1031,8 +1030,8 @@ def test_larger_proof_kernels(module, name, timing, target, tmp_path, monkeypatc
     getattr(module, f"test_{name}")(seed=None)
 
 
-EXAMPLE_SIZES = {"gradient": (24, 16), "matmul_tuned": (16, 16), "mandelbrot": (24, 16)}
-EXAMPLE_SIZES |= {"plasma": (24, 16)}
+EXAMPLE_SIZES = {"gradient_blocks": (24, 16), "matmul_tuned": (16, 16), "mandelbrot": (24, 16)}
+EXAMPLE_SIZES |= {"plasma_blocks": (24, 16)}
 
 
 @pytest.mark.parametrize("target", TARGETS)
@@ -1046,8 +1045,8 @@ def test_examples(name, target, tmp_path, monkeypatch):
 
     monkeypatch.setattr("host.launch.run", run)
     host = ImageHost(*EXAMPLE_SIZES[name], target)
-    examples.EXAMPLES[name].draw(host)
-    assert host.pixels() == examples.EXAMPLES[name].reference(*EXAMPLE_SIZES[name])
+    kernels.IMAGES[name].draw(host)
+    assert host.pixels() == kernels.IMAGES[name].reference(*EXAMPLE_SIZES[name])
 
 
 STRESS = ["histogram", "scan_shuffle", "bitonic_shuffle", "sphere_trace"]
@@ -1065,7 +1064,7 @@ def test_stress_kernels(name, tmp_path, monkeypatch):
         return outcome.counters
 
     monkeypatch.setattr("host.launch.run", run)
-    module = stress.KERNELS[name]
+    module = kernels.KERNELS[name]
     assert differences(module.run(Host()), module.reference()) == []
 
 
@@ -1135,7 +1134,7 @@ def test_every_instruction_is_measured():
 def test_kernels_with_times(tmp_path):
     setup = rtl_trace.Setup(latency=26)
     setup.build()
-    [recorded] = rtl_trace.record("gradient", setup, tmp_path)
+    [recorded] = rtl_trace.record("gradient_blocks", setup, tmp_path)
     trace, cycles = Trace(recorded.path), recorded.cycles
     assert trace.header["rtl"] == setup.description and trace.header["about"]
     times = Times(trace.program)

@@ -111,7 +111,7 @@ errors are in the last column of `docs/targets/ecp5/bottlenecks.md`.
   memory that always takes the same time, each beat of 8 test programs is in the same cycle as in the RTL, for 2 and 4 lanes and for 1, 3
   and 8 warps.
 - **It predicts changes of the core.** For 12 changes from step 5 and 20 programs, it differs from the changed RTL by
-  0.5 points in the mean. The largest differences are with *lines*: 6 points for `matmul` and 4 for `gradient`.
+  0.5 points in the mean. The largest differences are with *lines*: 6 points for `matmul` and 4 for `gradient_blocks`.
 - **What was missing,** the largest first: one lane at a time in the memory unit and its 4 `SLOTS`, the lines and their
   copies, `hold`, and fetching. The old model also missed beats: `rs3` needs an extra one if `rs1` and `rs2` are the
   same vGPR, and for a scalar instruction with three sGPRs. That was 5% of the `lattice` shader.

@@ -18,9 +18,8 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import examples
-import stress
 from host.launch import Host, ImageHost
+from programs import kernels
 from sim.isa import Instr, Isa, load
 from sim.target import DEFAULT_TARGET
 from tools.trace.__main__ import print_table
@@ -252,12 +251,12 @@ def measure(
     target = costs.base
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / name
-        if name in stress.KERNELS:
+        if name in kernels.KERNELS:
             host = Host(target, trace=path, about=MODULES[name].ABOUT)
-            stress.KERNELS[name].run(host)
+            kernels.KERNELS[name].run(host)
         else:
             host = ImageHost(*EXAMPLE_SIZE, target, trace=path, about=MODULES[name].ABOUT)
-            examples.EXAMPLES[name].draw(host)
+            kernels.IMAGES[name].draw(host)
         for file in host.traces:
             trace = Trace(file)
             before = Counter(usage.words), Counter(usage.constants)
@@ -467,7 +466,7 @@ def in_parallel(work: Callable, calls: list[tuple]) -> list:
         return [task.result() for task in [pool.submit(work, *call) for call in calls]]
 
 
-MODULES = {**stress.KERNELS, **examples.EXAMPLES}
+MODULES = {**kernels.KERNELS, **kernels.IMAGES}
 KERNELS = list(MODULES)
 SECTIONS = ("features", "constants", "chains", "scalar", "profiles")
 

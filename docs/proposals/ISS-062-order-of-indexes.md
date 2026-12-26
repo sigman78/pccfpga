@@ -16,7 +16,7 @@ The user prefers `[y, x]` to `[y][x]`, and calls names for dimensions a band-aid
 
 ## 2. The problem
 Arrays with rows (DEC-110) put two or three numbers next to each other. All have the same type, so the compiler accepts them
-in any order. In the kernels of `stress/` and `examples/`, 167 accesses have more than one index:
+in any order. In the kernels of `programs/kernels/`, 167 accesses have more than one index:
 
 | What the indexes are | Accesses | Example |
 | :--- | ---: | :--- |

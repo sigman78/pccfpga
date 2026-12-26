@@ -11,8 +11,8 @@ in SystemVerilog, which Verilator simulates cycle by cycle. An assembler and a s
 | `julia` | `particles` | `storm` |
 
 Kernels of this repository drew these pictures in the simulator, at 320 × 240, and all of them run on the board too. `mesh`,
-`spectral` and `particles` are from [`stress/`](stress/README.md), and the other three are pixel shaders from
-[`shader/`](shader/README.md). The picture of `spectral` adds up many images.
+`spectral` and `particles` are from [`programs/kernels/`](programs/kernels/README.md), and the other three are pixel shaders from
+`programs/shaders/`. [`programs/README.md`](programs/README.md) lists all programs. The picture of `spectral` adds up many images.
 
 ## The hardware
 The default build is for the ULX3S board with a Lattice ECP5-85F. It has **two cores at 80 MHz**. With the memory
@@ -105,9 +105,9 @@ just trace show squares
 
 | Command | What it does |
 | :--- | :--- |
-| `just example NAME` | Draw an example. See [`examples/README.md`](examples/README.md) |
-| `just stress NAME` | Run a small real workload. See [`stress/README.md`](stress/README.md) |
-| `just shader NAME` or `FILE.pcc` | Draw a pixel shader, in the simulator or on the board. See [`shader/README.md`](shader/README.md) |
+| `just example NAME` | Draw an example. See [`programs/kernels/README.md`](programs/kernels/README.md) |
+| `just stress NAME` | Run a small real workload. See [`programs/kernels/README.md`](programs/kernels/README.md) |
+| `just shader NAME` or `NAME.pcc` | Draw a pixel shader, in the simulator or on the board. See [`shader/README.md`](shader/README.md) |
 | `just compile FILE.pcc` | Show the instructions of a kernel next to its source. See [`lang/README.md`](lang/README.md) |
 | `just sim FILE` | Run a kernel in assembly |
 | `just trace` | Analyze a recorded run. See [`tools/trace/README.md`](tools/trace/README.md) |

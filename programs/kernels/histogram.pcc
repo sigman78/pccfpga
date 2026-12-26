@@ -1,4 +1,4 @@
-// The kernels of stress/histogram.py in the kernel language.
+// The kernels of programs/kernels/histogram.py in the kernel language.
 
 const BINS = 256;
 const PIXELS = 1024;  // for each workgroup

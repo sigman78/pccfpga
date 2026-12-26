@@ -134,8 +134,8 @@ Two columns list other words for a term:
 | **Idle cycle** | A cycle of a launch in which no instruction has a beat | Stall cycle | |
 | **Lane utilization** | The share of lanes that `EXEC` leaves on, over all vector instructions (SIM-006) | Lane use, SIMD efficiency | Occupancy |
 | **Lost lanes** | The lanes that `EXEC` switched off in vector instructions | Idle lanes | Lost slots |
-| **Proof kernel** | A test kernel that proves a part of the ISA. An **example** is a kernel in `examples/` that draws an image | | Demo |
-| **Stress kernel** | A small version of a real workload in `stress/`, used to find weak points of the ISA | | Benchmark, because it does not measure speed |
+| **Proof kernel** | A test kernel that proves a part of the ISA. An **example** is a kernel in `programs/kernels/` that draws an image | | Demo |
+| **Stress kernel** | A small version of a real workload in `programs/kernels/`, used to find weak points of the ISA | | Benchmark, because it does not measure speed |
 
 ## Project
 | Term | Meaning |

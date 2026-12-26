@@ -16,8 +16,9 @@ from pathlib import Path
 from host.png import write_png
 from lang.shader import CompiledShader
 from lang.source import CompileError
+from programs.catalogue import NAMES, file_of, resolve
+from programs.shaders.gallery import SHADERS
 from shader.counters import describe
-from shader.gallery import SHADERS
 from shader.scene import Scene, is_scene
 from shader.toy import Shader
 from shader.unit import SECOND, Control, simulate
@@ -27,9 +28,10 @@ CHECKED = ((0, 0.0), (61, 1.0), (1234, 20.6))  # number and time of the images f
 
 
 def find(name: str) -> Shader | CompiledShader | Scene:
-    """A shader of the gallery, or a file in the kernel language: a pixel shader or a scene."""
-    path = Path(name)
-    if path.suffix != ".pcc":
+    """A shader or scene of the catalogue, or a file with one in the kernel language."""
+    known = resolve(name)
+    path = file_of(known) if known else Path(name)
+    if path is None:
         return SHADERS[name]
     return Scene.load(path) if is_scene(path) else CompiledShader.load(path)
 
@@ -79,9 +81,9 @@ def main() -> None:
     parser.add_argument("--check", action="store_true", help="compare with the simulator")
     parser.add_argument("--seconds", type=float, default=2.0, help="for each shader (default 2)")
     args = parser.parse_args()
-    files = {name for name in args.names if name.endswith(".pcc")}
-    unknown = set(args.names) - set(SHADERS) - {f for f in files if Path(f).is_file()}
-    if unknown:
+    known = {name for name, entry in NAMES.items() if entry.kind in ("shader", "scene")}
+    files = {name for name in args.names if name.endswith(".pcc") and Path(name).is_file()}
+    if unknown := set(args.names) - known - files:
         parser.error(f"unknown shader {', '.join(sorted(unknown))}; see --list")
     names = args.names or list(SHADERS)
     if args.list:

@@ -1,15 +1,15 @@
 """Draw an example in the simulator, compare it with its reference and save it as a PNG.
 
-python -m examples mandelbrot --target reference -o mandelbrot.png
+python -m programs.images mandelbrot --target reference -o mandelbrot.png
 """
 
 import argparse
 import sys
 from pathlib import Path
 
-from examples import EXAMPLES
 from host.launch import ImageHost
 from host.png import write_png
+from programs.kernels import IMAGES
 from sim.core import TRACES
 from sim.target import DEFAULT_TARGET, load_targets
 from tools.page import open_page
@@ -21,7 +21,7 @@ SHOWN_WIDTH = 512  # small images are enlarged to about this many pixels
 
 def run_example(name: str, args: argparse.Namespace) -> bool:
     """Draw, save and check one example. Returns whether every pixel matches."""
-    example = EXAMPLES[name]
+    example = IMAGES[name]
     width, height = args.size or example.SIZE
     trace = TRACES / name if args.trace or args.report else None
     options = {"check_arrays": args.check_arrays}
@@ -61,7 +61,7 @@ def run_example(name: str, args: argparse.Namespace) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="examples", description=__doc__.splitlines()[0])
-    parser.add_argument("name", choices=[*EXAMPLES, "all"])
+    parser.add_argument("name", choices=[*IMAGES, "all"])
     parser.add_argument("--target", default=DEFAULT_TARGET, choices=load_targets())
     parser.add_argument("--size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"))
     parser.add_argument("--seed", type=int, help="random warp scheduling; default: round-robin")
@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.name == "all" and args.output:
         parser.error("--output needs a single example")
 
-    names = list(EXAMPLES) if args.name == "all" else [args.name]
+    names = list(IMAGES) if args.name == "all" else [args.name]
     try:
         return 0 if all([run_example(name, args) for name in names]) else 1
     except ValueError as e:

@@ -13,14 +13,15 @@ from dataclasses import dataclass
 from math import prod
 from textwrap import fill
 
-from examples import EXAMPLES
+from programs.kernels import IMAGES
+from programs.shaders.gallery import SHADERS
 from tools.bottlenecks import ALL, DARK, LIT, Launch, run_all
 from tools.rtl_trace import Setup
 from tools.study_instructions import ROOT
 from tools.usage import KERNELS
 
 PAGE = ROOT / "docs" / "targets" / "ecp5" / "limits.md"
-SKIPPED = {"shader-lattice"}  # its lanes are busy for 98% of the time, and it takes long
+SKIPPED = {"lattice"}  # its lanes are busy for 98% of the time, and it takes long
 NAMES = [name for name in ALL if name not in SKIPPED]
 
 
@@ -79,9 +80,9 @@ SHOWN = [
     )
 ]
 GROUPS = {
-    "Mean of the stress kernels": [name for name in KERNELS if name not in EXAMPLES],
-    "Mean of the examples": [name for name in KERNELS if name in EXAMPLES],
-    "Mean of the shaders": [name for name in NAMES if name.startswith("shader-")],
+    "Mean of the stress kernels": [name for name in KERNELS if name not in IMAGES],
+    "Mean of the examples": [name for name in KERNELS if name in IMAGES],
+    "Mean of the shaders": [name for name in NAMES if name in SHADERS],
 }
 Cycles = dict[str, int]  # of all launches of each program
 

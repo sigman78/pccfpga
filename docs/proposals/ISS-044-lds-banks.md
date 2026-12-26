@@ -113,7 +113,7 @@ use 71% of the LUTs, and this logic is needed in each. Small edits have moved th
 | `raster` | -6.0% | -5.3% |
 | `scan` | -5.3% | -5.4% |
 | `histogram` | -5.6% | +2.3% |
-| `stress/histogram.pcc` | -5.6% | +1.6% |
+| `programs/kernels/histogram.pcc` | -5.6% | +1.6% |
 
 - **`histogram` gets a little slower with two cores.** Its numbers are medians of 8 runs with banks and 8 without, because
   single runs differ by up to 8%. The SDRAM is busy for 66% of its time, and opens 2.7 rows for 100 half words, not 2.3.

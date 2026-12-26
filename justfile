@@ -60,7 +60,7 @@ bitstream *args:
 shader *args:
     @uv run python -m shader {{args}}
 
-# Show the instructions of a file in the kernel language: just compile shader/ball.pcc
+# Show the instructions of a file in the kernel language: just compile programs/shaders/ball.pcc
 [no-exit-message]
 compile *args:
     @uv run python -m lang {{args}}
@@ -68,12 +68,12 @@ compile *args:
 # Draw an example kernel: just example mandelbrot --report
 [no-exit-message]
 example *args:
-    @uv run python -m examples {{args}}
+    @uv run python -m programs.images {{args}}
 
 # Run the stress kernels: just stress bfs --mix. Without arguments: all
 [no-exit-message]
 stress *args:
-    @uv run python -m stress {{args}}
+    @uv run python -m programs.stress {{args}}
 
 # Run a .s or .hex kernel: just sim kernel.s --block 8 2 --trace
 [no-exit-message]
@@ -90,7 +90,7 @@ measure *args:
 check-sfu *args:
     @uv run python -m tools.check_sfu {{args}}
 
-# Run kernels or shaders on the RTL and save traces with real times: just rtl-trace shader-ball. Alone: all kernels
+# Run kernels or shaders on the RTL and save traces with real times: just rtl-trace ball. Alone: all kernels
 [no-exit-message]
 rtl-trace *args:
     @uv run python -m tools.rtl_trace {{args}}

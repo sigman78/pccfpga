@@ -110,7 +110,7 @@ def test_estimates_of_all_kernels():
 
     The worst is launch 3 of mesh, with 4.1%: how its misses overlap is not in the model.
     """
-    names = [name for name in measure.ALL if name != "shader-lattice"]
+    names = [name for name in measure.ALL if name != "lattice"]
     with ProcessPoolExecutor(4) as pool:
         found = dict(zip(names, pool.map(measure.estimates, names), strict=True))
     measured = table(bottlenecks.PAGE, "Why the core is idle")

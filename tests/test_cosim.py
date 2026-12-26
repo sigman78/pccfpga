@@ -9,14 +9,13 @@ from dataclasses import dataclass, replace
 
 import pytest
 
-from examples import EXAMPLES
 from host import launch as host_launch
+from programs.kernels import IMAGES, KERNELS
 from sim.asm import parse
 from sim.core import Core, KernelDescriptor, read_hex, trace_header
 from sim.memory import Memory
 from sim.sanitizers import PoisonError
 from sim.target import load_target
-from stress import KERNELS
 from tb import cosim, stub
 from tb.dram_model import BusError, DramModel, Request
 from tb.lockstep import Commit, Lockstep, Mismatch
@@ -98,8 +97,8 @@ def kernel_launches(name: str, monkeypatch) -> list[Launch]:
         return original(words, kernel, memory, **options)
 
     monkeypatch.setattr(host_launch, "run", capture)
-    if name in EXAMPLES:
-        EXAMPLES[name].draw(host_launch.ImageHost(16, 16))
+    if name in IMAGES:
+        IMAGES[name].draw(host_launch.ImageHost(16, 16))
     else:
         KERNELS[name].run(host_launch.Host())
     return found
@@ -167,7 +166,9 @@ def test_a_recorded_run_agrees_in_any_order_of_warps(launch, seed):
     assert check(launch, recording.commits).instructions == len(recording.commits) > 150
 
 
-@pytest.mark.parametrize("name", ["gradient", "plasma", "bfs", "bitonic_shuffle", "raster"])
+@pytest.mark.parametrize(
+    "name", ["gradient_blocks", "plasma_blocks", "bfs", "bitonic_shuffle", "raster"]
+)
 def test_kernels_agree(name, monkeypatch):
     """Commits hold everything that the trace of a real kernel does."""
     for launch in kernel_launches(name, monkeypatch):
@@ -436,7 +437,7 @@ def test_the_stub_agrees(launch, tmp_path, target, latency, stall):
 
 @needs_tools
 def test_a_real_kernel_agrees(tmp_path, monkeypatch):
-    launch = kernel_launches("gradient", monkeypatch)[0]
+    launch = kernel_launches("gradient_blocks", monkeypatch)[0]
     commits = launch.record().commits
     outcome = cosimulate(launch, commits, tmp_path, max_gap=0, latency=(1, 10))
     assert outcome.counters.instructions == len(commits)

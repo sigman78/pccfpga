@@ -1,4 +1,4 @@
-"""The light of stress/spectral.py against geometry and optics in float64.
+"""The light of programs/kernels/spectral.py against geometry and optics in float64.
 
 The reference has the same formulas as the kernel. These tests have their own, so they find what is
 wrong in both, such as light that gets lost on average.
@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 from host.launch import Host
-from stress import spectral
-from stress.spectral import ARC, GLASS, ROUGH, Lines, Scene
+from programs.kernels import spectral
+from programs.kernels.spectral import ARC, GLASS, ROUGH, Lines, Scene
 
 WALLS = 4  # the first shapes of a scene
 

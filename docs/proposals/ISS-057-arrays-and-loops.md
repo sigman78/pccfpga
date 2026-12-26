@@ -20,7 +20,7 @@ the mistakes, without an instruction more than today.
 | 6 | Remove `*` and the `for` of C | **Decided.** It comes last, when all kernels have moved |
 
 ## 2. What the kernels do today
-Counted in all kernels of `stress/` and `examples/`:
+Counted in all kernels of `programs/kernels/`:
 
 | Accesses to arrays | |
 | :--- | ---: |
@@ -109,7 +109,7 @@ kernel(8, 8) void count(global u8 pixels[][PIXELS], global u32 bins[BINS]) {
   model estimates 1.7% fewer cycles. The reason for `share` is that nobody can get it wrong.
 
 ### Is the size always known?
-**The size is optional, because many kernels should not name one.** Of the 22 kernels in `stress/` and `examples/`:
+**The size is optional, because many kernels should not name one.** Of the 22 kernels in `programs/kernels/`:
 
 | Kernels | Count | Size |
 | :--- | ---: | :--- |

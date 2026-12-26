@@ -47,8 +47,8 @@ just trace show --writes v5 --type i32          the same bits, read as another t
 just trace cost raster-2 --set memory=100       the same launch with slower memory
 just rtl-trace sobel                            the same kernel on the RTL, with real times
 just trace times sobel-rtl --top 10             the 10 instructions that cost the most cycles there
-just rtl-trace shader-ball                      a shader. shader/ball.pcc is the compiled one
-just trace report shader-ball-rtl --open        what each warp did in each cycle of it
+just rtl-trace ball                             a shader. ball.pcc is the compiled one
+just trace report ball-rtl --open               what each warp did in each cycle of it
 just trace memory --space glob --pattern scalar --pattern uniform
                                                 loads of one value for a whole warp
 ```

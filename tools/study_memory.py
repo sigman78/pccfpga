@@ -16,7 +16,7 @@ from itertools import batched
 from pathlib import Path
 from statistics import median
 
-from shader.gallery import SHADERS
+from programs.shaders.gallery import SHADERS
 from shader.unit import load_kernel
 from sim.asm import parse
 from sim.core import KernelDescriptor

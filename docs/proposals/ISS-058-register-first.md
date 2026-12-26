@@ -37,11 +37,11 @@ Saved measurements belong to a hash of the words of a program (`tools/measure.py
 
 | File | Kernel |
 | :--- | :--- |
-| `stress/fft.pcc` | `spectrum` |
-| `stress/histogram.pcc` | `count` |
-| `stress/mesh.pcc` | `tile` |
-| `stress/raster.pcc` | `tile` |
-| `stress/sobel.pcc` | `sobel` |
+| `programs/kernels/fft.pcc` | `spectrum` |
+| `programs/kernels/histogram.pcc` | `count` |
+| `programs/kernels/mesh.pcc` | `tile` |
+| `programs/kernels/raster.pcc` | `tile` |
+| `programs/kernels/sobel.pcc` | `sobel` |
 
 So `just measure --all` has to run again with `--cores 1` and `--cores 2`, in simulation and on the board, and then
 `just measure --page`. Until then, `test_the_baseline_is_current` fails.

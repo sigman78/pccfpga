@@ -48,19 +48,19 @@ Shares of all cycles of a launch.
 | mesh-4 | 557,305 | 88% | 2% | - | 4% | - | - | 2% | 1% | 4% | +4% | +0% |
 | spectral-1 | 287,978 | 68% | 12% | 1% | 7% | - | - | 10% | 1% | 1% | +7% | +0% |
 | spectral-4 | 156,056 | 84% | 1% | - | 1% | - | - | 9% | 1% | 4% | +4% | +0% |
-| gradient | 7,085 | 69% | 1% | - | 1% | - | 5% | 7% | 14% | 2% | +12% | +0% |
+| gradient_blocks | 7,085 | 69% | 1% | - | 1% | - | 5% | 7% | 14% | 2% | +12% | +0% |
 | matmul-1 | 61,822 | 72% | 6% | - | 3% | - | 1% | 15% | 2% | 1% | +9% | -2% |
 | matmul-3 | 6,930 | 61% | 5% | - | 2% | - | 5% | 4% | 19% | 3% | +12% | +1% |
 | matmul_tuned-1 | 57,273 | 63% | 6% | - | 3% | - | 1% | 24% | 4% | - | +9% | -1% |
 | matmul_tuned-3 | 6,930 | 61% | 5% | - | 2% | - | 5% | 4% | 19% | 3% | +12% | +1% |
 | mandelbrot | 85,111 | 80% | 13% | 2% | 3% | - | - | 1% | 1% | - | +0% | +0% |
-| plasma | 10,628 | 69% | 11% | - | 1% | - | 3% | - | 15% | 2% | +2% | -0% |
-| shader-gradient | 15,100 | 87% | 6% | - | 3% | - | 1% | - | 2% | 1% | +13% | -1% |
-| shader-plasma | 37,610 | 89% | 9% | - | 1% | - | 1% | - | - | - | +8% | +0% |
-| shader-blobs | 44,894 | 84% | 14% | - | 1% | - | - | - | - | - | +3% | +0% |
-| shader-julia | 92,477 | 90% | 7% | 1% | 2% | - | - | - | - | - | +0% | +0% |
-| shader-ball | 77,262 | 93% | 5% | - | 1% | - | - | - | - | - | +2% | +0% |
-| shader-lattice | 650,730 | 97% | 2% | - | - | - | - | - | - | - | -0% | +0% |
+| plasma_blocks | 10,628 | 69% | 11% | - | 1% | - | 3% | - | 15% | 2% | +2% | -0% |
+| gradient | 15,100 | 87% | 6% | - | 3% | - | 1% | - | 2% | 1% | +13% | -1% |
+| plasma | 37,610 | 89% | 9% | - | 1% | - | 1% | - | - | - | +8% | +0% |
+| blobs | 44,894 | 84% | 14% | - | 1% | - | - | - | - | - | +3% | +0% |
+| julia | 92,477 | 90% | 7% | 1% | 2% | - | - | - | - | - | +0% | +0% |
+| ball | 77,262 | 93% | 5% | - | 1% | - | - | - | - | - | +2% | +0% |
+| lattice | 650,730 | 97% | 2% | - | - | - | - | - | - | - | -0% | +0% |
 
 ## What the memory unit does meanwhile
 The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
@@ -100,19 +100,19 @@ The idle cycles of `SLOTS`, *result* and `hold`, by what the oldest access does:
 | mesh-4 | 6% | 1% | 3% | 2% | - | - | - | - | 2% |
 | spectral-1 | 12% | - | 1% | 2% | 8% | - | - | - | 1% |
 | spectral-4 | 14% | 3% | 3% | 2% | - | 1% | 5% | 1% | 8% |
-| gradient | 24% | 15% | 2% | 5% | - | - | - | 2% | 13% |
+| gradient_blocks | 24% | 15% | 2% | 5% | - | - | - | 2% | 13% |
 | matmul-1 | 19% | 11% | 2% | 2% | - | 1% | 2% | - | 10% |
 | matmul-3 | 27% | 10% | 3% | 6% | - | 5% | 4% | - | 14% |
 | matmul_tuned-1 | 27% | 18% | 1% | 1% | - | 1% | 5% | - | 13% |
 | matmul_tuned-3 | 27% | 10% | 3% | 6% | - | 5% | 4% | - | 14% |
 | mandelbrot | 2% | 1% | - | 1% | - | - | - | - | - |
-| plasma | 16% | 10% | 1% | 3% | - | - | - | 1% | 3% |
-| shader-gradient | 2% | - | - | 1% | - | - | - | 1% | 11% |
-| shader-plasma | 1% | - | - | - | - | - | - | - | 3% |
-| shader-blobs | 1% | - | - | - | - | - | - | - | 1% |
-| shader-julia | 1% | - | - | - | - | - | - | - | - |
-| shader-ball | - | - | - | - | - | - | - | - | - |
-| shader-lattice | - | - | - | - | - | - | - | - | - |
+| plasma_blocks | 16% | 10% | 1% | 3% | - | - | - | 1% | 3% |
+| gradient | 2% | - | - | 1% | - | - | - | 1% | 11% |
+| plasma | 1% | - | - | - | - | - | - | - | 3% |
+| blobs | 1% | - | - | - | - | - | - | - | 1% |
+| julia | 1% | - | - | - | - | - | - | - | - |
+| ball | - | - | - | - | - | - | - | - | - |
+| lattice | - | - | - | - | - | - | - | - | - |
 
 ## What the SDRAM does
 Shares of the time of a launch, while the display is dark:
@@ -151,19 +151,19 @@ Shares of the time of a launch, while the display is dark:
 | mesh-4 | 7% | 2% | - | 1% | 90% | 10% | 16,384 | 100% |
 | spectral-1 | 18% | 20% | - | 1% | 60% | 10% | 1,024 | 100% |
 | spectral-4 | 12% | 3% | - | 1% | 84% | 10% | 13,824 | 100% |
-| gradient | 22% | 1% | - | 1% | 77% | 12% | 2,048 | 100% |
+| gradient_blocks | 22% | 1% | - | 1% | 77% | 12% | 2,048 | 100% |
 | matmul-1 | 14% | 2% | - | 1% | 83% | 10% | 2,048 | 100% |
 | matmul-3 | 44% | 3% | - | 1% | 51% | 12% | 2,048 | 100% |
 | matmul_tuned-1 | 15% | 2% | - | 1% | 82% | 10% | 2,048 | 100% |
 | matmul_tuned-3 | 44% | 3% | - | 1% | 51% | 12% | 2,048 | 100% |
 | mandelbrot | 2% | - | - | 1% | 97% | 10% | 2,048 | 100% |
-| plasma | 14% | - | - | 1% | 84% | 9% | 2,048 | 100% |
-| shader-gradient | 69% | 11% | - | 1% | 19% | 11% | 13,824 | 100% |
-| shader-plasma | 28% | 4% | - | 1% | 67% | 9% | 13,824 | 100% |
-| shader-blobs | 23% | 3% | - | 1% | 72% | 10% | 13,824 | 100% |
-| shader-julia | 11% | 2% | - | 1% | 85% | 10% | 13,824 | 100% |
-| shader-ball | 13% | 2% | - | 1% | 83% | 10% | 13,824 | 100% |
-| shader-lattice | 2% | - | - | 1% | 97% | 10% | 13,824 | 100% |
+| plasma_blocks | 14% | - | - | 1% | 84% | 9% | 2,048 | 100% |
+| gradient | 69% | 11% | - | 1% | 19% | 11% | 13,824 | 100% |
+| plasma | 28% | 4% | - | 1% | 67% | 9% | 13,824 | 100% |
+| blobs | 23% | 3% | - | 1% | 72% | 10% | 13,824 | 100% |
+| julia | 11% | 2% | - | 1% | 85% | 10% | 13,824 | 100% |
+| ball | 13% | 2% | - | 1% | 83% | 10% | 13,824 | 100% |
+| lattice | 2% | - | - | 1% | 97% | 10% | 13,824 | 100% |
 
 ## Which instructions cost the most
 The three instructions that made others wait for the longest time, with their share of all cycles.
@@ -195,16 +195,16 @@ With `SLOTS` and `hold`, that is the oldest one in the memory unit. The number i
 | mesh-4 | - |
 | spectral-1 | 324: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 8], v26` 4%<br>321: `ATOM_ADD.u32.glob sr_zero, [s21 + v28 + 4], v26` 3%<br>318: `ATOM_ADD.u32.glob sr_zero, [s21 + v28], v27` 3% |
 | spectral-4 | 8: `LD.b32.glob v18, [s15 + v24]` 7%<br>40: `LD.b32.glob s0, [s7 + 24]` 2% |
-| gradient | 20: `ST.b32.glob [s4 + v7], v5` 14%<br>0: `LD.b32.const s0, [0]` 5%<br>1: `LD.b32.const s1, [4]` 3% |
+| gradient_blocks | 20: `ST.b32.glob [s4 + v7], v5` 14%<br>0: `LD.b32.const s0, [0]` 5%<br>1: `LD.b32.const s1, [4]` 3% |
 | matmul-1 | 17: `LD.b32.glob v6, [s1 + v3]` 12%<br>21: `SUB.i32 s7, s7, c_one` 5%<br>16: `LD.b32.glob s8, [s0 + s5]` 4% |
 | matmul-3 | 6: `LD.b32.glob v2, [s0 + v5]` 12%<br>18: `ST.b32.glob [s6 + v10], v3` 9%<br>0: `LD.b32.const s0, [0]` 5% |
 | matmul_tuned-1 | 16: `LD.b32.glob v3, [v1 + s9]` 21%<br>18: `ADD.i32 s8, s8, c_four` 6%<br>15: `LD.b32.glob s10, [s7 + s8]` 5% |
 | matmul_tuned-3 | 6: `LD.b32.glob v2, [s0 + v5]` 12%<br>18: `ST.b32.glob [s6 + v10], v3` 9%<br>0: `LD.b32.const s0, [0]` 5% |
 | mandelbrot | 19: `SAVEXEC s8, p1, 7` 3%<br>16: `FMA.i32.rnd v7, v5, v5, sr_zero, 24` 2%<br>18: `CMP.i32.le p1, v8, s5` 2% |
-| plasma | 44: `ST.b32.glob [s10 + v15], v13` 10%<br>0: `LD.b32.const s0, [0]` 3%<br>4: `LD.b32.const s1, [4]` 2% |
-| shader-gradient | 30: `EXIT` 2%<br>25: `OR.u32 v2, v2, s5` 2%<br>22: `ADD.i32 v3, s12, v1` 1% |
-| shader-plasma | 64: `SFU.f16.cos v7, v7` 1%<br>49: `ADD.i32 v2, s17, v1` 1% |
-| shader-blobs | 95: `SFU.f16.rcp v5, v5` 1%<br>104: `SFU.f16.cos v6, v6` 1% |
-| shader-julia | - |
-| shader-ball | - |
-| shader-lattice | - |
+| plasma_blocks | 44: `ST.b32.glob [s10 + v15], v13` 10%<br>0: `LD.b32.const s0, [0]` 3%<br>4: `LD.b32.const s1, [4]` 2% |
+| gradient | 30: `EXIT` 2%<br>25: `OR.u32 v2, v2, s5` 2%<br>22: `ADD.i32 v3, s12, v1` 1% |
+| plasma | 64: `SFU.f16.cos v7, v7` 1%<br>49: `ADD.i32 v2, s17, v1` 1% |
+| blobs | 95: `SFU.f16.rcp v5, v5` 1%<br>104: `SFU.f16.cos v6, v6` 1% |
+| julia | - |
+| ball | - |
+| lattice | - |

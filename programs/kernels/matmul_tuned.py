@@ -5,10 +5,10 @@ walk down B is scalar too. A warp is inside of one row, so the load from A is sc
 leaves only the load from B and the FMA as vector instructions.
 """
 
-from examples import matmul
-from examples.matmul import SIZE, reference
 from host.launch import ImageHost
 from host.snippets import argument
+from programs.kernels import matmul
+from programs.kernels.matmul import SIZE, reference
 from sim.asm import C, Kernel, bitcast
 
 __all__ = ["ABOUT", "SIZE", "draw", "reference"]

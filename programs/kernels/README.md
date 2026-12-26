@@ -30,7 +30,7 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `mesh` | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |
 | `spectral` | Light in a flat world: a prism that moves, a lens, a ball, mirrors and rough walls, 48 × 36 image | The longest program, paths that wait in memory for the next launch, materials that send lanes different ways, six `ATOM_ADD`s for each pixel of a line |
 
-Five more are in `stress.STUDY`. They exist only in the kernel language, and are not in the baseline of the counters. All but
+Five more are in `STUDY` in `__init__.py`. They exist only in the kernel language, and are not in the baseline of the counters. All but
 `fft` come from the study of other cores on the branch `core-v2-study`. `just stress NAME` and `just measure NAME` run them:
 
 | Kernel | Workload | Stresses |
@@ -45,10 +45,10 @@ In `fft`, the arithmetic of `f16` is only 23% of the beats. `PACK` and `UNPACK` 
 beats for a warp, and most `f16` instructions one (DEC-100). Most of the rest computes addresses. With two cores it is 1.7
 times as fast.
 
-`histogram.pcc`, `raster.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../lang/README.md)).
+`histogram.pcc`, `raster.pcc` and `sobel.pcc` have the same kernels in the kernel language ([`lang/README.md`](../../lang/README.md)).
 `particles`, `mesh` and `spectral` exist only in that language. The findings below are older than these three.
 
-`python -m stress.display` shows these three in motion at 320 × 240, on the board with `--board PORT` and else as images
+`python -m programs.display` shows these three in motion at 320 × 240, on the board with `--board PORT` and else as images
 from the simulator. It has its own scene for `spectral`, so that the demo can change without changing what is
 measured.
 
@@ -113,9 +113,39 @@ kernels use today.
 - **Uneven work is correct but costly:** `bfs` uses 29% of its lanes, and a quarter of its steps change `EXEC`.
 - **Coverage:** together the kernels use every instruction except `NOP`, `PLOG` and `VOTE`.
 
+## Examples
+Five simple images, which are the place to start. A reference in plain Python has every pixel:
+
+```text
+just example mandelbrot
+just example all --target reference
+just example plasma_blocks --size 256 192 --seed 1 -o plasma.png
+just example matmul --report           also analyze the run and open the result
+```
+
+The image goes to `build/<name>.png` unless `-o` is given. The exit code is 1 if a pixel differs.
+
+| Name | Level | Shows |
+| :--- | :--- | :--- |
+| `gradient_blocks` | Basic | Thread and workgroup IDs, arguments in `CONST`, integer arithmetic |
+| `matmul` | Medium | A loop over `GLOB`, mixed `q24` and `q16`, three launches that share buffers |
+| `matmul_tuned` | Medium | The same image with a shorter loop: scalar indices, and `FMA.i32` for addresses |
+| `mandelbrot` | Advanced | A loop in which lanes finish at different times, fixed-point with 24 fraction bits, `PACK` |
+| `plasma_blocks` | Advanced | `f16`, `SFU`, `PACK.f16`, NaN handling |
+
+All of them run on every target. `matmul.pcc` has the kernels of `matmul` in the kernel language. `gradient_blocks` and
+`plasma_blocks` draw blocks of 8 × 8 pixels, unlike the shaders `gradient` and `plasma`.
+
+### Framebuffer
+- It starts at address `0x1000`, the first buffer of the launch. `python -m sim.core` uses the same address.
+- A pixel is one 32-bit word in the byte order of `PACK.rgb8`: red, green, blue, alpha (ISA-063).
+- Pixel `(x, y)` is word `y * width + x`, and row 0 is at the top.
+- A pixel that no kernel writes is a fault, not black (SIM-002).
+- Width and height must be multiples of 8, because a workgroup draws 8 × 8 pixels.
+
 ## Adding a kernel
 Add a module with `ABOUT` (what it does, in plain words, for the reports), `run(host)` and
-`reference()`, and list it in `stress/__init__.py`. Both functions return named arrays that must be equal. The reference must not use the arithmetic in `sim/`. For `f16`, use
+`reference()`, and list it in `programs/kernels/__init__.py`. Both functions return named arrays that must be equal. The reference must not use the arithmetic in `sim/`. For `f16`, use
 `host/half.py`, because `np.float16` keeps denormals (ISA-071), and for fixed-point `host/fixed.py`.
 
 A kernel in the kernel language is `NAME.pcc` next to the module. List it in `COMPILED_ONLY` if there is no version by
@@ -123,3 +153,6 @@ hand. With an exact reference, write `fma` instead of `a * b + c` in `f16`, beca
 twice. The reference repeats the formulas of the kernel, so also test the result in a way that does not:
 `tests/test_stress.py` follows rays to the floor of `mesh`, and moves `particles` in `float64`. `tests/test_spectral.py`
 checks the light of `spectral` with the laws of optics.
+
+An example has `SIZE`, `draw(host)` and `reference(width, height)` instead. List it in `IMAGES`, and in `SIZES` in
+`tests/test_examples.py`. For both kinds, add a row to [`../README.md`](../README.md).

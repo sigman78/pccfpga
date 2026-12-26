@@ -17,10 +17,11 @@ pixel u32 plasma(f16 x, f16 y) {
 ```
 
 ```text
-just shader shader/plasma.pcc --time 3                       draw one image with the simulator
-just shader shader/plasma.pcc --board /dev/ttyUSB0           run it on the board
-just compile shader/plasma.pcc                               show its instructions, next to the source
-just compile stress/histogram.pcc                            the same for each kernel of a file
+just shader plasma.pcc --time 3                  draw one image with the simulator
+just shader plasma.pcc --board /dev/ttyUSB0      run it on the board
+just shader my/own.pcc                           the same for any other file
+just compile programs/shaders/plasma.pcc         show its instructions, next to the source
+just compile programs/kernels/histogram.pcc      the same for each kernel of a file
 ```
 
 ## A pixel shader
@@ -79,7 +80,7 @@ kernel(8, 8) void count(global u8 pixels[_, PIXELS], global u32 bins[BINS]) {
 All others are `i32`. Python launches a kernel like one written by hand:
 
 ```python
-count = CompiledKernel.load(Path("stress/histogram.pcc"), "count")
+count = CompiledKernel.load(Path("programs/kernels/histogram.pcc"), "count")
 host.launch(count, [pixels, bins], (8, 8), (4, 1), lds=count.lds_bytes)
 ```
 
@@ -402,13 +403,13 @@ The last three rows are written in the language itself: [`prelude.pcc`](prelude.
 | `&&`, `\|\|` | Lets each comparison run only for the lanes that it can still decide, which needs no instruction to combine them |
 | Order | Starts loads early, and puts something else between a value and its first use. How long each takes comes from a profile of `spec/costs.yaml` |
 
-**To give common pixels a short way,** return early for them, or for the others. In `shader/ball.pcc`, most rays miss the
+**To give common pixels a short way,** return early for them, or for the others. In `programs/shaders/ball.pcc`, most rays miss the
 ball. If they went on together with the reflected ones, everything after that would be varying. On their own, their
 colors are computed once per row. This took away 29% of its cycles. Pixels that go different ways run one after the
 other, so it pays only if neighbors mostly agree.
 
 **To repeat a pattern in fixed-point,** choose the unit so that the pattern repeats where the 32 bits wrap around. Then
-nothing has to cut positions off. `shader/lattice.pcc` does this with `q24` and saves 6 of 25 instructions in each
+nothing has to cut positions off. `programs/shaders/lattice.pcc` does this with `q24` and saves 6 of 25 instructions in each
 step.
 
 **The profile** is `ecp5_85f`, the board, unless you name another: `just compile FILE.pcc --costs reference`, or

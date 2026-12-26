@@ -1,4 +1,4 @@
-// The kernel of stress/sobel.py in the kernel language: finds edges in an image. Each workgroup of
+// The kernel of programs/kernels/sobel.py in the kernel language: finds edges in an image. Each workgroup of
 // 16 x 4 threads does a tile.
 
 const SIZE = 64;         // width and height of the image
