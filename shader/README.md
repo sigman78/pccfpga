@@ -105,7 +105,7 @@ kernel void cornell(global u32 image[], u32 frame, q16 time, u32 buttons, global
 - **`just run cornell --images 20`** draws the first 20 images with the simulator, all at the same time of the animation, and saves the
   last one. Without a number, it draws 6.
 
-[`scenes/cornell.pcc`](../programs/scenes/cornell.pcc) is the Cornell box, in 1,008 words. Its light is computed and not
+[`scenes/cornell.pcc`](../programs/scenes/cornell.pcc) is the Cornell box, in 1,009 words. Its light is computed and not
 painted: the red and green on the white walls, the soft shadows and the light in them all come from rays.
 
 - **Light maps** hold how bright each of the 15 visible faces is, at 32 × 32 points, as `f16`. Light may be brighter than white.
@@ -125,7 +125,7 @@ an image when the light is done. What made that possible:
 
 - **Only blocks near the ball pay for it.** All others draw the room as before. When every pixel went through code that can also do glass,
   images took 2,120,000 cycles, although the ball itself needed only 3% of them.
-- **The ball and the light maps share their code,** because the program has 1,019 of the 1,024 words that fit.
+- **The ball and the light maps share their code,** because the program has 1,020 of the 1,024 words that fit.
 
 **Larger light maps** were tried with `cornell`, without the ball. 64 × 64 points need 8% more cycles, and 128 × 128 about 35%, because
 more loads miss the cache. The light takes 4 and 16 times as long to settle. With 64 × 64 points it is then as bright as with 32 × 32. So both
