@@ -5,7 +5,7 @@ Lanes that leave several constructs at once are taken out of all their masks but
 then be 0, so each construct ends with a branch to the place where the next lanes wait (ARCH-030).
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from lang.ir import (
@@ -26,6 +26,7 @@ from lang.ir import (
     walk,
 )
 from lang.source import CompileError, Position
+from sim import f16
 from sim.asm import C, Reg, bitcast
 from sim.isa import load
 
@@ -137,6 +138,36 @@ def _need_masks(program: Block) -> set[int]:
         found |= more
 
 
+F16_RESULTS = frozenset("ADD SUB MIN MAX FMA SFU ITOF".split())
+
+
+def _raw_f16(program: Block) -> set[int]:
+    """Ids of the copied f16 that may hold bits which no arithmetic gives: subnormals and odd NaNs.
+
+    They come from memory, parameters and `f16.bits`, and `x - 0` would change them (ISA-072).
+    """
+    sources: dict[int, list[Value]] = defaultdict(list)  # of values that only choose one
+    for item in walk(program):
+        if isinstance(item, Set):
+            for phi, value in item.moves:
+                sources[id(phi)].append(value)
+        elif isinstance(item, Value) and item.op == "SEL":
+            sources[id(item)] += item.args[:2]
+
+    def is_raw(v: Value) -> bool:
+        if v.op == "CONST":
+            return f16.sub(v.imm, 0) != v.imm
+        return v.op not in F16_RESULTS and v.mods != ("unorm8",) and id(v) not in sources
+
+    copied = [v for found in sources.values() for v in found if v.type == "f16"]
+    raw: set[int] = set()
+    more = {id(v) for v in copied if is_raw(v)}
+    while more - raw:
+        raw |= more
+        more = {i for i, found in sources.items() if any(id(v) in raw for v in found)}
+    return raw
+
+
 class Lowering:
     def __init__(self, program: Block):
         self.code: Code = []
@@ -149,6 +180,7 @@ class Lowering:
         self.at: Position | None = None  # the source of what is added
         self.array: Array | None = None
         self.uses = Counter(id(v.root) for item in walk(program) for v in reads(item))
+        self.raw = _raw_f16(program)
         self.guarded: set[int] = set()  # ids of comparisons that run as a part of `and` or `or`
         self.block(program)
         self.add("EXIT")
@@ -278,6 +310,12 @@ class Lowering:
 
     def moves(self, item: Set) -> list[Node]:
         """Copies one after the other that do the same as all at once."""
+
+        def copy(to: Register, source: Operand, value: Value) -> Node:
+            number = value.type == "f16" and id(value) not in self.raw
+            return Node("COPY", ("number",) if number else (), to, [source], at=self.at)
+
+        phis = {id(self.register(phi)): phi for phi, _ in item.moves}
         pending = []
         for phi, value in item.moves:
             if value.op == "CONST" and value.type != "bool":
@@ -296,7 +334,7 @@ class Lowering:
                 ready = next((m for m in pending if m[1].reg is m[0]), None)
                 if ready is None:
                     spare = Register(reg.kind, reg.type, reg.at)
-                    found.append(Node("COPY", (), spare, [Operand(reg, reg.type)], at=self.at))
+                    found.append(copy(spare, Operand(reg, reg.type), phis[id(reg)]))
                     pending = [
                         (d, Operand(spare, s.type, s.inverted) if s.reg is reg else s, v)
                         for d, s, v in pending
@@ -307,7 +345,7 @@ class Lowering:
             if value.op == "CONST" and value.type != "bool":
                 found.append(Node("MOVI", (), reg, [], value.imm, at=self.at))
             else:
-                found.append(Node("COPY", (), reg, [source], at=self.at))
+                found.append(copy(reg, source, value))
         return found
 
     # Control flow -------------------------------------------------------------------------------

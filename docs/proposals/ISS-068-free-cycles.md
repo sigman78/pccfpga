@@ -1,7 +1,7 @@
 # Proposal: What the compiler and the kernels can save today
 
 Issue: ISS-068.
-Status: proposed. Numbers marked *real* were compiled, simulated and compared. The others are estimates from traces.
+Status: the changes of the compiler are built, those of the kernels are not. Numbers marked *real* were compiled, simulated and compared. The others are estimates from traces.
 They come from the study in `docs/studies/2026-12-25-isa.md`, with ISA 2.1.
 
 **Goal:** fewer cycles without any change to the hardware.
@@ -11,6 +11,27 @@ They come from the study in `docs/studies/2026-12-25-isa.md`, with ISA 2.1.
 different on the branch `feat/arrays`, so change the sources after it is merged.
 
 ## 2. In the compiler
+**Steps 1 to 3 are built** (2026-12-25), and gave more than expected. Measured in the simulator with the cost model, against the compiler before them:
+
+| Step | Gain, in % |
+| :---: | :--- |
+| 1 | `adpcm` -9.0, `spectral` -0.3 |
+| 2 | `join` -6.4, `fft` -1.5, `raster` -1.1, `mesh` -0.5, `particles` -0.4 |
+| 3 | `cistern` -1.5, at `t` = 8 |
+
+- **No program got slower, and all results are the same.** On the RTL with two cores, no kernel got slower either. Launch 3 of
+  `mesh` is 2.2% slower with one core and 2.3% faster with two: it has fewer instructions and the same misses, which overlap
+  in another way.
+- **Step 2 also takes a uniform factor:** `(x * u) << n` moves the shift into a scalar instruction.
+- **Step 3 follows where an `f16` comes from.** `SUB` copies it only if every source is arithmetic, a conversion or a normal
+  constant (`_raw_f16` in `lang/machine.py`). What comes from memory, parameters or `f16.bits` still takes `SEL`.
+- **Step 4 is dropped.** Since DEC-119 it gives `cistern` 0.09%, and nothing to the others.
+- **Step 5 is not exact.** `x + x` may wrap at 32 bits, and then a shift by 23 gives another result. It would be a change of the
+  language, so it needs a decision.
+- **Step 6 is not done in the compiler.** A store or another thread may come between two equal loads.
+
+The plan was:
+
 | Step | Change | Cycles, in % |
 | :---: | :--- | :--- |
 | 1 | `(a >> n) + b` becomes one `FMA`. `_fuse_integers` knows only `SHL` now | `adpcm` -5.7, `spectral` -0.4 (*real*) |
@@ -25,7 +46,7 @@ different on the branch `feat/arrays`, so change the sources after it is merged.
 - **Constants in spare vGPRs** gave `storm` -3.6 and `lagoon` -3.7. With numbers inside of instructions (DEC-119), little of that is left, so it
   is not in the list.
 - **Two gaps of DEC-119:** `SEL` with a constant as `rs1` could exchange its sources and invert its predicate, and a comparison
-  with a constant on the wrong side could do so, too. Nobody has counted either.
+  with a constant on the wrong side could do so, too. There are 8 such places in `cistern` and 2 in `spectral`, too few to be worth it.
 
 ## 3. In the kernels
 | Kernel | Change | Cycles, in % |

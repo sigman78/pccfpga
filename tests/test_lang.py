@@ -117,6 +117,44 @@ def test_integer_products_become_one_instruction_with_their_sum():
     assert "MUL" in in_the_loop(program)  # which is needed anyway, so FMA would save nothing
 
 
+@pytest.mark.parametrize(
+    "source, fma",
+    [
+        ("(column >> 3) + row", "FMA.i32 {}, {}, c_one, {}, 3"),
+        ("(column - 9 >> 3) - row", "FMA.i32 {}, {}, c_one, {}, 3"),
+        ("row + i32(u32(column - 9) >> 3)", "FMA.u32 {}, {}, c_one, {}, 3"),  # zeros come in
+        ("(column * 3 << 2) + row", "FMA.i32 {}, {}, {}, {}, 0"),
+    ],
+)
+def test_shifts_become_a_part_of_a_sum(source, fma):
+    s = shader(f"return u32.bits({source});")
+    program = s.program(16, 8)
+    pattern = re.escape(fma.removesuffix(", 0")).replace(r"\{\}", r"\w+")
+    assert re.search(pattern, program.text()), program.text()
+    assert not {"SHL", "SHR"} & set(in_the_loop(program))
+    agree(s, 0)
+
+
+def test_a_shifted_sum_that_is_subtracted_stays():
+    """`a - (b >> n)` rounds the other way than `a + (-b >> n)`."""
+    s = shader("return u32.bits(row - (column >> 1));")
+    assert "SHR" in in_the_loop(s.program(16, 8))
+    agree(s, 0)
+
+
+SWAP = "for (n in 0..column & 3) {{ f16 old = a; a = b; b = old; }} return {}(a) << 16 | {}(b);"
+
+
+@pytest.mark.parametrize("raw", [True, False])
+def test_copies_of_f16_keep_every_bit(raw):
+    """SUB copies faster than SEL, but changes subnormal numbers and NaNs with other bits."""
+    start = "f16.bits(u32(column))" if raw else "x * 3.0"
+    s = shader(f"f16 a = {start}; f16 b = 0.5; {SWAP.format('u32.bits', 'u32.bits')}")
+    text = s.program(16, 8).text()
+    assert ("SEL.f16" in text) == raw and ("SUB.f16" in text) != raw, text
+    agree(s, 0)
+
+
 def test_columns_can_be_counted_in_f16():
     """Every integer up to 2048 is exact, also one block after the last pixel."""
     for n in range(0, 2041):
@@ -1030,6 +1068,11 @@ class Random:
         elif type_ in ("u32", "i32"):
             forms += [f"({a} {op} {b})" for op in ("&", "|", "^", "<<", ">>")]
             forms += [f"{type_}.rnd({self.value('f16', depth - 1)})", f"(~{a})"]
+            n, unlike = rng.randrange(32), "i32" if type_ == "u32" else "u32"
+            forms += [f"({a} + ({b} >> {n}))", f"(({a} >> {n}) - {self.typed(type_)})"]
+            forms += [f"({c} - ({a} >> {n}))", f"(({a} * {self.typed(type_)}) << {n})"]
+            forms.append(f"({a} + {type_}({unlike}({b}) >> {n}))")
+            forms.append(f"({c} + (({a} * {b}) << {n}))")
         if type_ == "u32":
             forms += [f"({a} / {rng.randrange(1, 1 << 32)})", f"({a} % 16)"]
         else:

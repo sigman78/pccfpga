@@ -190,7 +190,8 @@ class _Writer:
         return k.program(), places
 
     def copy(self, node: Node) -> Node:
-        """An instruction that copies every bit.
+        """An instruction that copies every bit. A `number` is an f16 that SUB does not change, and
+        SUB takes half as long as SEL.
 
         SEL cannot write an sGPR. UNPACK can, and ADD.f16 would turn subnormal numbers into 0.
         """
@@ -198,6 +199,8 @@ class _Writer:
         zero = Operand(C.sr_zero, to.type)
         if to.kind == "p":
             return Node("PLOG", ("and",), to, [source, source], guard=node.guard)
+        if to.kind == "v" and "number" in node.mods:
+            return Node("SUB", ("f16",), to, [source, zero], guard=node.guard)
         if to.kind == "v":
             reads = [source, source, Operand(None)]
             return Node("SEL", (to.type,), to, reads, guard=node.guard)

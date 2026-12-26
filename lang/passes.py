@@ -103,6 +103,42 @@ def _is_product(v: Value) -> bool:
     return exact and v.args[2].op == "CONST" and not v.args[2].imm
 
 
+def shift_factors(program: Block, graph: Graph) -> None:
+    """`(a * b) << n` becomes `a * (b << n)`, if `b << n` costs no instruction for each lane.
+
+    An index of records is such a product: the words of a record, and then four bytes for each.
+    """
+    uses = Counter(id(v) for item in walk(program) for v in reads(item))
+
+    def shifted(item: Item) -> None:
+        if not (isinstance(item, Value) and item.op == "SHL" and item.args[1].op == "CONST"):
+            return
+        product, n = item.args
+        while product.op == "BITS" and product.args[0].type != "f16" and uses[id(product)] == 1:
+            product = product.args[0]
+        if product.op != "MUL" or product.type == "f16" or uses[id(product)] > 1:
+            return
+        a, b = sorted(product.args, key=lambda v: (not v.varying, v.op == "CONST"))
+        if b.varying or not item.varying and b.op != "CONST":
+            return
+        graph.at = item.at
+        factor = graph.binary("SHL", graph.bits(b, "u32"), n)
+        if not item.varying and factor.imm not in range(1 << 15):
+            return  # to load it takes an instruction, too
+        item.op, item.args = "MUL", (graph.bits(a, "u32"), factor)
+
+    def visit(block: Block) -> None:
+        old, block.items = block.items, []
+        for item in old:
+            for inner in blocks_of(item):
+                visit(inner)
+            graph.block = block
+            shifted(item)
+            block.items.append(item)
+
+    visit(program)
+
+
 def fuse(program: Block, graph: Graph) -> None:
     """Turn a sum with a product into one FMA, if nothing varying has to be negated for it.
 
@@ -160,7 +196,8 @@ def fuse(program: Block, graph: Graph) -> None:
 
 
 def _fuse_integers(graph: Graph, item: Value, uses: Counter[int]) -> None:
-    """The same for a sum of integers. It is exact, so any product will do, and `x << n` is one.
+    """The same for a sum of integers. It is exact, so any product will do. `x << n` is one, and
+    `x >> n` is a product with 1 that is shifted.
 
     But if others need the product as well, FMA saves nothing, and its result only comes later.
     """
@@ -173,6 +210,8 @@ def _fuse_integers(graph: Graph, item: Value, uses: Counter[int]) -> None:
             n = v.args[1]
             free = n.op == "CONST" and (item.varying or n.imm & 31 in INLINE_POWERS)
             return v if free else None
+        if v.op == "SHR":  # `a >> n` is `a * 1 >> n`
+            return v if v.args[1].op == "CONST" and v.varying == item.varying else None
         alone = v.op == "FMA" and v.args[2].op == "CONST" and not v.args[2].imm
         if alone and v.imm and v.mods[0] != machine(item.type):
             return None  # the shift depends on the sign
@@ -184,9 +223,9 @@ def _fuse_integers(graph: Graph, item: Value, uses: Counter[int]) -> None:
         p = product(v)
         if p is None or uses[id(v)] > 1 or uses[id(p)] > 1:
             continue
-        if item.op == "SUB" and not first and p.imm:
-            continue  # rounding half up is not symmetric
-        choices.append((not p.varying, p.op == "SHL", not first, p, c))
+        if item.op == "SUB" and not first and (p.imm or p.op == "SHR"):
+            continue  # rounding is not symmetric
+        choices.append((not p.varying, p.op in ("SHL", "SHR"), not first, p, c))
     if not choices:
         return
     *_, second, p, c = min(choices, key=lambda choice: choice[:3])
@@ -203,10 +242,17 @@ def _fuse_integers(graph: Graph, item: Value, uses: Counter[int]) -> None:
             x = _opposite(graph, x, item.varying)
         if x is None or c is None:
             return
-    type_ = machine(item.type)
+    type_, shift = machine(item.type), p.imm if p.op == "FMA" else 0
+    if p.op == "SHR":
+        type_, shift = machine(p.type), y.imm & 31  # its sign decides what comes in from the left
+        y = graph.constant(type_, 1)
     args = (v if machine(v.type) == type_ else graph.bits(v, type_) for v in (x, y, c))
-    item.op, item.args, item.imm = "FMA", tuple(args), p.imm if p.op == "FMA" else 0
-    item.mods = (type_, *p.mods[1:])
+    mods = (type_, *p.mods[1:])
+    if type_ == machine(item.type):
+        item.op, item.args, item.mods, item.imm = "FMA", tuple(args), mods, shift
+    else:
+        fma = graph.value("FMA", type_, *args, mods=mods, imm=shift)
+        item.op, item.args, item.mods, item.imm = "BITS", (fma,), (), None
 
 
 def _opposite(graph: Graph, v: Value, varying: bool) -> Value | None:
@@ -1014,6 +1060,7 @@ def prepare(program: Block, graph: Graph, fast: bool = True) -> None:
         follow_counters(program, graph)
         drop_dead(program)
         count_down(program, graph)
+        shift_factors(program, graph)
     fuse(program, graph)
     conditions = _Conditions(graph)
     conditions.block(program)
