@@ -19,7 +19,9 @@ from typing import Protocol
 
 import numpy as np
 
-from examples.host import write_png
+from host import fixed
+from host.fixed import Q16, Q24
+from host.png import write_png
 from lang.kernel import CompiledKernel
 from shader.unit import (
     TARGET,
@@ -32,8 +34,7 @@ from shader.unit import (
 )
 from sim.core import Core, KernelDescriptor
 from sim.memory import Memory
-from stress import fixed, mesh, particles, spectral
-from stress.fixed import Q16, Q24
+from stress import mesh, particles, spectral
 from stress.spectral import Scene
 
 ROOT = Path(__file__).resolve().parent.parent

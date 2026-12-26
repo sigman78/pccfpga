@@ -4,8 +4,9 @@ Looks at: SHFL.idx toward lower lanes, one lane that speaks for its warp, and wh
 compared with the trees in LDS.
 """
 
+from host.launch import Arrays, Host
+from host.snippets import arguments, constant
 from sim.asm import C, Kernel
-from stress.host import Arrays, Host, arguments, constant
 from stress.scan import GROUPS, THREADS, reference, values
 
 __all__ = ["reference", "run"]

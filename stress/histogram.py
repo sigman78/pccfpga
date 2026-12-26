@@ -10,8 +10,9 @@ atomic.
 
 import numpy as np
 
+from host.launch import Arrays, Host
+from host.snippets import arguments, constant, thread_index
 from sim.asm import C, Kernel
-from stress.host import Arrays, Host, arguments, constant, thread_index
 
 ABOUT = (
     "Counts how often each of 256 brightness values occurs in a 64 x 64 image. Counts stop at 255."

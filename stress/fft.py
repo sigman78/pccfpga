@@ -11,9 +11,9 @@ from pathlib import Path
 
 import numpy as np
 
+from host import half
+from host.launch import Arrays, Host
 from lang.kernel import CompiledKernel
-from stress import half
-from stress.host import Arrays, Host
 
 ABOUT = "Finds the frequencies in a sound, with 32 Fourier transforms of 256 samples."
 SIZE, THREADS, PIECES = 256, 64, 32

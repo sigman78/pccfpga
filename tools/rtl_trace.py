@@ -22,8 +22,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from unittest import mock
 
-import examples.host
-import stress.host
+import examples
+import stress
+from host.launch import Host, ImageHost
 from lang.kernel import CompiledKernel
 from lang.shader import CompiledShader
 from shader.counters import Counts, limit
@@ -158,17 +159,14 @@ def record(name: str, setup: Setup, folder: Path = TRACES) -> list[Recorded]:
         on_rtl(launch, *shader_launch(shader), target=TARGET)
         return found
     instead = CompiledKernel.load_all(file) if file else ()
-    with (
-        mock.patch.object(stress.host, "run_traced", on_rtl),
-        mock.patch.object(examples.host, "run_traced", on_rtl),
-    ):
+    with mock.patch("host.launch.run_traced", on_rtl):
         if name in stress.KERNELS:
             module = MODULES[name]
             options = {"trace": path, "about": module.ABOUT, "instead": instead}
-            module.run(stress.host.Host(TARGET, **options))
+            module.run(Host(TARGET, **options))
         else:
             options = {"trace": path, "about": MODULES[name].ABOUT, "instead": instead}
-            examples.EXAMPLES[name].draw(examples.host.Host(*EXAMPLE_SIZE, TARGET, **options))
+            examples.EXAMPLES[name].draw(ImageHost(*EXAMPLE_SIZE, TARGET, **options))
     return found
 
 

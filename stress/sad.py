@@ -9,8 +9,9 @@ workgroup without an ATOM_MIN.
 
 import numpy as np
 
+from host.launch import Arrays, Host
+from host.snippets import arguments, constant, thread_index
 from sim.asm import C, Kernel, bitcast
-from stress.host import Arrays, Host, arguments, constant, thread_index
 
 ABOUT = (
     "Finds where each 8 x 8 block of an image came from in an earlier frame. It tries 32 "

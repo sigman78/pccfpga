@@ -31,8 +31,9 @@ from unittest import mock
 
 import numpy as np
 
-import examples.host
-import stress.host
+import examples
+import stress
+from host.launch import Host, ImageHost
 from lang.kernel import CompiledKernel
 from lang.shader import CompiledShader
 from shader import counters
@@ -249,12 +250,12 @@ def launch_all(name: str, run: Callable[..., Counters]) -> bool:
         run(*shader_launch(shader), target=TARGET)
         return False
     instead = CompiledKernel.load_all(ROOT / file) if file else ()
-    with mock.patch.object(stress.host, "run", run), mock.patch.object(examples.host, "run", run):
+    with mock.patch("host.launch.run", run):
         module = {**MODULES, **stress.STUDY}[name]
         if name in examples.EXAMPLES:
-            module.draw(examples.host.Host(*EXAMPLE_SIZE, TARGET, instead=instead))
+            module.draw(ImageHost(*EXAMPLE_SIZE, TARGET, instead=instead))
             return False
-        found = module.run(stress.host.Host(TARGET, instead=instead))
+        found = module.run(Host(TARGET, instead=instead))
         for key, array in module.reference().items():
             if not np.array_equal(found[key], array):
                 raise RuntimeError(f"{name}: `{key}` is wrong")

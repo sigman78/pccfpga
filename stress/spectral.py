@@ -16,10 +16,10 @@ from pathlib import Path
 
 import numpy as np
 
+from host import fixed, half
+from host.fixed import Q16, Q24
+from host.launch import Arrays, Host
 from lang.kernel import CompiledKernel
-from stress import fixed, half
-from stress.fixed import Q16, Q24
-from stress.host import Arrays, Host
 
 ABOUT = (
     "Follows paths of light through a prism, a lens, a ball and mirrors in a flat world. Each has "

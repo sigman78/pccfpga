@@ -13,10 +13,10 @@ from pathlib import Path
 
 import numpy as np
 
+from host import fixed, half
+from host.fixed import Q16, Q24
+from host.launch import Arrays, Host
 from lang.kernel import CompiledKernel
-from stress import fixed, half
-from stress.fixed import Q16, Q24
-from stress.host import Arrays, Host
 
 ABOUT = (
     "Moves 256 particles through the forces of a few centers, and draws them with trails. Heavy "

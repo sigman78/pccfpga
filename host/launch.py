@@ -1,8 +1,4 @@
-"""The host side of a stress kernel: buffers as NumPy arrays, launches, and their profiles.
-
-A stress kernel module has run(host) and reference(). Both functions return named arrays that
-must be equal.
-"""
+"""Run kernels in the simulator: buffers as NumPy arrays, launches, and what they did."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -11,14 +7,17 @@ from pathlib import Path
 import numpy as np
 
 from lang.kernel import CompiledKernel
-from sim.asm import C, Kernel, Reg
+from sim.asm import Kernel
 from sim.core import KernelDescriptor, read_hex, run, run_traced
 from sim.memory import Memory
+from sim.sanitizers import Counters
 from sim.target import DEFAULT_TARGET, load_target
 from tools.trace.profile import Profile
 from tools.trace.reader import Program, Trace
 
 Arrays = dict[str, np.ndarray]
+FRAMEBUFFER = 0x1000  # of an ImageHost, and also where `python -m sim.core` puts its buffer
+BLOCK = 8  # a workgroup of an ImageHost draws 8 x 8 pixels, and each warp one row of them
 
 
 @dataclass
@@ -27,7 +26,8 @@ class Launch:
 
     words: int
     vgprs: int
-    profile: Profile
+    counters: Counters
+    profile: Profile | None  # the same for each instruction, if the host was asked for it
 
 
 class Host:
@@ -41,6 +41,7 @@ class Host:
         about: str = "",
         instead: Sequence[CompiledKernel] = (),
         check_arrays: bool = False,
+        profile: bool = False,
     ):
         """`trace` is a path without suffix; launch 1 is traced to `<trace>-1.jsonl`, and so on.
 
@@ -49,7 +50,7 @@ class Host:
         `check_arrays` stops at an access of a compiled kernel outside of its own array (SIM-017).
         """
         self.about, self.instead, self.check_arrays = about, instead, check_arrays
-        self.target, self.seed, self.trace = target, seed, trace
+        self.target, self.seed, self.trace, self.profile = target, seed, trace, profile
         self.memory = Memory()
         self.launches: list[Launch] = []
         self.traces: list[Path] = []
@@ -58,8 +59,9 @@ class Host:
         """Address of a new buffer. Reading an element that no kernel wrote faults (SIM-002)."""
         return self.memory.alloc(count * np.dtype(dtype).itemsize)
 
-    def upload(self, array: np.ndarray) -> int:
-        """Copy an array into a new buffer and return its address."""
+    def upload(self, data: np.ndarray | Sequence[int]) -> int:
+        """Address of a new buffer with an array, or with signed or unsigned 32-bit words."""
+        array = data if isinstance(data, np.ndarray) else np.array(data, np.int64).astype(np.uint32)
         address = self.memory.alloc(array.nbytes)
         self.write(address, array)
         return address
@@ -72,8 +74,8 @@ class Host:
 
     def launch(
         self,
-        kernel: Kernel,
-        args: list[int],
+        kernel: Kernel | CompiledKernel,
+        args: Sequence[int],
         block: tuple[int, int],
         grid: tuple[int, int] = (1, 1),
         lds: int = 0,
@@ -93,42 +95,47 @@ class Host:
             vgpr_count=program.vgpr_count,
             grid_dim=grid,
             lds_bytes=lds,
-            const_base=self.upload(np.array(args, np.int64).astype(np.uint32)),
+            const_base=self.upload(args),
             const_size=4 * len(args),
         )
         words = read_hex(program.hex())
         options = {"target": self.target, "seed": self.seed}
         if self.check_arrays and isinstance(kernel, CompiledKernel):
             options["limits"] = kernel.limits(args, block, self.memory)
-        profile = Profile(Program(words, load_target(self.target)))
+        profile = Profile(Program(words, load_target(self.target))) if self.profile else None
         if self.trace:
             path = self.trace.with_name(f"{self.trace.name}-{len(self.launches) + 1}.jsonl")
             self.traces.append(path)
-            run_traced(path, words, descriptor, self.memory, self.about, **options)
-            for record in Trace(path):
+            counters = run_traced(path, words, descriptor, self.memory, self.about, **options)
+            for record in Trace(path) if profile else ():
                 profile.add(record)
         else:
-            run(words, descriptor, self.memory, trace=profile.add, **options)
-        self.launches.append(Launch(len(words), program.vgpr_count, profile))
+            if profile:
+                options["trace"] = profile.add
+            counters = run(words, descriptor, self.memory, **options)
+        self.launches.append(Launch(len(words), program.vgpr_count, counters, profile))
 
 
-def arguments(k: Kernel, count: int, type_: str = "u32") -> list[Reg]:
-    """Load the first `count` launch arguments into scalar registers."""
-    regs = [k.sreg(type_) for _ in range(count)]
-    for index, reg in enumerate(regs):
-        k.LD.b32.const(reg, C.sr_zero, C.sr_zero, 4 * index)
-    return regs
+class ImageHost(Host):
+    """A host for kernels that draw an image into a framebuffer, with one thread for each pixel.
 
+    Pixel (x, y) is word `y * width + x` of the framebuffer, and row 0 is at the top.
+    """
 
-def constant(k: Kernel, value: int, type_: str = "u32") -> Reg:
-    """Put a 32-bit constant into a scalar register."""
-    reg = k.sreg(type_)
-    k.MOVI(reg, value)
-    return reg
+    def __init__(self, width: int, height: int, *args, **options):
+        super().__init__(*args, **options)
+        if width <= 0 or height <= 0 or width % BLOCK or height % BLOCK:
+            raise ValueError(f"width and height must be positive multiples of {BLOCK}")
+        self.width, self.height = width, height
+        self.memory = Memory(size=4 * width * height + (1 << 20))
+        if self.alloc(width * height) != FRAMEBUFFER:
+            raise RuntimeError("the framebuffer must be the first buffer")
 
+    def draw(self, kernel: Kernel | CompiledKernel, args: Sequence[int]) -> None:
+        """Launch a kernel with one thread per pixel."""
+        grid = self.width // BLOCK, self.height // BLOCK
+        self.launch(kernel, args, (BLOCK, BLOCK), grid)
 
-def thread_index(k: Kernel) -> Reg:
-    """This thread's number within its workgroup, row by row (ARCH-012)."""
-    index = k.vreg("u32")
-    k.FMA.u32(index, C.sr_tid_y, C.sr_bdim_x, C.sr_tid_x, 0)
-    return index
+    def pixels(self) -> list[int]:
+        """A pixel that no kernel wrote faults (SIM-002)."""
+        return self.download(FRAMEBUFFER, self.width * self.height).tolist()

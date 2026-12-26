@@ -5,12 +5,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from host import fixed, half
 from lang.include import LIBRARY, read, whole
 from lang.kernel import CompiledKernel
 from lang.shader import CompiledShader
 from lang.source import CompileError
 from sim.isa import load as load_isa
-from stress import fixed, half
 from tests.test_lang_kernels import THREADS, output
 
 MAIN = "kernel void test(global u32 out[]) { out[column] = %s; }"

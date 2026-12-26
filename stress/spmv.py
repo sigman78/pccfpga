@@ -11,8 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from host.launch import Arrays, Host
 from lang.kernel import CompiledKernel
-from stress.host import Arrays, Host
 
 ABOUT = "Multiplies a sparse 512 x 512 matrix with a vector, and then with the result."
 ROWS = 512

@@ -13,9 +13,10 @@ import numpy as np
 import pytest
 
 from examples import EXAMPLES, gradient, mandelbrot, matmul, matmul_tuned, plasma
-from examples import host as host_module
 from examples.__main__ import main
-from examples.host import FRAMEBUFFER, Host, write_png
+from host import launch as host_launch
+from host.launch import FRAMEBUFFER, ImageHost
+from host.png import write_png
 from sim.sanitizers import PoisonError
 from sim.target import load_targets
 from tools import study_f16 as exact
@@ -40,7 +41,7 @@ def references():
 @pytest.mark.parametrize("name", EXAMPLES)
 def test_matches_the_reference(name, target, seed, references, small):
     """TGT-001 and SIM-004."""
-    host = Host(*SIZES[name], target, seed)
+    host = ImageHost(*SIZES[name], target, seed)
     EXAMPLES[name].draw(host)
     assert host.pixels() == references[name]
 
@@ -62,8 +63,8 @@ def test_gradient_reaches_both_ends():
 def test_matrix_product():
     """Compare the raw words too, because 8-bit colors hide small errors."""
     n = 16
-    host = Host(n, n)
-    result = host.download(matmul.blur(host), n * n)
+    host = ImageHost(n, n)
+    result = host.download(matmul.blur(host), n * n).tolist()
     assert result == matmul.reference_matrix(n)
     weights = np.array(matmul.blur_weights(n)).reshape(n, n) / 2**24
     picture = np.array(matmul.picture(n)).reshape(n, n) / 2**16
@@ -75,36 +76,37 @@ def test_matrix_product():
 
 def test_tuned_matrix_product():
     """The same words from 6 instead of 7 instructions per term, 2 of them vector instead of 3."""
-    n, plain, tuned = 16, Host(16, 16), Host(16, 16)
-    result = plain.download(matmul.blur(plain), n * n)
-    assert tuned.download(matmul.blur(tuned, matmul_tuned.multiply_kernel), n * n) == result
+    n, plain, tuned = 16, ImageHost(16, 16), ImageHost(16, 16)
+    result = plain.download(matmul.blur(plain), n * n).tolist()
+    at = matmul.blur(tuned, matmul_tuned.multiply_kernel)
+    assert tuned.download(at, n * n).tolist() == result
     terms = n * n // 8 * n  # per launch and warp
     for a, b in zip(plain.launches, tuned.launches, strict=True):
-        assert a.instructions - b.instructions >= terms
-        assert a.vector_instructions - b.vector_instructions >= terms
+        assert a.counters.instructions - b.counters.instructions >= terms
+        assert a.counters.vector_instructions - b.counters.vector_instructions >= terms
 
 
 def test_matrix_product_needs_a_square_image():
     with pytest.raises(ValueError, match="square"):
-        matmul.draw(Host(16, 8))
+        matmul.draw(ImageHost(16, 8))
 
 
 def test_mandelbrot_zoom(monkeypatch):
     """In this view the last bit of every product matters. In the full view it changes no pixel."""
     monkeypatch.setattr(mandelbrot, "CENTER", (-0.1011, 0.9563))
     monkeypatch.setattr(mandelbrot, "VIEW_WIDTH", 1e-4)
-    host = Host(16, 16)
+    host = ImageHost(16, 16)
     mandelbrot.draw(host)
     assert host.pixels() == mandelbrot.reference(16, 16)
 
 
 def test_mandelbrot_range():
     """The tallest view still fits in q24, and a taller one is refused."""
-    host = Host(8, 16)
+    host = ImageHost(8, 16)
     mandelbrot.draw(host)
     assert host.pixels() == mandelbrot.reference(8, 16)
     with pytest.raises(ValueError, match="too tall"):
-        mandelbrot.draw(Host(8, 24))
+        mandelbrot.draw(ImageHost(8, 24))
 
 
 def test_mandelbrot_against_floating_point():
@@ -164,17 +166,17 @@ def test_plasma_rounding():
 
 def test_host_passes_the_target_and_seed(monkeypatch, small):
     seen = []
-    run = host_module.run
-    monkeypatch.setattr(host_module, "run", lambda *a, **o: seen.append(o) or run(*a, **o))
-    gradient.draw(Host(8, 8, small, seed=7))
+    run = host_launch.run
+    monkeypatch.setattr(host_launch, "run", lambda *a, **o: seen.append(o) or run(*a, **o))
+    gradient.draw(ImageHost(8, 8, small, seed=7))
     assert seen == [{"target": small, "seed": 7}]
 
 
 def test_host_checks_the_framebuffer():
     for size in [(12, 8), (8, 0), (-8, 8)]:
         with pytest.raises(ValueError, match="multiples of 8"):
-            Host(*size)
-    host = Host(8, 8)
+            ImageHost(*size)
+    host = ImageHost(8, 8)
     with pytest.raises(PoisonError):  # nothing was drawn
         host.pixels()
     host.memory.write(FRAMEBUFFER, bytes(4 * 64))

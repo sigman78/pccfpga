@@ -15,11 +15,12 @@ from pathlib import Path
 
 import numpy as np
 
-from examples.host import write_png
+from host import fixed
+from host.fixed import Q16, Q24
+from host.png import write_png
 from lang.shader import CompiledShader
 from shader.unit import SECOND, Layout, simulate
-from stress import display, fixed, spectral
-from stress.fixed import Q16, Q24
+from stress import display, spectral
 
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT = display.WIDTH, display.HEIGHT

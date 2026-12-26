@@ -12,11 +12,11 @@ from pathlib import Path
 
 import numpy as np
 
-from examples.host import write_png
+from host.launch import Arrays, Host
+from host.png import write_png
 from sim.core import TRACES
 from sim.target import DEFAULT_TARGET, load_target, load_targets
 from stress import KERNELS, STUDY
-from stress.host import Arrays, Host
 from tools.page import open_page
 from tools.trace.reader import Trace
 from tools.trace.report import write_report
@@ -115,7 +115,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in names:
         module = {**KERNELS, **STUDY}[name]
         trace = TRACES / name if args.trace or args.report else None
-        host = Host(args.target, args.seed, trace, module.ABOUT, check_arrays=args.check_arrays)
+        options = {"check_arrays": args.check_arrays, "profile": True}
+        host = Host(args.target, args.seed, trace, module.ABOUT, **options)
         start = time.perf_counter()
         found = module.run(host)
         seconds = time.perf_counter() - start

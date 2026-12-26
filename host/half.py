@@ -1,4 +1,4 @@
-"""NumPy model of the f16 rules in ISA-071, for the references of stress kernels.
+"""NumPy model of the f16 rules in ISA-071, for the references of kernels.
 
 Values are float64 arrays that hold f16 values. np.float16 does not fit, because it keeps denormals.
 tests/test_stress.py compares this model with the exact one in tools/study_f16.py.

@@ -6,8 +6,9 @@ leaves only the load from B and the FMA as vector instructions.
 """
 
 from examples import matmul
-from examples.host import Host, argument
 from examples.matmul import SIZE, reference
+from host.launch import ImageHost
+from host.snippets import argument
 from sim.asm import C, Kernel, bitcast
 
 __all__ = ["ABOUT", "SIZE", "draw", "reference"]
@@ -51,5 +52,5 @@ def multiply_kernel(left_type: str, right_type: str) -> Kernel:
     return k
 
 
-def draw(host: Host) -> None:
+def draw(host: ImageHost) -> None:
     matmul.draw(host, multiply_kernel)

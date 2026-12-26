@@ -7,8 +7,8 @@ wrong in both, such as light that gets lost on average.
 import numpy as np
 import pytest
 
+from host.launch import Host
 from stress import spectral
-from stress.host import Host
 from stress.spectral import ARC, GLASS, ROUGH, Lines, Scene
 
 WALLS = 4  # the first shapes of a scene

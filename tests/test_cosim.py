@@ -9,9 +9,8 @@ from dataclasses import dataclass, replace
 
 import pytest
 
-import examples.host
-import stress.host
 from examples import EXAMPLES
+from host import launch as host_launch
 from sim.asm import parse
 from sim.core import Core, KernelDescriptor, read_hex, trace_header
 from sim.memory import Memory
@@ -92,18 +91,17 @@ def launch() -> Launch:
 def kernel_launches(name: str, monkeypatch) -> list[Launch]:
     """The launches of an example or stress kernel, with the memory that each one starts from."""
     found = []
-    host = examples.host if name in EXAMPLES else stress.host
-    original = host.run
+    original = host_launch.run
 
     def capture(words, kernel, memory, **options):
         found.append(Launch(words, kernel, copy.deepcopy(memory)))
         return original(words, kernel, memory, **options)
 
-    monkeypatch.setattr(host, "run", capture)
+    monkeypatch.setattr(host_launch, "run", capture)
     if name in EXAMPLES:
-        EXAMPLES[name].draw(host.Host(16, 16))
+        EXAMPLES[name].draw(host_launch.ImageHost(16, 16))
     else:
-        KERNELS[name].run(host.Host())
+        KERNELS[name].run(host_launch.Host())
     return found
 
 

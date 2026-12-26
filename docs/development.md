@@ -81,6 +81,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
 | `lang/` | The kernel language and its compiler (DEC-087). `lang/README.md` describes the language. Steps: `syntax.py` (parser), `include.py` (other files), `check.py` (types, inlining), `ir.py` (the tree of values and its interpreter), `passes.py` (uniform values, addresses, `FMA`, work out of loops), `machine.py` (`EXEC` and virtual registers), `schedule.py` (order of instructions), `registers.py` (their numbers), `emit.py` (instructions). `shader.py` and `kernel.py` are the ways in, and `build.py` has what they share. `listing.py` prints them next to the source. `prelude.pcc` has the built-in functions written in the language, and `library/` those that a file can include |
+| `host/` | The host side of a kernel in the simulator: launches, NumPy models of the arithmetic, PNG files |
 | `examples/` | Kernels that draw into a framebuffer, with plain Python references |
 | `stress/` | Stress kernels with NumPy references, and what they revealed about the ISA |
 | `tools/trace/` | Trace analysis: profile, costs, memory, warps, show, state, diff, HTML report |

@@ -10,8 +10,9 @@ one warp, and ATOM_ADD as the only way to claim something.
 
 import numpy as np
 
+from host.launch import Arrays, Host
+from host.snippets import arguments
 from sim.asm import C, Kernel
-from stress.host import Arrays, Host, arguments
 
 ABOUT = (
     "Finds how many steps each of 128 graph nodes is away from a start node. Each launch goes "

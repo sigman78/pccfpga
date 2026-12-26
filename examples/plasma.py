@@ -7,7 +7,8 @@ apart then turn the sum into red, green and blue. SFU angles are in turns (ISA-0
 import math
 import struct
 
-from examples.host import Host, argument, constant, pixel_position, store_pixel
+from host.launch import ImageHost
+from host.snippets import argument, constant, pixel_position, store_pixel
 from sim.asm import C, Kernel
 
 ABOUT = "Draws a colorful wave pattern by adding three waves."
@@ -65,8 +66,8 @@ def kernel() -> Kernel:
     return k
 
 
-def draw(host: Host) -> None:
-    host.launch(kernel(), [host.width, bits(1 / host.width), bits(1 / host.height)])
+def draw(host: ImageHost) -> None:
+    host.draw(kernel(), [host.width, bits(1 / host.width), bits(1 / host.height)])
 
 
 def f16(x: float) -> float:

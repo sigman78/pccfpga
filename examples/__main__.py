@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 
 from examples import EXAMPLES
-from examples.host import Host, write_png
+from host.launch import ImageHost
+from host.png import write_png
 from sim.core import TRACES
 from sim.target import DEFAULT_TARGET, load_targets
 from tools.page import open_page
@@ -24,13 +25,14 @@ def run_example(name: str, args: argparse.Namespace) -> bool:
     width, height = args.size or example.SIZE
     trace = TRACES / name if args.trace or args.report else None
     options = {"check_arrays": args.check_arrays}
-    host = Host(width, height, args.target, args.seed, trace, example.ABOUT, **options)
+    host = ImageHost(width, height, args.target, args.seed, trace, example.ABOUT, **options)
     example.draw(host)
     pixels = host.pixels()
     path = args.output or Path("build") / f"{name}.png"
     write_png(path, width, height, pixels, args.scale or max(1, SHOWN_WIDTH // width))
     print(f"{name}: {width} x {height} on {args.target}, saved as {path}")
-    for number, counters in enumerate(host.launches, 1):
+    for number, launch in enumerate(host.launches, 1):
+        counters = launch.counters
         print(
             f"  launch {number}: {counters.instructions} instructions, "
             f"{counters.lane_utilization:.0%} lane utilization"

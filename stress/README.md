@@ -116,7 +116,7 @@ kernels use today.
 ## Adding a kernel
 Add a module with `ABOUT` (what it does, in plain words, for the reports), `run(host)` and
 `reference()`, and list it in `stress/__init__.py`. Both functions return named arrays that must be equal. The reference must not use the arithmetic in `sim/`. For `f16`, use
-`stress/half.py`, because `np.float16` keeps denormals (ISA-071), and for fixed-point `stress/fixed.py`.
+`host/half.py`, because `np.float16` keeps denormals (ISA-071), and for fixed-point `host/fixed.py`.
 
 A kernel in the kernel language is `NAME.pcc` next to the module. List it in `COMPILED_ONLY` if there is no version by
 hand. With an exact reference, write `fma` instead of `a * b + c` in `f16`, because the compiler may round that once or

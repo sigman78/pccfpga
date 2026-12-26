@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from examples import matmul
-from examples.host import Host as ImageHost
+from host.launch import Host, ImageHost
 from lang import machine, registers
 from lang.kernel import CompiledKernel, interpret_kernel, kernel_names
 from lang.listing import kernel_listing
@@ -15,7 +15,6 @@ from sim.memory import Memory
 from sim.sanitizers import MemoryFault
 from stress import histogram, raster, sobel
 from stress.display import Program, Simulated
-from stress.host import Host
 from tests.test_lang import RandomFlow, RandomVectors
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,10 +77,11 @@ def test_matmul():
     for h in (host, by_hand):
         matmul.draw(h)
         assert h.pixels() == matmul.reference(n, n)
-    steps = [sum(launch.instructions for launch in h.launches) for h in (host, by_hand)]
+    steps = [sum(launch.counters.instructions for launch in h.launches) for h in (host, by_hand)]
     assert steps[0] <= 1.1 * steps[1]
     # The compiled kernels did run, and not those by hand.
-    vectors = [sum(launch.vector_instructions for launch in h.launches) for h in (host, by_hand)]
+    counters = [[launch.counters for launch in h.launches] for h in (host, by_hand)]
+    vectors = [sum(c.vector_instructions for c in launches) for launches in counters]
     assert vectors[0] < vectors[1]
 
 
@@ -780,7 +780,7 @@ def test_a_launch_must_have_the_size_that_the_kernel_says(launch):
         if launch == "stress":
             Host().launch(k, [0], (8, 4))
         elif launch == "examples":
-            ImageHost(8, 8).launch(k, [0])
+            ImageHost(8, 8).draw(k, [0])
         elif launch == "tree":
             interpret_kernel(k, [0], Memory(), (8, 4))
         else:

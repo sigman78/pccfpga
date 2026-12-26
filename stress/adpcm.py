@@ -11,8 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from host.launch import Arrays, Host
 from lang.kernel import CompiledKernel
-from stress.host import Arrays, Host
 
 ABOUT = "Decodes 192 short blocks of compressed sound."
 BLOCKS, LENGTH = 192, 64

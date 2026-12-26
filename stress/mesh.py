@@ -13,10 +13,10 @@ from pathlib import Path
 
 import numpy as np
 
+from host import fixed, half
+from host.fixed import Q16, Q24
+from host.launch import Arrays, Host
 from lang.kernel import CompiledKernel
-from stress import fixed, half
-from stress.fixed import Q16, Q24
-from stress.host import Arrays, Host
 
 ABOUT = (
     "Draws a ring above a floor, with textures in perspective and with light. The first launches "

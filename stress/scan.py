@@ -6,8 +6,9 @@ only a few threads have work.
 
 import numpy as np
 
+from host.launch import Arrays, Host
+from host.snippets import arguments, constant
 from sim.asm import C, Kernel
-from stress.host import Arrays, Host, arguments, constant
 
 ABOUT = (
     "Replaces each value in a block of 64 with the sum of all values before it, a building "

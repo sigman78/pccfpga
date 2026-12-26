@@ -7,6 +7,9 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+from host import fixed, half
+from host.launch import Host
+from host.snippets import arguments
 from sim.asm import C, Kernel
 from sim.sanitizers import RaceError
 from sim.target import DEFAULT_TARGET, load_targets
@@ -18,14 +21,11 @@ from stress import (
     bfs,
     feedback,
     fft,
-    fixed,
-    half,
     mesh,
     particles,
     sphere_trace,
 )
 from stress.__main__ import differences, main
-from stress.host import Host, arguments
 from tools import study_f16 as exact
 
 WORD_LIMIT = 150  # per kernel written by hand, so that a person can still read it
@@ -108,7 +108,7 @@ def finite(rng: random.Random) -> int:
 
 
 def test_f16_model_agrees_with_exact_arithmetic():
-    """ISA-071: compare stress/half.py with fractions, bit for bit."""
+    """ISA-071: compare host/half.py with fractions, bit for bit."""
     rng, checked = random.Random(1), 0
     for _ in range(20_000):
         a, b, c = (exact.value(finite(rng)) for _ in range(3))
@@ -130,7 +130,7 @@ def test_f16_model_agrees_with_exact_arithmetic():
 
 
 def test_fixed_model_agrees_with_exact_arithmetic():
-    """Compare stress/fixed.py with fractions. All its results wrap to 32 bits."""
+    """Compare host/fixed.py with fractions. All its results wrap to 32 bits."""
 
     def wrapped(n: int) -> int:
         return (n + (1 << 31)) % (1 << 32) - (1 << 31)
@@ -255,6 +255,6 @@ def test_vgpr_reads():
     k.FMA.i32(a, a, a, c, 0)
     k.ADD.i32(a, a, C.c_one)
     k.EXIT()
-    host = Host()
+    host = Host(profile=True)
     host.launch(k, [0], (8, 1))
     assert host.launches[0].profile.vgpr_reads() == {0: 3, 1: 1, 2: 1, 3: 1}

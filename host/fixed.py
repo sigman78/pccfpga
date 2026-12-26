@@ -1,11 +1,11 @@
-"""NumPy model of fixed-point arithmetic, for the references of stress kernels.
+"""NumPy model of fixed-point arithmetic, for the references of kernels.
 
 Values are int64 arrays that hold the words of i32, q16 or q24. The names say how to round.
 """
 
 import numpy as np
 
-from stress import half
+from host import half
 
 Array = np.ndarray
 Q16, Q24 = 16, 24  # bits behind the point

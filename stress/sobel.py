@@ -9,8 +9,9 @@ FMA, |x| without an ABS, and the clamp of PACK.rgb8.
 
 import numpy as np
 
+from host.launch import Arrays, Host
+from host.snippets import arguments, constant, thread_index
 from sim.asm import C, Kernel, Reg, bitcast
-from stress.host import Arrays, Host, arguments, constant, thread_index
 
 ABOUT = (
     "Finds the edges in a 64 x 64 color image by comparing the brightness of neighboring pixels."

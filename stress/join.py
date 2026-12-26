@@ -11,8 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from host.launch import Arrays, Host
 from lang.kernel import CompiledKernel
-from stress.host import Arrays, Host
 
 ABOUT = "Looks up 1024 keys in a hash table. A quarter of them is not there."
 KEYS, PLACES, FILLED = 1024, 1024, 768

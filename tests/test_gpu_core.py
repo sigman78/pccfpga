@@ -11,8 +11,9 @@ from concurrent.futures import ProcessPoolExecutor
 
 import pytest
 
-import examples.host
-import stress.host
+import examples
+import stress
+from host.launch import Host, ImageHost
 from sim.asm import parse
 from sim.core import Core, KernelDescriptor
 from sim.disasm import disasm
@@ -1043,8 +1044,8 @@ def test_examples(name, target, tmp_path, monkeypatch):
         options = {"target": target, "latency": (8, 12)}
         return run_rtl(words, kernel, memory, tmp_path, **options)
 
-    monkeypatch.setattr(examples.host, "run", run)
-    host = examples.host.Host(*EXAMPLE_SIZES[name], target)
+    monkeypatch.setattr("host.launch.run", run)
+    host = ImageHost(*EXAMPLE_SIZES[name], target)
     examples.EXAMPLES[name].draw(host)
     assert host.pixels() == examples.EXAMPLES[name].reference(*EXAMPLE_SIZES[name])
 
@@ -1063,9 +1064,9 @@ def test_stress_kernels(name, tmp_path, monkeypatch):
         memory.__dict__.update(outcome.memory.__dict__)
         return outcome.counters
 
-    monkeypatch.setattr(stress.host, "run", run)
+    monkeypatch.setattr("host.launch.run", run)
     module = stress.KERNELS[name]
-    assert differences(module.run(stress.host.Host()), module.reference()) == []
+    assert differences(module.run(Host()), module.reference()) == []
 
 
 TIMED = """MOVI s0, 0x1000

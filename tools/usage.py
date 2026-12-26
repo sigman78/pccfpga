@@ -20,10 +20,9 @@ from pathlib import Path
 
 import examples
 import stress
-from examples.host import Host as ExampleHost
+from host.launch import Host, ImageHost
 from sim.isa import Instr, Isa, load
 from sim.target import DEFAULT_TARGET
-from stress.host import Host as StressHost
 from tools.trace.__main__ import print_table
 from tools.trace.cost import CostAnalysis, CostModel, Costs, estimate_all, load_costs
 from tools.trace.reader import Program, Trace, WarpKey, warp_key
@@ -254,10 +253,10 @@ def measure(
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / name
         if name in stress.KERNELS:
-            host = StressHost(target, trace=path, about=MODULES[name].ABOUT)
+            host = Host(target, trace=path, about=MODULES[name].ABOUT)
             stress.KERNELS[name].run(host)
         else:
-            host = ExampleHost(*EXAMPLE_SIZE, target, trace=path, about=MODULES[name].ABOUT)
+            host = ImageHost(*EXAMPLE_SIZE, target, trace=path, about=MODULES[name].ABOUT)
             examples.EXAMPLES[name].draw(host)
         for file in host.traces:
             trace = Trace(file)

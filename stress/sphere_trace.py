@@ -9,9 +9,10 @@ times, quads through SHFL.xor, and negated operands.
 
 import numpy as np
 
+from host import half
+from host.launch import Arrays, Host
+from host.snippets import arguments, constant
 from sim.asm import C, Kernel, Reg, bitcast
-from stress import half
-from stress.host import Arrays, Host, arguments, constant
 
 ABOUT = "Draws a lit ball on a floor. For each pixel, it moves along a ray until it hits a surface."
 SIZE, STEPS = 24, 40

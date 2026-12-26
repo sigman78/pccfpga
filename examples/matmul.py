@@ -7,15 +7,8 @@ second one colors the result.
 
 from math import comb
 
-from examples.host import (
-    FRAMEBUFFER,
-    Host,
-    argument,
-    constant,
-    pixel_position,
-    store_pixel,
-    word_offset,
-)
+from host.launch import FRAMEBUFFER, ImageHost
+from host.snippets import argument, constant, pixel_position, store_pixel, word_offset
 from sim.asm import C, Kernel, bitcast
 
 ABOUT = (
@@ -35,7 +28,7 @@ def multiply_kernel(left_type: str, right_type: str) -> Kernel:
     a, b, c = (argument(k, index) for index in range(3))
     n = argument(k, 3, "i32")
     column, row = pixel_position(k)
-    # Each warp is inside of one row (host.BLOCK), so one load of A serves all of its lanes.
+    # Each warp is inside of one row (host.launch.BLOCK), so one load of A serves all of its lanes.
     warp_row, at_a = k.sreg("i32"), k.sreg("u32")  # at_a walks along a row of A
     k.FMA.i32(warp_row, C.sr_bid_y, C.sr_bdim_y, bitcast(C.sr_warp_id, "i32"), 0)
     k.MUL.i32(warp_row, warp_row, n)
@@ -108,7 +101,7 @@ def transpose(matrix: list[int], n: int) -> list[int]:
     return [matrix[row * n + column] for column in range(n) for row in range(n)]
 
 
-def blur(host: Host, kernel=multiply_kernel) -> int:
+def blur(host: ImageHost, kernel=multiply_kernel) -> int:
     """Run both products with a kernel like multiply_kernel and return the address of the result."""
     n = host.width
     if n != host.height:
@@ -116,14 +109,14 @@ def blur(host: Host, kernel=multiply_kernel) -> int:
     weights = blur_weights(n)
     image, left, right = (host.upload(m) for m in (picture(n), weights, transpose(weights, n)))
     columns, result = host.memory.alloc(4 * n * n), host.memory.alloc(4 * n * n)
-    host.launch(kernel("i32", "i32"), [left, image, columns, n])
-    host.launch(kernel("i32", "i32"), [columns, right, result, n])
+    host.draw(kernel("i32", "i32"), [left, image, columns, n])
+    host.draw(kernel("i32", "i32"), [columns, right, result, n])
     return result
 
 
-def draw(host: Host, kernel=multiply_kernel) -> None:
+def draw(host: ImageHost, kernel=multiply_kernel) -> None:
     # The kernel here knows where the framebuffer is, and the one of matmul.pcc does not.
-    host.launch(show_kernel(), [blur(host, kernel), host.width, FRAMEBUFFER])
+    host.draw(show_kernel(), [blur(host, kernel), host.width, FRAMEBUFFER])
 
 
 def multiply(a: list[int], b: list[int], n: int) -> list[int]:

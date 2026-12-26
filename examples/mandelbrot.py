@@ -4,7 +4,8 @@ Every pixel repeats z = z * z + c until |z| > 2 or the limit is reached. Lanes t
 EXEC, and a warp stops as soon as none is left (ARCH-030).
 """
 
-from examples.host import Host, argument, constant, pixel_position, store_pixel
+from host.launch import ImageHost
+from host.snippets import argument, constant, pixel_position, store_pixel
 from sim.asm import P0, C, Kernel, bitcast
 
 ABOUT = (
@@ -86,8 +87,8 @@ def kernel() -> Kernel:
     return k
 
 
-def draw(host: Host) -> None:
-    host.launch(kernel(), [host.width, *view(host.width, host.height)])
+def draw(host: ImageHost) -> None:
+    host.draw(kernel(), [host.width, *view(host.width, host.height)])
 
 
 def multiply(a: int, b: int) -> int:

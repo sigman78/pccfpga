@@ -12,7 +12,7 @@ import pytest
 
 from examples import EXAMPLES
 from examples.__main__ import main as examples_main
-from examples.host import Host
+from host.launch import ImageHost
 from sim import core as core_module
 from sim.asm import parse
 from sim.core import KernelDescriptor, run_traced
@@ -138,12 +138,12 @@ def test_unusual_files(tmp_path, divergent):
 @pytest.mark.parametrize("target", ["ecp5_85f", "small", "reference"])
 @pytest.mark.parametrize("name", EXAMPLES)
 def test_profile_equals_the_counters(tmp_path, small, name, target):
-    host = Host(16, 16, target, trace=tmp_path / name)
+    host = ImageHost(16, 16, target, trace=tmp_path / name)
     EXAMPLES[name].draw(host)
     files = [tmp_path / f"{name}-{n}.jsonl" for n in range(1, len(host.launches) + 1)]
     assert sorted(tmp_path.iterdir()) == files
-    for path, counters in zip(files, host.launches, strict=True):
-        assert analyze(path, Profile).total == counters
+    for path, launch in zip(files, host.launches, strict=True):
+        assert analyze(path, Profile).total == launch.counters
 
 
 def test_profile_of_guarded_and_lds_accesses(tmp_path):
@@ -455,10 +455,10 @@ def test_paths_depend_on_the_order():
 
 
 def test_warp_analysis_agrees_with_the_counters(tmp_path):
-    host = Host(16, 16, trace=tmp_path / "m")
+    host = ImageHost(16, 16, trace=tmp_path / "m")
     EXAMPLES["mandelbrot"].draw(host)
     analysis = analyze(tmp_path / "m-1.jsonl", WarpAnalysis)
-    counters = host.launches[0]
+    counters = host.launches[0].counters
     warps = analysis.warps.values()
     assert sum(w.instructions for w in warps) == counters.instructions
     assert sum(w.lost for w in warps) == 8 * counters.vector_instructions - counters.active_lanes
@@ -500,7 +500,7 @@ def test_state_equals_the_simulator(tmp_path, monkeypatch):
         final[(*warp.group.id, warp.index)] = (lanes, list(warp.sgprs), warp.exec)
 
     monkeypatch.setattr(core_module.Core, "step", spy)
-    EXAMPLES["plasma"].draw(Host(8, 16, trace=tmp_path / "p"))
+    EXAMPLES["plasma"].draw(ImageHost(8, 16, trace=tmp_path / "p"))
     trace = Trace(tmp_path / "p-1.jsonl")
     states = {}
     for r in trace:

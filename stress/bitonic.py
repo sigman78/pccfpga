@@ -9,8 +9,9 @@ and a barrier per step.
 
 import numpy as np
 
+from host.launch import Arrays, Host
+from host.snippets import arguments, constant
 from sim.asm import C, Kernel
-from stress.host import Arrays, Host, arguments, constant
 
 ABOUT = (
     "Sorts blocks of 128 numbers, each with an attached value, in a fixed pattern of compare "

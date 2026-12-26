@@ -13,7 +13,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from examples.host import write_png
+from host.png import write_png
 from lang.shader import CompiledShader
 from lang.source import CompileError
 from shader.counters import describe

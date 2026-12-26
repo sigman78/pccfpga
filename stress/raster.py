@@ -10,8 +10,9 @@ the depth test fails in all lanes, and how many uniform values a triangle needs.
 
 import numpy as np
 
+from host.launch import Arrays, Host
+from host.snippets import arguments, constant
 from sim.asm import P0, C, Kernel, bitcast
-from stress.host import Arrays, Host, arguments, constant
 
 ABOUT = (
     "Draws overlapping triangles into a 64 x 64 image. The first launch lists the triangles of "

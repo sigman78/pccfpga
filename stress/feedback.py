@@ -12,8 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from host.launch import Arrays, Host
 from lang.kernel import CompiledKernel
-from stress.host import Arrays, Host
 
 ABOUT = "Turns, enlarges and darkens the last 64 x 64 image, and adds new light. Four times."
 SIZE, IMAGES, KEEP = 64, 4, 250

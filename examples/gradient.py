@@ -1,6 +1,7 @@
 """Basic: a color gradient with integer arithmetic only. Red follows x, green y and blue x + y."""
 
-from examples.host import Host, argument, constant, pixel_position, store_pixel
+from host.launch import ImageHost
+from host.snippets import argument, constant, pixel_position, store_pixel
 from sim.asm import C, Kernel, bitcast
 
 ABOUT = "Colors each pixel by its position: red follows x, green follows y and blue follows both."
@@ -37,8 +38,8 @@ def kernel() -> Kernel:
     return k
 
 
-def draw(host: Host) -> None:
-    host.launch(kernel(), [host.width, *steps(host.width, host.height)])
+def draw(host: ImageHost) -> None:
+    host.draw(kernel(), [host.width, *steps(host.width, host.height)])
 
 
 def reference(width: int, height: int) -> list[int]:

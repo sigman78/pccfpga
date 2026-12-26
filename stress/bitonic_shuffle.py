@@ -8,8 +8,9 @@ Looks at: SHFL.xor with MIN and MAX, CALL and RET, and exchanging registers betw
 
 import numpy as np
 
+from host.launch import Arrays, Host
+from host.snippets import arguments, constant
 from sim.asm import C, Kernel, Pred, Reg
-from stress.host import Arrays, Host, arguments, constant
 
 ABOUT = (
     "Sorts blocks of 64 numbers in the same way as bitonic, but compares them directly between "
