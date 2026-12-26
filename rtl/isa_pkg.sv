@@ -5,7 +5,7 @@ package isa_pkg;
   /* verilator lint_off UNUSEDPARAM */
   /* verilator lint_off UNUSEDSIGNAL */
 
-  localparam string ISA_REV = "2.1";
+  localparam string ISA_REV = "2.2";
 
   // Opcodes (ISA-051)
   typedef enum logic [6:0] {
@@ -169,6 +169,7 @@ package isa_pkg;
   localparam logic [7:0] SR_BDIM_Y = 8'd200;
   localparam logic [7:0] SR_EXEC = 8'd201;
   localparam logic [7:0] SR_CLOCK = 8'd202;
+  localparam logic [7:0] C_IMM = 8'd224;
   localparam logic [7:0] C_ONE = 8'd208;
   localparam logic [7:0] C_NEG_ONE = 8'd209;
   localparam logic [7:0] C_TWO = 8'd210;

@@ -31,6 +31,8 @@ def format_instr(isa: Isa, i: Instr) -> str:
             text[name] = f"{i.imm:#010x}"
         elif name == "imm16":
             text[name] = str(i.imm)
+        elif getattr(i, name) == isa.reg_imm:  # ISA-090
+            text[name] = f"{i.imm:#06x}" if i.type == "f16" else str(i.imm)
         else:
             text[name] = isa.reg_name(getattr(i, name))
 

@@ -11,6 +11,8 @@ Both front ends build the same `Line` objects, and spec/isa.yaml supplies every 
     k.EXIT()
     k.program().hex()
 
+A number in the place of rs2 becomes an immediate: `k.ADD.i32(v, v, 100)` (ISA-090).
+
 Command line: python -m sim.asm kernel.s -o kernel.hex
 """
 
@@ -171,8 +173,18 @@ def build_line(
                 raise AsmError(f"{operand} must be a predicate")
             values[operand] = value.code
         else:
+            if isinstance(value, int) and operand == "rs2":
+                if not isa.takes_immediate(name, space, type_):
+                    raise AsmError("rs2 cannot be a number, because imm16 has another use")
+                if type_ != "f16" and value >> 31 == 1:  # the same bits as a negative number
+                    value -= 1 << 32
+                values |= {"rs2": isa.reg_imm, "imm": value}
+                continue
             if not isinstance(value, Reg):
-                raise AsmError(f"{operand} must be a register")
+                hint = ". Only rs2 can be a number" if isinstance(value, int) else ""
+                raise AsmError(f"{operand} must be a register{hint}")
+            if value.id == isa.reg_imm:
+                raise AsmError(f"write the number itself, not {isa.reg_name(value.id)}")
             if value.cast and kind != "src":
                 raise AsmError(f"{operand} is a destination and cannot be bitcast")
             values[operand] = value.id
@@ -365,6 +377,7 @@ LABEL = re.compile(r"\.(\w+)\s*:\s*")
 STATEMENT = re.compile(r"(?:@(\S+)\s+)?([A-Z_]+)((?:\.\w+)*)(?::([\w.]+))?(?:\s+(.*))?")
 PRED = re.compile(r"(~?)p([0-7])")
 NUMBERED = re.compile(r"([vs])(\d{1,3})")
+NUMBER = re.compile(r"-?\d\w*")
 BRACKETS = re.compile(r"\[([^\[\]]+)\]")
 
 
@@ -400,6 +413,11 @@ def _parse_operand(isa: Isa, kind: str, text: str) -> Reg | Pred | int | str:
         except ValueError:
             raise AsmError(f"{text} is not a number") from None
     return _parse_reg(isa, text)
+
+
+def _parse_source(isa: Isa, text: str) -> Reg | int:
+    """A register or a number, which `build_line` allows only as rs2 (ISA-090)."""
+    return _parse_operand(isa, "s16", text) if NUMBER.fullmatch(text) else _parse_reg(isa, text)
 
 
 def _whole_address(m: re.Match) -> str:
@@ -448,7 +466,14 @@ def _parse_statement(isa: Isa, text: str, where: str) -> Line:
     if not operands:
         raise AsmError(f"{name} operands must look like: {template or '(none)'}{hint}")
     found = operands.groupdict()
-    values = [_parse_operand(isa, op.operands[n], found[n]) for n in order if n in found]
+    numbers = isa.takes_immediate(name, real, type_)
+    values = [
+        _parse_source(isa, found[n])
+        if numbers and op.operands[n] == "src"
+        else _parse_operand(isa, op.operands[n], found[n])
+        for n in order
+        if n in found
+    ]
     return build_line(
         isa, name, mods, values, _parse_pred(guard) if guard else P0, annotation, where
     )

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from lang.immediates import use_immediates
 from lang.ir import Block
 from lang.machine import Code, Label, Lowering, Node, Operand, Register
 from lang.registers import allocate, same_kind
@@ -18,14 +19,19 @@ Places = list[Position | None]  # where in the source each instruction comes fro
 
 def emit(program: Block, costs: Costs) -> tuple[Program, Places]:
     # The allocator changes nodes, so each try has its own.
-    code, numbers = _number(Lowering(program).code)
+    code, numbers = _number(_lower(program))
     try:
-        faster = _number(schedule(Lowering(program).code, costs))
+        faster = _number(schedule(_lower(program), costs))
     except CompileError:  # values that live longer need more registers
         faster = None
     if faster and len(faster[0]) <= len(code):  # they may also need copies, or loads again
         code, numbers = faster
     return _Writer(numbers).write(code)
+
+
+def _lower(program: Block) -> Code:
+    lowering = Lowering(program)
+    return use_immediates(lowering.code, lowering.constants) + lowering.code
 
 
 def _number(code: Code) -> tuple[Code, dict[int, int]]:
@@ -140,7 +146,7 @@ class _Writer:
         isa = self.kernel.isa
         return Reg((isa.vgpr if reg.kind == "v" else isa.sgpr).start + number, reg.type)
 
-    def operand(self, o: Operand) -> Reg | Pred:
+    def operand(self, o: Operand) -> Reg | Pred | int:
         if o.type == "bool":
             pred = P0 if o.reg is None else self.register(o.reg)
             return ~pred if o.inverted else pred

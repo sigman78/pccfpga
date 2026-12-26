@@ -1,7 +1,7 @@
 # Architecture Specification
 
-Rev: 0.14
-Last changed: 2026.12.24
+Rev: 0.15
+Last changed: 2026.12.25
 
 IDs follow `docs/conventions.md`.
 
@@ -63,7 +63,7 @@ A core uses 50 of the EBRs: 16 for vGPRs, 2 for sGPRs, 4 for instructions, 8 for
 Inspired by AMDGCN/RDNA:
 - **ARCH-020** **Vector instructions** execute across all lanes and write a register, predicate or memory location only where `(EXEC & pred_mask)[lane] == 1`. Other lanes keep their old value. There are no exceptions. (DEC-013, DEC-020)
 - **ARCH-021** **Scalar instructions** are those whose `rd` is an `sGPR`. They execute once per warp, ignore `EXEC`, need uniform sources, and must have `pred = 0`. `LD` into an `sGPR` is a scalar load. `sr_zero` as `rd` counts as vector. There is no separate scalar ALU: a scalar instruction takes one beat in the pipeline of the vector instructions, on physical lane 0. (DEC-004)
-- **ARCH-022** **Uniform broadcast:** When a vector instruction reads an `sGPR`, a uniform special register or an inline constant, the value is broadcast to all lanes. `sr_lane_id`, `sr_tid_x` and `sr_tid_y` are *varying*: they differ per lane, and scalar instructions reject them. (DEC-012)
+- **ARCH-022** **Uniform broadcast:** When a vector instruction reads an `sGPR`, a uniform special register, an inline constant or a number (ISA-090), the value is broadcast to all lanes. `sr_lane_id`, `sr_tid_x` and `sr_tid_y` are *varying*: they differ per lane, and scalar instructions reject them. (DEC-012)
 
 ### 3.3 Windowed `vGPR` Addressing
 **ARCH-023** At kernel launch, each warp is assigned a `warp_base` and `warp_vgpr_count` (on the board, 8 warps $\times$ 64 regs or 4 warps $\times$ 128 regs). The address within each lane's pool is:
@@ -131,6 +131,7 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 ---
 
 ## Changelog
+- **0.15** (2026.12.25): Applied DEC-119: ARCH-022 also names the number in an instruction.
 - **0.14** (2026.12.24): Section 2 has the values of the bitstream for the ULX3S, with two cores, caches, clock and resources. Applied DEC-106: 4 physical lanes. Nothing changes for programs.
 - **0.13** (2026.12.24): Wording only, for version 2 of the ISA.
 - **0.12** (2026.12.24): Applied DEC-093: `LDS` has banks. In a store with a wrong address, any other lane may have stored already, not only those before the wrong one.

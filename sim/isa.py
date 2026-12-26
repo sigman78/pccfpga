@@ -83,7 +83,7 @@ class Alias:
 
 @dataclass(frozen=True)
 class Register:
-    """A special register or inline constant. `bits` is None for special registers."""
+    """A special register, an inline constant or `c_imm`. Only inline constants have `bits`."""
 
     id: int
     name: str
@@ -145,10 +145,12 @@ class Isa:
         regs = spec["registers"]
         self.vgpr = range(regs["vgpr"][0], regs["vgpr"][1] + 1)
         self.sgpr = range(regs["sgpr"][0], regs["sgpr"][1] + 1)
-        self.named = [Register(**r) for r in regs["special"] + regs["constants"]]
+        named = [*regs["special"], *regs["constants"], regs["immediate"]]
+        self.named = [Register(**r) for r in named]
         self.named_by_id = {r.id: r for r in self.named}
         self.named_by_name = {r.name: r for r in self.named}
         self.reg_zero = self.named_by_name["sr_zero"].id
+        self.reg_imm: int = regs["immediate"]["id"]
         self.ops = [self._load_op(entry) for entry in spec["instructions"]]
         self.by_name = {op.name: op for op in self.ops}
         self.by_code = {op.op: op for op in self.ops}
@@ -262,6 +264,11 @@ class Isa:
         """True if a branch may also go on to the next instruction."""
         return i.name != "CALL" and i.space != "always"
 
+    def takes_immediate(self, name: str, space: str | None, type_: str | None) -> bool:
+        """True if rs2 may be a number, because nothing else needs imm16 (ISA-090)."""
+        used = self.by_name[name].used_operands(space, type_)
+        return used.get("rs2") == "src" and not {"imm16", "imm32"} & set(used)
+
     def check(self, i: Instr) -> None:
         """Raise IllegalInstruction unless `i` is legal."""
 
@@ -306,8 +313,13 @@ class Isa:
                 self._check_register(bad, name, kind, value, scalar)
 
         imm_kind = used.get("imm16") or used.get("imm32")
+        if i.rs2 == self.reg_imm and "rs2" in used:
+            if not self.takes_immediate(i.name, i.space, i.type):
+                raise bad("rs2 cannot be a number, because imm16 has another use")
+            imm_kind = "bits" if i.type == "f16" else "s16"
         low, high = {
             None: (0, 0),
+            "bits": (0, (1 << 16) - 1),
             "s16": (-(1 << 15), (1 << 15) - 1),
             "rel16": (-(1 << 15), (1 << 15) - 1),
             "opt_rel16": (-(1 << 15), (1 << 15) - 1),
@@ -327,6 +339,8 @@ class Isa:
         if reg not in self.vgpr and reg not in self.sgpr and named is None:
             raise bad(f"{name} is reserved register {reg}")
         if kind == "src":
+            if reg == self.reg_imm and name != "rs2":
+                raise bad(f"{name} cannot be a number, only rs2")
             if scalar and (reg in self.vgpr or (named and not named.uniform)):
                 raise bad(f"{name} must be uniform, not {self.reg_name(reg)}")
             return
@@ -373,15 +387,17 @@ class Isa:
                 raise IllegalInstruction(f"{op.name}: reserved {what} code {raw[what]}")
             return None
 
+        type_, space = modifier("type", op.types), modifier("space", op.spaces)
         regs = {name: raw[name] for name in ("rd", "rs1", "rs2", "rs3")}
         if "imm32" in op.operands:
             imm = self._extract(word, "imm32")
             regs["rs2"] = regs["rs3"] = 0
         else:
             imm = raw["imm16"]
-            if op.operands.get("imm16") in {"s16", *BRANCH_KINDS} and imm >> 15:
+            signed = op.operands.get("imm16") in {"s16", *BRANCH_KINDS}
+            signed |= raw["rs2"] == self.reg_imm and type_ != "f16"
+            if signed and imm >> 15:
                 imm -= 1 << 16
-        type_, space = modifier("type", op.types), modifier("space", op.spaces)
         i = Instr(op.name, type_, space, raw["pred"], **regs, imm=imm)
         self.check(i)
         return i

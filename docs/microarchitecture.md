@@ -35,6 +35,7 @@ picture shows one of the two cores, and one of its 4 physical lanes.
   RAMs, so both can be read and written at once.
 - **A result** can be used 10 cycles after the last beat, whatever computed it. The scoreboard learns of it at x5, early
   enough for the next reader to find it in the register.
+- **A number in the place of `rs2`** (ISA-090) takes the same way into the lanes as the constant of `MOVI`.
 - **A branch**, or an instruction that writes `EXEC`, stops fetch for its warp until x1.
 - **Memory results** have no write port of their own. They wait for a cycle in which no other instruction writes, and
   after 8 cycles they stop the pipeline to get one. A store, or an `ATOM_ADD` without a destination, writes nothing

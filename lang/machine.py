@@ -46,7 +46,8 @@ class Register:
 class Operand:
     """A read of a register as `type`. A predicate can be inverted."""
 
-    reg: Register | Reg | None  # None: the predicate that is always true
+    # A number is in the instruction itself. None is the predicate that is always true.
+    reg: Register | Reg | int | None
     type: str = "bool"
     inverted: bool = False
 
@@ -136,7 +137,7 @@ def _need_masks(program: Block) -> set[int]:
 class Lowering:
     def __init__(self, program: Block):
         self.code: Code = []
-        self.constants: Code = []  # they go in front of everything
+        self.constants: list[Node] = []  # they go in front of everything
         self.registers: dict[int, Register] = {}  # by the id of a value
         self.pool: dict[tuple[str, int], Register] = {}
         self.frames: list[Frame] = []
@@ -147,7 +148,6 @@ class Lowering:
         self.guarded: set[int] = set()  # ids of comparisons that run as a part of `and` or `or`
         self.block(program)
         self.add("EXIT")
-        self.code = self.constants + self.code
 
     # Small parts --------------------------------------------------------------------------------
 

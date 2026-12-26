@@ -53,6 +53,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `docs/glossary.md` | The terms of the project, and words to avoid |
 | `docs/conventions.md` | Rules for IDs and names |
 | `docs/targets/` | Reference for each FPGA family: resources, block RAM, multipliers, sources |
+| `docs/studies/` | Reports of larger studies, as they were on their day. Nothing keeps them up to date |
 | `docs/proposals/` | Drafts for a decision, named after their `ISS`; each states its status. Those of closed issues are removed (DEC-103) |
 | `sim/isa.py`, `sim/disasm.py` | Encode, decode, disassemble |
 | `sim/asm.py`, `sim/typecheck.py` | Python DSL, text assembler, `.hex` export, static types |

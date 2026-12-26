@@ -89,7 +89,7 @@ def render(isa: Isa, block: str) -> str:
         rows = [
             [f"`{r.id}`", f"`{r.name}`", "uniform" if r.uniform else "varying", r.desc]
             for r in isa.named
-            if r.bits is None
+            if r.bits is None and r.id != isa.reg_imm
         ]
         return table(["ID", "Name", "Per lane", "Description"], rows)
     if block == "constants":

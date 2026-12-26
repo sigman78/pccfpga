@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 2.1
+Rev: 2.2
 Last changed: 2026.12.25
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -21,7 +21,7 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 - **`type` `[52:50]` (3 bits):** Operand data format or memory element format.
 - **`space` `[49:48]` (2 bits):** Sub-op: address space on memory instructions, comparison on `CMP`, condition on `BRA`, function on `PLOG`, `VOTE` and `SFU`, lane pattern on `SHFL`, rounding on `FMA` and `FTOI`, form on `PACK`.
 - **`rd`, `rs1`, `rs2`, `rs3` `[47:16]` (4 $\times$ 8 bits):** Unified register IDs (`0`–`255`), or predicate operands.
-- **`imm16` `[15:0]` (16 bits):** Signed address or branch offset, the shift `S` of `FMA`, the fraction bits `F` of `ITOF` and `FTOI`, or the constant of `PACK` and `UNPACK`.
+- **`imm16` `[15:0]` (16 bits):** Signed address or branch offset, the shift `S` of `FMA`, the fraction bits `F` of `ITOF` and `FTOI`, the constant of `PACK` and `UNPACK`, or a number in the place of `rs2` (ISA-090).
 
 **ISA-002** **32-bit immediate (`MOVI`):** Concatenates `rs2:rs3:imm16` (`[31:0]`) into a single 32-bit literal.
 
@@ -43,7 +43,9 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 | `0`–`127` | `v0`–`v127` | Vector GPR | R/W | Windowed per-thread 32-bit registers (`warp_base + id`) |
 | `128`–`191` | `s0`–`s63` | Scalar GPR | R/W | Warp-uniform 32-bit registers |
 | `192`–`207` | `sr_*` | Special | R-Only | Hardware state. `sr_zero` also accepts and discards writes |
-| `208`–`255` | `c_*` | Inline Const | R-Only | Fixed 32-bit patterns |
+| `208`–`223` | `c_*` | Inline Const | R-Only | Fixed 32-bit patterns |
+| `224` | `c_imm` | Immediate | R-Only | The number in `imm16`, only as `rs2` (ISA-090) |
+| `225`–`255` | | Reserved | | |
 
 **ISA-011** **Special registers.** IDs not listed are reserved and fault. (DEC-005)
 
@@ -85,6 +87,12 @@ IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/i
 | `222` | `c_f16_two` | `0x00004000` |
 | `223` | `c_f16_neg_one` | `0x0000BC00` |
 <!-- /gen -->
+
+**ISA-090** **A number in the place of `rs2`.** If `rs2` is `c_imm` (ID `224`), the operand is the number in `imm16`, the same in every lane. (DEC-119)
+
+- **Where:** in instructions that read `rs2` and have no other use for `imm16`: `ADD`, `SUB`, `MUL`, `MIN`, `MAX`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `SEL`, `SHFL`, `CMP`, `FMA.f16` and `PACK.h16`. Anywhere else, `c_imm` faults, also as `rs1` or `rs3`.
+- **Value:** with the types `u32` and `i32`, the 16 bits are extended with their sign, so the numbers are -32,768 to 32,767, and for `u32` the same bits. With `f16`, they are any `f16`, and the upper half is 0.
+- **`rs2` of `MOVI`** is a part of its literal (ISA-002), so there the ID has no meaning.
 
 ### 2.2 Predicates
 - **ISA-013** **Predicate operands:** `pd` is in `rd[2:0]` and must be `p1`–`p7`. Sources `ps1`, `ps2` and `ps3` are in `rs1[3:0]`, `rs2[3:0]` and `rs3[3:0]`, where bit 3 inverts the predicate. The upper bits must be 0. (DEC-001)
@@ -353,12 +361,15 @@ FMA.i32.rnd v3, v0, v1, v2, 24
 FTOI.i32.rnd v1, v0, 16
 PACK.f16.rgb8 v4, v0, v1, v2, 255
 UNPACK.unorm8 v0, v4, 1
+ADD.i32 v2, v0, -100
+FMA.f16 v0, v1, 0x4248, v3
 ```
 
 - Opcodes are upper case. Types and sub-ops are lower case.
 - An address is `rs1 + rs2 + imm16`, and the text leaves out what adds nothing: an offset of 0, `sr_zero` in `rs2`, and `sr_zero` in both. At least one part stays, so address 0 is `[0]`. `[sr_zero + v0]` keeps its `sr_zero`, because `[v0]` is another word. The assembler also accepts all three parts. (DEC-107)
 - `S` of `FMA` and `F` of `ITOF` and `FTOI` are left out if they are 0. The assembler also accepts a written 0. (DEC-107)
 - `MOVI` immediates are 8-digit hex and all others are decimal.
+- A number in the place of `rs2` stands there itself, in decimal with its sign, or as 4-digit hex with the type `f16`. The name `c_imm` never appears. The assembler accepts either base, and for `u32` and `i32` also the 32 bits that a negative number stands for, such as `0xFFFFFF00`. (DEC-119)
 - An instruction without a guard has no `@p0`. `BRA.always` is written `BRA`, and `SETEXEC.set` is written `SETEXEC`.
 - The branch offset of `SAVEXEC` and `SETEXEC` is left out if it is 0. The assembler also accepts a written 0. (DEC-068)
 
@@ -379,6 +390,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
+- **2.2** (2026.12.25): Applied DEC-119: a number in the place of `rs2`. Added ISA-090, and changed ISA-010 and ISA-080. Every program of 2.1 keeps its words and their meaning.
 - **2.1** (2026.12.25): Applied DEC-107: a shorter canonical text in ISA-080. No encoding changed.
 - **2.0** (2026.12.24): Version 2 (ISS-054). Applied DEC-094 to DEC-099. Withdrew ISA-005, ISA-062, ISA-088 and ISA-089. Changed ISA-012, ISA-020 to ISA-022, ISA-051, ISA-060, ISA-061, ISA-063, ISA-064, ISA-070, ISA-072, ISA-073, ISA-075 and ISA-086.
 - **0.11** (2026.12.23): Applied DEC-071: the opcode numbers are final. No encoding changed.

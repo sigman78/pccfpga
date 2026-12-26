@@ -53,6 +53,10 @@ EQUIVALENT = [
     ("BRA .b\n.b:\nEXIT", "BRA 0\nEXIT"),
     ("ADD.f16 v0,v1:f16,v2", "ADD.f16 v0, v1, v2"),
     ("CMP.f16.gt p1, v0, v1", "CMP.f16.lt p1, v1, v0"),
+    ("ADD.u32 v0,v1,0x10", "ADD.u32 v0, v1, 16"),
+    ("AND.u32 v0, v1, 0xFFFFFF00", "AND.u32 v0, v1, -256"),
+    ("ADD.f16 v0, v1, 0", "ADD.f16 v0, v1, 0x0000"),
+    ("CMP.i32.gt p1, -5, v0", "CMP.i32.lt p1, v0, -5"),
 ]
 
 
@@ -90,6 +94,14 @@ REJECTED = {
     "ADD.f16 v0, v1.h, v2": "not a register",
     "FMA.f16 v0, v1, v2, v3, 0": "must look like",
     "FMA.f16.rnd v0, v1, v2, v3": "illegal type f16 for rnd",
+    "ADD.u32 v0, 5, v1": "rs1 must be a register. Only rs2 can be a number",
+    "CMP.i32.gt p1, v0, 5": "rs1 must be a register. Only rs2 can be a number",
+    "ADD.i32 v0, v1, 32768": "outside -32768..32767",
+    "ADD.f16 v0, v1, -1": "outside 0..65535",
+    "ADD.i32 v0, v1, 1.5": "not a register",
+    "ADD.i32 v0, v1, c_imm": "write the number itself",
+    "FMA.i32 v0, v1, 5, v2, 1": "5 is not a register",
+    "FMA.i32 v0, v1, c_imm, v2, 1": "write the number itself",
 }
 
 
@@ -128,6 +140,19 @@ def test_dsl_matches_text():
         BRA.nz s1, .loop
         EXIT
     """)
+
+
+def test_dsl_numbers():
+    """ISA-090"""
+    k = Kernel()
+    v, s = k.vreg("i32"), k.sreg("f16")
+    k.ADD.i32(v, v, 100)
+    k.FMA.f16(s, s, 0x4248, s)
+    assert k.program().text() == "ADD.i32 v0, v0, 100\nFMA.f16 s0, s0, 0x4248, s0\n"
+    with pytest.raises(AsmError, match="rs2 cannot be a number, because imm16 has another use"):
+        k.FMA.i32(v, v, 100, v, 1)
+    with pytest.raises(AsmError, match="rs1 must be a register"):
+        k.ADD.i32(v, 100, v)
 
 
 def test_dsl_conversion():
@@ -205,7 +230,7 @@ def test_dsl_misuse():
     with pytest.raises(AttributeError):
         _ = C.c_nothing
     with pytest.raises(AsmError, match="must be a register"):
-        k.ADD.u32(v, v, 1)
+        k.ADD.u32(v, 1, v)
     k.free(v)
     with pytest.raises(AsmError, match="already free"):
         k.free(v)

@@ -201,6 +201,7 @@ class Core:
         self._races = RaceDetector()  # global memory, for the whole launch
         self._ready: deque[Warp] = deque()
         self.running: Warp | None = None  # the warp of the latest step, for fault reports
+        self.immediate = 0  # what `c_imm` reads in the latest instruction (ISA-090)
 
     def _limit(self, parameter: str, needed: int, what: str) -> None:
         """Refuse a launch that exceeds one parameter of the target (TGT-002)."""
@@ -324,6 +325,7 @@ class Core:
         return self._decoded[word]
 
     def _execute(self, warp: Warp, i: Instr) -> None:
+        self.immediate = i.imm & WORD
         scalar = self.isa.is_scalar(i)
         # A scalar or control instruction runs once. Its sources are uniform, so any lane will do.
         lanes = [0] if scalar else self._active_lanes(warp, i.pred)
@@ -609,6 +611,8 @@ class Core:
             return self.vgprs[lane][self._vgpr_index(warp, reg)]
         if reg in self.isa.sgpr:
             return warp.sgprs[reg - self.isa.sgpr.start]
+        if reg == self.isa.reg_imm:
+            return self.immediate
         named = self.isa.named_by_id[reg]
         return named.bits if named.bits is not None else self._special(warp, named.name, lane)
 

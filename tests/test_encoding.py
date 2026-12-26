@@ -2,6 +2,7 @@
 
 import copy
 import random
+from dataclasses import replace
 
 import pytest
 import yaml
@@ -30,12 +31,13 @@ def random_instr(rng, op, type_, space):
     """A random legal instruction of the given variant."""
     used = op.used_operands(space, type_)
     scalar = op.exec == "control" or (op.exec == "by_rd" and rng.random() < 0.5)
-    uniform = [*ISA.sgpr, *(r.id for r in ISA.named if r.uniform)]
+    named = [r for r in ISA.named if r.id != ISA.reg_imm]
+    uniform = [*ISA.sgpr, *(r.id for r in named if r.uniform)]
     pools = {
         "dst": [*ISA.sgpr] if scalar else [*ISA.vgpr, REG["sr_zero"]],
         "vdst": [*ISA.vgpr, REG["sr_zero"]],
         "sdst": [*ISA.sgpr],
-        "src": uniform if scalar else [*ISA.vgpr, *uniform, *(r.id for r in ISA.named)],
+        "src": uniform if scalar else [*ISA.vgpr, *uniform, *(r.id for r in named)],
         "pdst": range(1, 8),
         "psrc": range(16),
         "s16": range(-(1 << 15), 1 << 15),
@@ -50,6 +52,9 @@ def random_instr(rng, op, type_, space):
     }
     values = {name: rng.choice(pools[kind]) for name, kind in used.items()}
     imm = values.pop("imm16", values.pop("imm32", 0))
+    if ISA.takes_immediate(op.name, space, type_) and rng.random() < 0.25:  # ISA-090
+        values["rs2"] = ISA.reg_imm
+        imm = rng.getrandbits(16) - (0 if type_ == "f16" else 1 << 15)
     pred = 0 if scalar else rng.choice([p for p in range(16) if p != 8])
     return Instr(op.name, type_, space, pred, **values, imm=imm)
 
@@ -90,6 +95,10 @@ GOLDEN = [
     (0x4409_01_00_D0_00_0000, "SHFL.f16.xor v1, v0, c_one"),
     (0x6014_01_80_00_00_0002, "LD.f16.glob v1, [s0 + v0 + 2]"),
     (0x5006_03_00_80_00_0000, "CMP.i32.lt p3, v0, s0"),
+    (0x2004_02_00_E0_00_0064, "ADD.i32 v2, v0, 100"),
+    (0x3000_82_80_E0_00_FF00, "AND.u32 s2, s0, -256"),
+    (0x2C08_00_01_E0_03_4248, "FMA.f16 v0, v1, 0x4248, v3"),
+    (0x4000_07_00_E0000001, "MOVI v7, 0xe0000001"),
 ]
 
 
@@ -134,6 +143,7 @@ def test_unused_bits_fault(variant):
     used |= {"rs2", "rs3", "imm16"} if "imm32" in used else set()
     instr = random_instr(random.Random(0), *variant)
     word = ISA.encode(instr)
+    used |= {"imm16"} if instr.rs2 == ISA.reg_imm else set()
     for name in set(ISA.fields) - used:
         msb, lsb = ISA.fields[name]
         for bit in range(lsb, msb + 1):
@@ -158,6 +168,32 @@ def test_every_immediate_field():
         for imm in range(limit, 1 << 16):
             with pytest.raises(IllegalInstruction):
                 ISA.decode(word | imm)
+
+
+def test_numbers_in_the_place_of_rs2():
+    """ISA-090: every value of imm16, in every instruction that has no other use for it."""
+    for name, type_, first in (
+        ("ADD", "u32", -1 << 15),
+        ("CMP", "i32", -1 << 15),
+        ("SUB", "f16", 0),
+    ):
+        space, rd = ("lt", 1) if name == "CMP" else (None, V)
+        numbers = range(first, first + (1 << 16))
+        instrs = [Instr(name, type_, space, rd=rd, rs2=ISA.reg_imm, imm=n) for n in numbers]
+        assert [ISA.decode(ISA.encode(i)) for i in instrs] == instrs
+        for imm in (first - 1, first + (1 << 16)):
+            with pytest.raises(IllegalInstruction):
+                ISA.encode(replace(instrs[0], imm=imm))
+    found = {(op.name, t, s) for op, t, s in VARIANTS if ISA.takes_immediate(op.name, s, t)}
+    numeric = ("ADD", "SUB", "MIN", "MAX", "SEL")
+    wanted = {(name, t, None) for name in numeric for t in ("u32", "i32", "f16")}
+    wanted |= {(name, "u32", None) for name in ("MUL", "AND", "OR", "XOR", "SHL", "SHR")}
+    wanted |= {("MUL", "i32", None), ("SHR", "i32", None), ("FMA", "f16", "plain")}
+    wanted |= {("PACK", "u32", "h16"), ("PACK", "f16", "h16")}
+    for t in ("u32", "i32", "f16"):
+        wanted |= {("SHFL", t, s) for s in ("idx", "xor")}
+        wanted |= {("CMP", t, s) for s in ("eq", "ne", "lt", "le")}
+    assert found == wanted
 
 
 def test_pack_and_unpack_reserved_codes():
@@ -216,7 +252,7 @@ ILLEGAL = {
     "DEC-004 predicated scalar op": Instr("ADD", "u32", pred=1, rd=S, rs1=S, rs2=S),
     "DEC-004 predicated control op": Instr("EXIT", pred=1),
     "DEC-005 reserved special register": Instr("ADD", "u32", rs1=203),
-    "DEC-005 reserved constant": Instr("ADD", "u32", rs1=224),
+    "DEC-005 reserved constant": Instr("ADD", "u32", rs1=225),
     "DEC-005 write to read-only register": Instr("MOVI", rd=REG["sr_exec"]),
     "DEC-095 fixed-point type": Instr("MUL", "q16_16"),
     "DEC-096 pairs of f16": Instr("ADD", "f16x2"),
@@ -251,6 +287,14 @@ ILLEGAL = {
     "DEC-059 rs2 on SFU": Instr("SFU", "f16", "rcp", rs2=1),
     "DEC-060 scalar SHFL": Instr("SHFL", "u32", "idx", rd=S, rs1=S, rs2=S),
     "DEC-060 rs3 on SHFL": Instr("SHFL", "u32", "idx", rs3=1),
+    "ISA-090 number as rs1": Instr("ADD", "u32", rs1=ISA.reg_imm),
+    "ISA-090 number as rs3": Instr("FMA", "f16", "plain", rs3=ISA.reg_imm),
+    "ISA-090 number and a shift": Instr("FMA", "i32", "plain", rs2=ISA.reg_imm),
+    "ISA-090 number and an offset": Instr("LD", "b32", "glob", rs2=ISA.reg_imm),
+    "ISA-090 number and a byte": Instr("PACK", "u32", "put8", rs2=ISA.reg_imm),
+    "ISA-090 number and alpha": Instr("PACK", "u32", "rgb8", rs2=ISA.reg_imm),
+    "ISA-090 number without c_imm": Instr("ADD", "u32", imm=1),
+    "ISA-090 write to c_imm": Instr("ADD", "u32", rd=ISA.reg_imm),
     "constant memory store": Instr("ST", "b32", "const"),
     "immediate out of range": Instr("BRA", space="always", imm=1 << 15),
 }

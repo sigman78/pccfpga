@@ -265,10 +265,12 @@ module decode_unit
 
   logic [2:0] zero, defined, varying;  // {rs3, rs2, rs1}
   logic rd_ok, is_movi;
+  logic takes_number;  // rs2 is the number in imm16, which has no other use (ISA-090)
+  assign takes_number = reads[1] && instr.rs2 == C_IMM && imm_used == '0;
   assign is_movi = instr.op == OP_MOVI;
   always_comb begin
     zero = {instr.rs3 == '0, instr.rs2 == '0, instr.rs1 == '0};
-    defined = {readable(instr.rs3), readable(instr.rs2), readable(instr.rs1)};
+    defined = {readable(instr.rs3), readable(instr.rs2) || takes_number, readable(instr.rs1)};
     varying = {varies(instr.rs3), varies(instr.rs2), varies(instr.rs1)};
     if (pred_reads[0]) begin
       if (instr.op == OP_SEL) zero[2] = instr.rs3[7:4] == '0;
@@ -282,7 +284,7 @@ module decode_unit
     legal = known && rd_ok && (reads & ~defined) == '0
         && (reads | zero | {is_movi, is_movi, 1'b0}) == '1
         && !(decoded.scalar && (reads & varying) != '0)
-        && (instr.imm16 & ~imm_used) == '0
+        && (takes_number || (instr.imm16 & ~imm_used) == '0)
         && instr.pred != 4'b1000 && !(decoded.scalar && instr.pred != '0)
         && !((control || is_movi || instr.op == OP_PLOG) && instr.type_code != '0);
   end
