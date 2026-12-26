@@ -48,40 +48,32 @@ f16 web(vec2 at) {
 }
 
 pixel u32 lagoon(f16 x, f16 y) {
-    vec2 at = vec2(x, 0.0);
-    vec4 sea = vec4(0.0);
-    sea = add_wave(sea, at, y, -82.4, 1.40, PACE, 0.140, swell(0.031, 0.0));
-    at = pulled(at, sea, -82.4, 1.40, PULL);
-    sea = add_wave(sea, at, y, -38.1, 1.88, PACE, 0.120, swell(0.043, 0.37));
-    at = pulled(at, sea, -38.1, 1.88, PULL);
-    sea = add_wave(sea, at, y, -72.1, 2.51, PACE, 0.104, swell(0.023, 0.74));
-    at = pulled(at, sea, -72.1, 2.51, PULL);
-    sea = add_wave(sea, at, y, -20.2, 3.37, PACE, 0.089, 1.0);
-    at = pulled(at, sea, -20.2, 3.37, PULL);
-    sea = add_wave(sea, at, y, -56.2, 4.51, PACE, 0.077, 1.0);
-    at = pulled(at, sea, -56.2, 4.51, PULL);
-    sea = add_wave(sea, at, y, -87.4, 6.05, PACE, 0.066, 1.0);
-    at = pulled(at, sea, -87.4, 6.05, PULL);
-    sea = add_wave(sea, at, y, -21.9, 8.11, PACE, 0.057, 1.0);
-    at = pulled(at, sea, -21.9, 8.11, PULL);
-    sea = add_wave(sea, at, y, -69.0, 10.86, PACE, 0.049, 1.0);
-    sea = add_wave(sea, at, y, -102.6, 14.55, PACE, 0.042, 1.0);
+    Sea sea = { vec2(x, 0.0), vec2(0.0), 0.0 };
+    sea = add_wave(sea, y, -82.4, 1.40, PACE, 0.140, PULL, swell(0.031, 0.0));
+    sea = add_wave(sea, y, -38.1, 1.88, PACE, 0.120, PULL, swell(0.043, 0.37));
+    sea = add_wave(sea, y, -72.1, 2.51, PACE, 0.104, PULL, swell(0.023, 0.74));
+    sea = add_wave(sea, y, -20.2, 3.37, PACE, 0.089, PULL, 1.0);
+    sea = add_wave(sea, y, -56.2, 4.51, PACE, 0.077, PULL, 1.0);
+    sea = add_wave(sea, y, -87.4, 6.05, PACE, 0.066, PULL, 1.0);
+    sea = add_wave(sea, y, -21.9, 8.11, PACE, 0.057, PULL, 1.0);
+    sea = add_wave(sea, y, -69.0, 10.86, PACE, 0.049, 0.0, 1.0);
+    sea = add_wave(sea, y, -102.6, 14.55, PACE, 0.042, 0.0, 1.0);
 
     // The ground: wide hills, dunes on them that wind along, and ripples on the dunes.
-    vec2 below = vec2(x, y) - sea.xy * BEND;
+    vec2 below = vec2(x, y) - sea.slope * BEND;
     f16 hills = sin(below.x * 0.55 + below.y * 0.35 + 0.1) + sin(below.x * -0.6 + below.y * 0.9 + 0.35);
     f16 winding = sin(below.x * 0.7 - below.y * 0.4 + 0.2) * 0.22 + hills * 0.05;
     f16 across = below.x * 1.3 + below.y * 2.3 + winding;
     f16 dune = sin(across + sin(across) * 0.11);
     f16 ripple = sin(below.x * 3.1 + below.y * 8.3 + winding * 5.0 + dune * 0.25);
-    f16 depth = max(0.29 - (below.x + below.y) * 0.34 + hills * 0.16 - dune * 0.13 + sea.z * 0.5, 0.05);
+    f16 depth = max(0.29 - (below.x + below.y) * 0.34 + hills * 0.16 - dune * 0.13 + sea.height * 0.5, 0.05);
 
     f16 light = cos(across + 0.04) * 0.20 + ripple * 0.06 + 0.78 + web(below * 1.1 + vec2(0.3, 0.0)) * 0.55;
     f16 grass = clamp(dune * -1.6 - 1.0 + hills * 0.45 + ripple * 0.12, 0.0, 0.8);  // in the valleys
     vec3 ground = mix((ON_RIDGES * dune + SAND) * light, GRASS, grass);
 
-    vec3 water = IN_CRESTS * max(sea.z - MIDDLE, 0.0) + WATER;
+    vec3 water = IN_CRESTS * max(sea.height - MIDDLE, 0.0) + WATER;
     vec3 color = through_water(ground, depth, LOSS, water);
-    color = shaded(reflect_sky(color, sea.xy, 2.6, SKY, GLOW), sea.xy, 1.6);
+    color = shaded(reflect_sky(color, sea.slope, 2.6, SKY, GLOW), sea.slope, 1.6);
     return rgb8(color.r, color.g, color.b);
 }

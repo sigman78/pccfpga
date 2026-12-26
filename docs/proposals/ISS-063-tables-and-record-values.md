@@ -1,8 +1,8 @@
 # Proposal: Tables of constants, and records as values
 
 Issue: ISS-063.
-Status: the user decided the direction on 2026-12-25 (section 7). Nothing is built yet.
-It builds on the records and loops of ISS-057, which are on the branch `feat/arrays`.
+Status: the user decided the direction on 2026-12-25 (section 7). Step 1 is built (DEC-121), steps 2 and 3 are not.
+It builds on the records and loops of ISS-057.
 
 **Goal:** a program that does the same thing with many sets of constants says so once, and the constants stand in a
 table. It compiles to the same instructions as today.
@@ -16,6 +16,9 @@ table. It compiles to the same instructions as today.
 | - | Macros, or a preprocessor | **No.** Section 6 |
 
 ## 2. The problem
+This is how it was before step 1. Now each wave is one call, and `Sea` has names for its fields. The constants still stand in
+the calls, and the calls are written out by hand.
+
 `shader/storm.pcc` adds 16 waves, and `shader/lagoon.pcc` 9. Each wave has a few constants and does two things: it adds to
 the sum, and it pulls the point along for the next wave.
 
@@ -39,8 +42,8 @@ constants itself. Only the words for it are missing.
 
 ## 3. With this proposal
 ```c
-struct Wave { f16 degrees, count, slope, pull; };
-struct Sea { vec2 at, slope; f16 height; };
+struct Wave { f16 degrees; f16 count; f16 slope; f16 pull; };
+struct Sea { vec2 at; vec2 slope; f16 height; };
 
 const Wave BIG[] = {
     { -65.0, 1.65, 0.175, 0.088 },

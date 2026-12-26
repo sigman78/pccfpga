@@ -3,8 +3,13 @@
 // Each wave pulls the water below it along, so the next ones are closer together at its top. That makes
 // sharp crests and wide valleys out of plain sines. Long waves are faster than short ones, as in deep water.
 //
-// The sum is a vec4: the slope along x and y, the height, and how strongly the last wave pulls.
-// A point is a vec2 whose y is measured from the row, because the row itself is known more exactly.
+// The y of a point is measured from the row, because the row itself is known more exactly.
+
+struct Sea {
+    vec2 at;     // where the water of this pixel comes from, after the waves so far
+    vec2 slope;  // the sums of all waves so far
+    f16 height;
+};
 
 const vec2 TO_SUN = vec2(0.84, -0.54);
 
@@ -17,19 +22,17 @@ f16 row_phase(uniform q16 y, uniform q16 per_height, uniform q16 speed) {
 }
 
 // Adds a wave that runs in a direction, `count` times over the height of the image. `pace` is the speed of
-// a wave with a count of 1. `size` changes the slope and the height.
-vec4 add_wave(vec4 sea, vec2 at, uniform f16 y, f16 degrees, f16 count, f16 pace, f16 slope, f16 size) {
+// a wave with a count of 1. `strength` is how far it pulls the next waves along, and `size` changes everything.
+Sea add_wave(Sea sea, uniform f16 y, f16 degrees, f16 count, f16 pace, f16 slope, f16 strength, f16 size) {
     vec2 to = direction(degrees);
-    f16 turns = at.x * (to.x * count)
-              + (at.y * (to.y * count) + row_phase(q16(y), q16(to.y * count), q16(pace * sqrt(count))));
+    f16 turns = sea.at.x * (to.x * count)
+              + (sea.at.y * (to.y * count) + row_phase(q16(y), q16(to.y * count), q16(pace * sqrt(count))));
     f16 up = sin(turns) * 0.5 + 0.5;
     f16 pull = cos(turns) * up * size;
-    return vec4(pull * (to * slope) + sea.xy, up * up * size * (slope / count) + sea.z, pull);
-}
-
-// Where the water of a point comes from, after a wave with this direction and count.
-vec2 pulled(vec2 at, vec4 sea, f16 degrees, f16 count, f16 strength) {
-    return at - sea.w * (direction(degrees) * (strength / count));
+    sea.slope += pull * (to * slope);
+    sea.height += up * up * size * (slope / count);
+    if (strength != 0.0) sea.at -= pull * (to * (strength / count));
+    return sea;
 }
 
 // Big waves grow and fade again, each at its own speed.

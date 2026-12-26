@@ -13,7 +13,7 @@ from lang.include import read, whole
 from lang.ir import Array, Block, Graph, Machine, interpret
 from lang.shader import prelude
 from lang.source import CompileError, Position, Source
-from lang.syntax import VECTORS, Function, Module, parse
+from lang.syntax import TYPES, Function, Module, parse
 from sim.asm import Program
 from sim.memory import Limit, Memory
 
@@ -130,7 +130,7 @@ class CompiledKernel:
         values: list[Result] = []
         for n, p in enumerate(entry.parameters):
             space, *rest = p.type.split()
-            if space == "shared" or p.type in VECTORS:
+            if space == "shared" or not rest and p.type not in (*TYPES, "bool"):
                 raise CompileError(f"the host cannot pass a {p.type}", p.at)
             if rest:
                 lengths = (None,) * len(p.lengths)  # the kernel itself says what they are

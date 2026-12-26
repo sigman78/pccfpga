@@ -158,7 +158,7 @@ kernel void smooth(global u32 before[ivec2(width, height)], global u32 after[ive
 
 ### Records
 ```c
-struct Edge { i32 a, b, c; };
+struct Edge { i32 a; i32 b; i32 c; };
 
 struct Triangle {
     Edge edges[3];
@@ -174,13 +174,40 @@ kernel void draw(global Triangle triangles[count], global u32 image[], i32 count
 ```
 
 - **`struct`** names the fields of a record. It stands outside of functions, also in an included file. A field has the type
-  of an element or is a record itself, and it may be an array whose lengths are constants.
-- **A record is a place in memory and no value.** No variable or result can be one. Its fields are read and written on
+  of an element or is a record itself, and it may be an array whose lengths are constants. In a record that is only a value, it
+  may also be a vector or a `bool`.
+- **With `global` or `shared`, a record is a place in memory.** Its fields are read and written on
   their own.
 - **A parameter without `[]`** takes a single record, such as `triangles[n].edges[0]`. From the host it is an address.
 - **In memory,** the fields follow each other in their order, as in C. Each starts at a multiple of its own size, and the
   size of a record is a multiple of its largest element's. In Python, `np.dtype([...], align=True)` is the same.
 - **A path costs no more than an offset by hand.** Fields and constant indexes become a part of the instruction.
+
+### Records as values
+```c
+struct Sea { vec2 at; vec2 slope; f16 height; };
+
+Sea add_wave(Sea sea, vec2 to, f16 size) {
+    f16 turns = dot(sea.at, to);
+    sea.slope += cos(turns) * size * to;
+    sea.height += sin(turns) * size;
+    return sea;                              // the caller keeps its own, if it does not assign this
+}
+
+Sea sea = { vec2(x, y), vec2(0.0), 0.0 };    // all fields, in their order
+sea = add_wave(sea, vec2(3.0, 1.0), 0.2);
+sea.at.x += 0.5;
+```
+
+- **Without `global` or `shared`,** a record is a value. Variables, parameters, results and constants can be one.
+- **`{ a, b, c }` makes one** where something says which record it is: a variable, a parameter, a result, or a field around it. All
+  fields must be there. In `? :` it can be one side or both.
+- **A record is copied as a whole** with `=`, and chosen with `? :`. There are no operators for whole records.
+- **They cost nothing.** Each field is a value of its own, as in a vector. What nobody reads is not computed, and some
+  fields may be the same for 8 threads while others are not. `uniform` in front of a record promises it for all fields.
+- **Memory and values do not mix.** `Edge edge = edges[n]` is an error: read the fields that are needed, such as
+  `{ edges[n].a, edges[n].b, 0 }`. A record with an array or with a small field, such as `u8`, exists only in memory, and one
+  with a vector or a `bool` only as a value. The host cannot pass a record as a value.
 
 ## Types
 `u32`, `i32`, `f16`, fixed-point `q16` and `q24` with 16 and 24 bits behind the point, and `bool`. The hardware knows no fixed-point (DEC-095): the
@@ -208,7 +235,8 @@ color.r += 0.5;
 - **`+ - * /` and the functions for `f16`** work on each element. A single number goes with every element: `v * 2.0`.
 - **`ivec2`** holds two `i32`, for positions. It has `.x` and `.y`, and works with the operators and functions for `i32`:
   `clamp(p + ivec2(1, 0), 0, 63)`. There is no comparison of whole vectors.
-- **They cost nothing.** Each element is a value of its own, and those that nobody reads are not computed.
+- **They cost nothing.** Each element is a value of its own, and those that nobody reads are not computed. A loop that assigns
+  `a.x` leaves `a.y` uniform if it was.
 
 ## Control flow
 `if`, `else`, `while`, `do`, `break`, `continue` and `return` work as in C, and `for` runs over ranges and arrays. All of

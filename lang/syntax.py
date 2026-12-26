@@ -141,7 +141,15 @@ class Index:
     index: "Expression"
 
 
-Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements | Index
+@dataclass(frozen=True)
+class Braces:
+    """`{ a, b, c }`: a record from its fields, where something else says which record it is."""
+
+    at: Position
+    values: tuple["Expression", ...]
+
+
+Expression = Number | Name | Unary | Binary | Call | Choice | Truth | Elements | Index | Braces
 Lengths = tuple[Expression | None, ...]  # of an array and its rows. None is unknown
 
 
@@ -170,7 +178,7 @@ class Constant:
 
 @dataclass(frozen=True)
 class Assign:
-    """`name = value`, or `name.xy = value` with `elements`."""
+    """`name = value`, or `name.xy = value` and `name.field.x = value` with `elements`."""
 
     at: Position
     name: str
@@ -277,7 +285,7 @@ Statement |= Condition | Repeat | Each | Element | Jump
 
 @dataclass(frozen=True)
 class Field:
-    """`q24 name;` or `Edge name[3];` of a record. `type` is an element or the name of a record."""
+    """`q24 name;` or `Edge name[3];` of a record. `type` can also be the name of a record."""
 
     at: Position
     type: str
@@ -404,7 +412,7 @@ class Parser:
         """Also `global u8 a[]`, `shared u32 a[ROWS, COLUMNS]`, and `global Edge edge`."""
         uniform = bool(self.accept("uniform"))
         if not (space := self.accept(*SPACES)):
-            kind, name = self.type(), self.name("a name")
+            kind, name = self.type(records=True), self.name("a name")
             return Variable(name.at, uniform, kind, name.text)
         element = self.element()
         if self.next.text == "*":
@@ -461,10 +469,17 @@ class Parser:
             return token.text
         return self.name("the type of an element").text
 
-    def type(self) -> str:
+    def type(self, records: bool = False) -> str:
         if token := self.accept(*TYPES, "bool", *VECTORS):
             return token.text
+        if records and self.names_a_record():
+            return self.advance().text
         raise self.error("a type")
+
+    def names_a_record(self) -> bool:
+        """Two names in a row are a type and what has it, such as `Sea sea`."""
+        two = self.tokens[self.index : self.index + 2]
+        return all(t.kind == "name" and t.text not in KEYWORDS for t in two)
 
     # Declarations -------------------------------------------------------------------------------
 
@@ -492,7 +507,8 @@ class Parser:
         name, fields = self.name("the name of a record"), []
         self.expect("{")
         while not self.accept("}"):
-            kind = self.element()
+            token = self.accept("bool", *VECTORS)
+            kind = token.text if token else self.element()
             while True:
                 field = self.name("the name of a field")
                 lengths = self.lengths() if self.next.text == "[" else ((), False)
@@ -505,7 +521,8 @@ class Parser:
 
     def constant(self) -> Constant:
         """What follows `const`. Without a type, it has that of its value."""
-        kind = self.type() if self.next.text in (*TYPES, "bool", *VECTORS) else None
+        typed = self.next.text in (*TYPES, "bool", *VECTORS) or self.names_a_record()
+        kind = self.type(records=True) if typed else None
         name = self.name("a name")
         self.expect("=")
         return Constant(name.at, kind, name.text, self.expression())
@@ -517,7 +534,7 @@ class Parser:
             self.expect(",")
             size = width, self.expression()
             self.expect(")")
-        kind = "void" if self.accept("void") else self.type()
+        kind = "void" if self.accept("void") else self.type(records=True)
         name = self.name("the name of a function")
         self.expect("(")
         parameters = []
@@ -557,14 +574,11 @@ class Parser:
 
     def simple(self) -> Statement:
         """A declaration or an assignment."""
-        if self.next.text not in ("uniform", "bool", *TYPES, *VECTORS):
-            known = self.next.text in KEYWORDS
-            if not known and self.next.kind == self.tokens[self.index + 1].kind == "name":
-                message = f"`{self.next.text}` is no type of a variable; a record stays in memory"
-                raise CompileError(message, self.next.at)
+        known = self.next.text in ("uniform", "bool", *TYPES, *VECTORS)
+        if not known and not self.names_a_record():
             return self.assignment()
         uniform = bool(self.accept("uniform"))
-        kind, name = self.type(), self.name("a name")
+        kind, name = self.type(records=True), self.name("a name")
         value = self.expression() if self.accept("=") else None
         return Variable(name.at, uniform, kind, name.text, value)
 
@@ -629,7 +643,10 @@ class Parser:
     def assignment(self) -> Assign | Store:
         name = self.name("a statement")
         old = self.places(Name(name.at, name.text))
-        elements = old if isinstance(old, Elements) and isinstance(old.value, Name) else None
+        root = old
+        while isinstance(root, Elements):
+            root = root.value
+        elements = old if isinstance(old, Elements) and isinstance(root, Name) else None
         if not isinstance(old, Name) and not elements:
             if step := self.accept("++", "--"):
                 return Store(name.at, old, step.text[0], _one(step.at))
@@ -697,6 +714,13 @@ class Parser:
             inner = self.expression()
             self.expect(")")
             return inner
+        if self.accept("{"):
+            values = []
+            while not self.accept("}"):  # a comma may follow the last value
+                values.append(self.expression())
+                if self.next.text != "}":
+                    self.expect(",")
+            return Braces(token.at, tuple(values))
         if token.kind == "number":
             self.advance()
             digits, _, suffix = token.text.partition("_")

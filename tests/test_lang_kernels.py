@@ -999,7 +999,8 @@ RECORDS = """
         u16 kind;
         q16 place;
         Pair pairs[COUNT];
-        f16 small, table[2, COUNT];
+        f16 small;
+        f16 table[2, COUNT];
         i8 last;
     };"""
 PAIR = np.dtype([("a", "u1"), ("b", "<i2")], align=True)
@@ -1120,7 +1121,9 @@ def test_fields_far_from_the_start():
 
 def test_records_cost_the_same_as_by_hand():
     def names(body: str, parameters: str) -> list[str]:
-        before = "struct Edge { i32 a, b; }; struct Shape { Edge edges[3]; u32 color, kind; };"
+        before = (
+            "struct Edge { i32 a; i32 b; }; struct Shape { Edge edges[3]; u32 color; u32 kind; };"
+        )
         parameters = f"global u32 out[], {parameters}"
         k = kernel(f"{INDEX} {body}", parameters, before)
         return sorted(i.name for i in k.program().instrs)
@@ -1136,7 +1139,7 @@ def test_records_cost_the_same_as_by_hand():
     [
         ("a[0].size = 1;", "a `Item` has no field `size`, but: kind, place, pairs"),
         ("a[0] = 1;", "this is a whole record; take a field of it, such as .kind"),
-        ("u32 b = a[0];", "a record is no value; take a field, such as .kind"),
+        ("u32 b = a[0];", "a record in memory is no value; take a field, such as .kind"),
         ("a[0].pairs = 1;", "this is a whole row; take an element"),
         ("a.kind = 1;", "an array cannot be changed, only its elements"),
         ("u32 b = a.kind;", "an array has no `.kind`; take an element, such as [0]"),
@@ -1146,7 +1149,10 @@ def test_records_cost_the_same_as_by_hand():
         ("a[0].pairs[3].a = 1;", "the index 3 is too large: the length is 3"),
         ("a[0].pairs.length = 1;", "the length of an array cannot be changed"),
         ("atomic_add(a[0].kind, 1);", "needs u32 or i32 elements, not u16"),
-        ("Item b = a[0];", "`Item` is no type of a variable; a record stays in memory"),
+        (
+            "Item b = a[0];",
+            "a `Item` stays in memory, because it has `kind`, and a u16 is no value",
+        ),
         ("shared Thing b[4];", "unknown type `Thing`"),
         ("take(a[0]);", "`pair` must be global Pair but is global Item"),
         ("take(a[0].pairs);", "`pair` must be global Pair but is global Pair []"),
@@ -1169,10 +1175,10 @@ def test_mistakes_with_records(body, message):
         ("struct A { A a; };", "a `A` cannot be a part of itself"),
         ("struct A { B b[2]; }; struct B { A a; };", "cannot be a part of itself"),
         ("struct A { };", "`A` has no fields"),
-        ("struct A { u32 a, a; };", "there already is a field `a`"),
+        ("struct A { u32 a; u32 a; };", "there already is a field `a`"),
         ("struct A { u32 a; }; struct A { u32 b; };", "there already is a record `A`"),
         ("struct A { Thing a; };", "unknown type `Thing`"),
-        ("struct A { vec2 a; };", "the type of an element"),
+        ("struct A { uniform u32 a; };", "the type of an element"),
         ("struct A { u32 a[]; };", "the size must be a constant integer"),
         ("struct A { u32 a[column]; };", "is not constant"),
         ("struct A { u32 a[0]; };", "a length must be an integer above 0"),

@@ -4,7 +4,8 @@ Every call is inlined. A variable is only a name for its present value, so a sta
 one creates no instruction. Where paths meet with different values, a PHI joins them.
 """
 
-from collections.abc import Callable
+import itertools
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import partial
@@ -68,7 +69,8 @@ class Local:
     type: str
     uniform: bool
     value: Value | None = None
-    parts: tuple["Local", ...] = ()  # one for each element of a vector, which has no value itself
+    # One for each element of a vector or field of a record, which have no value themselves
+    parts: tuple["Local", ...] = ()
     constant: bool = False  # its value may also be a Fraction or a whole vector
     fixed: str = ""  # why nothing can be assigned to the name of a loop
 
@@ -81,8 +83,16 @@ class Local:
 
     @property
     def single(self) -> tuple["Local", ...]:
-        """The variables that have a value."""
-        return self.parts or (self,)
+        """The variables that have a value, also those inside of a record in a record."""
+        return tuple(v for part in self.parts for v in part.single) if self.parts else (self,)
+
+    @property
+    def whole(self) -> "Result | None":
+        """The present value of all parts together."""
+        if not self.parts:
+            return self.value
+        values = tuple(part.whole for part in self.parts)
+        return Vector(values) if self.type in VECTORS else Fields(self.type, values)
 
 
 @dataclass(frozen=True)
@@ -149,6 +159,14 @@ class Vector:
 
 
 @dataclass(frozen=True)
+class Fields:
+    """A record as a value, with its fields in their order. It exists only here, as a vector."""
+
+    type: str
+    values: tuple["Value | Vector | Fields", ...]
+
+
+@dataclass(frozen=True)
 class Buffer:
     """An array in memory. `base` is the address of its first element, plus `offset`.
 
@@ -174,7 +192,7 @@ class Buffer:
 
 @dataclass(frozen=True)
 class Record:
-    """Where the fields of a `struct` are, in bytes, and what they hold."""
+    """Where the fields of a `struct` in memory are, in bytes, and what they hold."""
 
     # The offset, the element, the lengths, and whether it is an image
     fields: dict[str, tuple[int, str, tuple[Fraction, ...], bool]]
@@ -183,7 +201,7 @@ class Record:
 
 
 Exact = Fraction | Either  # what adapts to the type that is needed
-Result = Value | Vector | Exact | Buffer
+Result = Value | Vector | Fields | Exact | Buffer
 
 
 class Checker:
@@ -212,8 +230,9 @@ class Checker:
                 raise self.error(f"there already is a `{constant.name}`", constant.at)
             self.source_constants[constant.name] = constant
         self.structs: dict[str, syntax.Struct] = {}
-        self.records: dict[str, Record] = {}  # those that were needed so far
-        self.placing: list[str] = []  # records whose fields are being placed
+        self.records: dict[str, Record] = {}  # those that were needed in memory so far
+        self.fields: dict[str, dict[str, str]] = {}  # the types in those needed as a value so far
+        self.placing: list[str] = []  # records whose fields are being looked at
         for struct in module.structs:
             if struct.name in self.structs:
                 raise self.error(f"there already is a record `{struct.name}`", struct.at)
@@ -260,12 +279,14 @@ class Checker:
             raise self.error(f"the constant `{node.name}` needs its own value", node.at)
         self.finding.append(node.name)
         old = self.into(Block())
-        value = self.expression(node.value)
+        if node.type:
+            self.variable(node.name, node.type, True, node.at)  # the type must exist
+        value = self.expression(node.value, node.type or "")
         if node.type:
             value = self.typed(value, node.type, node.value.at, f"`{node.name}`")
         self.into(old)
         self.finding.pop()
-        for part in getattr(value, "values", (value,)):
+        for part in leaves(value):
             if not isinstance(part, Fraction) and not (
                 isinstance(part, Value) and part.op == "CONST"
             ):
@@ -282,6 +303,17 @@ class Checker:
 
     def typed(self, value: Result, type_: str, at: Position, what: str = "this") -> Value:
         """`value` where `type_` is needed. Only constants without a type adapt."""
+        if type_ in self.structs or isinstance(value, Fields):
+            if isinstance(value, Exact) or value.type != type_:
+                kind = "a number" if isinstance(value, Exact) else value.type
+                if type_ in self.structs:
+                    hint = f"make one with {{ {', '.join(self.fields_of(type_, at))} }}"
+                elif in_memory(type_):
+                    hint = "only a parameter or a shared array can be used here"
+                else:
+                    hint = self.take_a_field(value)
+                raise self.error(f"{what} must be {type_} but is {kind}; {hint}", at)
+            return value
         if type_ in VECTORS and (isinstance(value, Exact) or value.type != type_):
             kind = "a number" if isinstance(value, Exact) else value.type
             raise self.error(f"{what} must be {type_} but is {kind}; write {type_}(...)", at)
@@ -336,17 +368,20 @@ class Checker:
 
     # Expressions --------------------------------------------------------------------------------
 
-    def expression(self, node: syntax.Expression) -> Result:
-        """A value. Only a parameter and `[]` take a whole array."""
-        value = self.anything(node)
+    def expression(self, node: syntax.Expression, type_: str = "") -> Result:
+        """A value. Only a parameter and `[]` take a whole array.
+
+        `type_` is what the place around it needs, if that is known. Only `{ }` looks at it.
+        """
+        value = self.anything(node, type_)
         if value is None:
             raise self.error(f"`{node.name}` gives no value", node.at)
         if isinstance(value, Buffer):
-            what = "an array" if value.lengths else "a record"
+            what = "an array" if value.lengths else "a record in memory"
             raise self.error(f"{what} is no value; {self.part_of(value)}", node.at)
         return value
 
-    def anything(self, node: syntax.Expression) -> Result | None:
+    def anything(self, node: syntax.Expression, type_: str = "") -> Result | None:
         match node:
             case Number():
                 if node.type is None:
@@ -363,7 +398,9 @@ class Checker:
             case Call():
                 return self.call(node)
             case syntax.Choice():
-                return self.choice(node)
+                return self.choice(node, type_)
+            case syntax.Braces():
+                return self.braces(node, type_)
             case syntax.Elements():
                 return self.elements(node)
             case syntax.Index():
@@ -376,9 +413,26 @@ class Checker:
         self.graph.at = node.at
         return value
 
-    def choice(self, node: syntax.Choice) -> Result:
+    def braces(self, node: syntax.Braces, type_: str) -> Fields:
+        """`{ a, b, c }`: a record with these fields, in their order."""
+        if type_ not in self.structs:
+            message = "nothing here says which record `{ }` makes; put it in a variable first"
+            if type_:
+                message = f"`{{ }}` makes a record, but this must be {type_}"
+            raise self.error(message, node.at)
+        fields = self.fields_of(type_, node.at)
+        if len(node.values) != len(fields):
+            counts = f"{len(fields)} fields, not {len(node.values)}"
+            raise self.error(f"a `{type_}` has {counts}: {', '.join(fields)}", node.at)
+        values = [
+            self.typed(self.expression(value, wanted), wanted, value.at, f"`{name}`")
+            for value, (name, wanted) in zip(node.values, fields.items(), strict=True)
+        ]
+        return Fields(type_, tuple(values))
+
+    def choice(self, node: syntax.Choice, type_: str = "") -> Result:
         condition = self.condition(node.condition)
-        (first, a), (second, b) = self.side(node.first), self.side(node.second)
+        (first, a), (second, b) = self.side(node.first, type_), self.side(node.second, type_)
         self.graph.at = node.at
         if self.uses_memory(first, second):
             return self.branch(condition, (first, a), (second, b), node.at)
@@ -388,16 +442,14 @@ class Checker:
                 return a if condition.imm else b
             return Either(condition, a, b)
         a, b = self.pair("?", a, b, node.at)
-        if isinstance(a, Vector):
-            pairs = zip(a.values, b.values, strict=True)
-            return Vector(tuple(self.select(condition, *both) for both in pairs))
-        return self.select(condition, a, b)
+        pairs = zip(leaves(a), leaves(b), strict=True)
+        return rebuilt(a, iter([self.select(condition, *both) for both in pairs]))
 
-    def side(self, node: syntax.Expression) -> tuple[Block, Result]:
+    def side(self, node: syntax.Expression, type_: str = "") -> tuple[Block, Result]:
         """A value that may not be needed, and what computes it, for `? :`, `&&` and `||`."""
         block = Block()
         old = self.into(block)
-        value = self.expression(node)
+        value = self.expression(node, type_)
         self.into(old)
         return block, value
 
@@ -423,34 +475,90 @@ class Checker:
         a, b = self.pair("?", sides[0][1], sides[1][1], at)
         item = self.graph.add(If(condition, first[0], second[0]))
         ends = [block.items for block, _ in sides]
-        pairs = list(zip(getattr(a, "values", (a,)), getattr(b, "values", (b,)), strict=True))
+        pairs = list(zip(leaves(a), leaves(b), strict=True))
         phis = tuple(self.graph.phi(x.type, item) for x, _ in pairs)
         for n, end in enumerate(ends):
             end.append(Set([(phi, both[n]) for phi, both in zip(phis, pairs, strict=True)]))
-        return Vector(phis) if isinstance(a, Vector) else phis[0]
+        return rebuilt(a, iter(phis))
 
     # Records ------------------------------------------------------------------------------------
+
+    def struct(self, name: str, at: Position) -> tuple[syntax.Field, ...]:
+        """The fields of a record as they are written. The caller looks at their types."""
+        if name not in self.structs:
+            raise self.error(f"unknown type `{name}`", at)
+        if name in self.placing:
+            raise self.error(f"a `{name}` cannot be a part of itself", at)
+        fields = self.structs[name].fields
+        if not fields:
+            raise self.error(f"`{name}` has no fields", self.structs[name].at)
+        for n, field in enumerate(fields):
+            if any(field.name == other.name for other in fields[:n]):
+                raise self.error(f"there already is a field `{field.name}`", field.at)
+        return fields
+
+    def known_types(self, fields: tuple[syntax.Field, ...]) -> None:
+        """An unknown type is the first thing to say about a record."""
+        for field in fields:
+            if field.type not in (*ELEMENTS, "bool", *VECTORS, *self.structs):
+                raise self.error(f"unknown type `{field.type}`", field.at)
+
+    def fields_of(self, name: str, at: Position) -> dict[str, str]:
+        """The fields of a record that is a value, with their types."""
+        if name in self.fields:
+            return self.fields[name]
+        fields = self.struct(name, at)
+        self.placing.append(name)
+        for field in fields:
+            if field.lengths or field.type in syntax.SMALL:
+                what = f"the array `{field.name}`"
+                if not field.lengths:
+                    what = f"`{field.name}`, and a {field.type} is no value"
+                raise self.error(f"a `{name}` stays in memory, because it has {what}", at)
+            if field.type not in (*syntax.TYPES, "bool", *VECTORS):
+                self.fields_of(field.type, field.at)
+        self.placing.pop()
+        self.fields[name] = {field.name: field.type for field in fields}
+        return self.fields[name]
+
+    def variable(self, name: str, type_: str, uniform: bool, at: Position) -> Local:
+        """A variable without a value. That of a record has one for each field."""
+        if in_memory(type_) or type_ in (*syntax.TYPES, "bool", *VECTORS, "void"):
+            return Local.new(name, type_, uniform)
+        fields = self.fields_of(type_, at).items()
+        parts = tuple(self.variable(f"{name}.{f}", kind, uniform, at) for f, kind in fields)
+        return Local(name, type_, uniform, parts=parts)
+
+    def field_number(self, type_: str, node: syntax.Elements) -> int:
+        fields = list(self.fields_of(type_, node.at))
+        if node.name not in fields:
+            raise self.no_field(type_, node, fields)
+        return fields.index(node.name)
+
+    def no_field(self, type_: str, node: syntax.Elements, fields: list[str]) -> CompileError:
+        known = ", ".join(fields)
+        return self.error(f"a `{type_}` has no field `{node.name}`, but: {known}", node.at)
+
+    def take_a_field(self, value: Fields) -> str:
+        return f"take a field, such as .{next(iter(self.fields[value.type]))}"
 
     def record(self, name: str, at: Position) -> Record:
         """The places of the fields. Each is at a multiple of its own size, as in C."""
         if name in self.records:
             return self.records[name]
-        if name not in self.structs:
-            raise self.error(f"unknown type `{name}`", at)
-        if name in self.placing:
-            raise self.error(f"a `{name}` cannot be a part of itself", at)
+        written = self.struct(name, at)
         self.placing.append(name)
         fields, end, most = {}, 0, 1
-        for field in self.structs[name].fields:
-            if field.name in fields:
-                raise self.error(f"there already is a field `{field.name}`", field.at)
+        for field in written:
+            if field.type in ("bool", *VECTORS):
+                self.known_types(written)
+                what = f"`{field.name}`, and a {field.type} has no place there"
+                raise self.error(f"a `{name}` cannot be in memory, because it has {what}", at)
             size, align = self.size(field.type, field.at)
             lengths = tuple(self.constant_length(n, field.at) for n in field.lengths)
             offset = -(-end // align) * align
             fields[field.name] = offset, field.type, lengths, field.image
             end, most = offset + size * int(prod(lengths)), max(most, align)
-        if not fields:
-            raise self.error(f"`{name}` has no fields", self.structs[name].at)
         self.placing.pop()
         self.records[name] = Record(fields, -(-end // most) * most, most)
         return self.records[name]
@@ -475,9 +583,7 @@ class Checker:
     def field(self, record: Buffer, node: syntax.Elements) -> Buffer:
         fields = self.record(record.element, node.at).fields
         if node.name not in fields:
-            known = ", ".join(fields)
-            message = f"a `{record.element}` has no field `{node.name}`, but: {known}"
-            raise self.error(message, node.at)
+            raise self.no_field(record.element, node, list(fields))
         offset, element, lengths, image = fields[node.name]
         size, _ = self.size(record.element, node.at)
         outer = record.outer
@@ -730,11 +836,8 @@ class Checker:
             if self.finding and not local.constant:
                 message = f"`{self.finding[-1]}` is constant, but `{node.name}` is a variable"
                 raise self.error(message, node.at)
-            if any(part.value is None for part in local.single):
-                raise self.error(f"`{node.name}` has no value yet on some way here", node.at)
-            if local.parts:
-                return Vector(tuple(part.value for part in local.parts))
-            return local.value
+            self.need_value(local, node.at, node.name if local.type in VECTORS else "")
+            return local.whole
         if node.name in self.source_constants:
             return self.source_constant(node.name)
         if node.name in self.built_in:
@@ -743,17 +846,18 @@ class Checker:
 
     def elements(self, node: syntax.Elements) -> Result:
         """Of a vector. Also a field of a record, or the length of an array."""
-        local = self.find(node.value.name) if isinstance(node.value, Name) else None
-        if local and local.parts and not self.finding:  # the other elements may have no value yet
-            self.count_elements(node, local.type)
-            values = [local.parts[n].value for n in node.which]
-            if None in values:
-                name = local.parts[node.which[values.index(None)]].name
-                raise self.error(f"`{name}` has no value yet on some way here", node.at)
+        local = None if self.finding else self.part(node.value)
+        if local and local.parts:  # the other parts may have no value yet
+            parts = self.parts(local, node)
+            for part in parts:
+                self.need_value(part, node.at)
+            values = [part.whole for part in parts]
         else:
             whole = self.anything(node.value)
             if isinstance(whole, Buffer) and not whole.lengths:
                 return self.value_at(self.field(whole, node), node.at)
+            if isinstance(whole, Fields):
+                return whole.values[self.field_number(whole.type, node)]
             if node.name == "length":
                 if isinstance(whole, Buffer):
                     return self.length(whole, node.at)
@@ -769,6 +873,28 @@ class Checker:
         if len(values) > 2 and values[0].type == "i32":
             raise self.error(f"an {POSITION} has only 2 elements", node.at)
         return values[0] if len(values) == 1 else Vector(tuple(values))
+
+    def need_value(self, local: Local, at: Position, name: str = "") -> None:
+        for part in local.single:
+            if part.value is None:
+                raise self.error(f"`{name or part.name}` has no value yet on some way here", at)
+
+    def part(self, node: syntax.Expression) -> Local | None:
+        """The variable that an expression names, or the one part of it."""
+        if isinstance(node, Name):
+            return self.find(node.name)
+        if isinstance(node, syntax.Elements):
+            local = self.part(node.value)
+            if local and local.parts and len(parts := self.parts(local, node)) == 1:
+                return parts[0]
+        return None
+
+    def parts(self, local: Local, node: syntax.Elements) -> list[Local]:
+        """What `node` names in a vector or a record."""
+        if local.type not in VECTORS:
+            return [local.parts[self.field_number(local.type, node)]]
+        self.count_elements(node, local.type)
+        return [local.parts[n] for n in node.which]
 
     def count_elements(self, node: syntax.Elements, type_: str) -> None:
         if not node.which:
@@ -791,8 +917,8 @@ class Checker:
             )
         value = self.expression(inner)
         self.graph.at = node.at
-        if isinstance(value, Value) and value.type == "bool":
-            raise self.error(f"`{node.op}` needs a number, not bool", node.at)
+        if isinstance(value, Fields) or isinstance(value, Value) and value.type == "bool":
+            raise self.error(f"`{node.op}` needs a number, not {value.type}", node.at)
         if node.op == "+":
             return value
         if node.op == "~":
@@ -832,8 +958,8 @@ class Checker:
     def combine(self, node: Binary, left: Result, right: Result) -> Result:
         op, at = node.op, node.at
         for side in (left, right):
-            if isinstance(side, Value) and side.type == "bool":
-                raise self.error(f"`{op}` needs numbers, not bool", at)
+            if isinstance(side, Fields) or isinstance(side, Value) and side.type == "bool":
+                raise self.error(f"`{op}` needs numbers, not {side.type}", at)
         if isinstance(left, Vector) or isinstance(right, Vector):
             kind = (left if isinstance(left, Vector) else right).type
             if op not in "+-*/" and kind != POSITION:
@@ -884,6 +1010,8 @@ class Checker:
         a, b = self.pair(op, a, b, at)
         if isinstance(a, Vector):
             raise self.error(f"`{op}` needs numbers, not {a.type}; compare the elements", at)
+        if isinstance(a, Fields):
+            raise self.error(f"`{op}` needs numbers, not {a.type}; compare the fields", at)
         if a.type != "bool":
             return self.graph.compare(form, a, b)
         if form not in ("eq", "ne"):
@@ -1019,7 +1147,7 @@ class Checker:
         function = self.functions[node.name]
         self.count(node, len(function.parameters))
         values = [
-            self.anything(a) if in_memory(p.type) else self.expression(a)
+            self.anything(a) if in_memory(p.type) else self.expression(a, p.type)
             for a, p in zip(node.arguments, function.parameters, strict=True)
         ]
         self.calls.append(node.at)
@@ -1053,6 +1181,9 @@ class Checker:
             if isinstance(value, Value) and value.type == "bool":
                 message = f"`{node.name}` needs a number, not bool; write a ? 1 : 0"
                 raise self.error(message, argument.at)
+            if isinstance(value, Fields):
+                message = f"`{node.name}` needs a number, not {value.type}"
+                raise self.error(f"{message}; {self.take_a_field(value)}", argument.at)
         return values
 
     def count(self, node: Call, count: int) -> None:
@@ -1064,7 +1195,7 @@ class Checker:
 
     def inline(
         self, function: Function, values: list[Result], at: list[Position]
-    ) -> Value | Vector:
+    ) -> Value | Vector | Fields | None:
         if function.name in self.stack or len(self.stack) > MAX_DEPTH:
             raise self.error(f"`{function.name}` calls itself, but there is no stack", function.at)
         self.used.add(function.name)
@@ -1074,10 +1205,10 @@ class Checker:
                 raise self.error(f"there already is a `{p.name}`", p.at)
             if in_memory(p.type):
                 self.size(p.type.split()[1], p.at)  # a record must exist
+            names[p.name] = self.variable(p.name, p.type, p.uniform, p.at)
             value = self.typed(value, p.type, place, f"`{p.name}`")
-            names[p.name] = Local.new(p.name, p.type, p.uniform)
             self.change(names[p.name], value, place)
-        result = Local.new("result", function.type, False)
+        result = self.variable("result", function.type, False, function.at)
         outer, self.names = self.names, [{"return": result}, names]  # no name is a keyword
         breaks, self.breaks = self.breaks, []
         self.stack.append(function.name)
@@ -1097,12 +1228,10 @@ class Checker:
             return None
         if any(part.value is None for part in result.single):
             raise self.error(f"`{function.name}` never ends", function.at)
-        if result.parts:
-            return Vector(tuple(part.value for part in result.parts))
-        return result.value
+        return result.whole
 
-    def change(self, local: Local, value: Value | Vector, at: Position) -> None:
-        if isinstance(value, Vector):
+    def change(self, local: Local, value: Value | Vector | Fields, at: Position) -> None:
+        if isinstance(value, Vector | Fields):
             for part, element in zip(local.parts, value.values, strict=True):
                 self.change(part, element, at)
             return
@@ -1205,7 +1334,7 @@ class Checker:
                 if node.value is None:
                     self.leave(scope, "return")
                     return
-                value = self.expression(node.value)
+                value = self.expression(node.value, result.type)
                 self.graph.at = node.at
                 value = self.typed(value, result.type, node.value.at, "the result")
                 self.change(result, value, node.at)
@@ -1484,18 +1613,16 @@ class Checker:
             self.leave_unless(node.condition, around)
         start, end, loop = self.graph.add(Set()), Set(), Loop(Block())
         phis: list[tuple[Local, Value]] = []
-        for name in sorted(changed_names(node)):
-            found = self.find(name)
-            for local in found.single if found else ():
-                if local.value is None or in_memory(local.type):
-                    continue
-                phi = self.graph.phi(local.type)
-                start.moves.append((phi, local.value))
-                phis.append((local, phi))
-                if local.uniform:
-                    message = f"`{local.name}` is uniform, but it changes differently in this loop"
-                    self.promises.append(Promise(phi, self.error(message, node.at)))
-                local.value = phi
+        for local in self.changed(node):
+            if local.value is None or in_memory(local.type):
+                continue
+            phi = self.graph.phi(local.type)
+            start.moves.append((phi, local.value))
+            phis.append((local, phi))
+            if local.uniform:
+                message = f"`{local.name}` is uniform, but it changes differently in this loop"
+                self.promises.append(Promise(phi, self.error(message, node.at)))
+            local.value = phi
         self.graph.add(loop)
         old = self.into(loop.body)
         self.loops += 1
@@ -1520,6 +1647,23 @@ class Checker:
         self.graph.at = node.at
         self.close(around)
 
+    def changed(self, node: syntax.Repeat) -> list[Local]:
+        """What a loop assigns to. The other parts of a vector or a record stay as they are."""
+        found: list[Local] = []
+        for assign in sorted(assignments(node), key=lambda a: a.name):
+            local = self.find(assign.name)
+            if local is None:
+                continue
+            parts = [local]
+            if assign.elements and local.parts:
+                try:
+                    outer = self.part(assign.elements.value)
+                    parts = self.parts(outer, assign.elements) if outer and outer.parts else []
+                except CompileError:  # another variable in the loop has this name, or a mistake
+                    continue
+            found += [v for part in parts for v in part.single]
+        return list(dict.fromkeys(found))
+
     def leave_unless(self, node: syntax.Expression, scope: Open) -> None:
         condition = self.condition(node)
         if condition.op == "CONST":
@@ -1539,10 +1683,10 @@ class Checker:
     def declare(self, node: syntax.Variable) -> None:
         if node.name in self.names[-1]:
             raise self.error(f"there already is a `{node.name}`", node.at)
-        local = Local.new(node.name, node.type, node.uniform)
+        local = self.variable(node.name, node.type, node.uniform, node.at)
         if node.value is not None:
-            at = node.value.at
-            value = self.typed(self.expression(node.value), node.type, at, f"`{node.name}`")
+            at, value = node.value.at, self.expression(node.value, node.type)
+            value = self.typed(value, node.type, at, f"`{node.name}`")
             self.change(local, value, at)
         self.names[-1][node.name] = local
 
@@ -1564,22 +1708,26 @@ class Checker:
             parts = "elements" if local.value.lengths else "fields"
             raise self.error(f"{what} cannot be changed, only its {parts}", node.at)
         at = node.value.at
-        value = self.expression(node.value)
         if not node.elements:
+            value = self.expression(node.value, local.type)
             self.change(local, self.typed(value, local.type, at, f"`{node.name}`"), at)
             return
+        local = self.part(node.elements.value)
+        if local is None:
+            raise self.error("only an element or a field can be changed here", node.elements.at)
         if not local.parts:
             raise self.error("only a vector has elements", node.at)
-        self.count_elements(node.elements, local.type)
-        which = node.elements.which
-        if len(set(which)) < len(which):
+        parts = self.parts(local, node.elements)
+        if len({id(part) for part in parts}) < len(parts):
             raise self.error("an element can only be changed once", node.elements.at)
-        parts = [local.parts[n] for n in which]
         type_ = parts[0].type
         if len(parts) > 1:
             type_ = POSITION if type_ == "i32" else f"vec{len(parts)}"
-        value = self.typed(value, type_, at, "this")
-        for part, element in zip(parts, getattr(value, "values", (value,)), strict=True):
+        value = self.typed(self.expression(node.value, type_), type_, at, "this")
+        if len(parts) == 1:
+            self.change(parts[0], value, at)
+            return
+        for part, element in zip(parts, value.values, strict=True):
             self.change(part, element, at)
 
     # Built-in functions -------------------------------------------------------------------------
@@ -1650,32 +1798,58 @@ class Checker:
                 self.source_constant(constant.name)
         for struct in self.structs.values():
             if struct.at.source in sources:
-                self.record(struct.name, struct.at)
+                self.possible(struct)
         for function in self.functions.values():
             own = function.at.source in sources
             if own and function.name not in self.used and not function.role:
-                values = []
-                for n, p in enumerate(function.parameters):
+                values, number = [], itertools.count()
+                for p in function.parameters:
                     if in_memory(p.type):
                         space, element, *_ = p.type.split()
-                        base = self.graph.argument(4 * n, "u32", False)
-                        some = self.graph.argument(4 * n + 1, "i32", False)  # for `.length`
+                        base = self.graph.argument(next(number), "u32", False)
+                        some = self.graph.argument(next(number), "i32", False)  # for `.length`
                         lengths = [None if length else some for length in p.lengths]
                         array = Buffer(space, element, base, lengths=tuple(lengths), image=p.image)
                         values.append(array)
                         continue
-                    parts = [
-                        self.graph.argument(4 * n + k, part.type, not p.uniform)
-                        for k, part in enumerate(Local.new(p.name, p.type, p.uniform).single)
-                    ]
-                    values.append(Vector(tuple(parts)) if p.type in VECTORS else parts[0])
+                    some_value = self.variable(p.name, p.type, p.uniform, p.at)
+                    for part in some_value.single:
+                        part.value = self.graph.argument(next(number), part.type, not p.uniform)
+                    values.append(some_value.whole)
                 places = [p.at for p in function.parameters]
                 self.apart(partial(self.inline, function, values, places))
 
+    def possible(self, struct: syntax.Struct) -> None:
+        """A record must be possible in memory or as a value."""
+        try:
+            self.record(struct.name, struct.at)
+        except CompileError as in_memory_not:
+            self.placing.clear()
+            try:
+                self.fields_of(struct.name, struct.at)
+            except CompileError:
+                raise in_memory_not from None
+
 
 def in_memory(type_: str) -> bool:
-    """Is this an array or a record, and not a value?"""
-    return type_.startswith(syntax.SPACES)
+    """Is this an array or a record in memory, and not a value? A record may be named `globals`."""
+    return type_.split(" ")[0] in syntax.SPACES
+
+
+def leaves(value: Result) -> tuple[Result, ...]:
+    """The single values of a vector or a record, or the value itself."""
+    if isinstance(value, Vector | Fields):
+        return tuple(leaf for part in value.values for leaf in leaves(part))
+    return (value,)
+
+
+def rebuilt(value: Result, singles: Iterator[Value]) -> Result:
+    """A vector or a record like `value`, but with other single values."""
+    if isinstance(value, Vector):
+        return Vector(tuple(next(singles) for _ in value.values))
+    if isinstance(value, Fields):
+        return Fields(value.type, tuple(rebuilt(part, singles) for part in value.values))
+    return next(singles)
 
 
 def known_number(value: Value) -> Value | Fraction:
@@ -1702,22 +1876,22 @@ def _moves(value: Value) -> bool:
     return value.op not in ("CONST", "SPECIAL", "ARGUMENT")
 
 
-def changed_names(node: object) -> set[str]:
-    """Names that are assigned anywhere in a piece of source."""
+def assignments(node: object) -> list[Assign]:
+    """All of them in a piece of source."""
     if isinstance(node, tuple):
-        return set().union(*map(changed_names, node))
+        return [found for part in node for found in assignments(part)]
     match node:
         case Assign():
-            return {node.name}
+            return [node]
         case syntax.Block():
-            return changed_names(node.statements)
+            return assignments(node.statements)
         case syntax.Condition():
-            return changed_names((node.then, node.other))
+            return assignments((node.then, node.other))
         case syntax.Repeat():
-            return changed_names((node.step, node.body))
+            return assignments((node.step, node.body))
         case syntax.Each():
-            return changed_names(node.body)
-    return set()
+            return assignments(node.body)
+    return []
 
 
 def show(value: Fraction) -> str:
