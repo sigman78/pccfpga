@@ -312,6 +312,10 @@ take 21% fewer, and those of most scenes about as many as before.
 This was one board at room temperature. The datasheet of a later revision of the chip allows a CAS latency of 2 at 133 MHz,
 but the table for the revision on the board was not found.
 
+100 MHz stays the default for now, because 8 of 8 placements reach every clock with it, and 6 of 8 at 125 MHz. To use the
+faster clock, build and load a bitstream of its own: `just bitstream --name memory-125 --memory 125 --load`. If it becomes
+the default, the baseline of `just measure` has to be renewed.
+
 **Loading:** `just bitstream --load` writes only the memory of the FPGA. After a power cycle the board has its old content.
 
 The figures above are for speed grade 6, so they apply to this board.
