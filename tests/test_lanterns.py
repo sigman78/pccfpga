@@ -40,9 +40,11 @@ class Hall:
         side = np.floor(even(n, 0.333334) * 3) * 2.7 - 2.7 + turns(at * 0.07 + a) * 0.85
         ahead = self.ahead(n / 4 + turns(at * 0.05 + b * 5) * 1.2)
         self.lamps = self.seen_from(side, turns(at * 0.11 + b) * 0.5 + 0.2, ahead)
-        hue = [abs(b * 6 - 3) - 1, 2 - abs(b * 6 - 2), 2 - abs(b * 6 - 4)]
+        place = (n / LAMPS + a * 0.22) % 1
+        hue = 1 - abs(place * 2 - 1)
+        dusk = np.array([1.6 - hue * 1.55, 0.62 - (hue - hue * hue) * 1.9, hue * 1.2 + 0.08])
         power = np.minimum(np.minimum(FAR - 0.5 - ahead, ahead + 1.2), 1)
-        self.colors = (np.clip(hue, 0, 1) * 0.9 + 0.1) * power
+        self.colors = dusk * power
 
     def ahead(self, z: np.ndarray) -> np.ndarray:
         return (z - self.along) / 16 % 1 * 16 - 1.2
@@ -87,18 +89,22 @@ def draw(at: float) -> np.ndarray:
 
     u = (place[0] * hall.c + depth * hall.s + hall.x) * 1.25 % 1 - 0.5
     v = (place[0] * -hall.s + depth * hall.c + hall.along) * 1.25 % 1 - 0.5
-    stone = np.clip(u * v * 800 / depth**2, -1, 1) * np.maximum(0.45 - depth * 0.04, 0) + 0.55
+
+    def edges(u: np.ndarray, sharp: np.ndarray) -> np.ndarray:
+        return np.sign(u) * np.clip((0.25 - abs(abs(u) - 0.25)) * sharp, 0, 1)
+
+    sharp = 0.8 / SPREAD / depth
+    stone = edges(u, sharp) * edges(v, sharp * abs(ray[1]))
+    stone = stone * np.maximum(0.45 - depth * 0.04, 0) + 0.55
     light = np.where(thing, light, light * stone) * (1 - depth / FAR)
     light += np.array([0.004, 0.004, 0.008])[:, None, None]
-    shine = np.where(thing | (ray[1] > 0), 0, 0.75 - stone * 0.5)
 
     for (x, y, z), color in zip(hall.lamps.T, hall.colors.T, strict=True):
         if z <= 0.2:
             continue
-        for high, tall, part in ((y, 1.0, z < depth), (2 * FLOOR - y, 0.3, shine)):
-            off = ((ray[0] - x / z) ** 2 + ((ray[1] - high / z) * tall) ** 2) * (z / 0.2) ** 2
-            glow = np.maximum(1 - off, 0) ** 2
-            light += (glow**8 * 3 + glow / 4) * part * (color * (1 - z / FAR))[:, None, None]
+        size = max(0.012 / z, SPREAD * 1.3)
+        off = ((ray[0] - x / z) ** 2 + (ray[1] - y / z) ** 2) / size**2
+        light += np.maximum(1 - off, 0) * 3 * (z < depth) * (color * (1 - z / FAR))[:, None, None]
     return np.moveaxis(np.clip(light / (light * 0.981 + 0.125), 0, 1), 0, -1)
 
 
@@ -111,8 +117,7 @@ def test_the_image(at):
     pixels, _ = simulate(find_shader("lanterns"), 320, 240, 7, round(at * SECOND))
     wrong = abs(colors_of(pixels) - draw(at)).max(-1)
     assert np.median(wrong) < 0.006
-    # Lamps light 2 x 2 pixels at once, so edges and the stone near the horizon differ more.
-    assert np.quantile(wrong, 0.95) < 0.06
+    assert np.quantile(wrong, 0.95) < 0.03
     assert np.sqrt((wrong**2).mean()) < 0.05
 
 
@@ -133,9 +138,9 @@ def test_the_lists_lose_nothing(tmp_path):
         "if (y * y + z * z < REACH * REACH * 1.05) {": "{",
         "if (between(lamp.at.x, lamp.at.z, REACH, tile.low.x, tile.high.x)) {": "{",
         "if ((seen & reached) != 0) ": "",
-        "MOST_GLOWS = 22": "MOST_GLOWS = 128",
+        "MOST_MOTES = 24": "MOST_MOTES = 64",
         " && outside(sx, tile.low.x, tile.high.x) < size\n": "",
-        "        && outside(sy, tile.low.y, tile.high.y) * tall < size) {": ") {",
+        "        && outside(sy, tile.low.y, tile.high.y) < size) {": ") {",
     }
     images = []
     for changes in ({}, everything):

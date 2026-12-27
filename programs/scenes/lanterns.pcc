@@ -6,10 +6,10 @@
 //   1. Which pillars and balls can be seen in the tile? They go into lists.
 //   2. How far away is the floor or the ceiling here, and how far are the pillars and balls?
 //   3. Which lamps reach the one, and which the other? That makes two lists of lights.
-//   4. Which lamps, and which of their mirror images in the floor, can be seen themselves?
+//   4. Which lamps can be seen themselves?
 //
 // Then it draws its pixels with these lists only, 16 at a time, so that each lamp is read once for all of them. The
-// lists lose nothing: with all lamps in all of them, the image is the same and takes 12 times as long.
+// lists lose nothing: with all lamps in all of them, the image is the same and takes 7 times as long.
 // While FIRE2 or a direction button of the board is held, colors show how many lights each tile has, from blue for none
 // to red for 20.
 const WIDTH = 320;
@@ -23,7 +23,7 @@ const BALLS = 16;
 // What the lists can hold. With 2048 bytes of LDS at most, all 8 warps of a core can run at once.
 const MOST_BALLS = 8;
 const MOST_PILLARS = 8;
-const MOST_GLOWS = 22;
+const MOST_MOTES = 24;
 
 // All places are seen from the eye: x to the right, y up and z ahead.
 const SPREAD = 1.1 / HEIGHT;    // of the rays, for each pixel
@@ -35,12 +35,13 @@ const REACH = 1.3;              // of a lamp
 const APART = 2.4;              // pillars along the hall
 const PILLAR = 0.26;            // its radius
 const BALL = 0.20;
+const MOTE = 0.012;             // of a lamp, which is only a mote of light
 
 struct Pillar { f16 x; f16 z; };
 struct Ball { f16 x; f16 y; f16 z; };
 struct Light { f16 x; f16 y; f16 z; f16 r; f16 g; f16 b; };
-// A lamp on the screen, or its mirror image, where z is 0. `size` and `high` are 1 / its width and height.
-struct Glow { f16 x; f16 y; f16 z; f16 size; f16 r; f16 g; f16 b; f16 high; };
+// A lamp on the screen: a mote of light. `size` is 1 / its radius.
+struct Mote { f16 x; f16 y; f16 z; f16 size; f16 r; f16 g; f16 b; };
 struct Eye { f16 x; q16 z; f16 c; f16 s; };
 struct Lamp { vec3 at; vec3 color; };
 struct Range { vec2 low; vec2 high; };  // of y and z, or of the rays of a tile in x and y
@@ -56,6 +57,9 @@ f16 ahead_of(Eye eye, q16 z) { return f16(fract((z - eye.z) * (1.0 / 16.0))) * 1
 
 f16 even(i32 n, q24 step) { return f16(fract(q24.bits(n * i32.bits(step)))); }
 
+// The colors of the sky after sunset, from amber over rose and violet to blue
+vec3 dusk(f16 a) { return vec3(1.6 - a * 1.55, 0.62 - (a - a * a) * 1.9, a * 1.2 + 0.08); }
+
 Lamp lamp_at(i32 n, Eye eye, q16 time) {
     f16 a = even(n, 0.618034);
     f16 b = even(n, 0.754878);
@@ -65,8 +69,9 @@ Lamp lamp_at(i32 n, Eye eye, q16 time) {
     // Each one stays around its own place in the hall, so they never crowd together.
     f16 ahead = ahead_of(eye, q16(n) * 0.25 + q16(sin(f16(fract(time * 0.05 + q16(b) * 5.0)))) * 1.2);
     f16 power = min(min(FAR - 0.5 - ahead, ahead + 1.2), 1.0);
-    vec3 hue = vec3(abs(b * 6.0 - 3.0) - 1.0, 2.0 - abs(b * 6.0 - 2.0), 2.0 - abs(b * 6.0 - 4.0));
-    return { seen_from(eye, x, y, ahead), (clamp(hue, 0.0, 1.0) * 0.9 + 0.1) * power };
+    // Lamps close to each other have similar colors, which go along the hall from amber to blue and back.
+    f16 place = f16(fract(q16(n) * (1.0 / LAMPS) + q16(a) * 0.22));
+    return { seen_from(eye, x, y, ahead), dusk(1.0 - abs(place * 2.0 - 1.0)) * power };
 }
 
 // Can a ball around this place be seen between these rays?
@@ -90,24 +95,23 @@ void list_light(shared Light lights[], shared u32 count[], i32 which, Lamp lamp,
     }
 }
 
-void list_glow(shared Glow glows[], shared u32 count[], Lamp lamp, f16 y, f16 tall, Range tile) {
+void list_mote(shared Mote motes[], shared u32 count[], Lamp lamp, Range tile) {
     f16 closer = rcp(max(lamp.at.z, 0.1));
-    f16 size = closer * 0.2;
+    f16 size = max(closer * MOTE, SPREAD * 1.3);
     f16 sx = lamp.at.x * closer;
-    f16 sy = y * closer;
+    f16 sy = lamp.at.y * closer;
     if (lamp.at.z > 0.2 && outside(sx, tile.low.x, tile.high.x) < size
-        && outside(sy, tile.low.y, tile.high.y) * tall < size) {
+        && outside(sy, tile.low.y, tile.high.y) < size) {
         i32 n = i32(atomic_add(count[3], 1));
-        if (n < MOST_GLOWS) {
-            f16 fog = 1.0 - lamp.at.z * (1.0 / FAR);
-            glows[n].x = sx;
-            glows[n].y = sy;
-            glows[n].z = if (tall < 1.0) 0.0 else lamp.at.z;
-            glows[n].size = rcp(size);
-            glows[n].high = rcp(size) * tall;
-            glows[n].r = lamp.color.r * fog;
-            glows[n].g = lamp.color.g * fog;
-            glows[n].b = lamp.color.b * fog;
+        if (n < MOST_MOTES) {
+            f16 bright = 3.0 - lamp.at.z * (3.0 / FAR);
+            motes[n].x = sx;
+            motes[n].y = sy;
+            motes[n].z = lamp.at.z;
+            motes[n].size = rcp(size);
+            motes[n].r = lamp.color.r * bright;
+            motes[n].g = lamp.color.g * bright;
+            motes[n].b = lamp.color.b * bright;
         }
     }
 }
@@ -134,6 +138,12 @@ Hit meet(Hit hit, f16 x, f16 y, vec2 q, f16 z, f16 radius, f16 yy) {
     return hit;
 }
 
+// 1 or -1 for the two halves of a stone, from -0.5 to 0.5, with soft edges at 0 and at both ends
+vec2 edges(vec2 u, f16 sharp) {
+    vec2 side = vec2(if (u.x < 0.0) -1.0 else 1.0, if (u.y < 0.0) -1.0 else 1.0);
+    return clamp((0.25 - abs(abs(u) - 0.25)) * sharp, 0.0, 1.0) * side;
+}
+
 // The light of one lamp on a point of the floor or the ceiling. Only x differs within a row.
 f16 on_plane(f16 x, f16 lamp_x, f16 rest) {
     f16 dx = lamp_x - x;
@@ -150,13 +160,9 @@ f16 on_thing(vec3 at, vec3 normal, vec3 lamp) {
     return near * near * rsq(square) * max(facing * 2.4, facing * -0.4);
 }
 
-f16 glow_at(f16 x, f16 glow_x, f16 size, f16 dy) {
-    f16 dx = (x - glow_x) * size;
-    f16 g = max(1.0 - (dx * dx + dy), 0.0);
-    g = g * g;
-    f16 h = g * g;
-    h = h * h;
-    return h * h * 3.0 + g * 0.25;
+f16 mote_at(f16 x, f16 mote_x, f16 size, f16 dy) {
+    f16 dx = (x - mote_x) * size;
+    return max(1.0 - (dx * dx + dy), 0.0);
 }
 
 // A film curve with the curve of the display
@@ -167,9 +173,9 @@ kernel void lanterns(global u32 image[], u32 frame, q16 time, u32 buttons) {
     shared Ball balls[MOST_BALLS];
     shared Light plane_lights[LAMPS];
     shared Light thing_lights[LAMPS];
-    shared Glow glows[MOST_GLOWS];
+    shared Mote motes[MOST_MOTES];
     shared f16 ends[8, 2];
-    shared u32 count[8];  // balls, lights of the plane, lights of the things, glows, pillars
+    shared u32 count[8];  // balls, lights of the plane, lights of the things, motes, pillars
     count[thread_x] = 0;
     barrier();
 
@@ -268,19 +274,13 @@ kernel void lanterns(global u32 image[], u32 frame, q16 time, u32 buttons) {
             u32 reached = 15_u32 << i32(lamp.at.z + REACH);
             if ((seen & reached) != 0) list_light(thing_lights, count, 2, lamp, round);
         }
-        list_glow(glows, count, lamp, lamp.at.y, 1.0, tile);
-        barrier();
-        if (tile.low.y < 0.0) list_glow(glows, count, lamp, 2.0 * FLOOR - lamp.at.y, 0.3, tile);
+        list_mote(motes, count, lamp, tile);
         barrier();
     }
     i32 all_plane = i32(count[1]);
     i32 all_round = i32(count[2]);
-    i32 all_glows = min(i32(count[3]), MOST_GLOWS);
+    i32 all_motes = min(i32(count[3]), MOST_MOTES);
 
-    vec3 plane_light = vec3(0.0);
-    vec3 thing_light = vec3(0.0);
-    bool was_plane = false;
-    bool was_thing = false;
     for (j in 0..<BLOCK_Y) {
         f16 y = y_high - f16(j) * SPREAD;
         f16 t = plane_at(y);
@@ -299,52 +299,43 @@ kernel void lanterns(global u32 image[], u32 frame, q16 time, u32 buttons) {
         bool thing1 = h1.t < t;
         vec3 light0 = vec3(0.0);
         vec3 light1 = vec3(0.0);
-        vec2 shine = vec2(0.0);
-        bool again = (j & 1) == 0;  // Light changes slowly. So 2 x 2 pixels of a surface share it.
 
         // The floor and the ceiling
-        bool is_plane = !(thing0 && thing1);
-        if (is_plane) {
+        if (!(thing0 && thing1)) {
             vec2 px = x * t;
-            if (again || !was_plane) {
-                plane_light = vec3(0.0);
-                f16 middle = px.x + t * (SPREAD * 0.5);
-                for (n in 0..<all_plane) {
-                    f16 up = abs(plane_lights[n].y - y * t);
-                    f16 dz = plane_lights[n].z - t;
-                    f16 rest = up * up + dz * dz;
-                    if (rest < REACH * REACH) {
-                        f16 k = on_plane(middle, plane_lights[n].x, rest);
-                        plane_light += k * (vec3(plane_lights[n].r, plane_lights[n].g, plane_lights[n].b) * up);
-                    }
+            for (n in 0..<all_plane) {
+                f16 up = abs(plane_lights[n].y - y * t);
+                f16 dz = plane_lights[n].z - t;
+                f16 rest = up * up + dz * dz;
+                if (rest < REACH * REACH) {
+                    vec3 color = vec3(plane_lights[n].r, plane_lights[n].g, plane_lights[n].b) * up;
+                    light0 += on_plane(px.x, plane_lights[n].x, rest) * color;
+                    light1 += on_plane(px.y, plane_lights[n].x, rest) * color;
                 }
             }
-            // Its pattern: squares of two kinds of stone. Far away, they become one.
-            f16 sharp = 800.0 * rcp(t * t);
+            // Its pattern: squares of two kinds of stone, with edges as wide as a pixel. Far away, they become one.
+            f16 sharp = 0.8 / SPREAD * rcp(t);
             vec2 u = fract((px * eye.c + (t * eye.s + eye.x)) * 1.25) - 0.5;
             vec2 v = fract(px * (eye.s * -1.25) + (t * eye.c * 1.25 + f16(fract(along * 1.25)))) - 0.5;
-            vec2 stone = clamp(u * v * sharp, -1.0, 1.0) * max(0.45 - t * 0.04, 0.0) + 0.55;
-            light0 = plane_light * stone.x;
-            light1 = plane_light * stone.y;
-            if (y < 0.0) shine = 0.75 - stone * 0.5;
+            vec2 stone = edges(u, sharp) * edges(v, sharp * abs(y)) * max(0.45 - t * 0.04, 0.0) + 0.55;
+            light0 = light0 * stone.x;
+            light1 = light1 * stone.y;
         }
         // Pillars and balls
-        bool is_thing = thing0 || thing1;
-        if (is_thing) {
-            if (again || !was_thing) {
-                Hit h = if (thing0) h0 else h1;
-                vec3 at = vec3(x.x * h.t, y * h.t, h.t);
-                thing_light = vec3(0.0);
-                for (n in 0..<all_round) {
-                    f16 k = on_thing(at, h.normal, vec3(thing_lights[n].x, thing_lights[n].y, thing_lights[n].z));
-                    thing_light += k * vec3(thing_lights[n].r, thing_lights[n].g, thing_lights[n].b);
-                }
+        if (thing0 || thing1) {
+            vec3 at0 = vec3(x.x * h0.t, y * h0.t, h0.t);
+            vec3 at1 = vec3(x.y * h1.t, y * h1.t, h1.t);
+            vec3 sum0 = vec3(0.0);
+            vec3 sum1 = vec3(0.0);
+            for (n in 0..<all_round) {
+                vec3 at = vec3(thing_lights[n].x, thing_lights[n].y, thing_lights[n].z);
+                vec3 color = vec3(thing_lights[n].r, thing_lights[n].g, thing_lights[n].b);
+                sum0 += on_thing(at0, h0.normal, at) * color;
+                sum1 += on_thing(at1, h1.normal, at) * color;
             }
-            if (thing0) { light0 = thing_light; shine.x = 0.0; }
-            if (thing1) { light1 = thing_light; shine.y = 0.0; }
+            if (thing0) { light0 = sum0; }
+            if (thing1) { light1 = sum1; }
         }
-        was_plane = is_plane;
-        was_thing = is_thing;
         vec2 depth = vec2(min(h0.t, t), min(h1.t, t));
         vec2 red = vec2(light0.r, light1.r);
         vec2 green = vec2(light0.g, light1.g);
@@ -356,23 +347,19 @@ kernel void lanterns(global u32 image[], u32 frame, q16 time, u32 buttons) {
         green = green * fog + 0.004;
         blue = blue * fog + 0.008;
 
-        // The lamps themselves, and how the floor mirrors them
-        for (n in 0..<all_glows) {
-            f16 dy = (y - glows[n].y) * glows[n].high;
+        // The lamps themselves
+        for (n in 0..<all_motes) {
+            f16 size = motes[n].size;
+            f16 dy = (y - motes[n].y) * size;
             dy = dy * dy;
             if (dy < 1.0) {
-                f16 size = glows[n].size;
-                f16 z = glows[n].z;
-                f16 gx = glows[n].x;
-                vec2 g = vec2(glow_at(x.x, gx, size, dy), glow_at(x.y, gx, size, dy));
-                if (z == 0.0) {
-                    g = g * shine;
-                } else {
-                    g = vec2(if (z < depth.x) g.x else 0.0, if (z < depth.y) g.y else 0.0);
-                }
-                red += g * glows[n].r;
-                green += g * glows[n].g;
-                blue += g * glows[n].b;
+                f16 z = motes[n].z;
+                f16 m0 = if (z < depth.x) mote_at(x.x, motes[n].x, size, dy) else 0.0;
+                f16 m1 = if (z < depth.y) mote_at(x.y, motes[n].x, size, dy) else 0.0;
+                vec2 m = vec2(m0, m1);
+                red += m * motes[n].r;
+                green += m * motes[n].g;
+                blue += m * motes[n].b;
             }
         }
         if (buttons != 0) {

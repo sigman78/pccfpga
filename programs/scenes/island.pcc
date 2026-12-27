@@ -1,15 +1,11 @@
-// An island whose light is made of spherical harmonics: sun, sky and moon wander, and all shadows follow
+// An island with a castle by day and by night, with shadows of the sun, seen from a camera that flies around it
 //
-// The island is a map of 128 x 128 points. The first images make its heights and its colors. The next ones look from
-// every point in one of 32 directions of the compass each, and find how high the land hides the sky there. What the
-// open sky could bring to the point is kept as 16 numbers, its transfer: how much light it gets from each of the first
-// 16 spherical harmonics, the waves on a sphere. This takes 1.5 seconds and is never done again.
-//
-// Whatever shines from far away is 16 such numbers as well. So the light on a point is the sum of 16 products, with
-// soft shadows and with the shade of valleys, wherever the sun is. Every image does this anew for half of the points.
+// The island is a map of 128 x 128 points. The first images make its heights and its colors. After that, every image
+// lights an eighth of the points: from each, a walk over the map towards the sun finds out how much of it is hidden.
 //
 // A thread draws a whole column from near to far. The rays of a column pass over the same points of the map, so one
-// walk is enough for all of them: whatever is higher on the screen than all before it can be seen.
+// walk is enough for all of them: whatever is higher on the screen than all before it can be seen. The slope of the
+// land tells how its edges go on in the next column. So they are smooth, and shimmer less when the eye moves.
 const WIDTH = 320;
 const HEIGHT = 240;
 const BLOCK_X = 1;
@@ -17,16 +13,13 @@ const BLOCK_Y = 240;
 
 const SIDE = 128;     // points of the map along x and z, which go from -1 to 1
 const POINTS = SIDE * SIDE;
-const HARMONICS = 16;
-struct Map { f16 transfer[POINTS * HARMONICS]; f16 heights[POINTS]; u32 paint[POINTS]; u32 lit[2 * POINTS]; };
-const MEMORY = POINTS * (2 + 4 + 2 * 4 + 2 * HARMONICS);  // bytes
+const ROUND = 8;      // images that light the whole map
+struct Map { f16 heights[POINTS]; u32 paint[POINTS]; u32 lit[2 * POINTS]; };
+const MEMORY = POINTS * (2 + 4 + 2 * 4);  // bytes
 const WARPS = WIDTH / 8;
 
-const AROUND = 32;    // directions of the compass
-const UP = 8;         // and heights in each
-const PAINT = 1;      // the image that finds the colors of the ground
-const LOOK = 2;       // the first one that looks around
-const DONE = LOOK + AROUND;
+const PAINT = 1;      // the round that finds the colors of the ground
+const LIGHT = 2;      // the first one with light
 
 const vec3 SAND = vec3(0.50, 0.40, 0.23);
 const vec3 GRASS = vec3(0.09, 0.17, 0.035);
@@ -37,10 +30,12 @@ const vec3 DEEP = vec3(0.01, 0.06, 0.085);
 const RUIN_X = 0.34;
 const RUIN_Z = -0.30;
 
+const RUIN_AT_X = (RUIN_X + 1.0) * SIDE / 2 - 0.5;  // the same in points of the map
+const RUIN_AT_Z = (RUIN_Z + 1.0) * SIDE / 2 - 0.5;
+
 const SPREAD = 1.1 / HEIGHT;     // of the rays, for each pixel
-const HORIZON = 41.0;            // its row, counted to the lower side of a pixel
 const NEAR = 0.2;
-const FAR = 2.45;
+const START = HEIGHT + 16;       // Each walk begins below the image, so that its first row has a color before it.
 
 f16 ramp(f16 a, f16 from, f16 to) { return clamp((a - from) * rcp(to - from), 0.0, 1.0); }
 
@@ -63,6 +58,9 @@ f16 noise(q16 x, q16 z, i32 seed) {
     return mix(near, far, b);
 }
 
+// From 0 outside to 1 inside, for a distance to the edge
+f16 wall(f16 inside) { return clamp(inside * 55.0 + 0.5, 0.0, 1.0); }
+
 f16 square_around(f16 u, f16 v) { return max(abs(u), abs(v)); }
 
 f16 height_at(q16 x, q16 z) {
@@ -70,7 +68,7 @@ f16 height_at(q16 x, q16 z) {
     f16 size = 0.61;
     q16 px = x * 1.9 + 37.3;
     q16 pz = z * 1.9 + 34.1;
-    for (n in 0..<5) {
+    for (n in 0..<4) {
         f16 a = noise(px, pz, n);
         a = 1.0 - abs(a * 2.0 - 1.0);  // ridges
         h += a * a * size;
@@ -84,14 +82,14 @@ f16 height_at(q16 x, q16 z) {
     h = h * 1.05 - out * (out * 0.52 + 0.63) - 0.02;
     h = if (h > 0.0) h * (h * 0.34 + 0.28) else h * 0.5;
 
-    // A ruin: four walls with a gate in each, a tower at each corner, and one in the middle
+    // A castle: four walls with a gate in each, a tower at each corner, and one in the middle. Its walls lean by one
+    // point of the map, because a step between two points would be ragged.
     f16 u = abs(f16(x - RUIN_X));
     f16 v = abs(f16(z - RUIN_Z));
     f16 m = max(u, v);
-    if (m < 0.17) h = 0.085;
-    if (m < 0.17 && m > 0.145 && min(u, v) > 0.03) h = 0.135;
-    if (square_around(u - 0.155, v - 0.155) < 0.035) h = 0.205;
-    if (m < 0.05) h = 0.255;
+    f16 walls = wall(0.0225 - abs(m - 0.150)) * wall(min(u, v) - 0.035) * 0.05;
+    f16 towers = wall(0.040 - square_around(u - 0.150, v - 0.150)) * 0.12;
+    h = mix(h, 0.085, wall(0.185 - m)) + max(max(walls, towers), wall(0.055 - m) * 0.17);
     return max(h, -0.25);
 }
 
@@ -116,60 +114,21 @@ vec3 paint_at(f16 h, f16 steep, f16 to_ruin) {
     return c;
 }
 
-// Look from a point in one direction of the compass, and add what the sky there could bring.
-void look(global f16 heights[], global f16 transfer[], i32 x, i32 z, vec3 normal, i32 number) {
-    f16 turn = f16(number * 13 & AROUND - 1) * (1.0 / AROUND) + 0.5 / AROUND;
-    f16 c = cos(turn);
-    f16 s = sin(turn);
-    f16 here = ground(heights, x, z);
-    f16 slope = 0.0;            // of the line to the highest thing there
-    f16 r = 1.0;                // points away
-    while (r < 58.0) {
-        f16 there = ground(heights, x + i32.rnd(c * r), z + i32.rnd(s * r));
-        slope = max(slope, (there - here) * (rcp(r) * (SIDE / 2)));
-        r = max(r + 1.0, r * 1.22);
+// How much of the sun a point sees, from 0 to 1
+f16 sun_on(global f16 heights[], i32 x, i32 z, f16 here, vec3 to_light) {
+    f16 closer = rsq(to_light.x * to_light.x + to_light.z * to_light.z);
+    f16 way_x = to_light.x * closer;
+    f16 way_z = to_light.z * closer;
+    f16 rise = to_light.y * closer * (2.0 / SIDE);
+    f16 lit = 1.0;
+    f16 r = 1.5;                // points away
+    while (r < 45.0) {
+        f16 there = ground(heights, x + i32.rnd(way_x * r), z + i32.rnd(way_z * r));
+        // The edge of a shadow is as wide as the sun, which is larger here than ours.
+        lit = min(lit, (here + rise * r - there) * (rcp(r) * 400.0) + 0.7);
+        r = r * 1.2 + 0.6;
     }
-    f16 hidden = slope * rsq(slope * slope + 1.0) * UP - 0.5;
-    f16 along = normal.x * c + normal.z * s;
-    f16 a00 = 0.0; f16 a10 = 0.0; f16 a11 = 0.0; f16 a20 = 0.0; f16 a21 = 0.0; f16 a22 = 0.0;
-    f16 a30 = 0.0; f16 a31 = 0.0; f16 a32 = 0.0; f16 a33 = 0.0;
-    for (n in 0..<UP) {
-        f16 y = (f16(n) + 0.5) * (1.0 / UP);  // the sine of how high it looks
-        f16 yy = y * y;
-        f16 k = sqrt(1.0 - yy);
-        f16 light = clamp(y * UP - hidden, 0.0, 1.0) * max(along * k + normal.y * y, 0.0);
-        a00 += light;
-        a10 += light * y;
-        a11 += light * k;
-        a20 += light * (yy * 3.0 - 1.0);
-        a21 += light * (y * k);
-        a22 += light * (k * k);
-        a30 += light * (y * (yy * 5.0 - 3.0));
-        a31 += light * (k * (yy * 5.0 - 1.0));
-        a32 += light * (y * k * k);
-        a33 += light * (k * k * k);
-    }
-    f16 c2 = c * c - s * s;
-    f16 s2 = c * s * 2.0;
-    f16 c3 = c2 * c - s2 * s;
-    f16 s3 = s2 * c + c2 * s;
-    i32 at = (z * SIDE + x) * HARMONICS;
-    transfer[at] += a00;
-    transfer[at + 1] += a11 * s;
-    transfer[at + 2] += a10;
-    transfer[at + 3] += a11 * c;
-    transfer[at + 4] += a22 * s2;
-    transfer[at + 5] += a21 * s;
-    transfer[at + 6] += a20;
-    transfer[at + 7] += a21 * c;
-    transfer[at + 8] += a22 * c2;
-    transfer[at + 9] += a33 * s3;
-    transfer[at + 10] += a32 * s2;
-    transfer[at + 11] += a31 * s;
-    transfer[at + 12] += a30;
-    transfer[at + 13] += a31 * c;
-    transfer[at + 14] += a32 * c2;
-    transfer[at + 15] += a33 * c3;
+    return max(lit, 0.0);
 }
 
 // What shines: the sun or the moon, and the sky
@@ -203,153 +162,217 @@ vec3 film(vec3 light) {
     return (r * -0.11865 + 7.7303) * rcp(r * (r - 0.60326) + 7.7499);
 }
 
-// The light on a point: 16 products. The higher harmonics count less, which avoids waves around the light.
-vec3 light_on(global f16 transfer[], i32 at, Sky sky) {
-    f16 x = sky.to_light.x;
-    f16 y = sky.to_light.y;
-    f16 z = sky.to_light.z;
-    const B = 0.93; const C = 0.75; const D = 0.5;
-    f16 open = transfer[at];
-    f16 above = transfer[at + 2];
-    f16 sum = open * 0.079577 + above * (y * (B * 0.238733));
-    sum += transfer[at + 1] * (z * (B * 0.238733));
-    sum += transfer[at + 3] * (x * (B * 0.238733));
-    sum += transfer[at + 4] * (x * z * (C * 0.596831));
-    sum += transfer[at + 5] * (z * y * (C * 1.193661));
-    sum += transfer[at + 6] * ((y * y * 3.0 - 1.0) * (C * 0.099472));
-    sum += transfer[at + 7] * (x * y * (C * 1.193661));
-    sum += transfer[at + 8] * ((x * x - z * z) * (C * 0.298415));
-    sum += transfer[at + 9] * (z * (x * x * 3.0 - z * z) * (D * 0.348152));
-    sum += transfer[at + 10] * (x * z * y * (D * 4.177817));
-    sum += transfer[at + 11] * (z * (y * y * 5.0 - 1.0) * (D * 0.208891));
-    sum += transfer[at + 12] * (y * (y * y * 5.0 - 3.0) * (D * 0.139260));
-    sum += transfer[at + 13] * (x * (y * y * 5.0 - 1.0) * (D * 0.208891));
-    sum += transfer[at + 14] * (y * (x * x - z * z) * (D * 2.088909));
-    sum += transfer[at + 15] * (x * (x * x - z * z * 3.0) * (D * 0.348152));
-    // Each of the 256 directions is 2 * pi / 256 of the sky.
-    vec3 from_sky = (sky.top * sky.top + 0.10) * (open * 0.0043 + above * 0.0026);
-    return sky.light * (max(sum, 0.0) * (6.2832 / 256.0)) + from_sky;
-}
-
-// The sky and what shines in it, for the display. A single light in harmonics depends only on the angle to it.
+// The sky and what shines in it, for the display
 vec3 seen(Sky sky, f16 up, f16 to_light) {
-    f16 t = to_light;
-    f16 glow = max(((t * 1.75 + 1.875) * t + 0.345) * t - 0.4, 0.0) * 0.05;
-    return mix(sky.low, sky.top, sqrt(up)) + sky.light * glow;
+    f16 t = max(to_light, 0.0);
+    t = t * t;
+    t = t * t;
+    t = t * t;
+    f16 u = t * t;
+    u = u * u;
+    return mix(sky.low, sky.top, sqrt(up)) + sky.light * (t * 0.07 + u * 0.1);
 }
 
 kernel void island(global u32 image[], u32 frame, q16 time, u32 buttons, global Map memory[]) {
-    // Two images are one round, and each of them does half of the map.
-    i32 number = i32(min(frame >> 1, 1000 + (frame >> 1 & 1)));
+    i32 number = i32(min(frame / ROUND, 1000 + (frame / ROUND & 1)));  // of the round
     i32 write = (number & 1) * POINTS;    // the light is there twice: one is made while the other is seen
     Sky sky = sky_at(time);
 
     // The map: a warp takes every 40th group of 8 points.
-    i32 half = i32(frame & 1) * (POINTS / 16);
-    for (n in workgroup_x..<POINTS / 16 step WARPS) {
-        i32 group = n + half;
+    i32 part = i32(frame & ROUND - 1) * (POINTS / 8 / ROUND);
+    for (n in workgroup_x..<POINTS / 8 / ROUND step WARPS) {
+        i32 group = n + part;
         i32 x = (group & SIDE / 8 - 1) * 8 + thread_x;
         i32 z = group >> 4;
         i32 at = z * SIDE + x;
-        q16 map_x = q16.bits((x * 2 + 1 - SIDE) * 512);  // from -1 to 1
-        q16 map_z = q16.bits((z * 2 + 1 - SIDE) * 512);
         if (number == 0) {
+            q16 map_x = q16.bits((x * 2 + 1 - SIDE) * 512);  // from -1 to 1
+            q16 map_z = q16.bits((z * 2 + 1 - SIDE) * 512);
             memory[0].heights[at] = height_at(map_x, map_z);
         } else {
-            if (number > LOOK) {
-                vec3 light = light_on(memory[0].transfer, at * HARMONICS, sky);
-                vec3 c = film(unpack_rgb8(memory[0].paint[at]) * light * 0.9);
+            vec3 normal = normal_at(memory[0].heights, x, z);
+            f16 here = ground(memory[0].heights, x, z);
+            if (number == PAINT) {
+                f16 to_ruin = square_around(f16(2 * x + 1 - SIDE) * (1.0 / SIDE) - RUIN_X,
+                                            f16(2 * z + 1 - SIDE) * (1.0 / SIDE) - RUIN_Z);
+                vec3 c = paint_at(memory[0].heights[at], normal.y, to_ruin);
+                // Valleys see less of the sky.
+                f16 around = ground(memory[0].heights, x - 5, z) + ground(memory[0].heights, x + 5, z)
+                           + ground(memory[0].heights, x, z - 5) + ground(memory[0].heights, x, z + 5);
+                f16 open = clamp((here * 4.0 - around) * 1.2 + 0.85, 0.3, 1.0);
+                memory[0].paint[at] = rgba8(c.r, c.g, c.b, open);
+            } else {
+                f16 sun = max(dot(normal, sky.to_light), 0.0);
+                if (sun > 0.0) sun = sun * sun_on(memory[0].heights, x, z, here, sky.to_light);
+                vec4 paint = unpack_rgba8(memory[0].paint[at]);
+                vec3 light = sky.light * sun + (sky.top * sky.top + 0.10) * (paint.a * (normal.y * 0.35 + 0.35));
+                vec3 c = film(paint.rgb * light * 0.9);
                 memory[0].lit[write + at] = rgb8(c.r, c.g, c.b);
             }
-            if (number < DONE) {
-                vec3 normal = normal_at(memory[0].heights, x, z);
-                if (number == PAINT) {
-                    f16 to_ruin = square_around(f16(map_x - RUIN_X), f16(map_z - RUIN_Z));
-                    vec3 c = paint_at(memory[0].heights[at], normal.y, to_ruin);
-                    memory[0].paint[at] = rgb8(c.r, c.g, c.b);
-                    for (n in 0..<HARMONICS) memory[0].transfer[at * HARMONICS + n] = 0.0;
-                } else {
-                    look(memory[0].heights, memory[0].transfer, x, z, normal, number - LOOK);
-                }
-            }
         }
     }
-    draw(image, memory[0].heights, memory[0].lit, POINTS - write, sky, time, number > LOOK + 1);
+    if (number > LIGHT) {
+        draw(image, memory[0].heights, memory[0].lit, POINTS - write, sky, time);
+    } else {
+        for (j in 0..<HEIGHT) image[j * WIDTH + column] = 0;
+    }
 }
 
-// One column of the image
-void draw(global u32 image[], global f16 heights[], global u32 lit[], i32 first, Sky sky, q16 time,
-          uniform bool ready) {
-    // The eye circles the island and looks at its middle.
-    f16 turn = f16(fract(time * 0.0167 + 0.63));
-    f16 c = cos(turn);
-    f16 s = sin(turn);
-    f16 eye = sin(f16(fract(time * 0.043))) * 0.08 + 0.42;  // its height
-    f16 x = f16(2 * column + 1 - WIDTH) * (SPREAD * 0.5);
-    f16 way_x = x * s - c;
-    f16 way_z = x * -c - s;
-    f16 to_light = way_x * sky.to_light.x + way_z * sky.to_light.z;
-    f16 wide = x * x + 1.0;
-    i32 top = HEIGHT;           // the highest row that is drawn, and all below it are
-    f16 before = HEIGHT;        // where the last point is on the screen, and its color
-    vec3 color = vec3(0.0);
+// Cosine and sine as q16. An f16 is too coarse for a slow turn, and the image would jerk from step to step. So a small
+// turn follows a large one.
+struct Turn { q16 c; q16 s; };
 
-    // Walk over the map. Positions are counted in its points.
-    if (ready) {
-        q16 start_x = q16(c * (1.22 * SIDE / 2)) + (SIDE / 2 - 0.5);
-        q16 start_z = q16(s * (1.22 * SIDE / 2)) + (SIDE / 2 - 0.5);
-        q16 points_x = q16(way_x) * (SIDE / 2);
-        q16 points_z = q16(way_z) * (SIDE / 2);
-        f16 r = NEAR;
-        while (r < FAR) {
-            q16 far = q16(r);
-            q16 px = clamp(points_x * far + start_x, 0.0, SIDE - 1.01);
-            q16 pz = clamp(points_z * far + start_z, 0.0, SIDE - 1.01);
-            f16 a = f16(fract(px));
-            f16 b = f16(fract(pz));
-            i32 at = i32(pz) * SIDE + i32(px);
-            f16 h = mix(mix(heights[at], heights[at + 1], a), mix(heights[at + SIDE], heights[at + SIDE + 1], a), b);
-            f16 closer = rcp(r);
-            f16 on_screen = (eye - max(h, 0.0)) * (closer * (1.0 / SPREAD)) + HORIZON;
-            if (on_screen < f16(top)) {
-                i32 from = first + at;
-                vec3 now = mix(mix(unpack_rgb8(lit[from]), unpack_rgb8(lit[from + 1]), a),
-                               mix(unpack_rgb8(lit[from + SIDE]), unpack_rgb8(lit[from + SIDE + 1]), a), b);
-                if (h < 0.0) {
-                    // Water, with waves that bend what it reflects
-                    f16 wave = sin(f16(fract(px * 0.21 + pz * 0.13 + time * 0.4))) * 0.05
-                             + sin(f16(fract(pz * 0.29 - px * 0.17 + time * 0.5))) * 0.05;
-                    f16 up = eye * closer;
-                    f16 length = rsq(up * up + wide);
-                    vec3 mirrored = seen(sky, up * length, (up * sky.to_light.y + to_light) * length + wave);
-                    now = mix(now, mirrored, mirror_of(up * length));
-                }
-                // From the last point to this one
-                if (top == HEIGHT) color = now;
-                f16 rows = rcp(before - on_screen);
-                vec3 more = (now - color) * rows;
-                vec3 shade = color + more * (before - f16(top));
-                while (f16(top) > on_screen && top > 0) {
-                    top--;
-                    image[top * WIDTH + column] = rgb8(shade.r, shade.g, shade.b);
-                    shade += more;
-                }
-                color = now;
-            }
-            before = on_screen;
-            r += r * 0.006 + 0.008;
+Turn turn_by(q16 turns) {
+    i32 bits = i32.bits(fract(turns));
+    f16 large = f16(q16.bits(bits & 0xFC00));
+    f16 small = f16(q16.bits(bits & 0x3FF));
+    f16 c = cos(large);
+    f16 s = sin(large);
+    f16 half = sin(small * 0.5);
+    f16 less = half * half * 2.0;
+    f16 more = sin(small);
+    return { q16(c) - q16(s * more + c * less), q16(s) + q16(c * more - s * less) };
+}
+
+// The eye circles the island, faster and slower. It comes close when it is high, and dives to the water when it is far
+// away. It looks a little to the left and to the right. It always stays above the land.
+struct Eye { q16 c; q16 s; q16 x; q16 z; f16 height; f16 horizon; f16 far; };
+
+Eye eye_at(q16 time) {
+    Turn around = turn_by(time * 0.0167 + 0.63 + turn_by(time * 0.029).s * 0.05);
+    f16 dive = sin(f16(fract(time * 0.0371 + 0.05)));
+    f16 sway = f16(fract(time * 0.0613 + 0.4));
+    f16 side = sin(sway);
+    f16 away = dive * -0.24 + side * 0.05 + 1.16;
+    f16 height = dive * 0.18 + side * 0.055 + 0.42;
+    q16 aside = q16(cos(sway) * 0.13);
+    return { around.c - around.s * aside, around.s + around.c * aside, around.c * q16(away), around.s * q16(away),
+             height, 101.0 - (height - 0.1) * rcp(away) * (1.0 / SPREAD), away + 1.2 };
+}
+
+// The sea behind the map, or the sky, in one direction
+vec3 behind(Sky sky, vec3 sea, f16 up, f16 wide, f16 to_light) {
+    f16 length = rsq(up * up + wide);
+    vec3 c = seen(sky, abs(up) * length, (abs(up) * sky.to_light.y + to_light) * length);
+    if (up < 0.0) c = mix(sea, c, mirror_of(-up * length));
+    return c;
+}
+
+// The upper edge of something near. The land goes on to the left and to the right, so the edge continues in the
+// columns next to this one, `rise` rows higher in one of them. Up to there, this color fades out. That is how a
+// pixel looks of which the edge cuts a part, and it changes smoothly when the eye moves.
+struct Edge { f16 at; f16 fade; vec3 color; };
+
+f16 cover_of(Edge edge, f16 row_at) { return clamp((row_at - edge.at) * edge.fade + 1.0, 0.0, 1.0); }
+
+// One column of the image
+void draw(global u32 image[], global f16 heights[], global u32 lit[], i32 first, Sky sky, q16 time) {
+    Eye eye = eye_at(time);
+    f16 c = f16(eye.c);
+    f16 s = f16(eye.s);
+    f16 x = f16(2 * column + 1 - WIDTH) * (SPREAD * 0.5);
+    q16 start_x = eye.x * (SIDE / 2) + (SIDE / 2 - 0.5);  // in points of the map
+    q16 start_z = eye.z * (SIDE / 2) + (SIDE / 2 - 0.5);
+    q16 way_x = q16(x * s) - eye.c;
+    q16 way_z = q16(x * c) * -1.0 - eye.s;
+    f16 to_light = f16(way_x) * sky.to_light.x + f16(way_z) * sky.to_light.z;
+    f16 wide = x * x + 1.0;
+
+    i32 top = START;            // the highest row that is drawn, and all below it are
+    f16 highest = START;        // where the land ends until now
+    f16 step = 0.0;
+    i32 fine = 0;               // how many short steps are left
+    bool hidden = false;        // Is the last point behind something?
+    f16 known = START;          // the last one with a color, and this color
+    vec3 color = vec3(0.0);
+    f16 rise = 1.0;             // how much higher this point is in the next column
+    Edge edge = { 300.0, 1.0, vec3(0.0) };
+    bool gap = true;            // Is something hidden between the last color and now?
+
+    f16 r = NEAR;
+    while (r < eye.far && top > 0) {
+        q16 far = q16(r);
+        q16 px = clamp(way_x * far * (SIDE / 2) + start_x, 0.0, SIDE - 1.01);
+        q16 pz = clamp(way_z * far * (SIDE / 2) + start_z, 0.0, SIDE - 1.01);
+        f16 a = f16(fract(px));
+        f16 b = f16(fract(pz));
+        i32 at = i32(pz) * SIDE + i32(px);
+        f16 h0 = heights[at];
+        f16 h1 = heights[at + 1];
+        f16 h2 = heights[at + SIDE];
+        f16 h3 = heights[at + SIDE + 1];
+        f16 low = mix(h0, h1, a);
+        f16 slope_z = mix(h2, h3, a) - low;
+        f16 h = low + slope_z * b;
+        f16 closer = rcp(r);
+        f16 on_screen = (eye.height - max(h, 0.0)) * (closer * (1.0 / SPREAD)) + eye.horizon;
+        if (fine == 0 && !hidden && on_screen > highest && highest < START) {
+            // The land has just gone down behind its edge, and its top is somewhere between the last three points.
+            // The edge must be exact, or it would shimmer. So go back two steps, and look again in eight short ones.
+            // The last of them ends here again, so the walk always goes on. Even the shortest is not lost in an f16.
+            fine = 8;
+            r = r - step * 2.0;
+            step = step * 0.25;
+            r += step;
+            continue;
         }
+        if (on_screen > highest) hidden = true;
+        if (on_screen < highest) {
+            // After a hidden part, this is behind the edge of something nearer.
+            if (hidden && top < START) {
+                edge = { highest, rcp(max(rise, 1.0)), color };
+                gap = true;
+            }
+            hidden = false;
+            highest = on_screen;
+            f16 slope_x = mix(h1 - h0, h3 - h2, b);
+            // But not higher than the points around it
+            rise = min(abs(slope_x * s - slope_z * c) * (SIDE / 2),
+                       (max(max(h0, h1), max(h2, h3)) - max(h, 0.0)) * (closer * (1.0 / SPREAD)));
+        }
+        if (highest <= f16(top - 1)) {
+            i32 from = first + at;
+            vec3 now = mix(mix(unpack_rgb8(lit[from]), unpack_rgb8(lit[from + 1]), a),
+                           mix(unpack_rgb8(lit[from + SIDE]), unpack_rgb8(lit[from + SIDE + 1]), a), b);
+            if (h < 0.0) {
+                // Water, with waves that bend what it reflects. Far away, they are too small to be seen.
+                f16 wave = sin(f16(fract(px * 0.21 + pz * 0.13 + time * 0.4)));
+                wave += sin(f16(fract(pz * 0.29 - px * 0.17 + time * 0.5)) + wave * 0.17);
+                wave = wave * max(0.06 - r * 0.025, 0.0);
+                f16 up = eye.height * closer;
+                f16 length = rsq(up * up + wide);
+                vec3 mirrored = seen(sky, up * length, (up * sky.to_light.y + to_light) * length + wave);
+                now = mix(now, mirrored, mirror_of(up * length));
+            }
+            // From the last point to this one
+            if (gap) color = now;
+            vec3 more = (now - color) * rcp(max(known - highest, 0.5));
+            vec3 shade = color + more * max(known - f16(top) + 0.5, 0.0);
+            do {
+                top--;
+                vec3 c = mix(shade, edge.color, cover_of(edge, f16(top)));
+                if (top < HEIGHT) image[top * WIDTH + column] = rgb8(c.r, c.g, c.b);
+                shade += more;
+            } while (highest <= f16(top - 1) && top > 0);
+            color = now;
+            known = highest;
+            gap = false;
+        }
+        if (fine > 0) fine--;
+        if (fine == 0) {
+            // Shorter steps where the castle is, because its walls are steep
+            f16 to_ruin = square_around(f16(px - RUIN_AT_X), f16(pz - RUIN_AT_Z));
+            step = (r * 0.006 + 0.008) * (if (to_ruin < 13.0) 0.4 else 1.0);
+        }
+        r += step;
     }
 
-    // The sea behind it, and the sky
-    vec3 sea = vec3(0.0);
-    if (ready) sea = unpack_rgb8(lit[first]);
+    edge = { highest, rcp(max(rise, 1.0)), color };
+    vec3 sea = unpack_rgb8(lit[first]);
     for (j in 0..<HEIGHT) {
         if (j >= top) break;
-        f16 up = (HORIZON - 1.0 - f16(j)) * SPREAD;
-        f16 length = rsq(up * up + wide);
-        vec3 c = seen(sky, abs(up) * length, (abs(up) * sky.to_light.y + to_light) * length);
-        if (up < 0.0) c = mix(sea, c, mirror_of(-up * length));
+        vec3 c = behind(sky, sea, (eye.horizon - 0.5 - f16(j)) * SPREAD, wide, to_light);
+        c = mix(c, edge.color, cover_of(edge, f16(j)));
         image[j * WIDTH + column] = rgb8(c.r, c.g, c.b);
     }
 }
