@@ -182,7 +182,9 @@ counters.
   a change to the RTL may fail the check without being slower. `--mhz 75` is the way out.
 - **With 2,048 instructions (DEC-132),** two cores need 69,816 LUTs (83%), 32,675 flip-flops, 113 EBRs and 48 multipliers, at
   80 MHz. Only 4 of 8 placements reach every clock (core 79.4 / 80.6 / 85.6), which the user accepted with seed 6. Before, with
-  the display in pieces (DEC-131), it was 6 of 8 (79.5 / 80.8 / 82.5). So the next change to the RTL starts without room.
+  the display in pieces (DEC-131), it was 6 of 8 (79.5 / 80.8 / 82.5).
+- **With two shorter paths (DEC-133),** 7 of 8 placements reach every clock for 80 MHz (core 82.3 / 85.1 / 87.1), and the router
+  did not finish the eighth. Two cores need 69,738 LUTs (83%), 33,031 flip-flops, 113 EBRs and 48 multipliers.
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement

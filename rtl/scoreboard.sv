@@ -66,6 +66,9 @@ module scoreboard
   logic [WARPS-1:0][ENTRY_BITS-1:0] tail;  // the entry for the next instruction
   logic [ENTRIES-1:0] conflicts;
   logic [WARPS-1:0][ENTRIES-1:0] finished;
+  logic issued;  // one cycle after `issue`
+  logic [WARP_BITS-1:0] issued_warp;
+  logic [ENTRY_BITS-1:0] issued_entry;
   logic [WARPS-1:0] free;  // the next instruction of the warp has nothing to wait for
 
   assign add_entry = tail[add_warp];
@@ -133,10 +136,13 @@ module scoreboard
   end
 
   always_ff @(posedge clk) begin
-    if (issue) begin
-      entries[issue_warp][next[issue_warp]].waiting <= 1'b0;
-      next[issue_warp] <= next[issue_warp] + 1;
-    end
+    // `waiting` goes one cycle late, because the choice among the warps takes most of a cycle. Nobody
+    // sees that: `next` is already at another entry, and this one stays in use for longer.
+    issued <= issue && !rst;
+    issued_warp <= issue_warp;
+    issued_entry <= next[issue_warp];
+    if (issued) entries[issued_warp][issued_entry].waiting <= 1'b0;
+    if (issue) next[issue_warp] <= next[issue_warp] + 1;
     for (int w = 0; w < WARPS; w++)
       for (int e = 0; e < ENTRIES; e++) begin
         if (finished[w][e]) entries[w][e].used <= 1'b0;

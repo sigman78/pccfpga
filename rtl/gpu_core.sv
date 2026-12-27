@@ -508,18 +508,20 @@ module gpu_core
     /* verilator lint_off UNUSEDSIGNAL */
     (* keep *) instr_t lane_instr;
     (* keep *) decoded_t lane_decoded;
+    (* keep *) integer_pick_t lane_pick;
     /* verilator lint_on UNUSEDSIGNAL */
     always_ff @(posedge clk) begin
       lane_instr <= read2.instr;
       lane_decoded <= read2.decoded;
+      lane_pick <= integer_pick(read2.instr.op);
     end
 
     execute_lane lane (
         .instr(lane_instr),
         .decoded(lane_decoded),
         .preds({x1_b[3'(32'(x1.beat)*LANES+n)], x1_a[3'(32'(x1.beat)*LANES+n)]}),
-        .use_other(n == 0 && x1.instr.op inside {OP_VOTE, OP_SAVEXEC}),
-        .other(warp_value),
+        .pick(lane_pick),
+        .other(n == 0 ? warp_value : '0),
         .s6_decoded(x[STAGES-1].decoded),
         .looked_up(looked_up[n][0]),
         .high_looked_up(looked_up[n][1]),

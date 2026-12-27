@@ -77,8 +77,11 @@ def synthesize(folder: Path, parameters: dict[str, int]) -> None:
     run_tool(folder / "yosys.log", "yosys", "-p", script)
 
 
-def place(folder: Path, seed: int) -> dict | None:
-    """Place and route once. Returns the report, or None if it took too long."""
+def place(folder: Path, seed: int, paths: bool = False) -> dict | None:
+    """Place and route once. Returns the report, or None if it took too long.
+
+    With `paths`, its file also has the time at which each signal arrives.
+    """
     report = folder / f"seed{seed}.json"
     report.unlink(missing_ok=True)
     try:
@@ -91,6 +94,7 @@ def place(folder: Path, seed: int) -> dict | None:
             *("--seed", str(seed), "--timing-allow-fail"),
             *("--placer-heap-timingweight", str(TIMING_WEIGHT)),
             *("--textcfg", f"seed{seed}.config", "--report", report.name),
+            *(["--detailed-timing-report"] if paths else []),
             timeout=LIMIT,
         )
     except subprocess.TimeoutExpired:
@@ -185,6 +189,7 @@ def build(
     check: bool = False,
     count: int = 1,
     cores: int = 2,
+    paths: bool = False,
 ) -> tuple[bool, Path | None]:
     """Whether enough placements reach every clock, and the bitstream of the best one."""
     folder = BUILD / name
@@ -201,7 +206,7 @@ def build(
     best: tuple[float, int] | None = None
     used: dict[str, int] = {}
     with ThreadPoolExecutor(min(seeds, max(1, (os.cpu_count() or 2) // 2))) as pool:
-        reports = pool.map(lambda seed: (seed, place(folder, seed)), range(1, seeds + 1))
+        reports = pool.map(lambda seed: (seed, place(folder, seed, paths)), range(1, seeds + 1))
         for seed, report in reports:
             if report is None:
                 print(f"seed {seed}: stopped after {LIMIT} s", flush=True)
@@ -263,6 +268,7 @@ def main() -> None:
     parser.add_argument("--seeds", type=int, default=8, help="number of placements (default 8)")
     parser.add_argument("--need", type=int, help="that must reach every clock (default: 3 of 4)")
     parser.add_argument("--check", action="store_true", help="only see whether enough of them do")
+    parser.add_argument("--paths", action="store_true", help="save the time of every signal")
     parser.add_argument("--name", default="default", help="folder in build/shader/")
     parser.add_argument("--load", action="store_true", help="load it into the board as well")
     args = parser.parse_args()
@@ -274,7 +280,7 @@ def main() -> None:
     try:
         options = (args.name, args.mhz, args.lanes, args.scale, args.seeds, need, args.check)
         count = 0 if args.no_counters else 2 if args.refetched else 1
-        passed, bitstream = build(*options, count, args.cores)
+        passed, bitstream = build(*options, count, args.cores, args.paths)
         if args.check:
             sys.exit(not passed)
         if bitstream is None:

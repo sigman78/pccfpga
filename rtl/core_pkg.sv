@@ -39,6 +39,44 @@ package core_pkg;
     logic [5:0] limit;  // numbers with this exponent, or a higher one, are too large
   } multiply_t;
 
+  // Which result the integer unit of `execute_lane` takes. Known one stage in advance, because the
+  // choice comes behind a carry chain or a shifter.
+  typedef struct packed {
+    logic sum;
+    logic minus;
+    // A result bit is 1 for these values of the operand bits. None of them: the result is not here.
+    logic both;
+    logic only_a;
+    logic only_b;
+    logic by_predicate;  // `a` if the first predicate is set, or else `b`
+    logic other;  // from outside of the lane
+    // Of the results that join one stage later
+    logic left;
+    logic right;
+    logic pack;
+    logic unpack;
+  } integer_pick_t;
+
+  function automatic integer_pick_t integer_pick(op_e op);
+    integer_pick_t p;
+    p = '0;
+    case (op)
+      OP_ADD: p.sum = 1'b1;
+      OP_SUB: {p.sum, p.minus} = 2'b11;
+      OP_AND: p.both = 1'b1;
+      OP_OR: {p.both, p.only_a, p.only_b} = 3'b111;
+      OP_XOR: {p.only_a, p.only_b} = 2'b11;
+      OP_SEL: {p.both, p.by_predicate} = 2'b11;
+      OP_VOTE, OP_SAVEXEC: p.other = 1'b1;
+      OP_SHL: p.left = 1'b1;
+      OP_SHR: p.right = 1'b1;
+      OP_PACK: p.pack = 1'b1;
+      OP_UNPACK: p.unpack = 1'b1;
+      default: {p.both, p.only_b} = 2'b11;  // `b`, for MOVI and CALL
+    endcase
+    return p;
+  endfunction
+
   // What `f16_fma` does
   typedef struct packed {
     logic add;  // instead of multiplying first

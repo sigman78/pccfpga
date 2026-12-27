@@ -18,8 +18,8 @@ module execute_lane
     input logic [15:0] high_b,
     input logic [15:0] high_c,
     input logic [1:0] preds,  // {second source, first source} in this lane
-    input logic use_other,
-    input logic [31:0] other,  // in place of the result of UNIT_INTEGER
+    input integer_pick_t pick,  // for `instr`
+    input logic [31:0] other,
     // Stage 6
     /* verilator lint_off UNUSEDSIGNAL */
     input decoded_t s6_decoded,
@@ -40,10 +40,11 @@ module execute_lane
 
   // Integers --------------------------------------------------------------------------------------
 
-  logic [31:0] simple, s2_simple, s3_simple, s4_simple, s5_simple, s6_simple;
+  logic [31:0] simple, late, s2_simple, s2_late, s3_simple, s4_simple, s5_simple, s6_simple;
   logic [15:0] part_16;
   logic [7:0] part_8;
-  logic logic_pred;
+  logic [31:0] unpacked;
+  logic logic_pred, only_a, only_b;
   assign part_16 = instr.imm16[0] ? a[31:16] : a[15:0];
   assign part_8 = 8'(a >> {instr.imm16[1:0], 3'd0});
 
@@ -81,26 +82,24 @@ module execute_lane
   end
 
   always_comb begin
-    case (instr.op)
-      OP_ADD: simple = a + b;
-      OP_SUB: simple = a - b;
-      OP_AND: simple = a & b;
-      OP_OR: simple = a | b;
-      OP_XOR: simple = a ^ b;
-      OP_SHL: simple = a << b[4:0];  // ISA-023
-      OP_SHR: simple = is_signed ? 32'(signed'(a) >>> b[4:0]) : a >> b[4:0];
-      OP_PACK: simple = instr.space == PACK_H16 ? {b[15:0], a[15:0]} : packed_word;
-      OP_UNPACK:
-      case (instr.type_code)
-        MEM_U8: simple = 32'(part_8);
-        MEM_I8: simple = 32'(signed'(part_8));
-        MEM_U16, MEM_F16: simple = 32'(part_16);
-        default: simple = 32'(signed'(part_16));
-      endcase
-      OP_SEL: simple = preds[0] ? a : b;
-      default: simple = b;  // MOVI and CALL
+    // The results of `simple` and `late` that `pick` does not name are 0, so that stage 3 can take
+    // both together.
+    only_a = pick.only_a || pick.by_predicate && preds[0];
+    only_b = pick.only_b || pick.by_predicate && !preds[0];
+    simple = {32{pick.both}} & a & b | {32{only_a}} & a & ~b | {32{only_b}} & ~a & b;
+    if (pick.sum) simple = pick.minus ? a - b : a + b;
+    if (pick.other) simple = other;
+    case (instr.type_code)
+      MEM_U8: unpacked = 32'(part_8);
+      MEM_I8: unpacked = 32'(signed'(part_8));
+      MEM_U16, MEM_F16: unpacked = 32'(part_16);
+      default: unpacked = 32'(signed'(part_16));
     endcase
-    if (use_other) simple = other;
+    late = '0;
+    if (pick.left) late = a << b[4:0];  // ISA-023
+    if (pick.right) late = is_signed ? 32'(signed'(a) >>> b[4:0]) : a >> b[4:0];
+    if (pick.pack) late = instr.space == PACK_H16 ? {b[15:0], a[15:0]} : packed_word;
+    if (pick.unpack) late = unpacked;
     case (instr.space)
       PLOG_AND: logic_pred = &preds;
       PLOG_OR: logic_pred = |preds;
@@ -168,7 +167,8 @@ module execute_lane
 
   always_ff @(posedge clk) begin
     s2_simple <= simple;
-    s3_simple <= s2_op inside {OP_MIN, OP_MAX} ? picked : s2_simple;
+    s2_late <= late;
+    s3_simple <= s2_op inside {OP_MIN, OP_MAX} ? picked : s2_simple | s2_late;
     s4_simple <= s3_colored;
     s2_color_f16 <= color_f16;
     s3_color_f16 <= s2_color_f16;
