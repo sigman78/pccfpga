@@ -1,4 +1,4 @@
-// From pvrfpga, rtl/mem/mem_arbiter.sv at commit 7ca849b (MIT). Without its proof. New: the parameter DW, the width of the write data.
+// From pvrfpga, rtl/mem/mem_arbiter.sv at commit 7ca849b (MIT). Without its proof. New: the parameter DW, the width of the write data. Changed: `tag_full` comes from a register, and is 1 one entry early.
 //
 // Memory arbiter: lets several users share one SDRAM controller.
 //
@@ -23,7 +23,7 @@
 // out. So the arbiter keeps a short queue of port numbers, one per read on its
 // way, and uses the oldest to tell whose answer has arrived. While the queue
 // is full, no request is taken; TAG_DEPTH must be at least the number of reads
-// the controller can have on their way, or it slows reading down.
+// that can be on their way, plus 1, or it slows reading down.
 module mem_arbiter #(
     parameter int unsigned PORTS     = 3,
     parameter int unsigned AW        = 24,
@@ -62,7 +62,10 @@ module mem_arbiter #(
     logic [PW-1:0] tags [TAG_DEPTH];
     logic [TW:0]   tag_wr, tag_rd;   // one bit wider than the index, as in fifo_sync
     wire  [TW:0]   tag_count = tag_wr - tag_rd;
-    wire           tag_full  = (tag_count == (TW + 1)'(TAG_DEPTH));
+    // Behind "full" is the longest path of the memory's clock, so it comes from a register. What that says is
+    // one clock old, and one more request can be taken in this clock: so there must be room for two.
+    logic          tag_full;
+    always_ff @(posedge clk) tag_full <= !rst && tag_count >= (TW + 1)'(TAG_DEPTH - 1);
     wire           tag_empty = (tag_count == '0);
 
     // ---- who is served ----------------------------------------------------------

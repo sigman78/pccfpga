@@ -5,8 +5,8 @@ Usage: python -m tools.bitstream [--mhz F] [--lanes N] [--scale N] [--seeds M] [
 
 Several placements run side by side, and the one with the most room on its tightest clock becomes
 `build/shader/<name>/shader.bit`. If none reaches every clock, the build fails: choose a lower
-`--mhz`. Only the core has this clock; memory runs at 100 MHz and the display at 25. `report.md` and
-`report.json` next to it have the results of all placements.
+`--mhz`. Only the core has this clock; memory runs at 100 MHz (`--memory`) and the display at 25.
+`report.md` and `report.json` next to it have the results of all placements.
 
 `--check` makes no bitstream. It asks whether the design is fast enough or was only lucky: of M
 placements, at least N must reach every clock, or the command fails. A placement that does not end
@@ -102,6 +102,12 @@ def place(folder: Path, seed: int, paths: bool = False) -> dict | None:
     return json.loads(report.read_text(encoding="utf-8"))
 
 
+# For each clock of the SDRAM in MHz. The phase for 125 MHz is calculated and not measured yet: by
+# the times in synth/sdram_pads.sv, which fit both measured clocks, 70 to 295 degrees should work.
+MEMORY = {
+    100: {"MEMORY_DIV": 5, "MEMORY_PHASE": 234},
+    125: {"MEMORY_DIV": 4, "MEMORY_PHASE": 180},
+}
 CLOCKS = {"clk_sys": "memory", "clk_shift": "display x5", "clk": "core"}
 
 
@@ -116,9 +122,9 @@ def clocks_of(report: dict) -> dict[str, tuple[float, float]]:
     return found
 
 
-def required(core_hz: float) -> dict[str, float]:
+def required(core_hz: float, memory_mhz: float = 100.0) -> dict[str, float]:
     """The clocks of the hardware in MHz: those of synth/pll_sys.sv, and that of the core."""
-    return {"core": core_hz / 1e6, "memory": 100.0, "display x5": 125.0, "pixels": 25.0}
+    return {"core": core_hz / 1e6, "memory": memory_mhz, "display x5": 125.0, "pixels": 25.0}
 
 
 def failures(report: dict, wanted: dict[str, float]) -> list[str]:
@@ -190,6 +196,9 @@ def build(
     count: int = 1,
     cores: int = 2,
     paths: bool = False,
+    memory: int = 100,
+    cas: int = 2,
+    jobs: int | None = None,
 ) -> tuple[bool, Path | None]:
     """Whether enough placements reach every clock, and the bitstream of the best one."""
     folder = BUILD / name
@@ -199,13 +208,14 @@ def build(
     print(f"core at {float(clock) / 1e6:.2f} MHz with {cores} x {lanes} lanes", flush=True)
     parameters = {"PHYS_LANES": lanes, "SCALE": scale, "CORE_HZ": round(clock)}
     parameters |= {"COUNTERS": count, "CORES": cores}
+    parameters |= MEMORY[memory] | {"MEMORY_CAS": cas}
     names = ("PLL_REFERENCE", "PLL_FEEDBACK", "PLL_SECOND", "PLL_OUTPUT")
     synthesize(folder, parameters | dict(zip(names, dividers, strict=True)))
-    wanted = required(float(clock))
+    wanted = required(float(clock), memory)
     placements: list[dict] = []
     best: tuple[float, int] | None = None
     used: dict[str, int] = {}
-    with ThreadPoolExecutor(min(seeds, max(1, (os.cpu_count() or 2) // 2))) as pool:
+    with ThreadPoolExecutor(jobs or min(seeds, max(1, (os.cpu_count() or 2) // 2))) as pool:
         reports = pool.map(lambda seed: (seed, place(folder, seed, paths)), range(1, seeds + 1))
         for seed, report in reports:
             if report is None:
@@ -268,6 +278,9 @@ def main() -> None:
     parser.add_argument("--seeds", type=int, default=8, help="number of placements (default 8)")
     parser.add_argument("--need", type=int, help="that must reach every clock (default: 3 of 4)")
     parser.add_argument("--check", action="store_true", help="only see whether enough of them do")
+    parser.add_argument("--memory", type=int, default=100, choices=MEMORY, help="its clock in MHz")
+    parser.add_argument("--cas", type=int, default=2, choices=(2, 3), help="latency of the SDRAM")
+    parser.add_argument("--jobs", type=int, help="placements at a time, of about 2 GB each")
     parser.add_argument("--paths", action="store_true", help="save the time of every signal")
     parser.add_argument("--name", default="default", help="folder in build/shader/")
     parser.add_argument("--load", action="store_true", help="load it into the board as well")
@@ -280,7 +293,9 @@ def main() -> None:
     try:
         options = (args.name, args.mhz, args.lanes, args.scale, args.seeds, need, args.check)
         count = 0 if args.no_counters else 2 if args.refetched else 1
-        passed, bitstream = build(*options, count, args.cores, args.paths)
+        passed, bitstream = build(
+            *options, count, args.cores, args.paths, args.memory, args.cas, args.jobs
+        )
         if args.check:
             sys.exit(not passed)
         if bitstream is None:

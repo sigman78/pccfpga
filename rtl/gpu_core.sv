@@ -170,11 +170,13 @@ module gpu_core
       .*
   );
 
-  // From a register, like `ready` of the scoreboard, and late by one cycle in the same way.
+  // From a register, like `ready` of the scoreboard. `paused` is late by two cycles, so a warp that was
+  // chosen in one of the last two must be left out.
   always_ff @(posedge clk)
     for (int w = 0; w < WARPS; w++)
       can_fetch[w] <= resident[w] && !paused[w] && has_room[w] && !rst
-          && !(select_valid && select_warp == WARP_BITS'(w));
+          && !(select_valid && select_warp == WARP_BITS'(w))
+          && !(fetch_valid && fetch_warp == WARP_BITS'(w));
 
   always_ff @(posedge clk) begin
     if (imem_we) imem[imem_addr] <= imem_data;
@@ -645,7 +647,7 @@ module gpu_core
 
   always_ff @(posedge clk) begin
     arrive <= resolve && x1.instr.op == OP_BAR && !rst;
-    if (select_valid) paused[select_warp] <= 1'b1;
+    if (fetch_valid) paused[fetch_warp] <= 1'b1;
     if (decode_valid) begin
       // At an illegal word the pc stays, for the report.
       if (legal)
@@ -841,8 +843,9 @@ module gpu_core
     assign pred_data[n] = write_preds[n%LANES];
   end
 
-  assign stop = write_valid && write.last && write.instr.op == OP_EXIT;
-  assign stop_slot = write.warp;
+  always_ff @(posedge clk)
+    stop <= x_valid[STAGES] && x[STAGES].last && x[STAGES].instr.op == OP_EXIT && !rst;
+  assign stop_slot = x[STAGES].warp;
 
   // Performance counters ------------------------------------------------------------------------
 

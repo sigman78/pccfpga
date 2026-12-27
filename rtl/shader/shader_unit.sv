@@ -15,6 +15,7 @@ module shader_unit
     parameter int unsigned CORE_HZ = 80_000_000,
     parameter int unsigned MEMORY_HZ = 100_000_000,
     parameter int unsigned BAUD = 3_000_000,
+    parameter int unsigned CAS_LATENCY = 2,
     parameter int unsigned READ_DELAY = 6,
     parameter int unsigned SCALE = 2,  // display pixels per pixel, in both directions
     parameter int unsigned CORES = 1,  // up to 4
@@ -295,6 +296,7 @@ module shader_unit
   logic [15:0] display_resp_data;
   sdram_port #(
       .CLK_HZ(MEMORY_HZ),
+      .CAS_LATENCY(CAS_LATENCY),
       .READ_DELAY(READ_DELAY),
       // At 100 MHz, a line may take 6,400 cycles, or 3,200 with SCALE = 1. These are 10 pieces in
       // about 4,700 cycles, or 20 in 2,500. A slower pace finds more gaps between the requests of the cores.

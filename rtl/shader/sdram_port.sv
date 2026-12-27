@@ -7,6 +7,7 @@
 
 module sdram_port #(
     parameter int unsigned CLK_HZ = 100_000_000,
+    parameter int unsigned CAS_LATENCY = 2,
     parameter int unsigned READ_DELAY = 6,
     parameter int unsigned DEPTH = 64,  // reads on their way, at least DEPTH of memory_port
     parameter int unsigned PIECE = 64,  // a power of two that divides the halves of a line
@@ -179,7 +180,7 @@ module sdram_port #(
 
   sdram_ctrl #(
       .CLK_HZ(CLK_HZ),
-      .CAS_LATENCY(2),
+      .CAS_LATENCY(CAS_LATENCY),
       .READ_DELAY(READ_DELAY)
   ) controller (
       .req_valid(access_valid),
