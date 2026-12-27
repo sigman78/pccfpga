@@ -20,6 +20,7 @@ Two columns list other words for a term:
 | **Compiler** | The program that turns the kernel language into a program | | Assembler, which turns one line into one instruction |
 | **Launch** | One run of a kernel over a whole grid. As a verb also for a workgroup or warp that becomes resident | Dispatch of a kernel | Draw call |
 | **Dispatcher** | The hardware that launches workgroups as space becomes free (SIM-010) | | Scheduler, which picks the next warp to issue |
+| **Command processor** | The hardware that would take launches from the host and from kernels, and decide which is next (ISS-073). Not built | CP | Scheduler, dispatcher |
 | **Grid** | All workgroups of a launch, `grid_dim` | NDRange | |
 | **Workgroup** | Up to 8 warps that share `LDS` and synchronize with `BAR` (ARCH-010). `block_dim` is its size in threads | Thread group, thread block | Block or group alone |
 | **Warp** | 8 threads that execute together under one PC (ARCH-011) | Wavefront, wave, subgroup | |

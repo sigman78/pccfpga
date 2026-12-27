@@ -1,0 +1,34 @@
+flowchart TB
+  host["Host<br/>through host_port"]
+  subgraph cp["Command processor: the only one that starts the cores"]
+    direction TB
+    hostq["queue of the host<br/>32 entries: LAUNCH, SHOW"]
+    images["images of a shader<br/>RUN: parameters, LAUNCH, SHOW"]
+    kernelq["queue of the kernels<br/>32 entries: LAUNCH"]
+    choice{"cores idle:<br/>what is next?"}
+    table[("kernel table<br/>32 kernels: entry_pc, workgroup,<br/>registers, LDS, size of CONST")]
+    kernelq == "1. first" ==> choice
+    hostq -- "2. then" --> choice
+    images -- "3. if both are empty" --> choice
+    choice -- "number of the kernel" --> table
+  end
+  subgraph cores["Two cores share each launch"]
+    direction LR
+    core0["gpu_core 0"]
+    core1["gpu_core 1"]
+  end
+  port["memory_port"]
+  sdram[("SDRAM")]
+  display["scanout<br/>shows the image"]
+
+  host -- "entries" --> hostq
+  host -- "sizes, checked by the host" --> table
+  table == "kernel descriptor" ==> cores
+  choice -- "SHOW" --> display
+  cores == "loads, stores, LAUNCH" ==> port
+  port == "LAUNCH: kernel, grid,<br/>address of the arguments" ==> kernelq
+  port <--> sdram
+  classDef ram fill:#dae8fc,stroke:#6c8ebf
+  classDef new fill:#fff2cc,stroke:#d6b656
+  class table,sdram ram
+  class kernelq new

@@ -1,0 +1,21 @@
+sequenceDiagram
+  participant H as Host
+  participant Q as Command processor
+  participant C as Both cores
+  H->>Q: LAUNCH expand, LAUNCH step, SHOW
+  Note over H: free for other work
+  Q->>C: expand, level 0
+  C-->>Q: ended
+  Q->>C: step
+  C->>Q: LAUNCH expand [2, 1]
+  C->>Q: LAUNCH step [1, 1]
+  C-->>Q: ended
+  Note over Q: SHOW waits: launches of kernels go first
+  Q->>C: expand, level 1
+  C-->>Q: ended
+  Q->>C: step
+  C->>Q: LAUNCH expand [0, 1]
+  C-->>Q: ended
+  Note over Q: a grid of 0 does nothing, so the chain ends
+  Q->>Q: SHOW
+  Q-->>H: DONE = 3
