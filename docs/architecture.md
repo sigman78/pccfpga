@@ -33,7 +33,7 @@ These are the values of the default bitstream for the ULX3S, with a Lattice ECP5
 | Part | Value |
 | :--- | :--- |
 | Cores | 2, which share the workgroups of each launch (DEC-090) |
-| Clock | 80 MHz for the cores (DEC-109), 100 MHz for the SDRAM |
+| Clock | 80 MHz for the cores (DEC-109), 100 MHz for the SDRAM, or 125 as an option (DEC-136) |
 | Issue | At most one instruction per cycle and core, in order within a warp. Round robin among the warps that are ready |
 | Cache for `GLOB`, per core | 4 KB in 2 ways (`L1_MODE = SA_4KB`, DEC-105), lines of 32 bytes, stores write through |
 | Cache for `CONST`, per core | 2 KB, direct-mapped, lines of 32 bytes |
@@ -42,8 +42,8 @@ These are the values of the default bitstream for the ULX3S, with a Lattice ECP5
 
 | Resource | Whole system on the board | Of the ECP5-85F |
 | :--- | ---: | ---: |
-| LUTs | 69,738 | 83% |
-| Flip-flops | 33,031 | 39% |
+| LUTs | 69,816 | 83% |
+| Flip-flops | 33,042 | 39% |
 | 18Kb EBRs | 113 | 54% |
 | `18x18` multipliers | 48 | 31% |
 

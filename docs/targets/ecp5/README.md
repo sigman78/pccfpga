@@ -185,6 +185,9 @@ counters.
   the display in pieces (DEC-131), it was 6 of 8 (79.5 / 80.8 / 82.5).
 - **With two shorter paths (DEC-133),** 7 of 8 placements reach every clock for 80 MHz (core 82.3 / 85.1 / 87.1), and the router
   did not finish the eighth. Two cores need 69,738 LUTs (83%), 33,031 flip-flops, 113 EBRs and 48 multipliers.
+- **With shorter paths in the clock of the memory, too (DEC-136),** all 8 placements reach every clock (core 80.2 / 83.5 /
+  85.6). Two cores need 69,816 LUTs (83%), 33,042 flip-flops, 113 EBRs and 48 multipliers. With the SDRAM at 125 MHz, 6 of
+  8 do (core 74.3 / 85.0 / 87.4), with 69,989 LUTs and 33,043 flip-flops.
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement
@@ -295,13 +298,19 @@ A ULX3S (DEC-074). Its files are at [emard/ulx3s](https://github.com/emard/ulx3s
 | Serial port | FTDI chip, tested at 3 Mbaud |
 | Display | GPDI connector with DVI signals, 640 x 480 |
 
-Clocks of the shader unit, from two PLLs: 100 MHz for the SDRAM, 25 and 125 MHz for the display, and one of its own for
-the core. In simulation at 75 MHz, a load that misses the cache takes about 53 cycles of the core, and long runs of
+Clocks of the shader unit, from two PLLs: 100 MHz for the SDRAM by default, 25 and 125 MHz for the display, and one of
+its own for the core. In simulation at 75 MHz, a load that misses the cache takes about 53 cycles of the core, and long runs of
 loads or stores move about 1.8 bytes per cycle, or 130 MB/s, of the 200 MB/s of the SDRAM.
 
-**SDRAM at 125 MHz:** the design can be built for it (`--memory 125`, DEC-136), but it has not run on the board yet. Two
-things are open until then. The phase of the clock at the chip is calculated, not measured. And the datasheet of a later
-revision of the chip allows a CAS latency of 2 at 133 MHz, while the table for the revision on the board was not found.
+**SDRAM at 125 MHz:** the design can be built for it (`--memory 125`, DEC-136), and it works on the board, with a CAS
+latency of 2. In steps of 22.5 degrees (0.5 ns), all phases from 67.5 to 315 degrees filled and checked 4 MB of memory 16
+times without an error, and 180 is the default. There, 512 times had no error either, and the kernels, shaders and scenes
+gave the right results. Compared with 100 MHz, both with a core at 80 MHz, the kernels and small shaders of `just measure`
+take 4% fewer cycles in the mean, and up to 17% if they mostly wait for memory. Images of the simplest shaders in full size
+take 21% fewer, and those of most scenes about as many as before.
+
+This was one board at room temperature. The datasheet of a later revision of the chip allows a CAS latency of 2 at 133 MHz,
+but the table for the revision on the board was not found.
 
 **Loading:** `just bitstream --load` writes only the memory of the FPGA. After a power cycle the board has its old content.
 
@@ -313,5 +322,5 @@ The figures above are for speed grade 6, so they apply to this board.
 | [ECP5 and ECP5-5G Family Data Sheet](https://www.latticesemi.com/view_document?document_id=50461), FPGA-DS-02012 | 3.4 | Resources, EBR shapes, clock limits |
 | [Memory User Guide](https://www.latticesemi.com/view_document?document_id=50466), FPGA-TN-02204 | 1.6 | Byte enables, output register, reset |
 | [sysDSP User Guide](https://www.latticesemi.com/view_document?document_id=50469), FPGA-TN-02205 | 1.3 | Multiplier modes |
-| [sysCLOCK PLL/DLL Design and User Guide](https://www.latticesemi.com/view_document?document_id=50465), FPGA-TN-02200 | 1.4 | Not used yet; for the clock setup |
+| [sysCLOCK PLL/DLL Design and User Guide](https://www.latticesemi.com/view_document?document_id=50465), FPGA-TN-02200 | 1.4 | Clock setup |
 | [sysCONFIG User Guide](https://www.latticesemi.com/view_document?document_id=50462), FPGA-TN-02039 | 2.6 | Not used yet; for loading the device |

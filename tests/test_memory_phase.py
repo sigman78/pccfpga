@@ -11,6 +11,14 @@ word: CLKOS2_CPHASE 0000010
 word: CLKOS3_DIV 0000100
 word: CLKOS3_CPHASE 0000101
 word: CLKOS3_FPHASE 010
+enum: CLKOS3_ENABLE ENABLED
+
+.tile_group PLL_OF_THE_CORE
+word: CLKOS3_DIV 0000111
+word: CLKOS3_CPHASE 0000000
+word: CLKOS3_FPHASE 000
+enum: CLKOS3_ENABLE DISABLED
+
 """
 
 
@@ -24,6 +32,7 @@ def test_another_phase_changes_only_this_clock():
     changed = memory_phase.with_phase(CONFIG, 7)
     assert "CLKOS3_CPHASE 0000010\n" in changed and "CLKOS3_FPHASE 111\n" in changed
     assert "CLKOS2_CPHASE 0000010\n" in changed
+    assert changed.partition("\n\n")[2] == CONFIG.partition("\n\n")[2]  # the PLL of the core
     with pytest.raises(ValueError, match="2 PLLs"):
         memory_phase.with_phase(CONFIG + CONFIG, 7)
 

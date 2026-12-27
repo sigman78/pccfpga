@@ -39,6 +39,8 @@
 //   100 MHz    (SYS_DIV 5, the default here) read delay 6: 126 to 342
 //              degrees, middle 234, the default. Read delay 5: 36 to 90
 //              degrees; 7: never.
+//   125 MHz    (SYS_DIV 4) read delay 6: 67.5 to 315 degrees, in steps of
+//              22.5 (0.5 ns), default 180. Measured with `just memory-phase`.
 //
 // The right phase depends on the clock period, so it has to be measured again
 // whenever SYS_DIV changes.

@@ -102,8 +102,8 @@ def place(folder: Path, seed: int, paths: bool = False) -> dict | None:
     return json.loads(report.read_text(encoding="utf-8"))
 
 
-# For each clock of the SDRAM in MHz. The phase for 125 MHz is calculated and not measured yet: by
-# the times in synth/sdram_pads.sv, which fit both measured clocks, 70 to 295 degrees should work.
+# For each clock of the SDRAM in MHz. Both phases are near the middle of those that work on the
+# board (synth/sdram_pads.sv): 126 to 342 degrees at 100 MHz, and 67.5 to 315 at 125 MHz.
 MEMORY = {
     100: {"MEMORY_DIV": 5, "MEMORY_PHASE": 234},
     125: {"MEMORY_DIV": 4, "MEMORY_PHASE": 180},

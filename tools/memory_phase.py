@@ -56,22 +56,35 @@ WORDS = BYTES // 4
 EIGHTH = 0.25  # ns: an eighth of a period of the PLL's oscillator, which runs at 500 MHz
 
 
+def pll_of(config: str) -> tuple[int, int]:
+    """Where the PLL of this clock starts and ends in the placed design. The PLL of the core has the
+    same settings, but does not use this output."""
+    blocks = re.finditer(r"^\.tile_group [^\n]*\n(?:[^.\n][^\n]*\n)*", config, re.MULTILINE)
+    found = [block.span() for block in blocks if "\nenum: CLKOS3_ENABLE ENABLED\n" in block[0]]
+    if len(found) != 1:
+        raise ValueError(f"{len(found)} PLLs use CLKOS3, and not 1")
+    return found[0]
+
+
 def steps_of(config: str) -> int:
     """How many phases there are: the period of the clock in eighths."""
-    (divider,) = re.findall(r"^word: CLKOS3_DIV ([01]+)$", config, re.MULTILINE)
+    first, end = pll_of(config)
+    (divider,) = re.findall(r"^word: CLKOS3_DIV ([01]+)$", config[first:end], re.MULTILINE)
     return 8 * (int(divider, 2) + 1)
 
 
 def with_phase(config: str, step: int) -> str:
     """The placed design with another phase, `step` eighths late. As in synth/pll_sys.sv."""
+    first, end = pll_of(config)
+    pll = config[first:end]
     for name, value, bits in (("CPHASE", 2 + step // 8, 7), ("FPHASE", step % 8, 3)):
         pattern = rf"^word: CLKOS3_{name} [01]+$"
-        config, count = re.subn(
-            pattern, f"word: CLKOS3_{name} {value:0{bits}b}", config, flags=re.MULTILINE
+        pll, count = re.subn(
+            pattern, f"word: CLKOS3_{name} {value:0{bits}b}", pll, flags=re.MULTILINE
         )
         if count != 1:
-            raise ValueError(f"{count} PLLs have a CLKOS3_{name}, and not 1")
-    return config
+            raise ValueError(f"the PLL has {count} settings CLKOS3_{name}, and not 1")
+    return config[:first] + pll + config[end:]
 
 
 def wrong_words(board: Board, rounds: int) -> int:
