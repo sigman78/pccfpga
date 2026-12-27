@@ -371,6 +371,20 @@ def test_a_late_line_does_not_move_the_lines_below(tmp_path):
     assert "2 late" in printed
 
 
+@needs_tools
+def test_a_busy_sdram_shows_every_line_and_keeps_no_core_waiting_long(tmp_path):
+    """DEC-131: the display reads its line in pieces."""
+    parts = ("cdc_event", "fifo_async", "mem_arbiter", "mem_same_row", "pipe_reg", "promise")
+    parts += ("ram_dual_clock", "sdram_ctrl", "sync_ff", "video_timing")
+    modules = [*(f"pvrfpga/{part}" for part in parts), "shader/sdram_port", "shader/scanout"]
+    printed = run_small_bench("sdram_port_tb", tmp_path, *modules, "../tb/sdram_model")
+    found = re.findall(r"scale \d: (\d+) wrong, (\d+) late, (\d+) longest, (\d+) errors", printed)
+    assert len(found) == 2, printed
+    for wrong, late, longest, errors in (map(int, numbers) for numbers in found):
+        assert (wrong, late, errors) == (0, 0, 0)
+        assert 64 <= longest < 128  # a piece and a refresh, and not a line of 640
+
+
 class FakeBoard(Board):
     """The registers of a board that finishes an image at some of the reads of FRAME."""
 

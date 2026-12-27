@@ -13,9 +13,9 @@ The whole shader unit in simulation. The bench reads the pins one memory cycle e
 board does, so a miss takes about one cycle more there.
 
 - **Latency:** one warp that waits for each access, from the last beat until the result can be used.
-  `max` is the longest one while the display shows an image: it reads a whole line of the image at
-  once, and goes first. That of a store ends when the core is done with it. The SDRAM may get the
-  data later.
+  `max` is the longest one while the display shows an image: it reads its line in pieces of 64 half
+  words, and a piece that is due goes first. That of a store ends when the core is done with it. The
+  SDRAM may get the data later.
 - **Each:** cycles from one access to the next, if 8 warps have nothing else to do.
 - **MB/s:** what the program gets or stores in that time, without the display. Bytes that were only
   loaded with a line do not count.
@@ -35,28 +35,28 @@ board does, so a miss takes about one cycle more there.
 | `LD.glob` 2 lanes, hit | 24 | 24 | 24 | 3.1 | 3.1 | 192 | 8 at a time |
 | `LD.glob` 4 lanes, hit | 26 | 26 | 26 | 4.0 | 4.0 | 300 | Memory unit |
 | `LD.glob` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| `LD.glob` scalar, miss | 51 | 51 | 551 | 14.5 | 16.1 | 21 | SDRAM |
-| `LD.glob` 8 lanes, miss, same line | 59 | 59 | 530 | 16.2 | 18.1 | 148 | Memory unit |
-| `LD.glob` 8 lanes, miss, same line, each access in another row | 64 | 64 | 546 | 16.6 | 18.7 | 144 | Memory unit |
-| `LD.glob` 8 lanes, miss, 8 lines | 137 | 137 | 654 | 101.2 | 112.9 | 24 | SDRAM |
-| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 173 | 173 | 677 | 133.2 | 149.2 | 18 | SDRAM |
+| `LD.glob` scalar, miss | 51 | 51 | 118 | 14.5 | 15.5 | 21 | SDRAM |
+| `LD.glob` 8 lanes, miss, same line | 59 | 59 | 116 | 16.2 | 18.2 | 148 | Memory unit |
+| `LD.glob` 8 lanes, miss, same line, each access in another row | 64 | 64 | 118 | 16.6 | 19.1 | 144 | Memory unit |
+| `LD.glob` 8 lanes, miss, 8 lines | 137 | 139 | 208 | 101.2 | 115.0 | 24 | SDRAM |
+| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 173 | 173 | 235 | 133.2 | 152.5 | 18 | SDRAM |
 | `LD.const` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| `LD.const` 8 lanes, miss, same line | 59 | 59 | 563 | 16.2 | 18.1 | 148 | Memory unit |
+| `LD.const` 8 lanes, miss, same line | 59 | 59 | 126 | 16.2 | 18.1 | 148 | Memory unit |
 | `LD.lds` scalar | 22 | 22 | 22 | 2.7 | 2.7 | 109 | 8 at a time |
 | `LD.lds` 8 lanes | 24 | 24 | 24 | 3.1 | 3.1 | 768 | 8 at a time |
-| `ST.glob` 1 lane | 22 | 22 | 22 | 3.4 | 4.2 | 87 | Several |
-| `ST.glob` 8 lanes, same line | 29 | 29 | 353 | 13.9 | 15.1 | 173 | SDRAM |
-| `ST.glob` 8 lanes, same line, each access in another row | 29 | 29 | 298 | 17.5 | 19.5 | 137 | SDRAM |
-| `ST.glob` 8 lanes, each lane in another row | 29 | 29 | 184 | 55.0 | 61.4 | 44 | SDRAM |
-| `ST.glob.u8` 8 lanes, 8 bytes | 29 | 29 | 344 | 8.0 | 9.0 | 75 | Memory unit |
+| `ST.glob` 1 lane | 22 | 22 | 22 | 3.4 | 3.4 | 87 | Several |
+| `ST.glob` 8 lanes, same line | 29 | 29 | 29 | 13.9 | 15.7 | 173 | SDRAM |
+| `ST.glob` 8 lanes, same line, each access in another row | 29 | 29 | 29 | 17.5 | 20.0 | 137 | SDRAM |
+| `ST.glob` 8 lanes, each lane in another row | 29 | 29 | 29 | 55.0 | 61.8 | 44 | SDRAM |
+| `ST.glob.u8` 8 lanes, 8 bytes | 29 | 29 | 29 | 8.0 | 9.0 | 75 | Memory unit |
 | `ST.lds` 8 lanes | 23 | 23 | 23 | 3.0 | 3.0 | 800 | 8 at a time |
-| `ATOM_ADD.glob` 8 lanes, hit | 72 | 72 | 144 | 56.0 | 59.1 | 43 | Atomic |
-| `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 599 | 88.1 | 97.8 | 27 | Atomic |
+| `ATOM_ADD.glob` 8 lanes, hit | 72 | 72 | 72 | 56.0 | 56.0 | 43 | Atomic |
+| `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 161 | 88.1 | 93.2 | 27 | Atomic |
 | `ATOM_ADD.lds` 8 lanes | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 567 | 16.2 | 18.2 | 148 | SDRAM |
+| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 110 | 16.2 | 18.3 | 148 | SDRAM |
 
 One warp that loads a line at a time gets the answer to a request after
-18 to 36 cycles, 20 on average. With the display: 18 to 492 cycles, 27 on average.
+18 to 36 cycles, 20 on average. With the display: 18 to 78 cycles, 23 on average.
 
 ## What is full
 The same runs with 8 warps and without the display.

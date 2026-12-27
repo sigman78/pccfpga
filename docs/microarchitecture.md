@@ -115,6 +115,8 @@ The bitstream for the ULX3S has two cores (DEC-091), and `just bitstream --mhz 7
 - **The cores take turns at the memory port**, of up to 16 requests. The SDRAM has one open row. The first access to
   another one comes 7 or 8 clocks of the SDRAM after the last access, and not 1. With turns of one request, the shader
   `gradient` took 3 times as long.
+- **The display reads its line in pieces** of 64 half words (DEC-131). A piece waits until the cores want nothing, or
+  until it is due. So the cores never wait for a whole line.
 
 How much faster two cores are, and how much they disturb each other at the SDRAM, is in
 [`docs/targets/ecp5/counters.md`](targets/ecp5/counters.md#one-core-and-two).

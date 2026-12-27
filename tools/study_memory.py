@@ -281,9 +281,9 @@ The whole shader unit in simulation. The bench reads the pins one memory cycle e
 board does, so a miss takes about one cycle more there.
 
 - **Latency:** one warp that waits for each access, from the last beat until the result can be used.
-  `max` is the longest one while the display shows an image: it reads a whole line of the image at
-  once, and goes first. That of a store ends when the core is done with it. The SDRAM may get the
-  data later.
+  `max` is the longest one while the display shows an image: it reads its line in pieces of 64 half
+  words, and a piece that is due goes first. That of a store ends when the core is done with it. The
+  SDRAM may get the data later.
 - **Each:** cycles from one access to the next, if 8 warps have nothing else to do.
 - **MB/s:** what the program gets or stores in that time, without the display. Bytes that were only
   loaded with a line do not count.

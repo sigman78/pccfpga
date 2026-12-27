@@ -92,29 +92,29 @@ Compared with the real unit, also with an image.
 
 | Program | Cycles | Slots 4, gaps | Slots 16 | Lines | SDRAM |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| sad | 64,498 | +36% | - | +1% | -2% |
-| histogram.hand | 23,615 | +10% | -1% | -9% | -11% |
-| bfs | 34,478 | +1% | -1% | -1% | -12% |
-| scan | 22,688 | +8% | - | -1% | -1% |
-| scan_shuffle | 6,574 | +14% | -1% | -1% | -7% |
-| bitonic | 27,054 | +37% | -7% | - | -1% |
-| bitonic_shuffle | 10,072 | +10% | - | -1% | -3% |
-| sobel.hand | 78,855 | +14% | - | - | -4% |
-| raster.hand | 89,741 | +24% | - | - | -5% |
+| sad | 62,850 | +36% | -1% | +1% | -1% |
+| histogram.hand | 22,390 | +11% | -1% | -10% | -9% |
+| bfs | 32,438 | +3% | -1% | -1% | -7% |
+| scan | 22,494 | +6% | - | -2% | -1% |
+| scan_shuffle | 6,345 | +10% | -3% | -2% | -3% |
+| bitonic | 27,013 | +38% | -7% | -1% | -1% |
+| bitonic_shuffle | 9,990 | +11% | - | -1% | -2% |
+| sobel.hand | 74,971 | +15% | -1% | - | -2% |
+| raster.hand | 88,960 | +22% | -3% | - | -5% |
 | sphere_trace | 52,379 | +1% | - | - | - |
-| particles | 522,374 | +10% | - | -2% | -12% |
-| mesh | 590,032 | +13% | -2% | - | -5% |
-| spectral | 1,314,114 | +5% | - | - | -8% |
-| gradient_blocks | 7,553 | +7% | -11% | - | -8% |
-| matmul.hand | 139,838 | +45% | -4% | +6% | -14% |
-| matmul_tuned | 131,783 | +47% | -4% | -2% | -14% |
-| mandelbrot | 85,168 | +2% | -1% | - | - |
-| plasma_blocks | 10,760 | +2% | - | - | -2% |
-| gradient.hand | 17,131 | +3% | - | -3% | -14% |
-| plasma.hand | 40,503 | - | - | - | -6% |
-| blobs.hand | 46,321 | +4% | - | - | -1% |
-| julia.hand | 92,804 | +4% | - | - | - |
-| ball.hand | 78,655 | +1% | - | - | -1% |
-| **Mean of the stress kernels** | | +14% | -1% | -1% | -6% |
-| **Mean of the examples** | | +19% | -4% | +1% | -8% |
-| **Mean of the shaders** | | +2% | - | -1% | -5% |
+| particles | 502,929 | +8% | - | -2% | -11% |
+| mesh | 569,449 | +12% | -1% | -1% | -2% |
+| spectral | 1,263,153 | +4% | - | - | -5% |
+| gradient_blocks | 7,021 | +11% | -6% | -2% | -2% |
+| matmul.hand | 130,322 | +44% | -3% | +8% | -9% |
+| matmul_tuned | 122,953 | +48% | -3% | -2% | -10% |
+| mandelbrot | 84,935 | +2% | -1% | - | - |
+| plasma_blocks | 10,523 | +5% | - | -1% | -1% |
+| gradient.hand | 15,478 | +5% | - | -1% | -8% |
+| plasma.hand | 37,887 | +1% | - | +1% | -1% |
+| blobs.hand | 44,873 | +2% | - | - | - |
+| julia.hand | 92,393 | +4% | - | - | - |
+| ball.hand | 77,308 | +1% | - | +1% | - |
+| **Mean of the stress kernels** | | +13% | -2% | -2% | -4% |
+| **Mean of the examples** | | +20% | -3% | - | -5% |
+| **Mean of the shaders** | | +3% | - | - | -2% |

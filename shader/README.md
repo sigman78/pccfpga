@@ -222,7 +222,8 @@ faster clock would help, and faster memory would not.
 - **`memory_port`** joins the requests of host, sequencer and cores. Answers come in order.
 - **Two cores** share each launch. `just bitstream --mhz 75 --cores 1` builds the unit with one, see
   [`docs/microarchitecture.md`](../docs/microarchitecture.md#several-cores).
-- **`sdram_port`** gives the display priority and makes two 16-bit accesses out of one.
+- **`sdram_port`** lets the display read its line in pieces that come in time (DEC-131), and makes two 16-bit accesses out
+  of one.
 - **Clocks:** the core has its own, 80 MHz or what `--mhz` says. Memory runs at 100 MHz and the display at 25 MHz.
 - **`rtl/pvrfpga/`** has the parts from the project pvrfpga: SDRAM controller, display output, serial port and clock
   crossings.

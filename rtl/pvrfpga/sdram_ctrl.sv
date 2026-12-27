@@ -1,4 +1,4 @@
-// From pvrfpga, rtl/mem/sdram_ctrl.sv at commit 7ca849b (MIT). Without its proof. New: `req_mask`, which bytes a write stores.
+// From pvrfpga, rtl/mem/sdram_ctrl.sv at commit 7ca849b (MIT). Without its proof. New: `req_mask`, which bytes a write stores. Changed: C_TURN is one clock shorter.
 //
 // SDRAM controller for a 16-bit single-data-rate SDRAM (256 Mbit, 4 banks x
 // 8192 rows x 512 columns).
@@ -105,10 +105,13 @@ module sdram_ctrl #(
 
     // READ to the next WRITE. The chip drives the data pins for one clock per
     // READ, and the controller samples them READ_DELAY clocks after the READ
-    // left its outputs. Two clocks more, and the chip has let go of the pins
-    // before a WRITE drives them, with a clock to spare, whether the chip is
-    // wired directly or through pin registers.
-    localparam int unsigned C_TURN = READ_DELAY + 2;
+    // left its outputs. One clock more, and the chip has let go of the pins
+    // before a WRITE drives them, whether the chip is wired directly or
+    // through pin registers. With pin registers there is a lot to spare: a
+    // WRITE goes through the same ones as the READ did, so its data reaches
+    // the pins C_TURN clocks after the READ, and the chip is done 3 clocks
+    // after it (CAS latency 2). The pins may be driven one clock early.
+    localparam int unsigned C_TURN = READ_DELAY + 1;
 
     // ACTIVATE to the first READ or WRITE of the row: tRCD, or longer if that
     // access is a WRITE which must still wait for the READs of the row before.

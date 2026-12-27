@@ -295,7 +295,10 @@ module shader_unit
   logic [15:0] display_resp_data;
   sdram_port #(
       .CLK_HZ(MEMORY_HZ),
-      .READ_DELAY(READ_DELAY)
+      .READ_DELAY(READ_DELAY),
+      // At 100 MHz, a line may take 6,400 cycles, or 3,200 with SCALE = 1. These are 10 pieces in
+      // about 4,700 cycles, or 20 in 2,500. A slower pace finds more gaps between the requests of the cores.
+      .EVERY(SCALE == 1 ? 128 : 512)
   ) memory (
       .req_valid(out_valid),
       .req_ready(out_ready),

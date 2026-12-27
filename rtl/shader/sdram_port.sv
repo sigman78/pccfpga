@@ -1,10 +1,17 @@
 // The memory side of the memory: 32-bit requests from another clock become accesses to the 16-bit
-// SDRAM, which the display shares. The display goes first, because it cannot wait.
+// SDRAM, which the display shares.
+//
+// The display cannot wait for long, but it does not need its whole line at once either. So it reads
+// PIECE halves of words at a time. A piece goes first if it is due, one every EVERY cycles, and
+// earlier if the cores want nothing. So the cores wait for one piece, and not for a whole line.
 
 module sdram_port #(
     parameter int unsigned CLK_HZ = 100_000_000,
     parameter int unsigned READ_DELAY = 6,
-    parameter int unsigned DEPTH = 64  // reads on their way, at least DEPTH of memory_port
+    parameter int unsigned DEPTH = 64,  // reads on their way, at least DEPTH of memory_port
+    parameter int unsigned PIECE = 64,  // a power of two that divides the halves of a line
+    // The last piece of a line must be due well before the next line is asked for.
+    parameter int unsigned EVERY = 512
 ) (
     input logic clk_core,
     input logic rst_core,
@@ -96,6 +103,29 @@ module sdram_port #(
     logic [15:0] data;
   } access_t;
 
+  // `due` is how many pieces should have started by now, minus those that have.
+  localparam int unsigned PIECE_BITS = $clog2(PIECE), EVERY_BITS = $clog2(EVERY);
+  logic display_turn, tick, starts;
+  logic [PIECE_BITS-1:0] display_left;
+  logic [EVERY_BITS-1:0] timer;
+  logic signed [5:0] due;
+  assign tick = timer == '0;
+  assign starts = !display_turn && (due > 0 || !request_valid);
+  always_ff @(posedge clk) begin
+    if (rst || !display_valid) begin  // also between two lines
+      display_turn <= 1'b0;
+      due <= 6'sd1;
+      timer <= EVERY_BITS'(EVERY - 1);
+    end else begin
+      timer <= tick ? EVERY_BITS'(EVERY - 1) : timer - 1;
+      due   <= due + 6'(tick) - 6'(starts);
+      if (starts) display_turn <= 1'b1;
+      else if (display_ready && display_left == '0) display_turn <= 1'b0;
+    end
+    if (!display_turn) display_left <= PIECE_BITS'(PIECE - 1);
+    else if (display_ready) display_left <= display_left - 1;
+  end
+
   access_t chosen, access;
   logic chosen_valid, chosen_ready, same_row, access_valid, access_ready, access_same;
   logic read_valid, core_resp_valid;
@@ -105,7 +135,7 @@ module sdram_port #(
       .PORTS(2),
       .DW(18)
   ) arbiter (
-      .req_valid({request_valid, display_valid}),
+      .req_valid({request_valid, display_valid && display_turn}),
       .req_ready({half_ready, display_ready}),
       .req_write({request.write, 1'b0}),
       .req_addr({{request.word, high}, display_half}),
