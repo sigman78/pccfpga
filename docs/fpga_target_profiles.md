@@ -21,7 +21,7 @@ To keep the GPU core portable across consumer FPGAs—from a modest **Lattice EC
 | `VGPR_POOL_PER_LANE` | The warps of one workgroup times `vgpr_count` |
 | `LDS_BYTES` | `lds_bytes` of one workgroup |
 
-A kernel that must run on every profile below therefore stays within 1024 instructions, 64 threads per workgroup, 16 KB of `LDS`, and 512 `vGPR`s for all warps of a workgroup, such as 64 for each of 8. (DEC-070)
+A kernel that must run on every profile below therefore stays within 2048 instructions, 64 threads per workgroup, 16 KB of `LDS`, and 512 `vGPR`s for all warps of a workgroup, such as 64 for each of 8. (DEC-070)
 
 ---
 
@@ -89,7 +89,7 @@ The parameters describe more than `rtl/` can build today:
 | `PHYS_LANES` | `4` (2 beats/warp) | `4` (2 beats/warp) |
 | `MAX_WARPS` | `8` | `8` |
 | `VGPR_POOL_PER_LANE` | `512` (8 × 64 or 4 × 128) | `1024` (8 × 128) |
-| `IMEM_DEPTH` | `1024` (8 KB, 4 EBRs) | `1024` (8 KB, 2 BRAMs) |
+| `IMEM_DEPTH` | `2048` (16 KB, 8 EBRs) | `2048` (16 KB, 4 BRAMs) |
 | `LDS_BYTES` | `16384` (16 KB, 8 EBRs) | `16384` (16 KB, 4 BRAMs) |
 | `LDS_BANKS` | `4` | `8` |
 | `L1_MODE` | `SA_4KB` | `DM_4KB` |
@@ -112,7 +112,7 @@ To fit cleanly without routing congestion, `ecp5_85f` has these choices:
 
 ### 3.2 ECP5-85F Resource Footprint
 Measured for one core alone (`just synth`). The whole system on the board has two of them, and is in section 2 of `docs/architecture.md`.
-- **EBRs (18 Kb):** 16 (vGPRs, 2R1W) + 2 (`sGPR`s) + 4 (IMEM) + 8 (16 KB LDS) + 4 (L1, both parts) + 16 (SFU, 4 for each lane) = **50 EBRs** (24%).
+- **EBRs (18 Kb):** 16 (vGPRs, 2R1W) + 2 (`sGPR`s) + 8 (IMEM) + 8 (16 KB LDS) + 4 (L1, both parts) + 16 (SFU, 4 for each lane) = **54 EBRs** (26%).
 - **`18x18` Multipliers:** 16 (`FMA`) + 8 (`f16`) = **24 multipliers** (15%).
 - **4-LUTs:** **31,420** (38%), and 14,542 flip-flops (17%). Two cores leave room for the SDRAM controller and the display.
 
@@ -125,6 +125,7 @@ Measured for one core alone (`just synth`). The whole system on the board has tw
 ---
 
 ## Changelog
+- **0.10** (2026.12.26): Applied DEC-132: `IMEM_DEPTH` is 2048 in both profiles.
 - **0.9** (2026.12.24): Applied DEC-106: `ecp5_85f` has 4 physical lanes, like the board. Sizes measured again.
 - **0.8** (2026.12.24): Applied DEC-100: two `f16` units and two `SFU` lookups in a physical lane, and how TGT-004 reads two beats at once.
 - **0.7** (2026.12.24): Applied DEC-098: removed `STAGE_MAX`, `FMA_UNITS`, `FMA_MODE`, `HAS_FP16`, `HAS_FP32`, `HAS_SFU`, `VGPR_READ_PORTS` and `REG_RAM_OUTREG`, which had one value or no effect.

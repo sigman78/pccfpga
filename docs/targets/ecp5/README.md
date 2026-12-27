@@ -20,7 +20,7 @@ memory access in `docs/targets/ecp5/memory.md`. What real kernels wait for is in
 | :--- | ---: | :--- |
 | 4-input LUTs **[T]** | 83,640 | 31,420 |
 | Flip-flops **[T]** | 83,640 | 14,542 |
-| EBR blocks of 18 Kbit **[D]** **[T]** | 208 | 50 |
+| EBR blocks of 18 Kbit **[D]** **[T]** | 208 | 54 |
 | `18x18` multipliers **[D]** **[T]** | 156 | 24 |
 | 54-bit ALUs in the DSP slices **[T]** | 78 | |
 | PLLs **[D]** **[T]** | 4 | |
@@ -43,10 +43,10 @@ Blocks that Yosys used, with one write and one read port **[M]**:
 | `512x32`, 4 byte enables | 1 | One copy of the sGPRs. Also one copy of the vGPRs of one physical lane, for the even or the odd beats (1 lane of the warp x 512) |
 | `1024x32`, 4 byte enables | 2 | Each of the 4 banks of `LDS` |
 | `2048x32`, 4 byte enables | 4 | The cache: 2 ways of 2 KB for `GLOB`, and 2 KB for `CONST` (DEC-105). A quarter is unused |
-| `1024x64` | 4 | Instruction memory |
+| `2048x64` | 8 | Instruction memory (DEC-132) |
 
 Together: 16 for vGPRs (4 physical lanes, 2 copies, even and odd beats), 2 for sGPRs, 8 for `LDS`, 4 for
-the cache and 4 for instructions. The tables of the `SFU` take the other 16 of the 50, 4 for each physical lane (DEC-100).
+the cache and 8 for instructions. The tables of the `SFU` take the other 16 of the 54, 4 for each physical lane (DEC-100).
 
 ### Write block RAM like this
 ```systemverilog
@@ -180,6 +180,9 @@ counters.
   multipliers. Of 8 placements, 7 reach every clock (79.4 / 80.8 / 85.4). Before the PLL locked on a second output, it was
   7 of 8 as well (79.6 / 83.1 / 84.5), with the same logic. Each takes as long as before. The middle has little room, so
   a change to the RTL may fail the check without being slower. `--mhz 75` is the way out.
+- **With 2,048 instructions (DEC-132),** two cores need 69,816 LUTs (83%), 32,675 flip-flops, 113 EBRs and 48 multipliers, at
+  80 MHz. Only 4 of 8 placements reach every clock (core 79.4 / 80.6 / 85.6), which the user accepted with seed 6. Before, with
+  the display in pieces (DEC-131), it was 6 of 8 (79.5 / 80.8 / 82.5). So the next change to the RTL starts without room.
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement

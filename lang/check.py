@@ -52,7 +52,7 @@ ALU = {"+": "ADD", "-": "SUB", "&": "AND", "|": "OR", "^": "XOR", "<<": "SHL", "
 LARGEST = {"u32": (1 << 32) - 1, "i32": (1 << 31) - 1}
 MAX_DEPTH = 100
 MAX_ROUNDS, MAX_UNROLLED = 8, 40  # rounds and operations of a loop that is unrolled
-MAX_KNOWN = 1024  # rounds of one that must be, and also the instructions of a program
+MAX_KNOWN = 2048  # rounds of one that must be, and also the instructions of a program
 # Elements of arrays: the format of the memory instruction, their size as a power of 2, and the type
 # of the value.
 ELEMENTS = {type_: ("b32", 2, type_) for type_ in ("u32", "i32", "q16", "q24")} | {

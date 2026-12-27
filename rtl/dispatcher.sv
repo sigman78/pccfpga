@@ -45,7 +45,7 @@ module dispatcher
     output logic [T.max_warps-1:0] resident,
     // A warp waits at a barrier, and all warps of its workgroup have come
     input logic arrive,
-    input logic [SLOT_BITS-1:0] arrive_slot,
+    input logic [SLOT_BITS-1:0] arrive_slot,  // one cycle before `arrive`
     output logic release_group,
     output logic [T.max_warps-1:0] release_slots,
     // Thread positions of the lanes in one beat. They are the same in every workgroup (ARCH-012).
@@ -94,7 +94,6 @@ module dispatcher
   assign start = state == START;
   assign lds_end = lds_next + (LDS_BITS + 5)'(lds_bytes);
   assign stop_group = group_of[stop_slot];
-  assign arrive_group = group_of[arrive_slot];
   assign lds_base = group_lds[group_of[lds_slot]];
 
   always_comb begin
@@ -124,6 +123,9 @@ module dispatcher
       && free_count > (SLOT_BITS + 1)'(last_warp);
 
   always_ff @(posedge clk) begin
+    // Looked up in advance, because the way from here to a release is long. A slot gets another group
+    // only when a warp starts in it, and then none of its instructions is on the way.
+    arrive_group <= group_of[arrive_slot];
     if (stop) begin
       resident[stop_slot] <= 1'b0;
       group_left[stop_group] <= group_left[stop_group] - 1;

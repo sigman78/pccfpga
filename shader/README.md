@@ -70,7 +70,7 @@ moonlight falls through openings in the vaults. The work that pixels share makes
   computed again.
 - **Water has half the pixels**, because it moves anyway.
 
-It fills 883 of the 1,024 words of program memory.
+It has 883 of the 2,048 words that fit into the program memory.
 
 [`scenes/cistern2.pcc`](../programs/scenes/cistern2.pcc) is the same flight with a better image, in 871 words. It traces half of the
 pixels, in a pattern like a chessboard that changes sides with every image, and fills the others with the mean of the
@@ -125,7 +125,7 @@ an image when the light is done. What made that possible:
 
 - **Only blocks near the ball pay for it.** All others draw the room as before. When every pixel went through code that can also do glass,
   images took 2,120,000 cycles, although the ball itself needed only 3% of them.
-- **The ball and the light maps share their code,** because the program has 1,020 of the 1,024 words that fit.
+- **The ball and the light maps share their code,** because only 1,024 words fitted when it was written. It has 1,020. Today 2,048 fit (DEC-132).
 
 **Larger light maps** were tried with `cornell`, without the ball. 64 × 64 points need 8% more cycles, and 128 × 128 about 35%, because
 more loads miss the cache. The light takes 4 and 16 times as long to settle. With 64 × 64 points it is then as bright as with 32 × 32. So both

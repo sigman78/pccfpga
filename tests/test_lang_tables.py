@@ -9,6 +9,7 @@ from lang import registers
 from lang.kernel import CompiledKernel
 from lang.source import CompileError, Source
 from shader.unit import SECOND, simulate
+from sim.target import load_target
 from tests.test_lang import PARAMETERS, RandomFlow, agree, error, interpret, one, shader
 from tests.test_lang_records import words
 
@@ -310,7 +311,7 @@ def test_a_shader_parameter_can_start_with_a_row():
         ("return MASKS[frame % 2];", "the row of a table must be known"),
         ("for (n in 0..<frame % 4) if (MASKS[n] == 1) return 1; return 0;", "must be known"),
         ("for (n in 0..<4) if (MASKS[n] == 1) return 1; return 0;", "the index 3 is too large"),
-        ("u32 s = 0; for (n in 0..<2000) s += MASKS[n & 1]; return s;", "must be known"),
+        ("u32 s = 0; for (n in 0..<4000) s += MASKS[n & 1]; return s;", "must be known"),
         ("if (column == 9) return MASKS[3_u32]; return 0;", "the index 3 is too large"),
         ("return atomic_add(MASKS[0], 1);", "a table is constant and cannot be changed"),
         ("return MASKS;", "a table is no value; take a row, such as [0]"),
@@ -399,30 +400,31 @@ def table(count: int, name: str = "T") -> str:
     return f"const u32 {name}[] = {{ {', '.join(str(7919 * n + 1) for n in range(count))} }};\n"
 
 
-LONG = "x = (x ^ x >> 3) * 5; " * 400
+ROOM = load_target().imem_depth
+LONG = "x = (x ^ x >> 3) * 5; " * (ROOM * 2 // 5)
 
 
 @pytest.mark.parametrize(
     "before, body, loop, rounds",
     [
-        (table(700), "for (t in T) x = (x ^ t) * 3;", "for (t in T)", 700),
-        (table(700), "for (n in 0..<700) x = (x ^ T[n]) * 3;", "for (n in", 700),
+        (table(1400), "for (t in T) x = (x ^ t) * 3;", "for (t in T)", 1400),
+        (table(1400), "for (n in 0..<1400) x = (x ^ T[n]) * 3;", "for (n in", 1400),
         (table(40), "for (a in T) for (b in T) x = (x ^ a) * b;", "for (a in T)", 40),
         (
-            table(100) + "u32 stir(u32 x) { for (t in T) x = (x ^ t) * 3; return x; }",
+            table(200) + "u32 stir(u32 x) { for (t in T) x = (x ^ t) * 3; return x; }",
             "for (k in 0..<frame % 8) { " + "x = stir(x); " * 9 + "}",
             "for (t in T)",
-            900,
+            1800,
         ),
         # Neither a short loop nor one that is not in the program is to blame.
         (table(3), f"for (t in T) x += t; {LONG}", None, 0),
-        (table(900) + "u32 no(u32 x) { for (t in T) x = (x ^ t) * 3; return x; }", LONG, None, 0),
+        (table(1800) + "u32 no(u32 x) { for (t in T) x = (x ^ t) * 3; return x; }", LONG, None, 0),
     ],
 )
 def test_a_program_that_is_too_long_names_its_longest_loop(before, body, loop, rounds):
     text = error(f"u32 x = frame + u32(column); {body} return x;", before)
     message, line, mark = text.split("\n")[:3]
-    assert re.search(r"has at least \d+ instructions, but there is room for 1024", message)
+    assert re.search(rf"has at least \d+ instructions, but there is room for {ROOM}", message)
     if loop is None:
         assert "loop" not in message
         return
@@ -437,9 +439,9 @@ def test_a_program_may_fill_the_whole_memory():
         return "u32 x = frame + u32(column); " + "x = x * 5 ^ x; " * count + "return x;"
 
     rest = len(shader(body(100)).program(16, 8).lines) - 200
-    most = (1024 - rest) // 2
+    most = (ROOM - rest) // 2
     assert len(shader(body(most)).program(16, 8).lines) == 2 * most + rest
-    assert "instructions, but there is room for 1024" in error(body(most + 1))
+    assert f"instructions, but there is room for {ROOM}" in error(body(most + 1))
 
 
 def test_many_constants_are_loaded_again_at_once(monkeypatch):

@@ -425,6 +425,31 @@ def test_faults(name, tmp_path):
     assert error.value.__notes__ == [f"The RTL reports it too, as fault {cause}."]
 
 
+@pytest.mark.parametrize("target", TARGETS)
+def test_a_program_that_fills_the_memory(target, tmp_path):
+    """TGT-002: a loop runs across the middle of the program memory and calls a function near its
+    start, with a link in the upper half. The program ends in the last word."""
+    depth = load_target(target).imem_depth
+    lines = [f"MOVI s0, {BASE}", "MOVI s1, 2", "MOVI s2, 3", "MOVI s3, 3"]
+    lines += ["SHL.u32 v1, sr_lane_id, s1", "MOVI v0, 0", "BRA .again"]
+    lines += [".low:", "FMA.u32 v0, v0, s2, c_one, 0", "RET s4"]
+
+    def fill(to: int) -> None:
+        count = sum(not line.startswith(".") for line in lines)
+        lines.extend(["NOP"] * (to - count))
+
+    fill(depth // 2 - 3)
+    lines += [".again:", "ADD.u32 v0, v0, sr_lane_id", "NOP", "NOP", "NOP", "CALL s4, .low"]
+    lines += ["SUB.u32 s3, s3, c_one", "BRA.nz s3, .again", "BRA .end"]
+    fill(depth - 2)
+    lines += [".end:", "ST.b32.glob [s0 + v1], v0", "EXIT"]
+    source = "\n".join(lines)
+    assert len(parse(source).words()) == depth
+    memory = run_source(source, tmp_path, target=target)
+    # Three rounds of v = (v + lane) * 3 + 1
+    assert memory.read(BASE, 32) == struct.pack("<8I", *(39 * n + 13 for n in range(8)))
+
+
 def run_until_fault(source, folder, warps=1, **options):
     """Runs a program in which each NOP stands for an illegal word. Returns the error."""
     nop = parse("NOP").words()[0]

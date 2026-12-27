@@ -26,7 +26,7 @@ These are the values of the default bitstream for the ULX3S, with a Lattice ECP5
 | **ARCH-004** | **Scalar Register File (`sGPR`)** | 64 $\times$ 32-bit / warp | One small file for all lanes, in two BRAM copies (one per read port), for uniform pointers, loop bounds, and saved `EXEC` masks |
 | **ARCH-005** | **Predicate Registers** | 8 $\times$ $W$-bit / warp | `p0` hardwired to all-1s (unconditional); `p1`–`p7` writable per-lane bitmasks |
 | **ARCH-006** | **Shared memory (`LDS`)** | `LDS_BYTES = 16384` | Holds a full $16 \times 16$ pixel tile (color + Z-buffer) on-chip. `LDS_BANKS = 4` memories of 32 bits: lanes of a beat that use different ones are served in one cycle (DEC-093) |
-| **ARCH-007** | **Instruction Memory** | `IMEM_DEPTH = 1024` words of 64 bits | Four 18Kb EBRs, or two 36Kb BRAMs in `512 x 72` SDP mode, deliver 1 instruction/cycle |
+| **ARCH-007** | **Instruction Memory** | `IMEM_DEPTH = 2048` words of 64 bits (DEC-132) | Eight 18Kb EBRs, or four 36Kb BRAMs in `512 x 72` SDP mode, deliver 1 instruction/cycle |
 
 **Around these, on the board:**
 
@@ -42,12 +42,12 @@ These are the values of the default bitstream for the ULX3S, with a Lattice ECP5
 
 | Resource | Whole system on the board | Of the ECP5-85F |
 | :--- | ---: | ---: |
-| LUTs | 69,937 | 84% |
-| Flip-flops | 32,501 | 39% |
-| 18Kb EBRs | 105 | 50% |
+| LUTs | 69,816 | 83% |
+| Flip-flops | 32,675 | 39% |
+| 18Kb EBRs | 113 | 54% |
 | `18x18` multipliers | 48 | 31% |
 
-A core uses 50 of the EBRs: 16 for vGPRs, 2 for sGPRs, 4 for instructions, 8 for `LDS`, 4 for the caches and 16 for the `SFU` tables. It uses 24 multipliers, 6 in each lane. How these were measured is in `docs/targets/ecp5/README.md`, and how the parts work together in `docs/microarchitecture.md`.
+A core uses 54 of the EBRs: 16 for vGPRs, 2 for sGPRs, 8 for instructions, 8 for `LDS`, 4 for the caches and 16 for the `SFU` tables. It uses 24 multipliers, 6 in each lane. How these were measured is in `docs/targets/ecp5/README.md`, and how the parts work together in `docs/microarchitecture.md`.
 
 ---
 
@@ -131,6 +131,7 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 ---
 
 ## Changelog
+- **0.16** (2026.12.26): Applied DEC-132: programs may have 2,048 instructions.
 - **0.15** (2026.12.25): Applied DEC-119: ARCH-022 also names the number in an instruction.
 - **0.14** (2026.12.24): Section 2 has the values of the bitstream for the ULX3S, with two cores, caches, clock and resources. Applied DEC-106: 4 physical lanes. Nothing changes for programs.
 - **0.13** (2026.12.24): Wording only, for version 2 of the ISA.

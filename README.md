@@ -27,7 +27,7 @@ controller and the display, they use 84% of the LUTs.
 - **Registers:** 512 vector registers of 32 bits per lane, shared by the warps (64 for each of 8, or 128 for each of 4).
   Each warp also has 64 scalar registers and 8 predicates. If threads take different ways at a branch, the program
   switches some of them off with a mask.
-- **Local mem** per core: 16 KB of shared memory in 4 banks, 1024 instructions, a 4 KB cache with 2 ways for
+- **Local mem** per core: 16 KB of shared memory in 4 banks, 2048 instructions, a 4 KB cache with 2 ways for
   global memory and a 2 KB direct-mapped constants.
 - **Ext mem:** 32 MB of SDRAM, for both cores and the display.
 

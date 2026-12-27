@@ -619,6 +619,7 @@ module gpu_core
   assign resolve = x_valid[1] && x1.last && x1.decoded.is_branch;
   assign first_is_zero = x1_a_data[0] == '0;
   assign ballot = x1.exec & x1_a;
+  assign arrive_slot = x1.warp;
 
   always_comb begin
     case (x1.instr.op)
@@ -642,7 +643,6 @@ module gpu_core
 
   always_ff @(posedge clk) begin
     arrive <= resolve && x1.instr.op == OP_BAR && !rst;
-    arrive_slot <= x1.warp;
     if (select_valid) paused[select_warp] <= 1'b1;
     if (decode_valid) begin
       // At an illegal word the pc stays, for the report.
