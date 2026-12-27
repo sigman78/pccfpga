@@ -139,14 +139,14 @@ def shown(pixels: list[int], scale: int) -> list[int]:
 
 @needs_tools
 @pytest.mark.parametrize(
-    ("name", "lanes", "scale"),
-    [("ball", 4, 2), ("julia", 2, 2), ("gradient", 4, 1)],
+    ("name", "lanes", "scale", "memory_mhz"),
+    [("ball", 4, 2, 100), ("julia", 2, 2, 100), ("gradient", 4, 1, 100), ("gradient", 4, 1, 125)],
 )
-def test_images_are_those_of_the_simulator(name, lanes, scale, tmp_path):
-    """SIM-016: in memory, and as the display gets them."""
+def test_images_are_those_of_the_simulator(name, lanes, scale, memory_mhz, tmp_path):
+    """SIM-016: in memory, and as the display gets them. The SDRAM checks its times in ns."""
     at = 3 * SECOND
     steps = [("load", SHADERS[name], 100, at), ("image",), ("display",)]
-    result = shader_sim.run(steps, tmp_path, lanes, scale)
+    result = shader_sim.run(steps, tmp_path, lanes, scale, memory_hz=memory_mhz * 1_000_000)
     assert not result.error, result.error
     pixels, _ = simulate(SHADERS[name], 640 // scale, 480 // scale, 100, at)
     assert result.images == [pixels]

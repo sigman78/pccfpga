@@ -491,7 +491,7 @@
    /* verilator public_off */
    logic clk_core = 0, clk_memory = 0, clk_pixel = 0;
    always #(500_000_000.0 / CORE_HZ) clk_core = !clk_core;
--  always #5 clk_memory = !clk_memory;
+-  always #(500_000_000.0 / MEMORY_HZ) clk_memory = !clk_memory;
 +  // Limits: how much faster the SDRAM and its clock are
 +  int memory_speed = 1;
 +  initial void'($value$plusargs("memory=%d", memory_speed));

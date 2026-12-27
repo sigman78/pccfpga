@@ -41,7 +41,7 @@ module dispatcher
     output logic [31:0] start_pc,
     // A warp has ended
     input logic stop,
-    input logic [SLOT_BITS-1:0] stop_slot,
+    input logic [SLOT_BITS-1:0] stop_slot,  // one cycle before `stop`
     output logic [T.max_warps-1:0] resident,
     // A warp waits at a barrier, and all warps of its workgroup have come
     input logic arrive,
@@ -84,7 +84,7 @@ module dispatcher
   logic [WARPS-1:0] group_usable, group_busy;
   logic [WARPS-1:0][2:0] group_left, group_arrived;  // warps that run, minus 1, and that wait
   logic [WARPS-1:0][SLOT_BITS-1:0] group_of;  // each warp slot
-  logic [SLOT_BITS-1:0] free_group, group, stop_group, arrive_group;
+  logic [SLOT_BITS-1:0] free_group, group, stop_group, stopped_slot, arrive_group;
   logic group_found;
 
   assign launch_ready = state == IDLE;
@@ -93,7 +93,6 @@ module dispatcher
   assign free = usable & ~resident;
   assign start = state == START;
   assign lds_end = lds_next + (LDS_BITS + 5)'(lds_bytes);
-  assign stop_group = group_of[stop_slot];
   assign lds_base = group_lds[group_of[lds_slot]];
 
   always_comb begin
@@ -123,11 +122,13 @@ module dispatcher
       && free_count > (SLOT_BITS + 1)'(last_warp);
 
   always_ff @(posedge clk) begin
-    // Looked up in advance, because the way from here to a release is long. A slot gets another group
-    // only when a warp starts in it, and then none of its instructions is on the way.
+    // Looked up in advance, because the way from here to a release or to a free group is long. A slot
+    // gets another group only when a warp starts in it, and then none of its instructions is on the way.
     arrive_group <= group_of[arrive_slot];
+    stop_group <= group_of[stop_slot];
+    stopped_slot <= stop_slot;
     if (stop) begin
-      resident[stop_slot] <= 1'b0;
+      resident[stopped_slot] <= 1'b0;
       group_left[stop_group] <= group_left[stop_group] - 1;
       if (group_left[stop_group] == '0) group_busy[stop_group] <= 1'b0;
     end

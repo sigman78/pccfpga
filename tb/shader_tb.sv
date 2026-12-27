@@ -10,6 +10,8 @@ module shader_tb;
   parameter int unsigned SCALE = 2;
   parameter int unsigned CORES = 1;
   parameter int unsigned CORE_HZ = 80_000_000;
+  parameter int unsigned MEMORY_HZ = 100_000_000;
+  parameter int unsigned CAS_LATENCY = 2;
 
   function automatic target_t build();
     target_t t = ECP5_85F;
@@ -34,7 +36,7 @@ module shader_tb;
   /* verilator public_off */
   logic clk_core = 0, clk_memory = 0, clk_pixel = 0;
   always #(500_000_000.0 / CORE_HZ) clk_core = !clk_core;
-  always #5 clk_memory = !clk_memory;
+  always #(500_000_000.0 / MEMORY_HZ) clk_memory = !clk_memory;
   always #20 clk_pixel = !clk_pixel;
 
   logic [7:0] status, red, green, blue;
@@ -48,9 +50,11 @@ module shader_tb;
   shader_unit #(
       .T(build()),
       .CORE_HZ(CORE_HZ),
+      .MEMORY_HZ(MEMORY_HZ),
       .SCALE(SCALE),
       .CORES(CORES),
-      .READ_DELAY(5)
+      .CAS_LATENCY(CAS_LATENCY),
+      .READ_DELAY(CAS_LATENCY + 3)
   ) unit (
       .rst_core(rst),
       .rst_memory(rst),

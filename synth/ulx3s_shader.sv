@@ -11,6 +11,12 @@ module ulx3s_shader
     parameter int unsigned CORES = 2,
     parameter int unsigned COUNTERS = 1,  // 2: also refetched lines
     parameter int unsigned CORE_HZ = 80_000_000,
+    // Clock of the SDRAM: 500 MHz / MEMORY_DIV. The phase is that of the clock at its pin, and the delay is
+    // counted from a command to its data. Both have to be measured on the board for each clock. The delay is
+    // that of synth/sdram_pads.sv, 4 clocks more than the CAS latency.
+    parameter int unsigned MEMORY_DIV = 5,
+    parameter int unsigned MEMORY_PHASE = 234,
+    parameter int unsigned MEMORY_CAS = 2,
     parameter int unsigned PLL_REFERENCE = 1,
     parameter int unsigned PLL_FEEDBACK = 4,
     parameter int unsigned PLL_SECOND = 8,
@@ -44,7 +50,10 @@ module ulx3s_shader
   assign wifi_gpio0 = 1'b1;  // or the ESP32 takes the board over
 
   logic clk_core, clk_memory, clk_shift, clk_pixel, clk_sdram, locked, core_locked;
-  pll_sys memory_pll (
+  pll_sys #(
+      .SYS_DIV(MEMORY_DIV),
+      .SDRAM_PHASE_DEG(MEMORY_PHASE)
+  ) memory_pll (
       .clk_25mhz,
       .clk_sys(clk_memory),
       .clk_shift,
@@ -95,8 +104,9 @@ module ulx3s_shader
   shader_unit #(
       .T(build(TARGET, PHYS_LANES)),
       .CORE_HZ(CORE_HZ),
-      .MEMORY_HZ(100_000_000),
-      .READ_DELAY(6),
+      .MEMORY_HZ(500_000_000 / MEMORY_DIV),
+      .CAS_LATENCY(MEMORY_CAS),
+      .READ_DELAY(MEMORY_CAS + 4),
       .SCALE(SCALE),
       .CORES(CORES),
       .COUNTERS(COUNTERS)

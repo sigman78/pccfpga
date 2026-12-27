@@ -103,18 +103,27 @@ def relaxed_sources(folder: Path) -> list[Path]:
     return [folder / name for name in found]
 
 
-def build(lanes: int, scale: int, core_hz: int, relaxed: bool = False, cores: int = 1) -> Path:
-    return _build(lanes, scale, core_hz, relaxed, cores)
+def build(
+    lanes: int,
+    scale: int,
+    core_hz: int,
+    relaxed: bool = False,
+    cores: int = 1,
+    memory_hz: int = 100_000_000,
+) -> Path:
+    return _build(lanes, scale, core_hz, relaxed, cores, memory_hz)
 
 
 @cache
-def _build(lanes: int, scale: int, core_hz: int, relaxed: bool, cores: int) -> Path:
+def _build(lanes: int, scale: int, core_hz: int, relaxed: bool, cores: int, memory_hz: int) -> Path:
     kind = ("-relaxed" if relaxed else "") + (f"-{cores}-cores" if cores > 1 else "")
+    kind += f"-memory-{memory_hz}" if memory_hz != 100_000_000 else ""
     folder = BUILD / f"shader-{lanes}-{scale}-{core_hz}{kind}"
     with toolchain.building(folder):
         files = relaxed_sources(folder / "sources") if relaxed else sources()
         libraries = config.libs_dir
         parameters = {"LANES": lanes, "SCALE": scale, "CORE_HZ": core_hz, "CORES": cores}
+        parameters["MEMORY_HZ"] = memory_hz
         result = toolchain.run(
             "verilator",
             *("--cc", "--exe", "--build", "-j", "0", "--vpi", "--prefix", "Vtop"),
@@ -144,6 +153,7 @@ def run(
     show: bool = False,
     relaxed: dict[str, int] | None = None,
     cores: int = 1,
+    memory_hz: int = 100_000_000,
 ) -> Result:
     """Let the host do `steps` on the unit in simulation. A failed step is in `error`.
 
@@ -153,7 +163,7 @@ def run(
     """
     if (times or relaxed is not None) and cores > 1:
         raise ValueError("the probes and tb/limits.patch are for one core")
-    binary = build(lanes, scale, core_hz, relaxed is not None, cores)
+    binary = build(lanes, scale, core_hz, relaxed is not None, cores, memory_hz)
     folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     outcome, log = folder / "result.pickle", folder / "bench.log"

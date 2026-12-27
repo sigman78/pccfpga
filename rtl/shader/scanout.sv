@@ -120,7 +120,7 @@ module scanout #(
     if (req_valid && req_ready) begin
       req_half <= req_half + 1;
       requested <= requested + 1;
-      req_valid <= requested + 1 != HALVES;
+      req_valid <= requested != HALVES - 1;
     end
     we <= got && arrived[0];
     waddr <= {half, arrived[COLUMN_BITS:1]};
@@ -128,7 +128,7 @@ module scanout #(
     if (got) begin
       low_half <= got_data;
       arrived <= arrived + 1;
-      if (arrived + 1 == HALVES) busy <= 1'b0;
+      if (arrived == HALVES - 1) busy <= 1'b0;
     end
     if (start && !busy && show) begin
       busy <= 1'b1;

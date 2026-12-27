@@ -1,4 +1,4 @@
-// From pvrfpga, rtl/mem/sdram_ctrl.sv at commit 7ca849b (MIT). Without its proof. New: `req_mask`, which bytes a write stores. Changed: C_TURN is one clock shorter.
+// From pvrfpga, rtl/mem/sdram_ctrl.sv at commit 7ca849b (MIT). Without its proof. New: `req_mask`, which bytes a write stores. Changed: C_TURN is one clock shorter, and `waited` is a register.
 //
 // SDRAM controller for a 16-bit single-data-rate SDRAM (256 Mbit, 4 banks x
 // 8192 rows x 512 columns).
@@ -183,6 +183,7 @@ module sdram_ctrl #(
 
     state_t        state;
     logic [WW-1:0] wait_cnt;   // clocks until the power-on wait, or tRCD, is over
+    logic          waited;     // wait_cnt is 0: a flip-flop, because the wait after power-on makes it long
     logic [RW-1:0] rc_cnt;     // clocks until another ACTIVATE or REFRESH is allowed
     logic [GW-1:0] gap_cnt;    // clocks until the PRECHARGE or mode register has settled
     logic [AW-1:0] ras_cnt;    // clocks until the open row may be closed (tRAS)
@@ -242,7 +243,7 @@ module sdram_ctrl #(
 
     // The READ or WRITE to issue in this clock, if any: the access the row was
     // opened for, once tRCD is over, or a request just taken.
-    wire        go_pend  = pend && (wait_cnt == '0) && (!is_write || turn_ok);
+    wire        go_pend  = pend && waited && (!is_write || turn_ok);
     wire        go       = (state == S_OPEN) && (go_pend || (req_valid && take_hit));
     wire        go_write = pend ? is_write : req_write;
     wire [8:0]  go_col   = pend ? col      : req_addr[8:0];
@@ -261,7 +262,8 @@ module sdram_ctrl #(
         cmd         <= CMD_NOP;
         sdram_dq_oe <= 1'b0;
         rsp_valid   <= 1'b0;
-        if (wait_cnt != '0) wait_cnt <= wait_cnt - 1'b1;
+        if (!waited) wait_cnt <= wait_cnt - 1'b1;
+        waited <= (wait_cnt <= WW'(1));
         if (rc_cnt   != '0) rc_cnt   <= rc_cnt - 1'b1;
         if (gap_cnt  != '0) gap_cnt  <= gap_cnt - 1'b1;
         if (ras_cnt  != '0) ras_cnt  <= ras_cnt - 1'b1;
@@ -281,6 +283,7 @@ module sdram_ctrl #(
         if (rst) begin
             state     <= S_INIT;
             wait_cnt  <= WW'(C_INIT - 1);
+            waited    <= (C_INIT == 1);
             rc_cnt    <= '0;
             gap_cnt   <= '0;
             ras_cnt   <= '0;
@@ -296,7 +299,7 @@ module sdram_ctrl #(
             sdram_dqm <= 2'b11;
         end else begin
             unique case (state)
-                S_INIT: if (wait_cnt == '0) begin
+                S_INIT: if (waited) begin
                     cmd         <= CMD_PRE;
                     sdram_a[10] <= 1'b1;  // all banks
                     gap_cnt     <= GW'(C_RP - 1);
@@ -340,6 +343,7 @@ module sdram_ctrl #(
                         rc_cnt   <= RW'(C_RC - 1);
                         ras_cnt  <= AW'(C_RAS - 1);
                         wait_cnt <= WW'(C_RCD - 1);
+                        waited   <= (C_RCD == 1);
                         state    <= S_OPEN;
                     end
                 end

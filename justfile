@@ -85,6 +85,11 @@ measure *args:
 check-sfu *args:
     @uv run python -m tools.check_sfu {{args}}
 
+# Find the phase of the SDRAM's clock that works on the board: just memory-phase NAME /dev/ttyUSB0
+[no-exit-message]
+memory-phase *args:
+    @uv run python -m tools.memory_phase {{args}}
+
 # Run kernels or shaders on the RTL and save traces with real times: just rtl-trace ball. Alone: all kernels
 [no-exit-message]
 rtl-trace *args:
