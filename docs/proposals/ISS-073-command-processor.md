@@ -2,7 +2,7 @@
 
 Issue: ISS-073. It takes up section 4 (a queue in order) and section 6 (launches from kernels) of
 `docs/proposals/ISS-053-launch-queue.md`, and would replace both.
-Status: proposed. Nothing here is decided or built.
+Status: the three questions of section 10 are decided (DEC-135). Nothing is built.
 
 **Goal:** one part of the hardware decides what runs next, whoever asks for it: the host, the images of a shader, or a
 kernel. A kernel asks with a new instruction, `LAUNCH`, and does not wait for what it has launched.
@@ -165,7 +165,7 @@ both cores idle.
 ## 9. Plan
 | Step | Work | Goes on if |
 | :---: | :--- | :--- |
-| **0. Decide** | The three questions below | |
+| **0. Decide** | Done: section 10 | |
 | **1. Simulator** | The table, both queues and `LAUNCH` in the spec, the assembler and `sim/`. `bfs` with `step` | `bfs` finds the same levels as its reference |
 | **2. Command processor** | The host's side only: table, queue, `SHOW`, `DONE`. Shaders keep working | `mesh` and `particles` reach 95% of what the cores allow: 32 and 41 images/s |
 | **3. `LAUNCH` in the RTL** | Memory unit, port, second queue, faults. Tests: a full queue, both cores at once, a `LAUNCH` as the last instruction before `EXIT`, a grid of 0, a chain with `STOP` | Co-simulation passes |
@@ -174,9 +174,11 @@ both cores idle.
 
 Step 2 is of use without step 3. Step 0 of ISS-053, fewer round trips in software, would no longer be needed.
 
-## 10. Questions to decide
-1. **Is a full queue a fault?** Recommended. The other way is a result that says "no room".
-2. **Do launches of kernels go before the next entry of the host?** Recommended. With a single queue in order of
-   arrival, a program with several passes must not hand over `SHOW` before its last pass.
-3. **Is a table of 32 kernels enough,** with all sizes but the grid fixed for each? Recommended. The same code with two
-   sizes of workgroup takes two places in the table.
+## 10. Decided
+The user decided these on 2026-12-27, all as recommended (DEC-135):
+
+1. **A full queue is a fault.** The other way was a result that says "no room".
+2. **Launches of kernels go before the next entry of the host.** With a single queue in order of arrival, a program with
+   several passes must not hand over `SHOW` before its last pass.
+3. **The table has 32 kernels,** with all but the grid and the arguments fixed for each. The same code with two sizes of
+   workgroup takes two places in the table.
