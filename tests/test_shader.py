@@ -360,10 +360,35 @@ def test_memory_port_keeps_every_answer(tmp_path):
 
 
 @needs_tools
+def test_the_logo_is_there_until_the_first_image(tmp_path):
+    parts = ("sync_ff", "cdc_event", "ram_dual_clock", "video_timing")
+    modules = [*(f"pvrfpga/{part}" for part in parts), "shader/logo", "shader/scanout"]
+    waiting, shown = run_small_bench("logo_tb", tmp_path, *modules).split("image\n")[1:]
+    lines = [line.split() for line in waiting.splitlines()]
+    assert len(lines) == 480 and {len(line) for line in lines} == {640}
+    assert {color for line in lines for color in (line[0], line[-1])} == {"000000"}
+    dots = ["".join(" #"[c != "000000"] for c in line[156:484:8]) for line in lines[212:268:8]]
+    assert dots == [
+        "####   ###   ###  ##### ####   ###   ### ",
+        "#   # #   # #   # #     #   # #   # #   #",
+        "#   # #     #     #     #   # #     #   #",
+        "####  #     #     ####  ####  # ### #####",
+        "#     #     #     #     #     #   # #   #",
+        "#     #   # #   # #     #     #   # #   #",
+        "#      ###   ###  #     #      #### #   #",
+    ]
+    # Every dot is 8 x 8 pixels, and nothing else is lit.
+    lit = sum(color != "000000" for line in lines for color in line)
+    assert lit == 64 * "".join(dots).count("#")
+    # The memory of the bench holds only this color.
+    assert set(shown.split()[: 640 * 480]) == {"332211"}
+
+
+@needs_tools
 def test_a_late_line_does_not_move_the_lines_below(tmp_path):
     """A line that memory delays costs itself and the one that could not be requested meanwhile."""
     parts = ("sync_ff", "cdc_event", "ram_dual_clock", "video_timing")
-    modules = [*(f"pvrfpga/{part}" for part in parts), "shader/scanout"]
+    modules = [*(f"pvrfpga/{part}" for part in parts), "shader/logo", "shader/scanout"]
     printed = run_small_bench("scanout_tb", tmp_path, *modules)
     wrong = re.findall(r"^image \d wrong:(.*)$", printed, re.MULTILINE)
     # The memory stops at line 50 of image 1, and at the last line of image 2 until image 3 begins.
@@ -376,7 +401,12 @@ def test_a_busy_sdram_shows_every_line_and_keeps_no_core_waiting_long(tmp_path):
     """DEC-131: the display reads its line in pieces."""
     parts = ("cdc_event", "fifo_async", "mem_arbiter", "mem_same_row", "pipe_reg", "promise")
     parts += ("ram_dual_clock", "sdram_ctrl", "sync_ff", "video_timing")
-    modules = [*(f"pvrfpga/{part}" for part in parts), "shader/sdram_port", "shader/scanout"]
+    modules = [
+        *(f"pvrfpga/{part}" for part in parts),
+        "shader/sdram_port",
+        "shader/logo",
+        "shader/scanout",
+    ]
     printed = run_small_bench("sdram_port_tb", tmp_path, *modules, "../tb/sdram_model")
     found = re.findall(r"scale \d: (\d+) wrong, (\d+) late, (\d+) longest, (\d+) errors", printed)
     assert len(found) == 2, printed

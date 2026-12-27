@@ -224,6 +224,7 @@ faster clock would help, and faster memory would not.
   [`docs/microarchitecture.md`](../docs/microarchitecture.md#several-cores).
 - **`sdram_port`** lets the display read its line in pieces that come in time (DEC-131), and makes two 16-bit accesses out
   of one.
+- **`scanout`** shows the framebuffer, and the name of the project until there is a first image (`logo`, DEC-134).
 - **Clocks:** the core has its own, 80 MHz or what `--mhz` says. Memory runs at 100 MHz and the display at 25 MHz.
 - **`rtl/pvrfpga/`** has the parts from the project pvrfpga: SDRAM controller, display output, serial port and clock
   crossings.

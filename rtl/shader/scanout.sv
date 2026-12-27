@@ -11,7 +11,7 @@ module scanout #(
     // Memory clock
     input logic clk,
     input logic rst,
-    input logic show,  // or the display stays black
+    input logic show,  // or the display shows the logo
     input logic [22:0] base,  // address / 4, looked at before the first line of an image
     output logic late,  // a line did not arrive in time, for one cycle
     output logic req_valid,
@@ -38,7 +38,7 @@ module scanout #(
 
   logic [9:0] x, y;
   logic odd;  // line of the framebuffer
-  logic active, h, v, visible, show_pixel;
+  logic active, h, v, visible, waits, show_pixel;
   video_timing timing (
       .clk(clk_pixel),
       .rst(rst_pixel),
@@ -59,14 +59,20 @@ module scanout #(
     frame_end <= !rst_pixel && x == '0 && y == 10'd480;
   end
 
-  logic [23:0] pixel;
+  logic [23:0] pixel, logo_color;
+  logo start_picture (
+      .clk(clk_pixel),
+      .color(logo_color),
+      .*
+  );
   always_ff @(posedge clk_pixel) begin
     de <= active;
     hsync <= h;
     vsync <= v;
     visible <= active && show_pixel;
+    waits <= !show_pixel;
   end
-  assign {blue, green, red} = visible ? pixel : '0;
+  assign {blue, green, red} = visible ? pixel : waits ? logo_color : '0;
 
   sync_ff show_sync (
       .clk(clk_pixel),
