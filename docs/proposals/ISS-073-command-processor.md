@@ -2,7 +2,7 @@
 
 Issue: ISS-073. It takes up section 4 (a queue in order) and section 6 (launches from kernels) of
 `docs/proposals/ISS-053-launch-queue.md`, and would replace both.
-Status: the three questions of section 10 are decided (DEC-135). Steps 1 to 3 are built: the simulator, and
+Status: the three questions of section 10 are decided (DEC-135). Steps 1 to 4 are done: the simulator, and
 the command processor with `LAUNCH` in the RTL (DEC-137, DEC-138). `launch` is missing in the kernel language. Where the RTL
 differs from this page, the decisions count.
 
@@ -117,7 +117,7 @@ kernel void step(global u32 tail[1], global Pass passes[2], u32 level) {
 So `bfs` would take about 0.5 ms and not about 14. This is an estimate, and its host was never timed.
 
 **Built (DEC-138):** in simulation of the whole unit, the search takes 36,836 cycles with two cores, in 10 launches. That is
-0.46 ms at 80 MHz.
+0.46 ms at 80 MHz. The board needs 37,275 cycles at most, or 0.47 ms, and found the right levels in 10 of 10 runs.
 
 **This is also why the command processor need not read memory.** Other hardware has indirect launches, whose grid is
 read from memory when they start. Here, a kernel of 410 cycles does that, and can compute as well.
@@ -174,7 +174,7 @@ both cores idle.
 | **1. Simulator** | Done, in `sim/command.py`: the table, both queues and `LAUNCH` in the spec, the assembler and `sim/`. `bfs` with `step` | `bfs` finds the same levels as its reference |
 | **2. Command processor** | Done (DEC-137): 44.2 and 48.5 images/s at 80 MHz, which is all that the cores allow. The host's side only: table, queue, `SHOW`, `DONE`. Shaders keep working | `mesh` and `particles` reach 95% of what the cores allow: 32 and 41 images/s |
 | **3. `LAUNCH` in the RTL** | Done (DEC-138). Memory unit, port, second queue, faults. Tests: a full queue, both cores at once, a `LAUNCH` as the last instruction before `EXIT`, a grid of 0, a chain with `STOP` | Co-simulation passes |
-| **4. Clock** | `just bitstream --check` | At least 6 of 8 placements reach every clock (DEC-083) |
+| **4. Clock** | Done: 7 of 8 (core 79.0 / 82.9 / 84.1 MHz). `just bitstream --check` | At least 6 of 8 placements reach every clock (DEC-083) |
 | **5. Language** | `launch` in the compiler, `bfs` in the kernel language, a scene with two passes | |
 
 Step 2 is of use without step 3. Step 0 of ISS-053, fewer round trips in software, would no longer be needed.

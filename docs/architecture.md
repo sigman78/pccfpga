@@ -42,8 +42,8 @@ These are the values of the default bitstream for the ULX3S, with a Lattice ECP5
 
 | Resource | Whole system on the board | Of the ECP5-85F |
 | :--- | ---: | ---: |
-| LUTs | 69,927 | 83% |
-| Flip-flops | 33,071 | 39% |
+| LUTs | 70,323 | 84% |
+| Flip-flops | 33,214 | 40% |
 | 18Kb EBRs | 114 | 55% |
 | `18x18` multipliers | 48 | 31% |
 
