@@ -1,7 +1,7 @@
 # Single source of truth for opcodes, bitfields and legal modifiers. The rules are explained in
 # docs/isa.md, whose tables are generated from this file by tools/gen_docs.py. DEC-nnn: docs/decisions.md. ISS-nnn: docs/issues.md.
 
-rev: "2.3"
+rev: "2.4"
 
 # [msb, lsb]. Fields must be disjoint and cover all 64 bits.
 fields:
@@ -355,6 +355,13 @@ instructions:
     operand_types: {rs1: int, rs2: int}
     syntax: "{rd}, [{rs1} + {rs2} + {imm16}], {rs3}"
     semantics: "Atomic wrapping add of `rs3`; `rd` gets the old value"
+  - name: LAUNCH
+    op: 0x34
+    exec: control
+    operands: {rs1: src, rs2: src, rs3: src, imm16: s16}
+    operand_types: {rs1: int, rs2: int, rs3: int}
+    syntax: "[{rs1} + {rs2} + {imm16}], {rs3}"
+    semantics: "Launch the kernel and grid in `rs1 + rs2 + imm16` with the arguments at `rs3`, and do not wait; see ISA-077"
 
   - name: SFU
     op: 0x38

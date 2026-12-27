@@ -90,7 +90,7 @@ class Result:
 def cases() -> list[Case]:
     found = []
     for op in ISA.ops:
-        if op.name == "EXIT":
+        if op.name in ("EXIT", "LAUNCH"):  # the RTL has no LAUNCH yet (ISS-073)
             continue
         for type_ in op.types or [None]:
             for space in op.spaces or [None]:

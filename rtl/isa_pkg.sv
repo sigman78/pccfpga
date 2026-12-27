@@ -5,7 +5,7 @@ package isa_pkg;
   /* verilator lint_off UNUSEDPARAM */
   /* verilator lint_off UNUSEDSIGNAL */
 
-  localparam string ISA_REV = "2.3";
+  localparam string ISA_REV = "2.4";
 
   // Opcodes (ISA-051)
   typedef enum logic [6:0] {
@@ -41,6 +41,7 @@ package isa_pkg;
     OP_LD = 7'd48,
     OP_ST = 7'd49,
     OP_ATOM_ADD = 7'd50,
+    OP_LAUNCH = 7'd52,
     OP_SFU = 7'd56
   } op_e;
 
@@ -221,7 +222,7 @@ package isa_pkg;
   // Whether an instruction runs once per warp and ignores EXEC (DEC-004)
   function automatic logic is_scalar(instr_t i);
     case (i.op)
-      OP_NOP, OP_EXIT, OP_BRA, OP_CALL, OP_RET, OP_BAR, OP_SAVEXEC, OP_SETEXEC, OP_VOTE: return 1'b1;
+      OP_NOP, OP_EXIT, OP_BRA, OP_CALL, OP_RET, OP_BAR, OP_SAVEXEC, OP_SETEXEC, OP_VOTE, OP_LAUNCH: return 1'b1;
       OP_ADD, OP_SUB, OP_MUL, OP_MIN, OP_MAX, OP_FMA, OP_ITOF, OP_FTOI, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_PACK, OP_UNPACK, OP_MOVI, OP_LD, OP_ATOM_ADD, OP_SFU: return is_sgpr(i.rd);
       default: return 1'b0;
     endcase

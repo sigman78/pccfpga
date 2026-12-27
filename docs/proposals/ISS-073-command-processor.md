@@ -2,7 +2,8 @@
 
 Issue: ISS-073. It takes up section 4 (a queue in order) and section 6 (launches from kernels) of
 `docs/proposals/ISS-053-launch-queue.md`, and would replace both.
-Status: the three questions of section 10 are decided (DEC-135). Nothing is built.
+Status: the three questions of section 10 are decided (DEC-135). Step 1, the simulator, is built. The RTL and the kernel
+language are not.
 
 **Goal:** one part of the hardware decides what runs next, whoever asks for it: the host, the images of a shader, or a
 kernel. A kernel asks with a new instruction, `LAUNCH`, and does not wait for what it has launched.
@@ -166,7 +167,7 @@ both cores idle.
 | Step | Work | Goes on if |
 | :---: | :--- | :--- |
 | **0. Decide** | Done: section 10 | |
-| **1. Simulator** | The table, both queues and `LAUNCH` in the spec, the assembler and `sim/`. `bfs` with `step` | `bfs` finds the same levels as its reference |
+| **1. Simulator** | Done, in `sim/command.py`: the table, both queues and `LAUNCH` in the spec, the assembler and `sim/`. `bfs` with `step` | `bfs` finds the same levels as its reference |
 | **2. Command processor** | The host's side only: table, queue, `SHOW`, `DONE`. Shaders keep working | `mesh` and `particles` reach 95% of what the cores allow: 32 and 41 images/s |
 | **3. `LAUNCH` in the RTL** | Memory unit, port, second queue, faults. Tests: a full queue, both cores at once, a `LAUNCH` as the last instruction before `EXIT`, a grid of 0, a chain with `STOP` | Co-simulation passes |
 | **4. Clock** | `just bitstream --check` | At least 6 of 8 placements reach every clock (DEC-083) |

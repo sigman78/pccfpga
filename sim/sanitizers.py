@@ -34,6 +34,10 @@ class ControlFault(SimError):
     """Bad PC, EXEC mask or barrier use, or an exhausted step budget (SIM-003)."""
 
 
+class LaunchFault(SimError):
+    """A `LAUNCH` that the command processor cannot take (ARCH-055)."""
+
+
 class RaceError(SimError):
     """Unordered conflicting memory accesses (SIM-005)."""
 

@@ -1,7 +1,7 @@
 # Simulator & Verification Specification
 
-Rev: 0.22
-Last changed: 2026.12.26
+Rev: 0.23
+Last changed: 2026.12.27
 
 IDs follow `docs/conventions.md`.
 
@@ -22,7 +22,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - `BAR` does not clear cross-workgroup `GLOB` conflicts. They last until the launch ends.
   - `ATOM_ADD` against `ATOM_ADD` is always race-free. Against an unordered `LD` or `ST` of the same bytes it is a race (DEC-045).
 - **SIM-006** **Analytic Profiling Counters:** Track lane utilization ($\text{popcount}(\text{EXEC}) / W$), global memory coalescing ratio (unique lines of `COALESCE_LINE_BYTES` per `GLOB` instruction), and LDS bank conflicts. Lanes share a beat if `lane // PHYS_LANES` is equal; inactive lanes leave gaps, which assumes that the RTL does not compact them. In each beat, every access to a bank (`(addr >> 2) % LDS_BANKS`) beyond its first is a conflict. Lanes that share a word count once, except for `ATOM_ADD`. The RTL has the banks (DEC-093), but there lanes that store to different bytes of one word conflict as well. It does not merge lanes in `GLOB` (ISS-044), so the coalescing ratio says what such hardware would meet, not what the core does. It also counts instructions, loads, stores, `ATOM_ADD`s and the lanes that accessed memory, in any address space. The performance counters of the hardware must have the same numbers (DEC-086), and count refetched lines as well (DEC-101), unless the result of the kernel depends on the order of its warps. (DEC-051)
-- **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. (DEC-043)
+- **SIM-007** **Retirement Trace Output:** Emit optional JSONL/CSV commit logs (JSONL is implemented) with `(core_id, workgroup, warp_id, issue_seq_id, pc, exec_mask, rd_writes, mem_ops)` for future Verilator step-on-commit co-simulation. `issue_seq_id` counts per warp. `rd_writes` includes predicates and `EXEC`. The record of a `LAUNCH` also has `launch`, with `kernel`, `grid_dim` and `const_base`. (DEC-043, DEC-135)
 - **SIM-008** **Volatile Reads:** `sr_clock` has no architectural value. The co-simulation test bench injects the RTL trace value into the functional model. Without one it counts instructions issued by the core. (DEC-026, DEC-044)
 - **SIM-010** **Launch Order:** Workgroups launch in row-major order, each as soon as all its warps, registers and `LDS` fit, so several can be resident. Programs must not rely on it. (DEC-044)
 - **SIM-011** **Unmapped Memory:** Global access outside a buffer that the host allocated is a program error. Address 0 is never mapped. (DEC-041)
@@ -51,6 +51,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - If the core reports a fault (ARCH-052), the simulator must refuse the same instruction, and its error says that the RTL found it too. (DEC-079)
 - **SIM-016** **System Test:** The shader unit runs as a whole in simulation, with models of the SDRAM and of the host at the serial port. Every pixel must equal the simulator's, in memory and as the display gets it. The same comparison runs on the board. (DEC-081)
 - **SIM-017** **Own Array:** An option, `check_arrays`, which is off by default. With it, each load, store and atomic of a compiled kernel belongs to one array of the source. An access outside of that array is a program error, also if it hits another buffer or another `shared` array. The message has the place in the source, the array and the element. Lengths come from the declaration and the words of the launch, and an unknown one goes to the end of the buffer. A launch whose buffer is smaller than the declared array is refused. (DEC-116)
+- **SIM-018** **Command processor:** `sim/command.py` has the table, both queues and the order of ARCH-053 to ARCH-055. Each launch runs as a launch of its own, with all checks and its own trace. The host does nothing while it works. A limit for the number of launches finds kernels that launch each other for ever, which hardware would allow. (DEC-135)
 
 ## 3. Coverage
 
@@ -62,10 +63,12 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 | SIM-015 | Done for every instruction, on both targets: random programs, `f16` edge cases, faults, and all proof, example and stress kernels (`tests/test_gpu_core.py`) |
 | SIM-016 | Done (`tests/test_shader.py`). On the board: `just run shaders --board PORT --check` |
 | SIM-017 | Done (`tests/test_lang_kernels.py`). Kernels written with `sim/asm.py` have no arrays, so SIM-011 is all that checks them |
+| SIM-018 | Done in the simulator (`tests/test_command.py`). There is no RTL to compare with yet |
 
 ---
 
 ## Changelog
+- **0.23** (2026.12.27): Applied DEC-135: added SIM-018, and `launch` in SIM-007.
 - **0.22** (2026.12.26): Applied DEC-125 to SIM-015: an access commits in its own place, also if it writes a register.
 - **0.21** (2026.12.25): Applied DEC-116: added SIM-017.
 - **0.20** (2026.12.24): Applied DEC-096 and DEC-098: no register halves in SIM-002, SIM-007 and SIM-015, and no `stage` in SIM-013.

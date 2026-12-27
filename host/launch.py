@@ -1,6 +1,6 @@
 """Run kernels in the simulator: buffers as NumPy arrays, launches, and what they did."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -8,7 +8,8 @@ import numpy as np
 
 from lang.kernel import CompiledKernel
 from sim.asm import Kernel
-from sim.core import KernelDescriptor, read_hex, run, run_traced
+from sim.command import CommandProcessor, Entry
+from sim.core import KernelDescriptor, LaunchEntry, read_hex, run, run_traced
 from sim.memory import Memory
 from sim.sanitizers import Counters
 from sim.target import DEFAULT_TARGET, load_target
@@ -28,6 +29,16 @@ class Launch:
     vgprs: int
     counters: Counters
     profile: Profile | None  # the same for each instruction, if the host was asked for it
+
+
+@dataclass(frozen=True)
+class TableKernel:
+    """A kernel in the table of the command processor, with all that its launches have in common."""
+
+    kernel: Kernel | CompiledKernel
+    block: tuple[int, int]
+    args: int  # words of CONST
+    lds: int = 0
 
 
 class Host:
@@ -98,10 +109,55 @@ class Host:
             const_base=self.upload(args),
             const_size=4 * len(args),
         )
-        words = read_hex(program.hex())
-        options = {"target": self.target, "seed": self.seed}
+        options = {}
         if self.check_arrays and isinstance(kernel, CompiledKernel):
             options["limits"] = kernel.limits(args, block, self.memory)
+        self._run(read_hex(program.hex()), descriptor, **options)
+
+    def work(self, table: Sequence[TableKernel], entries: Sequence[Entry]) -> CommandProcessor:
+        """Hand all entries to a command processor, and let it work until nothing is left.
+
+        The kernels are in the program memory together, and `LAUNCH` names them by their place in
+        `table`. The arguments of an entry are already in memory.
+        """
+        if self.instead:
+            raise ValueError("`instead` is only for launches that the host starts one by one")
+        words: list[int] = []
+        kernels = []
+        for each in table:
+            if isinstance(each.kernel, CompiledKernel):
+                each.kernel.check_size(each.block)
+            program = each.kernel.program()
+            kernels.append(
+                KernelDescriptor(
+                    block_dim=each.block,
+                    vgpr_count=program.vgpr_count,
+                    entry_pc=len(words),
+                    lds_bytes=each.lds,
+                    const_size=4 * each.args,
+                )
+            )
+            words += read_hex(program.hex())
+
+        def start(
+            number: int, descriptor: KernelDescriptor, launch: Callable[[LaunchEntry], None]
+        ) -> Counters:
+            kernel, options = table[number].kernel, {"launch": launch}
+            if self.check_arrays and isinstance(kernel, CompiledKernel):
+                args = self.download(descriptor.const_base, table[number].args).tolist()
+                found = kernel.limits(args, descriptor.block_dim, self.memory)
+                options["limits"] = {descriptor.entry_pc + pc: at for pc, at in found.items()}
+            return self._run(words, descriptor, **options)
+
+        options = {"target": self.target, "seed": self.seed, "start": start}
+        processor = CommandProcessor(words, kernels, self.memory, **options)
+        processor.submit(*entries)
+        processor.run()
+        return processor
+
+    def _run(self, words: list[int], descriptor: KernelDescriptor, **options) -> Counters:
+        """Run one launch, with a trace and a profile if the host was asked for them."""
+        options |= {"target": self.target, "seed": self.seed}
         profile = Profile(Program(words, load_target(self.target))) if self.profile else None
         if self.trace:
             path = self.trace.with_name(f"{self.trace.name}-{len(self.launches) + 1}.jsonl")
@@ -113,7 +169,8 @@ class Host:
             if profile:
                 options["trace"] = profile.add
             counters = run(words, descriptor, self.memory, **options)
-        self.launches.append(Launch(len(words), program.vgpr_count, counters, profile))
+        self.launches.append(Launch(len(words), descriptor.vgpr_count, counters, profile))
+        return counters
 
 
 class ImageHost(Host):

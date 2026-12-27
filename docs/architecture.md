@@ -1,7 +1,7 @@
 # Architecture Specification
 
-Rev: 0.15
-Last changed: 2026.12.25
+Rev: 0.17
+Last changed: 2026.12.27
 
 IDs follow `docs/conventions.md`.
 
@@ -128,9 +128,26 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 - The wrong instruction writes no register, and its warp stops. In a store, other lanes may have stored already. Other warps go on, so memory may still change. The launch does not end, and the host has to use `rst`.
 - Hardware does not find other program errors, such as a register number above `vgpr_count` or an address that nobody allocated. The simulator does.
 
+### Command processor
+The simulator has it, and the RTL does not yet (ISS-073). Until then, the host launches one kernel at a time through ARCH-051.
+
+**ARCH-053** **Entries:** One command processor starts all launches. It has a table of 32 kernels, and takes entries from the host and from kernels. (DEC-135)
+- **Table:** the host writes the fields of the kernel descriptor (ARCH-050) that all launches of a kernel share: `entry_pc`, `block_dim`, `vgpr_count`, `lds_bytes` and `const_size`. It checks them against the target (TGT-002). All kernels of the table are in the program memory together.
+- **A launch** names a kernel by its number, and brings its own `grid_dim` and `const_base`. A grid with a 0 does nothing. Each side of a grid is at most 4,095.
+- **An image:** the host can also hand over the address of an image for the display. Kernels cannot.
+- **Waiting:** 32 entries of the host, and 32 of kernels. The host never has more than 32 that are not done.
+
+**ARCH-054** **Order:** One launch runs at a time. An entry of the host is done when everything that came out of it is done. (DEC-135)
+- Launches of kernels go first, in the order in which they arrive. Only when none is left, the next entry of the host starts.
+- `LAUNCH`es of one warp keep their order. Those of different warps may arrive in any order, and a program must not depend on it.
+- A launch starts when the one before it has ended and all its accesses to memory are done. So it sees what its parent wrote, also after the `LAUNCH`. The parent may write the arguments of a launch that waits, but not its own `CONST` (ARCH-046).
+
+**ARCH-055** **Faults:** A `LAUNCH` faults if its kernel is not in the table, or if 32 launches of kernels already wait. It never waits for room, because the queue only empties after the running launch. (DEC-135)
+
 ---
 
 ## Changelog
+- **0.17** (2026.12.27): Applied DEC-135: added ARCH-053 to ARCH-055, the command processor.
 - **0.16** (2026.12.26): Applied DEC-132: programs may have 2,048 instructions.
 - **0.15** (2026.12.25): Applied DEC-119: ARCH-022 also names the number in an instruction.
 - **0.14** (2026.12.24): Section 2 has the values of the bitstream for the ULX3S, with two cores, caches, clock and resources. Applied DEC-106: 4 physical lanes. Nothing changes for programs.

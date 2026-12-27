@@ -1,7 +1,7 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 2.3
-Last changed: 2026.12.25
+Rev: 2.4
+Last changed: 2026.12.27
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
 
@@ -276,7 +276,7 @@ ADD.i32 v0, v0, v1
 - **ISA-040** **Program counter:** PC, branch offsets and links count instruction words. A branch target is `pc + 1 + sext(imm16)`, and a `CALL` link is `pc + 1`. (DEC-015)
 - **ISA-041** **Branch conditions:** `BRA` tests one uniform value, `rs1`. `BRA.always`, written `BRA`, has `rs1 = 0`. (DEC-003)
 - **ISA-042** **Votes:** `VOTE` looks only at lanes in `EXEC`. When `EXEC == 0`, `ballot` and `any` return 0 and `all` returns 1. (DEC-020)
-- **ISA-043** **Control instructions:** `NOP`, `EXIT`, `BRA`, `CALL`, `RET`, `BAR`, `SAVEXEC`, `SETEXEC` and `VOTE` run once per warp and must have `pred = 0`. (DEC-004)
+- **ISA-043** **Control instructions:** `NOP`, `EXIT`, `BRA`, `CALL`, `RET`, `BAR`, `SAVEXEC`, `SETEXEC`, `VOTE` and `LAUNCH` run once per warp and must have `pred = 0`. (DEC-004)
 - **ISA-044** **`EXEC` branches:** `SAVEXEC` and `SETEXEC` first write `EXEC`. If the new value is 0, they then branch to `pc + 1 + sext(imm16)`, as `BRA` does. The target is optional: without one, `imm16` is 0 and the next instruction follows in any case. `SETEXEC` has the sub-ops `set` (`space = 00`, written `SETEXEC`) and `xor` (`01`), and codes `10` and `11` are illegal. `SAVEXEC` has no sub-ops, so its `space` must be `00`. (DEC-068)
 
 **ISA-050** The assembler provides these aliases, which have no encoding of their own:
@@ -329,11 +329,19 @@ ADD.i32 v0, v0, v1
 | `0x30` | `LD` | `rd, [rs1 + rs2 + imm16]` | `b32`, `u8`, `i8`, `u16`, `i16`, `f16` | `00` `glob`, `01` `lds`, `10` `const` | Load, extended to 32 bits |
 | `0x31` | `ST` | `[rs1 + rs2 + imm16], rs3` | `b32`, `u8`, `u16`, `f16` | `00` `glob`, `01` `lds` | Store the low bits of `rs3` |
 | `0x32` | `ATOM_ADD` | `rd, [rs1 + rs2 + imm16], rs3` | `u32` | `00` `glob`, `01` `lds` | Atomic wrapping add of `rs3`; `rd` gets the old value |
+| `0x34` | `LAUNCH` | `[rs1 + rs2 + imm16], rs3` | — | — | Launch the kernel and grid in `rs1 + rs2 + imm16` with the arguments at `rs3`, and do not wait; see ISA-077 |
 | `0x38` | `SFU` | `rd, rs1` | `f16` | `00` `rcp`, `01` `rsq`, `10` `sin`, `11` `cos` | `1 / rs1`, `1 / sqrt(rs1)`, `sin(2π * rs1)` or `cos(2π * rs1)`; see ISA-074 |
 <!-- /gen -->
 
 ### 5.2 Texture Unit
 **ISA-076** `TEX` (`0x33`) is reserved. A texture unit needs a descriptor format, a filter and a way for a binary to require it (ISS-031). Until then, kernels filter textures in software. (DEC-061)
+
+### 5.3 Launches from Kernels
+**ISA-077** `LAUNCH` hands a launch to the command processor (ARCH-053), and the warp goes on at once. The kernel cannot find out when the new launch runs or ends. (DEC-135)
+- The sum `rs1 + rs2 + sext(imm16)`, which wraps at 32 bits, says what to launch: bits 7-0 are the number of the kernel in the table, bits 19-8 are `grid_dim.x`, and bits 31-20 are `grid_dim.y`.
+- `rs3` is the `const_base` of the new launch. A value that is not a multiple of 4 faults (ARCH-042).
+- It launches once per warp, whatever `EXEC` is. A kernel that wants one launch branches around it in all warps but one.
+- The RTL does not have it yet, and reports it as an illegal instruction (ISS-073).
 
 ---
 
@@ -390,6 +398,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
+- **2.4** (2026.12.27): Applied DEC-135: added `LAUNCH` and ISA-077, and named it in ISA-043. Every program of 2.3 keeps its words and their meaning.
 - **2.3** (2026.12.25): Applied DEC-119 and DEC-120: a number in the place of `rs2`, and how its text looks for `f16`. Added ISA-090, and changed ISA-010 and ISA-080. Every program of 2.1 keeps its words and their meaning.
 - **2.2** (2026.12.25): Applied DEC-118: `MOVI` takes a decimal number with the suffix `_f16`, in ISA-080 and ISA-083. No encoding changed.
 - **2.1** (2026.12.25): Applied DEC-107: a shorter canonical text in ISA-080. No encoding changed.

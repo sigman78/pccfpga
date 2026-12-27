@@ -30,6 +30,7 @@ from sim.sanitizers import (
     WRITE,
     ControlFault,
     Counters,
+    LaunchFault,
     MemoryFault,
     PoisonError,
     RaceDetector,
@@ -58,6 +59,15 @@ class KernelDescriptor:
     lds_bytes: int = 0
     const_base: int = 0
     const_size: int = 0
+
+
+@dataclass(frozen=True)
+class LaunchEntry:
+    """What a launch says, if its kernel is in the table of the command processor (ARCH-053)."""
+
+    kernel: int  # its number in the table
+    grid_dim: tuple[int, int]
+    const_base: int
 
 
 Cell = int | None  # None marks a register never written (SIM-002)
@@ -161,7 +171,8 @@ class Core:
     fits (TGT-001, SIM-012).
     `seed` selects random ready-warp scheduling; None is round-robin (SIM-004). `clock` supplies
     `sr_clock` values, so a co-simulation can inject them (SIM-008). By default it counts
-    the instructions issued. `step_budget` limits the instructions of each warp.
+    the instructions issued. `step_budget` limits the instructions of each warp. `launch` takes what
+    `LAUNCH` launches, and is that of a command processor (sim/command.py).
     """
 
     def __init__(
@@ -177,12 +188,13 @@ class Core:
         clock: Callable[[], int] | None = None,
         core_id: int = 0,
         limits: Mapping[int, Limit] | None = None,
+        launch: Callable[[LaunchEntry], None] | None = None,
     ):
         self.target = load_target(target) if isinstance(target, str) else target
         self.isa = load()
         self.words, self.kernel, self.memory = words, kernel, memory
         self.step_budget = step_budget
-        self.trace, self.core_id = trace, core_id
+        self.trace, self.core_id, self.launch = trace, core_id, launch
         self.limits = limits or {}  # by the PC: the array of a memory instruction
         self.counters = Counters(self.target)
         self.clock = clock or (lambda: self.counters.instructions)
@@ -575,6 +587,18 @@ class Core:
         self._count(i, addresses)
         self._write(warp, i.rd, old, record)
 
+    def _launch(self, warp: Warp, i: Instr, lanes: list[int], record: dict) -> None:
+        """Hand a launch to the command processor, and go on (ISA-077)."""
+        what = self.read(warp, i.rs1, 0) + self.read(warp, i.rs2, 0) + i.imm & WORD
+        const_base = self.read(warp, i.rs3, 0)
+        if const_base % 4:
+            raise MemoryFault(f"const_base {const_base:#010x} is not a multiple of 4")
+        if self.launch is None:
+            raise LaunchFault("there is no command processor in a plain launch")
+        entry = LaunchEntry(what & 0xFF, (what >> 8 & 0xFFF, what >> 20), const_base)
+        self.launch(entry)
+        record["launch"] = asdict(entry)
+
     # Predicates
 
     def _pred(self, warp: Warp, code: int, lane: int) -> bool:
@@ -749,6 +773,7 @@ HANDLERS: dict[str, Handler] = dict.fromkeys(ALU, Core._alu) | {
     "LD": Core._ld,
     "ST": Core._st,
     "ATOM_ADD": Core._atom_add,
+    "LAUNCH": Core._launch,
 }
 
 

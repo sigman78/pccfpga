@@ -58,6 +58,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `sim/isa.py`, `sim/disasm.py` | Encode, decode, disassemble |
 | `sim/asm.py`, `sim/typecheck.py` | Python DSL, text assembler, `.hex` export, static types |
 | `sim/core.py`, `sim/memory.py`, `sim/sanitizers.py` | Interpreter, memory, checks, counters, trace |
+| `sim/command.py` | The command processor: runs what the host and kernels launch, in order |
 | `sim/f16.py` | Bit-exact `f16` arithmetic and the `SFU` tables |
 | `sim/target.py` | Loads and validates target profiles |
 | `rtl/` | SystemVerilog. `tools/gen_sv_pkg.py` generates `isa_pkg.sv` and `target_pkg.sv` |

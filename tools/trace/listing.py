@@ -17,7 +17,7 @@ GROUPS = [
     ),
     ("store", "memory stores and atomics", "ST ATOM_ADD"),
     ("lanes", "compares, predicates and EXEC", "CMP PLOG VOTE SAVEXEC SETEXEC"),
-    ("flow", "branches, calls, barriers and exit", "BRA CALL RET BAR EXIT NOP"),
+    ("flow", "branches, calls, barriers, launches and exit", "BRA CALL RET BAR LAUNCH EXIT NOP"),
     ("move", "moves, selects and constants", "MOVI SEL SHFL"),
 ]
 GROUP_OF = {opcode: name for name, _, opcodes in GROUPS for opcode in opcodes.split()}
