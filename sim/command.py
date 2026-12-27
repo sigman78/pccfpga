@@ -20,6 +20,7 @@ from sim.sanitizers import Counters, LaunchFault
 from sim.target import DEFAULT_TARGET, Target
 
 KERNELS = 32  # in the table
+LONGEST = 4095  # workgroups on each side of a grid, because LAUNCH has 12 bits for it
 ENTRIES = 32  # that can wait, in each of the two queues
 
 
@@ -88,6 +89,8 @@ class CommandProcessor:
             if isinstance(entry, LaunchEntry):
                 if not 0 <= entry.kernel < len(self.table):
                     raise ValueError(f"there is no kernel {entry.kernel} in the table")
+                if not all(0 <= side <= LONGEST for side in entry.grid_dim):
+                    raise ValueError(f"each side of a grid has 0 to {LONGEST} workgroups")
                 if entry.const_base % 4:
                     raise ValueError("const_base must be a multiple of 4")
             self.host.append(entry)

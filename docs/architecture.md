@@ -137,12 +137,14 @@ The simulator has it, and the RTL does not yet (ISS-073). Until then, the host l
 - **An image:** the host can also hand over the address of an image for the display. Kernels cannot.
 - **Waiting:** 32 entries of the host, and 32 of kernels. The host never has more than 32 that are not done.
 
-**ARCH-054** **Order:** One launch runs at a time. An entry of the host is done when everything that came out of it is done. (DEC-135)
+**ARCH-054** **Order:** One launch runs at a time. An entry of the host is done when everything that came out of it is done. The host sees how many of its entries are done. (DEC-135)
 - Launches of kernels go first, in the order in which they arrive. Only when none is left, the next entry of the host starts.
 - `LAUNCH`es of one warp keep their order. Those of different warps may arrive in any order, and a program must not depend on it.
 - A launch starts when the one before it has ended and all its accesses to memory are done. So it sees what its parent wrote, also after the `LAUNCH`. The parent may write the arguments of a launch that waits, but not its own `CONST` (ARCH-046).
 
 **ARCH-055** **Faults:** A `LAUNCH` faults if its kernel is not in the table, or if 32 launches of kernels already wait. It never waits for room, because the queue only empties after the running launch. (DEC-135)
+- A fault ends all work until `rst`, as in ARCH-052. The entry of the host after the last one that is done is the one at fault. How the hardware reports the cause comes with the RTL (ISS-073).
+- Kernels may launch each other for ever. The host can end such a chain after the running launch. How it does that comes with the RTL, too.
 
 ---
 

@@ -169,6 +169,21 @@ def test_arguments_may_be_written_after_the_launch():
     assert host.download(out, 8).tolist() == [7] * 8
 
 
+def test_arrays_are_checked_for_a_kernel_behind_another():
+    """SIM-011: the limits of an array belong to its instruction, wherever the kernel is."""
+    host = Host()
+    host.check_arrays = True
+    out = host.alloc(16)
+    text = "kernel void child(global u32 out[8], i32 at) { out[thread + at] = 7; }"
+    kernels = [
+        TableKernel(step_kernel(), (8, 1), 4),
+        TableKernel(CompiledKernel(Source("child.pcc", text), "child"), (8, 1), 2),
+    ]
+    host.work(kernels, [LaunchEntry(1, (1, 1), host.upload([out, 0]))])
+    with pytest.raises(MemoryFault, match="`out`"):
+        host.work(kernels, [LaunchEntry(1, (1, 1), host.upload([out, 1]))])
+
+
 # Faults and limits --------------------------------------------------------------------------------
 
 
@@ -218,6 +233,8 @@ def test_what_the_host_may_hand_over():
     processor = Watched("EXIT")
     with pytest.raises(ValueError, match="no kernel 1"):
         processor.submit(LaunchEntry(1, (1, 1), 0x1000))
+    with pytest.raises(ValueError, match="0 to 4095 workgroups"):
+        processor.submit(LaunchEntry(0, (4096, 1), 0x1000))
     with pytest.raises(ValueError, match="multiple of 4"):
         processor.submit(LaunchEntry(0, (1, 1), 0x1002))
     processor.submit(*[ShowEntry(0)] * ENTRIES)
