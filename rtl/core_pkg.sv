@@ -106,6 +106,7 @@ package core_pkg;
     logic is_load;
     logic is_store;
     logic is_atomic;
+    logic is_launch;  // LAUNCH, which is also a store
     logic is_branch;  // the warp waits until the next pc is known
     logic is_jump;  // the next pc is known in decode
     logic is_last;  // finishes behind everything before it in its warp
@@ -121,6 +122,7 @@ package core_pkg;
   typedef struct packed {
     logic store;
     logic atomic;
+    logic launch;  // a store that goes to the command processor
     logic wide;  // the result goes to a vGPR, beat by beat
     ld_space_e space;
     mem_type_e element;
@@ -133,7 +135,10 @@ package core_pkg;
     FAULT_ILLEGAL,  // instruction word
     FAULT_MISALIGNED,
     FAULT_CONST_BOUNDS,
-    FAULT_LDS_BOUNDS
+    FAULT_LDS_BOUNDS,
+    // These come from the command processor (ARCH-055)
+    FAULT_NO_KERNEL,  // LAUNCH of a kernel that is not in the table
+    FAULT_NO_ROOM  // too many launches of kernels wait
   } fault_e;
 
   typedef struct packed {

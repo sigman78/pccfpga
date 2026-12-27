@@ -211,7 +211,7 @@ module event_unit
     instruction_1 <= loaded;
     scalar_1 <= seen.beat_decoded.scalar;
     load_1 <= seen.beat_decoded.is_load;
-    store_1 <= seen.beat_decoded.is_store;
+    store_1 <= seen.beat_decoded.is_store && !seen.beat_decoded.is_launch;
     atomic_1 <= seen.beat_decoded.is_atomic;
   end
 

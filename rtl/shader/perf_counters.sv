@@ -1,5 +1,6 @@
 // Counts what the core does during a launch, so that the host can see what limited it. The counters
-// start at 0 with each launch, stop at its end, and keep their values until the next one.
+// start at 0 with each launch, stop at its end, and keep their values until the next one. What a kernel has
+// launched adds to them.
 //
 // They are registers of the host, from FIRST on: one for each cycle_e, one for each access_state_e,
 // and then the events in the order of `counted`. shader/counters.py has the same list.
@@ -16,6 +17,7 @@ module perf_counters
     input logic clk,
     input logic rst,
     input events_t events,
+    input logic is_child,  // a kernel has launched what runs now
     input logic [5:0] reg_index,
     output logic [31:0] reg_data  // one cycle after `reg_index`. 0 during a launch, or if it is no counter
 );
@@ -58,7 +60,7 @@ module perf_counters
   logic [1:0] fresh, adds;
 
   always_ff @(posedge clk) begin
-    clear <= events.start;
+    clear <= events.start && !is_child;
     for (int n = 0; n < KINDS; n++) add[n] <= events.running && 32'(events.kind) == n;
     for (int n = 0; n < STATES; n++)
       add[KINDS+n] <= events.running && events.in_memory && 32'(events.state) == n;

@@ -76,7 +76,7 @@ class Case:
 
     @property
     def is_memory(self) -> bool:
-        return self.name in ("LD", "ST", "ATOM_ADD")
+        return self.name in ("LD", "ST", "ATOM_ADD", "LAUNCH")
 
 
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ class Result:
 def cases() -> list[Case]:
     found = []
     for op in ISA.ops:
-        if op.name in ("EXIT", "LAUNCH"):  # the RTL has no LAUNCH yet (ISS-073)
+        if op.name == "EXIT":
             continue
         for type_ in op.types or [None]:
             for space in op.spaces or [None]:
@@ -114,6 +114,8 @@ def variants(op, type_: str | None, space: str | None, scalar: bool) -> Iterator
         values["rs1"] = S if space == "glob" else S + 1
         values["rs2"] = REG["sr_zero"] if scalar else V + 3
         imm = ATOMIC if op.name == "ATOM_ADD" else SCALAR if scalar and space != "const" else 0
+    if op.name == "LAUNCH":  # nobody takes it here, so it may name any kernel and grid
+        values["rs3"] = S  # an address
     if op.name == "SETEXEC":
         values["rs1"] = REG["sr_zero"] if space == "xor" else S + 2
     values |= {name: 1 for name, kind in used.items() if kind == "psrc" and op.name == "PLOG"}

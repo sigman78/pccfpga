@@ -68,7 +68,7 @@ classes:
   multiply: [MUL, FMA]
   f16: [ITOF, FTOI]
   sfu: [SFU]
-  memory: [LD, ST, ATOM_ADD, LAUNCH]  # LAUNCH goes the way of a store, and is not built yet (ISS-073)
+  memory: [LD, ST, ATOM_ADD, LAUNCH]  # LAUNCH goes the way of a store
   branch: [BRA, CALL, RET, EXIT]
   exec: [SAVEXEC, SETEXEC]
   barrier: [BAR]

@@ -30,6 +30,11 @@ from shader.unit import (
 from sim.command import ENTRIES, Entry, check_entry
 from sim.core import KernelDescriptor
 
+# Faults of the command processor. They have the number of a kernel and no pc (ARCH-055)
+REFUSED = {
+    5: "a kernel launches kernel {}, which is not in the table",
+    6: f"no room for a launch of kernel {{}}: {ENTRIES} launches of kernels wait",
+}
 CHUNK = 4096  # words in one command, and in all that are sent together
 
 
@@ -115,6 +120,8 @@ class Board:
                 self.get(r) for r in (Register.FAULT_PC, Register.FAULT_X, Register.FAULT_Y)
             )
             cause, warp = status >> 8 & 7, status >> 11 & 7
+            if cause in REFUSED:
+                raise BoardError(f"{where}{REFUSED[cause].format(status >> 24)}")
             raise BoardError(f"{where}fault {cause} at pc {pc}, workgroup ({x}, {y}), warp {warp}")
 
     def load(self, shader: Shader | Scene, frame: int = 0, time_: int = 0) -> None:
@@ -164,6 +171,18 @@ class Board:
                 self.check(f"entry {self.done + 1}: ")
             if self.done < number and time.monotonic() > end:
                 raise BoardError(f"entry {self.done + 1} is not done after {timeout:g} s")
+
+    def stop(self, timeout: float = 30.0) -> None:
+        """Drop all that waits, also launches of kernels, and wait for the end of what runs. So this
+        also ends kernels that launch each other for ever. All entries are done then."""
+        self.set(Register.CONTROL, Control.STOP)
+        end = time.monotonic() + timeout
+        while self.get(Register.STATUS) & Status.BUSY:
+            self.check()
+            if time.monotonic() > end:
+                raise BoardError(f"the kernel is not done after {timeout:g} s")
+        self.wait(self.submitted)
+        self.set(Register.CONTROL, 0)
 
     def launch(self, command: Control = Control.LAUNCH, timeout: float = 30.0) -> int:
         """Run the loaded kernel once, or draw one image. Returns the cycles that it took."""

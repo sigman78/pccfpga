@@ -8,6 +8,10 @@
 // because the SDRAM has one open row, and takes 8 cycles to open another one. A core can have an
 // atomic addition: a read, after which the port adds and writes the sum. Until then no core gets to
 // this word, so no other access comes between the two (ARCH-044).
+//
+// A core can also have a LAUNCH (ISA-077). It is a write for all here, but goes to the command processor. That
+// gets it one cycle after it was taken, and so before the core can have the answer. After it, no core gets a
+// turn for one cycle, because the command processor needs two for each.
 
 module memory_port #(
     parameter int unsigned USERS = 3,
@@ -23,12 +27,17 @@ module memory_port #(
     output logic [USERS-1:0] req_ready,
     input logic [USERS-1:0] req_write,
     input logic [USERS-1:0] req_atomic,
+    input logic [USERS-1:0] req_launch,
     input logic [USERS-1:0][22:0] req_word,  // address / 4
     input logic [USERS-1:0][31:0] req_data,
     input logic [USERS-1:0][3:0] req_strobe,
     output logic [USERS-1:0] resp_valid,  // cannot be held back
     output logic [31:0] resp_data,
     output logic [USERS-1:0] pending,  // the user has requests without an answer
+    // To the command processor. The words stay until the next one, which comes 2 cycles later at the earliest
+    output logic launch_taken,
+    output logic [22:0] launch_word,  // const_base / 4
+    output logic [31:0] launch_data,  // kernel and grid
     // To memory. `in_data` answers the reads.
     output logic out_valid,
     input logic out_ready,
@@ -49,6 +58,7 @@ module memory_port #(
 
   typedef struct packed {
     logic atomic;
+    logic launch;
     logic write;
     logic [22:0] word;
     logic [31:0] data;
@@ -63,7 +73,7 @@ module memory_port #(
         .WIDTH($bits(request_t)),
         .REGISTER_READY(1'b1)
     ) register (
-        .in_data({req_atomic[n], req_write[n], req_word[n], req_data[n], req_strobe[n]}),
+        .in_data({req_atomic[n], req_launch[n], req_write[n], req_word[n], req_data[n], req_strobe[n]}),
         .in_valid(req_valid[n]),
         .in_ready(req_ready[n]),
         .out_data(first[n]),
@@ -97,10 +107,12 @@ module memory_port #(
     logic [ATOMIC_BITS-1:0] atomic_tail, atomic_answer, atomic_sum, atomic_head;
     logic [ATOMICS-1:0] has_sum;
     logic answered_atomic;
-    logic atomic_full, atomic_taken;
+    logic atomic_full, pause;
+    logic [USERS-1:0] pauses;  // after this request, the cores wait for a cycle
     assign sum_valid = has_sum[atomic_head];
     assign sum = '{
             atomic: 1'b0,
+            launch: 1'b0,
             write: 1'b1,
             word: atomic_word[atomic_head],
             data: sums[atomic_head],
@@ -121,6 +133,7 @@ module memory_port #(
           if (first_ready[n]) begin
             request[n] <= first[n];
             valid[n]   <= first_valid[n];
+            pauses[n]  <= first[n].atomic || first[n].launch;
           end
           conflict[n] <= first_ready[n] ? is_busy(first[n].word[COMPARED-1:0])
               : is_busy(request[n].word[COMPARED-1:0]);
@@ -128,13 +141,14 @@ module memory_port #(
         end
         // `conflict` and `atomic_full` are one cycle late, so the cores wait for one after each
         // addition.
-        assign held[n] = conflict[n] || atomic_taken || request[n].atomic && atomic_full;
+        assign held[n] = conflict[n] || pause || request[n].atomic && atomic_full;
       end else begin : g_other
         assign request[n] = first[n];
         assign valid[n] = first_valid[n];
         assign first_ready[n] = taken[n];
         assign conflict[n] = 1'b0;
         assign held[n] = 1'b0;
+        assign pauses[n] = 1'b0;
       end
     end
 
@@ -146,7 +160,7 @@ module memory_port #(
         atomic_busy[atomic_tail] <= 1'b1;
         atomic_tail <= atomic_tail + 1;
       end
-      atomic_taken <= take && request[user].atomic;
+      pause <= take && pauses[user];
       atomic_full  <= atomic_busy[atomic_tail];
       // One cycle later, so that the sum does not start at the answer of the memory
       answered_atomic <= give && is_atomic;
@@ -165,7 +179,7 @@ module memory_port #(
         atomic_busy <= '0;
         has_sum <= '0;
         answered_atomic <= 1'b0;
-        atomic_taken <= 1'b0;
+        pause <= 1'b0;
         {atomic_tail, atomic_answer, atomic_head} <= '0;
       end
     end
@@ -193,7 +207,7 @@ module memory_port #(
     assign valid = first_valid;
     assign first_ready = taken;
     assign conflict = '0;
-    assign held = '0;
+    assign held = USERS'(launch_taken) << CORES;
     assign favorite = USER_BITS'(CORES);
     assign sum_valid = 1'b0;
     assign sum = '0;
@@ -213,9 +227,19 @@ module memory_port #(
     taken[user] = take;
   end
 
+  always_ff @(posedge clk) begin
+    launch_taken <= take && request[user].launch && !rst;
+    if (take && request[user].launch) begin
+      launch_word <= request[user].word;
+      launch_data <= request[user].data;
+    end
+  end
+
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_atomic;  // memory only reads
   /* verilator lint_on UNUSEDSIGNAL */
+  logic stage_valid, stage_launch;  // it has been handed over already, and ends here
+  assign out_valid = stage_valid && !stage_launch;
   pipe_reg #(
       .WIDTH($bits(request_t)),
       .REGISTER_READY(1'b1)
@@ -223,7 +247,9 @@ module memory_port #(
       .in_data(sum_valid ? sum : request[user]),
       .in_valid(take || sum_valid),
       .in_ready(stage_ready),
-      .out_data({unused_atomic, out_write, out_word, out_data, out_strobe}),
+      .out_data({unused_atomic, stage_launch, out_write, out_word, out_data, out_strobe}),
+      .out_valid(stage_valid),
+      .out_ready(out_ready || stage_launch),
       .*
   );
 

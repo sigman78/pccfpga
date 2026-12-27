@@ -5,9 +5,9 @@ Nothing here knows about the HDL simulator, so the rules can be tested without o
 
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
-from sim.core import WORD, Core, Warp
+from sim.core import WORD, Core, LaunchEntry, Warp
 from sim.disasm import format_instr, pred_name
 from sim.isa import IllegalInstruction, Instr, Isa
 from sim.sanitizers import SimError, TraceSink
@@ -57,6 +57,11 @@ def lane_word(packed: int, lane: int) -> int:
     return packed >> 32 * lane & WORD
 
 
+def launch_entry(const_base: int, what: int) -> LaunchEntry:
+    """What the core hands over for a `LAUNCH`: `what` has the kernel and its grid (ISA-077)."""
+    return LaunchEntry(what & 0xFF, (what >> 8 & 0xFFF, what >> 20), const_base)
+
+
 def to_record(c: Commit, instr: Instr, isa: Isa, warp_size: int, core_id: int = 0) -> dict:
     """The trace record of a commit (SIM-007). `instr` is the instruction it should have run."""
 
@@ -83,6 +88,10 @@ def to_record(c: Commit, instr: Instr, isa: Isa, warp_size: int, core_id: int = 
             lane = None if isa.is_scalar(instr) and n == 0 else n
             addr, data = lane_word(c.mem_addr, n), lane_word(c.mem_data, n)
             ops.append(what | {"lane": lane, "addr": addr, "size": size, "data": data})
+    launch = {}
+    if instr.name == "LAUNCH" and c.mem_lanes == 1:
+        entry = launch_entry(lane_word(c.mem_addr, 0), lane_word(c.mem_data, 0))
+        launch, ops = {"launch": asdict(entry)}, []
     return {
         "core_id": core_id,
         "workgroup": [c.bid_x, c.bid_y],
@@ -92,7 +101,7 @@ def to_record(c: Commit, instr: Instr, isa: Isa, warp_size: int, core_id: int = 
         "exec_mask": c.exec_mask,
         "rd_writes": writes,
         "mem_ops": ops,
-    }
+    } | launch
 
 
 class Lockstep:
@@ -156,7 +165,7 @@ class Lockstep:
         if self.trace:
             self.trace(record)
         fields = differing_fields(expected, record)
-        lines = [f"    {f}: RTL {record[f]}, simulator {expected[f]}" for f in fields]
+        lines = [f"    {f}: RTL {record.get(f)}, simulator {expected.get(f)}" for f in fields]
         if c.instr != core.words[pc]:
             fields.append("instr")
             lines.append(f"    instr: RTL {c.instr:016x}, program {core.words[pc]:016x}")

@@ -4,10 +4,13 @@ port. sim/command.py is the reference."""
 import random
 import struct
 
+import numpy as np
 import pytest
 
+from host.launch import Host
 from lang.kernel import CompiledKernel
 from lang.source import Source
+from programs.kernels import bfs
 from programs.shaders.gallery import SHADERS
 from shader.board import Board, BoardError
 from shader.unit import (
@@ -24,10 +27,14 @@ from shader.unit import (
     program_words,
     simulate,
 )
+from sim.asm import parse
 from sim.command import ENTRIES, CommandProcessor, ShowEntry
 from sim.core import KernelDescriptor, LaunchEntry
 from sim.memory import Memory
+from sim.sanitizers import LaunchFault
 from tb import cosim, shader_sim
+from tb.shader_sim import Result
+from tests.test_command import search
 from tests.test_shader import shown
 
 needs_tools = pytest.mark.skipif(not cosim.available(), reason="needs the tools and a compiler")
@@ -203,6 +210,310 @@ def test_entries_go_before_the_next_image_of_a_shader(tmp_path):
     assert result.display == shown(simulate(SHADERS["gradient"], 320, 240, frame - 1)[0], 2)
 
 
+# Launches of kernels ------------------------------------------------------------------------------
+
+LIST = 0x320000  # what `spread` launches: pairs of the sum and const_base
+CHAIN = 0x330000  # the arguments of `again`
+SPREAD, AGAIN, BURST, ADD = 2, 3, 4, 5  # behind `triple` and `turn`
+LAUNCHING = {
+    # Launches a list, whose address and length are its arguments. One warp
+    "spread": """
+        LD.b32.const s0, [0]
+        LD.b32.const s1, [4]
+        BRA.z s1, 6
+        LD.b32.glob s2, [s0]
+        LD.b32.glob s3, [s0 + 4]
+        LAUNCH [s2], s3
+        ADD.u32 s0, s0, c_eight
+        SUB.u32 s1, s1, c_one
+        BRA.nz s1, -6
+        EXIT
+    """,
+    # Launches itself until its counter is 0, and `add` each time, whose arguments follow. The
+    # LAUNCH is the last instruction before EXIT
+    "again": f"""
+        LD.b32.const s0, [0]
+        LD.b32.const s1, [4]
+        LD.b32.glob s2, [s0]
+        BRA.z s2, 7
+        SUB.u32 s2, s2, c_one
+        ST.b32.glob [s0], s2
+        MOVI s3, {launch_word(ADD, (3, 1))}
+        MOVI s4, {launch_word(AGAIN, (1, 1))}
+        ADD.u32 s5, s0, c_eight
+        LAUNCH [s3], s5
+        LAUNCH [s4], s1
+        EXIT
+    """,
+    # Each warp launches `add` 4 times, one directly behind the other, with arguments of its own
+    "burst": f"""
+        LD.b32.const s0, [0]
+        MOVI s1, {launch_word(ADD, (1, 1))}
+        SHL.u32 s2, sr_bid_x, 5
+        ADD.u32 s2, s2, s0
+        ADD.u32 s3, s2, c_eight
+        ADD.u32 s4, s2, c_sixteen
+        ADD.u32 s5, s3, c_sixteen
+        LAUNCH [s1], s2
+        LAUNCH [s1], s3
+        LAUNCH [s1], s4
+        LAUNCH [s1], s5
+        EXIT
+    """,
+}
+ADDS = """
+kernel(8, 1) void add(global u32 memory[], u32 what) {
+    atomic_add(memory[(what >> 24) + u32(thread)], what & 0xFFFFFF);
+}
+"""
+
+
+def launching_table() -> tuple[list[int], list[KernelDescriptor]]:
+    words, kernels = table()
+    programs = [parse(source) for source in LAUNCHING.values()]
+    programs.append(CompiledKernel(Source("add.pcc", ADDS), "add").program())
+    for program in programs:
+        place = {"entry_pc": len(words), "const_size": 8}
+        kernels.append(KernelDescriptor((8, 1), program.vgpr_count, **place))
+        words += program.words()
+    return words, kernels
+
+
+def both(steps, entries, blocks, folder, cores=1, check=True) -> tuple[Result, CommandProcessor]:
+    """The same entries on the RTL and in the simulator, which must leave the same data. `blocks`
+    are more words in memory, and `steps` hand over the entries."""
+    rng = random.Random(9)
+    words, kernels = launching_table()
+    data = [rng.getrandbits(32) for _ in range(WORDS)]
+    blocks = [(DATA, data), *blocks]
+    before = [("kernels", words, kernels), *(("write", *block) for block in blocks)]
+    after = [("wait",), ("read", Register.STATUS.address, 5), ("read", DATA, WORDS)]
+    result = shader_sim.run([*before, *steps, *after], folder, cores=cores)
+    assert not result.error, result.error
+    memory = Memory(size=0x400000)
+    memory.alloc(0x400000 - memory.alloc(4))
+    for address, block in blocks:
+        memory.write(address, struct.pack(f"<{len(block)}I", *block))
+    processor = CommandProcessor(words, kernels, memory, target=TARGET)
+    if check:
+        for entry in entries:
+            processor.submit(entry)
+            processor.run()
+        wanted = list(struct.unpack(f"<{WORDS}I", memory.read(DATA, 4 * WORDS)))
+        *_, (status, submitted, done, _, _), found = result.answers
+        assert found == wanted != data and not result.faults and not status & Status.BUSY
+        assert submitted == done == processor.done == len(entries)
+    return result, processor
+
+
+@needs_tools
+@pytest.mark.parametrize("cores", [1, 2])
+def test_launches_of_kernels_keep_their_order(cores, tmp_path):
+    """ARCH-054: first what a kernel has launched, then the next entry of the host. The queue is
+    full once, and starts again at its first place. A grid with a 0 takes no place in it, and may
+    also come when it is full."""
+    rng = random.Random(cores)
+    args = arguments(rng, 8)
+
+    def launch() -> LaunchEntry:
+        kernel = rng.randrange(2)
+        grid = (rng.randint(1, 32 if kernel == 0 else 8), 1)
+        return LaunchEntry(kernel, grid, ARGUMENTS + 8 * rng.randrange(8))
+
+    lists = [[launch() for _ in range(count)] for count in (3, ENTRIES, 5)]
+    lists[0].insert(
+        1, LaunchEntry(SPREAD, (1, 1), CHAIN + 16)
+    )  # the last list, behind the first one
+    for n in (0, 9, 20, ENTRIES + 3):
+        lists[1].insert(n, LaunchEntry(n % 2, ((0, 1), (5, 0))[n % 2], ARGUMENTS))
+    blocks, entries, at = [(ARGUMENTS, args)], [], LIST
+    for n, entries_of in enumerate(lists):
+        pairs = [w for e in entries_of for w in (launch_word(e.kernel, e.grid_dim), e.const_base)]
+        blocks += [(at, pairs), (CHAIN + 8 * n, [at, len(entries_of)])]
+        at += 4 * len(pairs)
+    for n in (0, 1):
+        entries += [LaunchEntry(SPREAD, (1, 1), CHAIN + 8 * n), launch()]
+    _, processor = both([("submit", *entries)], entries, blocks, tmp_path, cores)
+    assert processor.launches == 4 + 3 + 1 + 5 + ENTRIES
+
+
+@needs_tools
+@pytest.mark.parametrize("cores", [1, 2])
+def test_many_warps_launch_at_once(cores, tmp_path):
+    """8 warps of all cores with 4 launches each fill the queue, and none is lost. Their order is
+    open, so all of them add. The host hands over the next entries in the meantime."""
+    rng = random.Random(cores)
+    args = [w for n in range(ENTRIES) for w in (DATA, n << 24 | rng.getrandbits(24))]
+    entries = [LaunchEntry(BURST, (8, 1), CHAIN)] * 4
+    steps = [("submit", entry) for entry in entries]
+    _, processor = both(
+        steps, entries, [(ARGUMENTS, args), (CHAIN, [ARGUMENTS, 0])], tmp_path, cores
+    )
+    assert processor.launches == 4 * (1 + ENTRIES)
+
+
+def chain(rounds: int) -> list[tuple[int, list[int]]]:
+    """The memory for `again`: its arguments, the counter, and the arguments of `add`."""
+    return [(CHAIN, [CHAIN + 8, CHAIN, rounds, 0, DATA, 0x10000001])]
+
+
+@needs_tools
+def test_the_host_writes_while_kernels_launch(tmp_path):
+    """Both write into the memory with the queues. A chain launches all the time, and the host hands
+    over its entries one by one."""
+    rng = random.Random(4)
+    args = arguments(rng, 8)
+    entries = [LaunchEntry(AGAIN, (1, 1), CHAIN)]
+    entries += [LaunchEntry(n % 2, (n + 1, 1), ARGUMENTS + 8 * (n % 8)) for n in range(8)] * 3
+    steps = [("submit", entry) for entry in entries]
+    steps.insert(20, ("read", Register.DONE.address, 1))
+    result, processor = both(steps, entries, [(ARGUMENTS, args), *chain(900)], tmp_path)
+    assert result.answers[0] == [0]  # the chain still ran
+    assert processor.launches == 1 + 2 * 900 + 24
+
+
+@needs_tools
+@pytest.mark.parametrize(
+    "sums, cause, number",
+    [
+        ([launch_word(ADD, (1, 1))] * (ENTRIES + 1), 6, ADD),
+        ([launch_word(ADD, (1, 1)), launch_word(6, (1, 1)), launch_word(255, (1, 1))], 5, 6),
+        ([launch_word(134, (0, 1))], 5, 134),
+    ],
+)
+def test_launches_that_are_refused(sums, cause, number, tmp_path):
+    """ARCH-055: nothing starts any more, and the status has the number of the kernel. A reset
+    helps."""
+    pairs = [word for each in sums for word in (each, ARGUMENTS)]
+    blocks = [(LIST, pairs), (CHAIN, [LIST, len(sums)]), (ARGUMENTS, [DATA, 5])]
+    entries = [LaunchEntry(ADD, (1, 1), ARGUMENTS), LaunchEntry(SPREAD, (1, 1), CHAIN)]
+    entries.append(LaunchEntry(ADD, (1, 1), ARGUMENTS))
+    words, kernels = launching_table()
+    again = [("kernels", words, kernels), ("submit", entries[0]), ("wait",)]
+    again += [("read", Register.STATUS.address, 5), ("read", DATA, 1)]
+    steps = [("submit", *entries), ("wait",), ("read", Register.STATUS.address, 5)]
+    steps += [("read", DATA, 1), *again]
+    result, processor = both(steps, entries, blocks, tmp_path, check=False)
+    (status, submitted, done, _, _), first, (after, _, once, _, _), second, *_ = result.answers
+    assert result.faults == [status] and status & Status.FAULT and status & Status.BUSY
+    assert (status >> 8 & 7, status >> 24) == (cause, number)
+    assert (submitted, done) == (3, 1)  # the entry after the last one that is done
+    assert not after & (Status.FAULT | Status.BUSY) and once == 1
+    assert (second[0] - first[0]) & 0xFFFFFFFF == 5  # nothing of the 32 that waited has run
+    with pytest.raises(LaunchFault):
+        for entry in entries:
+            processor.submit(entry)
+            processor.run()
+
+
+@needs_tools
+def test_a_plain_program_cannot_launch_what_was_there_before(tmp_path):
+    """The table keeps old kernels, but the host says how many count."""
+    words, kernels = launching_table()
+    alone = parse(f"MOVI s0, {launch_word(1, (1, 1))}\nLAUNCH [s0], sr_zero\nEXIT")
+    steps = [("kernels", words, kernels), ("kernels", alone.words(), [KernelDescriptor((8, 1), 0)])]
+    result = shader_sim.run([*steps, ("launch",)], tmp_path)
+    assert not result.error, result.error
+    assert [(status >> 8 & 7, status >> 24) for status in result.faults] == [(5, 1)]
+
+
+@needs_tools
+@pytest.mark.parametrize("cores", [1, 2])
+def test_the_host_stops_a_chain(cores, tmp_path):
+    """ARCH-055: STOP drops all that waits or arrives, and the running launch ends. The next entry
+    then runs as always."""
+    control, entry = Register.CONTROL.address, LaunchEntry(ADD, (1, 1), CHAIN + 16)
+    steps = [("submit", LaunchEntry(AGAIN, (1, 1), CHAIN), entry, entry), ("refreshes", 1)]
+    steps += [("read", Register.STATUS.address, 5), ("write", control, [Control.STOP]), ("wait",)]
+    steps += [("read", Register.STATUS.address, 5), ("read", CHAIN + 8, 1), ("read", DATA + 64, 1)]
+    steps += [("read", CHAIN + 8, 1), ("submit", entry), ("wait",)]
+    steps += [("read", Register.STATUS.address, 5), ("write", control, [0]), ("submit", entry)]
+    result, _ = both(steps, [], chain(1 << 30), tmp_path, cores, check=False)
+    runs, stops, (left,), (sum_,), (later,), drops, ends, data = result.answers
+    assert not result.faults and result.cycles == []
+    assert runs[0] & Status.BUSY and runs[2] == 0
+    assert not stops[0] & Status.BUSY and stops[1] == stops[2] == 3
+    assert left == later and (1 << 30) - left > 20  # it ran, and does no more
+    assert drops[1] == drops[2] == 4 and ends[1] == ends[2] == 5
+    assert (data[16] - sum_) & 0xFFFFFFFF == 1  # only the entry after STOP was cleared
+
+
+@needs_tools
+def test_an_image_is_done_with_all_that_came_out_of_it(tmp_path):
+    """ARCH-053, ARCH-054: the kernel of an image launches the ones that draw it. The display gets
+    it behind the last one, and CYCLES and the counters have all of them."""
+    layout = Layout(320, 240)
+    source = """
+    kernel(8, 8) void paint(global u32 image[ivec2(320, _)], u32 frame) {
+        image[pixel] = (frame + 1) << 16 | u32(column) << 8 | u32(row);
+    }
+    """
+    paint = CompiledKernel(Source("paint.pcc", source), "paint").program()
+    root = parse(f"""
+        LD.b32.const s0, [0]
+        LD.b32.const s1, [4]
+        MOVI s2, {CHAIN}
+        MOVI s3, {launch_word(1, (40, 15))}
+        LAUNCH [s3], s2
+        ADD.u32 s5, s2, c_eight
+        LAUNCH [s3], s5
+        ST.b32.glob [s2], s0
+        ST.b32.glob [s2 + 4], s1
+        MOVI s4, {320 * 120 * 4}
+        ADD.u32 s0, s0, s4
+        ST.b32.glob [s2 + 8], s0
+        ST.b32.glob [s2 + 12], s1
+        EXIT
+    """)
+    kernels = [KernelDescriptor((8, 1), root.vgpr_count, const_base=layout.const, const_size=8)]
+    place = {"entry_pc": len(root.words()), "const_size": 8}
+    kernels.append(KernelDescriptor((8, 8), paint.vgpr_count, **place))
+    steps = [("kernels", root.words() + paint.words(), kernels)]
+    steps += [("write", Register.BUFFER_0.address, [*layout.buffers, 0, 0])]
+    steps += [("image",), ("counts",), ("image",), ("counts",), ("display",)]
+    steps += [("read", Register.WORKED.address, 1), ("read", Register.FRAME.address, 1)]
+    result = shader_sim.run(steps, tmp_path, cores=2)
+    assert not result.error and not result.faults, result.error
+    column = [(x << 8 | y % 120) for y in range(240) for x in range(320)]
+    for frame, image in enumerate(result.images, 1):
+        assert image == [frame << 16 | pixel for pixel in column]
+    assert result.display == shown(result.images[-1], 2)
+    assert result.answers == [[sum(result.cycles)], [2]]
+    for counts, cycles in zip(result.counts, result.cycles, strict=True):
+        assert cycles > 320 * 240 / 8 and counts.events["stores"] == 4 + 320 * 240 // 8
+
+
+@needs_tools
+@pytest.mark.parametrize("cores", [1, 2])
+def test_bfs_without_the_host(cores, tmp_path):
+    """ISS-073: the kernels find the depth of the search themselves, with two entries."""
+    host = Host()
+    kernels, entries, levels, visits = search(host)
+    image = host.memory.image()
+    found = {}
+    original = CommandProcessor.__init__
+
+    def keep(self, words, table_, *args, **options):
+        found.update(words=words, kernels=table_)
+        original(self, words, table_, *args, **options)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(CommandProcessor, "__init__", keep)
+        processor = host.work(kernels, entries)
+    steps = [("kernels", found["words"], found["kernels"]), ("fill", host.memory.base, image)]
+    steps += [("submit", *entries), ("wait",)]
+    steps += [("save", at, 4 * bfs.NODES) for at in (levels, visits)]
+    steps += [("read", Register.DONE.address, 2)]
+    result = shader_sim.run(steps, tmp_path, cores=cores)
+    assert not result.error and not result.faults, result.error
+    wanted = bfs.reference()
+    for name, data in zip(("levels", "visits"), result.saved, strict=True):
+        assert np.frombuffer(data, np.uint32).tolist() == wanted[name].tolist()
+    ((done, worked),) = result.answers
+    assert done == processor.done == 2
+    print(f"{cores} cores: {worked:,} cycles in {processor.launches} launches")
+
+
 # The host ---------------------------------------------------------------------------------------
 
 
@@ -268,6 +579,25 @@ def test_the_host_counts_on_after_16_bits():
     assert wrapped.port.sent[-1] == (Register.SUBMITTED.address, [3])
     wrapped.wait(65539)
     assert wrapped.done == 65539
+
+
+def test_the_host_names_the_kernel_that_was_refused():
+    """ARCH-055: these two faults have no pc."""
+    for cause, message in ((5, "launches kernel 7, which is not"), (6, "no room .* kernel 7: 32")):
+        with pytest.raises(BoardError, match=f"entry 1: .*{message}"):
+            failed = board([0], Status.FAULT | cause << 8 | 7 << 24)
+            failed.submit(LaunchEntry(0, (1, 1), 0))
+            failed.wait(1)
+
+
+def test_stop_ends_all_entries():
+    """ARCH-055: the host sees all of them as done, and can hand over more."""
+    stopped = board([2])
+    stopped.submit(LaunchEntry(0, (1, 1), 0), ShowEntry(0x1000))
+    stopped.stop()
+    assert stopped.done == 2
+    control = Register.CONTROL.address
+    assert stopped.port.sent[-2:] == [(control, [Control.STOP]), (control, [0])]
 
 
 def test_what_the_host_refuses():

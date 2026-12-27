@@ -11,7 +11,7 @@ from itertools import zip_longest
 
 from tools.trace.reader import WarpKey, warp_key
 
-FIELDS = ("issue_seq_id", "pc", "exec_mask", "rd_writes", "mem_ops")
+FIELDS = ("issue_seq_id", "pc", "exec_mask", "rd_writes", "mem_ops", "launch")
 CONTEXT = 4
 
 
@@ -32,7 +32,7 @@ def differing_fields(a: dict, b: dict) -> list[str]:
 
     def value(record: dict, name: str):
         if name != "mem_ops":
-            return record[name]
+            return record.get(name)  # only a LAUNCH has `launch`
         return sorted(record[name], key=lambda op: -1 if op["lane"] is None else op["lane"])
 
     return [name for name in FIELDS if value(a, name) != value(b, name)]

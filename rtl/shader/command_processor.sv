@@ -1,6 +1,8 @@
 // Decides what runs next, and is the only one that starts the cores (ARCH-053, DEC-135).
 //
 // It takes, in this order:
+// - What the running kernel has launched (ISA-077). It belongs to whatever has started that kernel, which is
+//   only done when none of these are left (ARCH-054).
 // - Entries of the host: a launch of a kernel in the table, or an image for the display. The host puts them
 //   into the memory below, and then says how many there are (SUBMITTED). They run one after the other.
 // - A plain launch: kernel 0 of the table, once.
@@ -18,7 +20,11 @@
 //            grid and const_base of a launch that is not an entry
 //   256-383  32 entries of the host, of 4 words: kernel and grid (as in LAUNCH, ISA-077), const_base or the
 //            address of the image, KIND_LAUNCH or KIND_SHOW, and one that is free
-//   384-511  free for the launches of kernels (ISS-073)
+//   384-511  32 launches of kernels, the same with only the first two words
+//
+// A LAUNCH that names no kernel of the table (KERNELS says how many there are), or finds no room, is a fault:
+// nothing starts any more until a reset. While STOP is set in CONTROL, all that waits or arrives is dropped,
+// so only the running launch goes on to its end.
 
 module command_processor
   import core_pkg::*;
@@ -37,6 +43,10 @@ module command_processor
     output logic [31:0] reg_data,  // one cycle after `reg_index`
     input logic table_we,  // `reg_in` goes to the memory of kernels and entries
     input logic [8:0] table_addr,
+    // A LAUNCH of a kernel. The words stay for 2 cycles, and the next one does not come before
+    input logic launch_taken,
+    input logic [22:0] launch_word,  // const_base / 4
+    input logic [31:0] launch_data,  // kernel and grid
     input logic [6:0] buttons,
     input logic memory_ready,
     // Uniforms to memory
@@ -49,6 +59,7 @@ module command_processor
     output logic launch_valid,
     input logic launch_ready,
     output kernel_t kernel,
+    output logic is_child,  // a kernel has launched it
     output logic [1:0] counted_core,  // whose performance counters the host reads
     input logic fault_valid,
     input fault_t fault,
@@ -65,6 +76,7 @@ module command_processor
     R_SUBMITTED,  // entries of the host, as a running count of 16 bits. Writing it starts them
     R_DONE,  // the same for those that have ended
     R_WORKED,  // cycles of all launches together, as a running count
+    R_KERNELS,  // write only: how many the table has
     R_BUFFER_0 = 6'd11,
     R_BUFFER_1,
     R_BUFFER_2,
@@ -97,7 +109,7 @@ module command_processor
   } state_e;
 
   state_e state;
-  logic run, want_launch, want_image, is_image, is_entry;
+  logic run, stop, want_launch, want_image, is_image, is_entry;
   logic [15:0] submitted, done;
   logic [4:0] number;  // of the kernel
   logic [3:0] step;  // in ENTRY and KERNEL
@@ -109,16 +121,58 @@ module command_processor
   logic [31:0] frame, now, now_step, cycles, last_cycles, worked, refreshes;
   logic finished;
 
+  // Launches of kernels, as running counts. All are written to the next place, but only those that count move
+  // it on. If the queue is full, that place has the oldest one, so nothing is written: a grid with a 0 may still
+  // come then, and is no fault.
+  logic [5:0] queued, begun;
+  logic [5:0] kernels;  // in the table
+  logic second, accepted;  // one cycle after `launch_taken`
+  logic known, empty, full, is_more;
+  fault_e refusal;
+  logic [7:0] refused;  // the number of the kernel
+  assign known = launch_data[7:0] < 8'(kernels);
+  assign empty = launch_data[19:8] == '0 || launch_data[31:20] == '0;
+  assign full = queued - begun == 6'd32;
+  assign is_more = queued != begun && !stop;
+
+  // The host cannot be held back, but its next word comes hundreds of cycles later. So a word of the host waits
+  // here until no kernel launches. After 32 launches the queue is full, so that is not long.
+  logic host_waits, host_writes;
+  logic [8:0] host_addr;
+  assign host_writes = host_waits && !launch_taken && !second;
+
   ram_1r1w #(
       .DEPTH(512)
   ) entries (
-      .we({4{table_we}}),
-      .waddr(table_addr),
-      .wdata(reg_in),
-      .raddr(state == ENTRY ? {2'b10, done[4:0], step[1:0]} : {1'b0, number, step[2:0]}),
+      .we({4{host_writes || (launch_taken || second) && !full}}),
+      .waddr(launch_taken || second ? {2'b11, queued[4:0], 1'b0, second} : host_addr),
+      .wdata(launch_taken ? launch_data : second ? {7'd0, launch_word, 2'd0} : reg_in),
+      .raddr(state != ENTRY ? {1'b0, number, step[2:0]}
+          : is_child ? {2'b11, begun[4:0], step[1:0]} : {2'b10, done[4:0], step[1:0]}),
       .rdata(stored),
       .*
   );
+
+  always_ff @(posedge clk) begin
+    if (table_we) host_addr <= table_addr;
+    host_waits <= table_we || host_waits && !host_writes;
+    second <= launch_taken;
+    accepted <= launch_taken && known && !empty && !full && !stop;
+    if (accepted) queued <= queued + 1;
+    if (launch_taken && refusal == FAULT_NONE) begin
+      if (!known) refusal <= FAULT_NO_KERNEL;
+      else if (!empty && full && !stop) refusal <= FAULT_NO_ROOM;
+      refused <= launch_data[7:0];
+    end
+    if (stop) begun <= queued;
+    else if (state == ENTRY && is_child && step == 4'd4) begun <= begun + 1;
+    if (rst || core_reset) begin
+      {queued, begun} <= '0;
+      {second, accepted} <= '0;
+      refusal <= FAULT_NONE;
+    end
+    if (rst) host_waits <= 1'b0;
+  end
 
   function automatic logic [1:0] after(logic [1:0] buffer);
     return buffer == 2'd2 ? 2'd0 : buffer + 2'd1;
@@ -126,7 +180,8 @@ module command_processor
 
   // An image is only finished when none waits for the display. So `drawing` is never the buffer that
   // is shown: the one before it waits or is shown, and the one after it is free.
-  assign finished = state == RUNNING && launch_ready && !(is_image && is_waiting);
+  assign finished = state == RUNNING && launch_ready && refusal == FAULT_NONE && !is_more
+      && !(is_image && is_waiting);
   assign launch_valid = state == LAUNCH;
   assign mem_valid = state == UNIFORMS;
   assign mem_word = kernel.const_base[24:2] + 23'(written);
@@ -148,9 +203,12 @@ module command_processor
         number <= '0;
         is_entry <= submitted != done;
         is_image <= submitted == done && !want_launch;
+        is_child <= 1'b0;
         if (memory_ready)
-          if (submitted != done) state <= ENTRY;
-          else if (want_launch) begin
+          if (submitted != done) begin
+            if (stop) done <= submitted;
+            else state <= ENTRY;
+          end else if (want_launch) begin
             want_launch <= 1'b0;
             state <= KERNEL;
           end else if (want_image || run) begin
@@ -169,7 +227,8 @@ module command_processor
           4'd3: kernel.const_base <= stored;
           4'd4: begin
             step <= '0;
-            if (stored[1:0] == KIND_SHOW) state <= SHOW;
+            if (is_child) state <= KERNEL;  // its third word means nothing
+            else if (stored[1:0] == KIND_SHOW) state <= SHOW;
             else if (kernel.grid_x[11:0] == '0 || kernel.grid_y[11:0] == '0) begin
               done  <= done + 1;
               state <= IDLE;
@@ -188,13 +247,14 @@ module command_processor
           4'd6: kernel.lds_bytes <= stored;
           4'd7: kernel.const_size <= stored;
           4'd8:
-          if (!is_entry) begin
+          if (!is_entry && !is_child) begin
             kernel.grid_x <= 32'(stored[19:8]);
             kernel.grid_y <= 32'(stored[31:20]);
           end
           4'd9: begin
-            if (!is_entry) kernel.const_base <= stored;
-            state <= is_image ? UNIFORMS : LAUNCH;
+            if (!is_entry && !is_child) kernel.const_base <= stored;
+            step  <= '0;
+            state <= is_image && !is_child ? UNIFORMS : LAUNCH;
           end
           default: ;
         endcase
@@ -209,6 +269,10 @@ module command_processor
         if (!launch_ready) begin
           cycles <= cycles + 1;
           worked <= worked + 1;
+        end
+        if (launch_ready && refusal == FAULT_NONE && is_more) begin
+          is_child <= 1'b1;
+          state <= ENTRY;
         end
         if (finished) begin
           last_cycles <= cycles;
@@ -250,6 +314,7 @@ module command_processor
           want_image <= reg_in[1];
           run <= reg_in[2];
           core_reset <= reg_in[3];
+          stop <= reg_in[4];
           was_late <= 1'b0;
           if (reg_in[3]) begin
             state <= IDLE;
@@ -257,6 +322,7 @@ module command_processor
           end
         end
         R_SUBMITTED: submitted <= reg_in[15:0];
+        R_KERNELS: kernels <= reg_in[5:0];
         R_BUFFER_0: buffers[0] <= reg_in;
         R_BUFFER_1: buffers[1] <= reg_in;
         R_BUFFER_2: buffers[2] <= reg_in;
@@ -268,16 +334,17 @@ module command_processor
       endcase
 
     case (reg_index)
-      R_CONTROL: reg_data <= {28'd0, core_reset, run, want_image, want_launch};
+      R_CONTROL: reg_data <= {27'd0, stop, core_reset, run, want_image, want_launch};
       R_STATUS:
       reg_data <= {
-        18'd0,
+        refused,
+        10'd0,
         fault.warp_id,
-        fault.cause,
+        fault_valid ? fault.cause : refusal,
         4'd0,
         memory_ready,
         was_late,
-        fault_valid,
+        fault_valid || refusal != FAULT_NONE,
         state != IDLE || submitted != done
       };
       R_SUBMITTED: reg_data <= 32'(submitted);
@@ -299,7 +366,8 @@ module command_processor
 
     if (rst) begin
       state <= IDLE;
-      {run, want_launch, want_image, core_reset, show, is_waiting, was_late} <= '0;
+      {run, stop, want_launch, want_image, core_reset, show, is_waiting, was_late} <= '0;
+      kernels <= '0;
       {drawing, finished_buffer} <= '0;
       {submitted, done, show_word} <= '0;
       {frame, now, refreshes, last_cycles, worked} <= '0;

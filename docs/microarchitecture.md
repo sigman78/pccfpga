@@ -73,6 +73,8 @@ stage, and each row a unit. Where a row is empty, the unit has nothing to do, or
   are a multiple of 2 KB apart can both stay in `GLOB`, and a third one replaces the line that came first. The tags are
   compared before the access enters the queue, and the way goes with it. So only one way is read.
 - **A store to `GLOB`** sends a request for each active lane. Stores are not merged.
+- **A `LAUNCH`** is a store for the memory unit, but it leaves the cache alone, and `memory_port` hands it to the command
+  processor and not to the SDRAM (DEC-138). `const_base` takes the place of the address, and kernel and grid that of the data.
 - **An `ATOM_ADD` to `GLOB`** does so, too, because `memory_port` adds. A unit with one core adds in its cache: it loads
   the line, and then sends the sum. Until then, no lane behind it goes on.
 - **An `ATOM_ADD` to `LDS`** takes one cycle for each lane. It writes the sum 4 cycles after it has read, and

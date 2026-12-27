@@ -50,7 +50,8 @@ def run_rtl(words, kernel, memory, folder, target=TARGETS[0], **options):
     sr_clock = isa.named_by_name["sr_clock"].id
     instrs = [isa.decode(word) for word in words]
     varies = any(sr_clock in (i.rs1, i.rs2, i.rs3) or i.name == "ATOM_ADD" for i in instrs)
-    simulated = Core(words, kernel, copy.deepcopy(memory), target=target).run()
+    ignored = {"launch": lambda entry: None}  # the bench compares them
+    simulated = Core(words, kernel, copy.deepcopy(memory), target=target, **ignored).run()
     program = "\n".join(f"{word:016x}" for word in words)
     outcome = cosim.cosim(program, kernel, memory, folder, target=target, **options)
     assert varies or outcome.counters == simulated
@@ -390,7 +391,52 @@ def test_reset_ends_a_launch(cycles, tmp_path):
     assert outcome.memory.read(BASE, 64) == bytes([1, 0, 0, 0]) * 16
 
 
+# Each warp launches 5 times. The cache has the line at the address of the arguments, which a store
+# would change. The last LAUNCH has nothing but EXIT behind it.
+LAUNCHES = f"""
+    MOVI s0, {BASE}
+    LD.b32.glob s1, [s0 + sr_zero + 4]
+    SHL.u32 s2, sr_bid_y, 23
+    SHL.u32 s3, sr_warp_id, c_eight
+    ADD.u32 s2, s2, s3
+    LAUNCH [s2 + s3 + 0x101], s0
+    ADD.u32 s4, s0, c_four
+    LAUNCH [s2 + sr_bid_x + -1], s4
+    LD.b32.glob s5, [s0 + sr_zero + 4]
+    ADD.u32 s5, s5, sr_warp_id
+    CMP.u32.eq p1, sr_lane_id, sr_zero
+    SAVEXEC s6, p1
+    LAUNCH [s5], sr_zero
+    SETEXEC s6
+    SHL.u32 v0, sr_tid_x, c_two
+    SHL.u32 s7, sr_warp_id, 5
+    SHL.u32 s8, sr_bid_y, 7
+    ADD.u32 s7, s7, s8
+    ADD.u32 s7, s7, s0
+    @p1 ST.b32.glob [v0 + s7 + 64], s5
+    LAUNCH [sr_warp_id + sr_warp_id + 3], s7
+    LAUNCH [s2 + s5 + 2], s0
+    EXIT
+"""
+
+
+@pytest.mark.parametrize("config", CORES)
+@pytest.mark.parametrize("options", [{}, SLOW], ids=["fast", "slow"])
+def test_launches(config, options, tmp_path):
+    """ISA-077: every LAUNCH leaves the core once, with all bits, and touches no memory."""
+    target, parameters = CORES[config]
+    data = struct.pack("<128I", *(n * 0x01234567 & 0xFFFFFFFF for n in range(128)))
+    options = options | {"target": target, "parameters": parameters}
+    memory = run_source(LAUNCHES, tmp_path, (8, 4), (1, 3), 512, data, 1, **options)
+    assert memory.read(BASE, 64) == data[:64]
+    launched = [r["launch"] for r in Trace(tmp_path / "rtl.jsonl") if "launch" in r]
+    assert len(launched) == 5 * 4 * 3
+    assert {entry["kernel"] % 4 for entry in launched} == {0, 1, 2, 3}
+    assert max(entry["grid_dim"][1] for entry in launched) >= 32
+
+
 FAULTS = {
+    "launch": ("MOVI s0, 0x100100\nLAUNCH [s0], c_two", "const_base 0x00000002 is not", 2),
     "misaligned": (f"MOVI s0, {BASE + 2}\nLD.b32.glob s1, [s0 + sr_zero + 0]", "misaligned", 2),
     "misaligned store": (
         f"MOVI s0, {BASE + 33}\nST.u16.glob [s0 + sr_zero + 0], s0",
@@ -559,9 +605,10 @@ def test_decoder_knows_every_legal_word(tmp_path):
 
     def legal(word):
         try:
-            return isa.decode(word).name != "LAUNCH"  # not in the RTL yet (ISS-073)
+            isa.decode(word)
         except IllegalInstruction:
             return False
+        return True
 
     (tmp_path / "words.hex").write_text("\n".join(f"{word:016x}" for word in words))
     (tmp_path / "tb.sv").write_text(DECODE_BENCH.format(count=len(words)))
@@ -1167,8 +1214,7 @@ def test_every_instruction_is_measured():
     """The page about the instructions is current, and the cost model agrees with it."""
     chosen, results = study_instructions.study()
     measured = {(case.name, case.instr.type, case.instr.space) for case in chosen}
-    skipped = ("EXIT", "LAUNCH")  # the RTL has no LAUNCH yet (ISS-073)
-    assert measured == {(op.name, *rest) for op, *rest in VARIANTS if op.name not in skipped}
+    assert measured == {(op.name, *rest) for op, *rest in VARIANTS if op.name != "EXIT"}
     assert study_instructions.problems(chosen, results) == []
     page = study_instructions.PAGE.read_text(encoding="utf-8")
     command = "uv run python -m tools.study_instructions"

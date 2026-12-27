@@ -129,12 +129,12 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 - Hardware does not find other program errors, such as a register number above `vgpr_count` or an address that nobody allocated. The simulator does.
 
 ### Command processor
-The simulator has all of it. The hardware has the side of the host (`rtl/shader/command_processor.sv`), and no launches from kernels yet (ISS-073). It starts the cores through ARCH-051.
+`rtl/shader/command_processor.sv` in the hardware, and `sim/command.py` in the simulator. It starts the cores through ARCH-051.
 
 **ARCH-053** **Entries:** One command processor starts all launches. It has a table of 32 kernels, and takes entries from the host and from kernels. (DEC-135)
 - **Table:** the host writes the fields of the kernel descriptor (ARCH-050) that all launches of a kernel share: `entry_pc`, `block_dim`, `vgpr_count`, `lds_bytes` and `const_size`. It checks them against the target (TGT-002). All kernels of the table are in the program memory together.
 - **A launch** names a kernel by its number, and brings its own `grid_dim` and `const_base`. A grid with a 0 does nothing. Each side of a grid is at most 4,095.
-- **Images of a shader:** the hardware can also launch kernel 0 of the table once, or for one image after the other, with a grid and a `const_base` that are in the table for this. It does so only when no entry waits. (DEC-137)
+- **Images of a shader:** the hardware can also launch kernel 0 of the table once, or for one image after the other, with a grid and a `const_base` that are in the table for this. It does so only when no entry waits. What this kernel launches belongs to the image, which the display only gets when all of it is done. (DEC-137, DEC-138)
 - **An image:** the host can also hand over the address of an image for the display. Kernels cannot.
 - **Waiting:** 32 entries of the host, and 32 of kernels. The host never has more than 32 that are not done.
 
@@ -144,12 +144,15 @@ The simulator has all of it. The hardware has the side of the host (`rtl/shader/
 - A launch starts when the one before it has ended and all its accesses to memory are done. So it sees what its parent wrote, also after the `LAUNCH`. The parent may write the arguments of a launch that waits, but not its own `CONST` (ARCH-046).
 
 **ARCH-055** **Faults:** A `LAUNCH` faults if its kernel is not in the table, or if 32 launches of kernels already wait. It never waits for room, because the queue only empties after the running launch. (DEC-135)
-- A fault ends all work until `rst`, as in ARCH-052. The entry of the host after the last one that is done is the one at fault. How the hardware reports a wrong `LAUNCH` comes with the RTL for it (ISS-073).
+- A fault ends all work until `rst`, as in ARCH-052. The entry of the host after the last one that is done is the one at fault.
+- **Report:** a cause of its own for each of the two, and the number of the kernel that was refused. The pc is not known. A kernel that is not in the table is a fault even with a grid that has a 0. (DEC-138)
+- **Stop:** the host can drop all entries that wait or arrive, its own and those of kernels. The running launch ends as usual, and then all entries of the host are done. This ends kernels that launch each other for ever. (DEC-138)
 - Kernels may launch each other for ever. The host can end such a chain after the running launch. How it does that comes with the RTL, too.
 
 ---
 
 ## Changelog
+- **0.19** (2026.12.27): Applied DEC-138: ARCH-053 to ARCH-055 are all in the hardware. ARCH-055 says how a refused `LAUNCH` is reported, and how the host stops.
 - **0.18** (2026.12.27): Applied DEC-137: the hardware has the command processor for entries of the host, and ARCH-053 says how shaders fit in.
 - **0.17** (2026.12.27): Applied DEC-135: added ARCH-053 to ARCH-055, the command processor.
 - **0.16** (2026.12.26): Applied DEC-132: programs may have 2,048 instructions.

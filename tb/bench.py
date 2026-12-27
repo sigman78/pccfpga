@@ -13,12 +13,12 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import Timer
 
-from sim.core import Core, read_hex, trace_header
+from sim.core import Core, LaunchEntry, read_hex, trace_header
 from sim.memory import Memory
 from sim.sanitizers import jsonl_sink, open_trace
 from tb.cosim import Job, Outcome
 from tb.dram_model import BusError, DramModel, Request
-from tb.lockstep import Commit, Lockstep, Mismatch
+from tb.lockstep import Commit, Lockstep, Mismatch, launch_entry
 
 SETTLE = 300  # cycles without a commit after which a fault counts as the end
 COMMIT_FIELDS = [f.name for f in fields(Commit)]
@@ -32,6 +32,7 @@ class Bench:
         self.dut, self.job = dut, job
         self.quiet = 0  # cycles since the last commit
         self.cycles = 0  # since the last launch
+        self.launches: list[LaunchEntry] = []  # by the kernel, in the simulator
         self.commit_signals = {name: getattr(dut, f"commit_{name}") for name in COMMIT_FIELDS}
 
     def part(self, name: str, value: int, number: int) -> int:
@@ -55,6 +56,7 @@ class Bench:
                 int(dut.mem_req_addr.value),
                 int(dut.mem_req_data.value),
                 int(dut.mem_req_strobe.value),
+                bool(dut.mem_req_launch.value),
             )
         if response is not None:
             taken = bool(dut.mem_resp_ready.value)
@@ -138,6 +140,12 @@ class Bench:
         """A commit only says what the core meant to store. This is what reached the memory."""
         if not self.dram.idle:
             raise Mismatch("the launch ended before its last memory access", ("memory",))
+        bits = (1 << 32) - 1  # a wide bus has the word several times
+        found = [launch_entry(base, what & bits) for base, what in self.dram.launches]
+        if found != self.launches:
+            raise Mismatch(
+                f"launches on the bus: {found}, in the simulator: {self.launches}", ("launch",)
+            )
         if wrong := self.dram.memory.differences(self.lockstep.core.memory):
             rtl, sim = (m.peek(wrong[0], 1)[0] for m in (self.dram.memory, self.job.memory))
             raise Mismatch(
@@ -155,7 +163,8 @@ async def cosim(dut) -> None:
     bench = Bench(dut, job)
 
     def simulator(memory: Memory) -> Core:
-        return Core(words, job.kernel, memory, target=job.target)
+        bench.launches = []
+        return Core(words, job.kernel, memory, target=job.target, launch=bench.launches.append)
 
     error = None
     core = simulator(copy.deepcopy(job.memory))
@@ -174,6 +183,7 @@ async def cosim(dut) -> None:
                 sink = jsonl_sink(file)
                 sink(trace_header(core))
                 bench.lockstep = Lockstep(core, sink)
+                bench.dram.launches.clear()
                 await bench.start()
                 await bench.finish()
                 sink({"end": "exit"})

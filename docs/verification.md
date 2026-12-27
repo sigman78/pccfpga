@@ -63,11 +63,12 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 | SIM-015 | Done for every instruction, on both targets: random programs, `f16` edge cases, faults, and all proof, example and stress kernels (`tests/test_gpu_core.py`) |
 | SIM-016 | Done (`tests/test_shader.py`). On the board: `just run shaders --board PORT --check` |
 | SIM-017 | Done (`tests/test_lang_kernels.py`). Kernels written with `sim/asm.py` have no arrays, so SIM-011 is all that checks them |
-| SIM-018 | Done in the simulator (`tests/test_command.py`). Entries of the host are compared with the RTL (`tests/test_command_unit.py`). `LAUNCH` is not in the RTL yet |
+| SIM-018 | Done in the simulator (`tests/test_command.py`). Entries of the host and launches of kernels are compared with the RTL (`tests/test_command_unit.py`), and each `LAUNCH` of the core with that of the simulator (`tests/test_gpu_core.py`) |
 
 ---
 
 ## Changelog
+- **0.25** (2026.12.27): Applied DEC-138: `LAUNCH` is compared with the RTL, in SIM-015 and SIM-018.
 - **0.24** (2026.12.27): Applied DEC-137: SIM-018 compares the entries of the host with the RTL.
 - **0.23** (2026.12.27): Applied DEC-135: added SIM-018, and `launch` in SIM-007.
 - **0.22** (2026.12.26): Applied DEC-125 to SIM-015: an access commits in its own place, also if it writes a register.

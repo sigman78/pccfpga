@@ -43,6 +43,7 @@ module gpu_core
     input logic mem_req_ready,
     output logic mem_req_write,
     output logic mem_req_atomic,  // a read after which memory adds `mem_req_data`
+    output logic mem_req_launch,  // a write that is a LAUNCH (ISA-077) and not for memory
     output logic [31:0] mem_req_addr,
     output logic [T.mem_bus_width-1:0] mem_req_data,
     output logic [T.mem_bus_width/8-1:0] mem_req_strobe,
@@ -711,6 +712,7 @@ module gpu_core
   assign push_access = '{
       store: x2.decoded.is_store,
       atomic: x2.decoded.is_atomic,
+      launch: x2.decoded.is_launch,
       wide: x2.decoded.writes_rd && !x2.decoded.scalar,
       space: ld_space_e'(x2.instr.space),
       element: mem_type_e'(x2.instr.type_code),

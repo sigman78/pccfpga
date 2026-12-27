@@ -277,10 +277,8 @@ def step_kernel() -> Kernel:
     return k
 
 
-@pytest.mark.parametrize("seed", [None, 1, 2])
-def test_bfs_without_the_host(seed, tmp_path):
-    """ISS-073: two entries of the host, and the kernels find the depth of the search themselves."""
-    host = Host(seed=seed, trace=tmp_path / "bfs", profile=True)
+def search(host: Host) -> tuple[list[TableKernel], list[LaunchEntry], int, int]:
+    """Prepares `bfs`. Returns the table, the entries, and where the levels and visits are."""
     rows, targets = (host.upload(array) for array in bfs.graph())
     first = np.zeros(bfs.NODES, np.uint32)
     first[bfs.SOURCE] = 1
@@ -296,13 +294,20 @@ def test_bfs_without_the_host(seed, tmp_path):
     for n in (0, 1):
         words = [tail, passes[n], passes[1 - n], steps[1 - n]]
         host.write(steps[n], np.array(words, np.uint32))
-    processor = host.work(
-        [
-            TableKernel(bfs.expand_kernel(), (bfs.THREADS, 1), 9),
-            TableKernel(step_kernel(), (8, 1), 4),
-        ],
-        [LaunchEntry(EXPAND, (1, 1), passes[0]), LaunchEntry(STEP, (1, 1), steps[0])],
-    )
+    kernels = [
+        TableKernel(bfs.expand_kernel(), (bfs.THREADS, 1), 9),
+        TableKernel(step_kernel(), (8, 1), 4),
+    ]
+    entries = [LaunchEntry(EXPAND, (1, 1), passes[0]), LaunchEntry(STEP, (1, 1), steps[0])]
+    return kernels, entries, levels, visits
+
+
+@pytest.mark.parametrize("seed", [None, 1, 2])
+def test_bfs_without_the_host(seed, tmp_path):
+    """ISS-073: two entries of the host, and the kernels find the depth of the search themselves."""
+    host = Host(seed=seed, trace=tmp_path / "bfs", profile=True)
+    kernels, entries, levels, visits = search(host)
+    processor = host.work(kernels, entries)
     wanted = bfs.reference()
     assert host.download(levels, bfs.NODES).tolist() == wanted["levels"].tolist()
     assert host.download(visits, bfs.NODES).tolist() == wanted["visits"].tolist()

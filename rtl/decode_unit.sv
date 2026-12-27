@@ -202,6 +202,11 @@ module decode_unit
         reads = 3'b111;
         imm_used = '1;
       end
+      OP_LAUNCH: begin
+        known = instr.space == '0;
+        reads = 3'b111;
+        imm_used = '1;
+      end
       OP_SFU: begin
         known = is_f16;
         has_rd = 1'b1;
@@ -225,7 +230,7 @@ module decode_unit
 
   logic control;  // runs once per warp and has no guard (ISA-043)
   assign control = instr.op inside {OP_NOP, OP_EXIT, OP_BRA, OP_CALL, OP_RET, OP_BAR, OP_SAVEXEC,
-      OP_SETEXEC, OP_VOTE};
+      OP_SETEXEC, OP_VOTE, OP_LAUNCH};
 
   always_comb begin
     decoded.scalar = is_scalar(instr);
@@ -236,7 +241,8 @@ module decode_unit
         instr.pred[2:0] != '0};
     decoded.pred_a = pred_first;
     decoded.is_load = instr.op == OP_LD;
-    decoded.is_store = instr.op == OP_ST;
+    decoded.is_store = instr.op inside {OP_ST, OP_LAUNCH};
+    decoded.is_launch = instr.op == OP_LAUNCH;
     decoded.is_atomic = instr.op == OP_ATOM_ADD;
     decoded.is_jump = instr.op == OP_CALL || instr.op == OP_BRA && instr.space == BRA_ALWAYS;
     decoded.is_branch = instr.op inside {OP_RET, OP_SAVEXEC, OP_SETEXEC, OP_BAR}

@@ -35,28 +35,28 @@ board does, so a miss takes about one cycle more there.
 | `LD.glob` 2 lanes, hit | 24 | 24 | 24 | 3.1 | 3.1 | 192 | 8 at a time |
 | `LD.glob` 4 lanes, hit | 26 | 26 | 26 | 4.0 | 4.0 | 300 | Memory unit |
 | `LD.glob` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| `LD.glob` scalar, miss | 51 | 51 | 118 | 14.5 | 16.5 | 21 | SDRAM |
-| `LD.glob` 8 lanes, miss, same line | 59 | 59 | 119 | 16.2 | 18.1 | 148 | Memory unit |
-| `LD.glob` 8 lanes, miss, same line, each access in another row | 64 | 64 | 112 | 16.6 | 19.1 | 144 | Memory unit |
-| `LD.glob` 8 lanes, miss, 8 lines | 137 | 139 | 203 | 101.2 | 115.1 | 24 | SDRAM |
-| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 173 | 173 | 240 | 133.2 | 152.5 | 18 | SDRAM |
+| `LD.glob` scalar, miss | 51 | 51 | 118 | 14.5 | 15.4 | 21 | SDRAM |
+| `LD.glob` 8 lanes, miss, same line | 59 | 59 | 119 | 16.3 | 18.1 | 148 | Memory unit |
+| `LD.glob` 8 lanes, miss, same line, each access in another row | 64 | 64 | 122 | 16.7 | 19.1 | 144 | Memory unit |
+| `LD.glob` 8 lanes, miss, 8 lines | 137 | 139 | 203 | 101.2 | 115.0 | 24 | SDRAM |
+| `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 173 | 173 | 239 | 133.2 | 152.5 | 18 | SDRAM |
 | `LD.const` 8 lanes, hit | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| `LD.const` 8 lanes, miss, same line | 59 | 59 | 116 | 16.1 | 18.2 | 149 | Memory unit |
+| `LD.const` 8 lanes, miss, same line | 59 | 59 | 126 | 16.2 | 18.2 | 148 | Memory unit |
 | `LD.lds` scalar | 22 | 22 | 22 | 2.7 | 2.7 | 109 | 8 at a time |
 | `LD.lds` 8 lanes | 24 | 24 | 24 | 3.1 | 3.1 | 768 | 8 at a time |
 | `ST.glob` 1 lane | 22 | 22 | 22 | 3.4 | 3.4 | 87 | Several |
-| `ST.glob` 8 lanes, same line | 29 | 29 | 29 | 13.8 | 15.8 | 175 | SDRAM |
-| `ST.glob` 8 lanes, same line, each access in another row | 29 | 29 | 29 | 17.5 | 20.0 | 137 | SDRAM |
+| `ST.glob` 8 lanes, same line | 29 | 29 | 29 | 14.9 | 15.7 | 161 | SDRAM |
+| `ST.glob` 8 lanes, same line, each access in another row | 29 | 29 | 29 | 17.5 | 19.9 | 137 | SDRAM |
 | `ST.glob` 8 lanes, each lane in another row | 29 | 29 | 29 | 55.0 | 61.9 | 44 | SDRAM |
-| `ST.glob.u8` 8 lanes, 8 bytes | 29 | 29 | 29 | 8.0 | 8.7 | 75 | Memory unit |
+| `ST.glob.u8` 8 lanes, 8 bytes | 29 | 29 | 29 | 8.0 | 9.0 | 75 | Memory unit |
 | `ST.lds` 8 lanes | 23 | 23 | 23 | 3.0 | 3.0 | 800 | 8 at a time |
 | `ATOM_ADD.glob` 8 lanes, hit | 72 | 72 | 72 | 56.0 | 56.0 | 43 | Atomic |
-| `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 158 | 88.1 | 93.2 | 27 | Atomic |
+| `ATOM_ADD.glob` 8 lanes, miss, same line | 101 | 101 | 153 | 88.1 | 93.1 | 27 | Atomic |
 | `ATOM_ADD.lds` 8 lanes | 30 | 30 | 30 | 8.0 | 8.0 | 300 | Memory unit |
-| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 101 | 16.2 | 18.3 | 148 | SDRAM |
+| Copy: `LD.glob` and `ST.glob` of a line | 45.5 | 45.5 | 122 | 16.2 | 18.2 | 148 | SDRAM |
 
 One warp that loads a line at a time gets the answer to a request after
-18 to 36 cycles, 20 on average. With the display: 18 to 81 cycles, 23 on average.
+18 to 36 cycles, 20 on average. With the display: 18 to 81 cycles, 24 on average.
 
 ## What is full
 The same runs with 8 warps and without the display.
@@ -75,18 +75,18 @@ The same runs with 8 warps and without the display.
 | `LD.glob` 1 lane, hit | 66% | 0% | 0% | 1% | 0% | 0% | 1% | 33% | 1% | 0% | 98% |
 | `LD.glob` 2 lanes, hit | 68% | 0% | 0% | 1% | 0% | 0% | 1% | 63% | 1% | 0% | 98% |
 | `LD.glob` 4 lanes, hit | 75% | 1% | 0% | 0% | 0% | 0% | 1% | 99% | 1% | 0% | 98% |
-| `LD.glob` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 99% |
-| `LD.glob` scalar, miss | 93% | 0% | 0% | 93% | 0% | 34% | 56% | 7% | 83% | 15% | 1% |
+| `LD.glob` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 98% |
+| `LD.glob` scalar, miss | 92% | 0% | 0% | 93% | 0% | 34% | 56% | 7% | 83% | 15% | 1% |
 | `LD.glob` 8 lanes, miss, same line | 93% | 51% | 51% | 0% | 0% | 0% | 49% | 49% | 73% | 13% | 12% |
 | `LD.glob` 8 lanes, miss, same line, each access in another row | 94% | 52% | 52% | 0% | 0% | 0% | 48% | 48% | 71% | 26% | 1% |
 | `LD.glob` 8 lanes, miss, 8 lines | 99% | 92% | 0% | 92% | 0% | 17% | 63% | 8% | 95% | 4% | 0% |
 | `LD.glob` 8 lanes, miss, 8 lines, each lane in another row | 76% | 94% | 0% | 94% | 0% | 52% | 48% | 6% | 72% | 27% | 0% |
-| `LD.const` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 99% |
-| `LD.const` 8 lanes, miss, same line | 93% | 50% | 50% | 0% | 0% | 0% | 49% | 49% | 74% | 13% | 12% |
+| `LD.const` 8 lanes, hit | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 99% | 1% | 0% | 98% |
+| `LD.const` 8 lanes, miss, same line | 93% | 50% | 51% | 0% | 0% | 0% | 49% | 49% | 73% | 13% | 12% |
 | `LD.lds` scalar | 63% | 0% | 0% | 0% | 0% | 0% | 0% | 36% | 0% | 0% | 99% |
 | `LD.lds` 8 lanes | 67% | 0% | 0% | 0% | 0% | 0% | 0% | 64% | 0% | 0% | 99% |
 | `ST.glob` 1 lane | 56% | 0% | 0% | 0% | 0% | 0% | 0% | 32% | 42% | 4% | 53% |
-| `ST.glob` 8 lanes, same line | 92% | 41% | 0% | 0% | 42% | 42% | 0% | 58% | 87% | 11% | 1% |
+| `ST.glob` 8 lanes, same line | 93% | 46% | 0% | 0% | 46% | 46% | 0% | 54% | 81% | 17% | 1% |
 | `ST.glob` 8 lanes, same line, each access in another row | 94% | 54% | 0% | 0% | 54% | 54% | 0% | 46% | 68% | 30% | 1% |
 | `ST.glob` 8 lanes, each lane in another row | 42% | 85% | 0% | 0% | 85% | 86% | 0% | 15% | 22% | 77% | 0% |
 | `ST.glob.u8` 8 lanes, 8 bytes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 74% | 2% | 23% |
@@ -94,7 +94,7 @@ The same runs with 8 warps and without the display.
 | `ATOM_ADD.glob` 8 lanes, hit | 98% | 86% | 0% | 0% | 0% | 0% | 0% | 14% | 21% | 0% | 77% |
 | `ATOM_ADD.glob` 8 lanes, miss, same line | 98% | 91% | 0% | 0% | 0% | 0% | 9% | 9% | 27% | 2% | 69% |
 | `ATOM_ADD.lds` 8 lanes | 87% | 0% | 0% | 0% | 0% | 0% | 0% | 100% | 0% | 0% | 99% |
-| Copy: `LD.glob` and `ST.glob` of a line | 93% | 50% | 41% | 0% | 0% | 5% | 25% | 50% | 74% | 16% | 9% |
+| Copy: `LD.glob` and `ST.glob` of a line | 93% | 50% | 41% | 0% | 0% | 5% | 25% | 49% | 74% | 16% | 9% |
 
 ## The core alone
 The memory behind the core takes one request in every cycle, and answers each after a fixed time of

@@ -24,6 +24,10 @@
 // An atomic addition in GLOB reads the cache, and all accesses behind it wait for its sum. With
 // SHARED, another core may have changed the word in memory. Then memory adds, and answers with the
 // old value. This goes through the queue like a line of one word, and nothing waits for it.
+//
+// A LAUNCH is a store that does not touch the cache, and the memory port hands it to the command processor.
+// Its operands change places at the entrance: const_base is the address, so it is checked like one, and the
+// kernel and its grid are the data, of which all bits count.
 
 module lsu
   import isa_pkg::*, core_pkg::*, target_pkg::*;
@@ -68,6 +72,7 @@ module lsu
     input logic mem_req_ready,
     output logic mem_req_write,
     output logic mem_req_atomic,
+    output logic mem_req_launch,
     output logic [31:0] mem_req_addr,
     output logic [BUS_WIDTH-1:0] mem_req_data,
     output logic [BUS_WIDTH/8-1:0] mem_req_strobe,
@@ -170,7 +175,9 @@ module lsu
   for (genvar n = 0; n < LANES; n++) begin : g_beats
     logic [63:0] beats[SLOTS*BEATS];
     always_ff @(posedge clk)
-      if (push) beats[32'(push_slot)*BEATS+32'(push_beat)] <= {push_addr[n], push_data[n]};
+      if (push)
+        beats[32'(push_slot)*BEATS+32'(push_beat)] <= n == 0 && push_access.launch
+            ? {push_data[n], push_addr[n]} : {push_addr[n], push_data[n]};
     assign {beat_addr[n], beat_data[n]} = beats[32'(lane_slot)*BEATS+32'(lane)/LANES];
   end
 
@@ -556,6 +563,7 @@ module lsu
   typedef struct packed {
     logic write;
     logic atomic;
+    logic launch;
     logic [29:0] word;  // address / 4
     logic [31:0] data;
     logic [3:0] strobe;
@@ -573,6 +581,7 @@ module lsu
   assign mem_req_valid = request_head != request_tail && answers_left != '0;
   assign mem_req_write = sent.write;
   assign mem_req_atomic = sent.atomic;
+  assign mem_req_launch = sent.launch;
   assign mem_req_addr = {sent.word[29:BUS_BITS-2], BUS_BITS'(0)};
   if (BUS_WIDTH == 32) begin : g_narrow
     assign mem_req_data = sent.data;
@@ -663,7 +672,7 @@ module lsu
           in_lds: act.access.space == LD_LDS,
           miss: miss,
           remote: remote,
-          present: is_cached && (act_hit || miss),
+          present: is_cached && (act_hit || miss) && !act.access.launch,
           way: act_way
       };
       queue_tail <= queue_tail + 1;
@@ -772,16 +781,22 @@ module lsu
   assign entry_done = added || reading && !is_atomic && !entry.remote;
 
   assign request = atomic_request ?
-      '{write: 1'b1, atomic: 1'b0, word: entry.step.addr[31:2], data: sum, strobe: 4'b1111}
+      '{write: 1'b1, atomic: 1'b0, launch: 1'b0, word: entry.step.addr[31:2], data: sum, strobe: 4'b1111}
       : remote ?
-      '{write: 1'b0, atomic: 1'b1, word: act.addr[31:2], data: act.data, strobe: '0}
+      '{write: 1'b0, atomic: 1'b1, launch: 1'b0, word: act.addr[31:2], data: act.data, strobe: '0}
       : miss ?
       '{write: 1'b0,
         atomic: 1'b0,
+        launch: 1'b0,
         word: 30'({act.addr[31:LINE_BITS], requested}) << (BUS_BITS - 2),
         data: '0,
         strobe: '0}
-      : '{write: 1'b1, atomic: 1'b0, word: act.addr[31:2], data: act.data, strobe: act_strobe};
+      : '{write: 1'b1,
+        atomic: 1'b0,
+        launch: act.access.launch,
+        word: act.addr[31:2],
+        data: act.data,
+        strobe: act_strobe};
 
   ram_1r1w #(
       .DEPTH(WAYS * 2 * HALF_BYTES / 4)

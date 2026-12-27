@@ -2,7 +2,7 @@ flowchart TB
   pc["Host computer"]
   subgraph core_clock["Core clock, 80 MHz"]
     host["host_port<br/>serial port, 3 Mbaud"]
-    processor["command_processor<br/>32 kernels, 32 entries of the host,<br/>images of a shader"]
+    processor["command_processor<br/>32 kernels, 32 entries of the host,<br/>32 launches of kernels, images of a shader"]
     subgraph cores["Two cores share each launch"]
       direction LR
       subgraph core0["gpu_core 0: 8 warps"]
@@ -40,6 +40,7 @@ flowchart TB
   cores <--> port
   host <--> port
   processor -- "shader parameters" --> port
+  port -- "LAUNCH" --> processor
   port == "16 requests" ==> halves
   halves == "64 words" ==> port
   halves <--> arbiter

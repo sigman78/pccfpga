@@ -217,8 +217,8 @@ faster clock would help, and faster memory would not.
 
 ![Blocks of the shader unit](../docs/diagrams/shader-unit.svg)
 
-- **`command_processor`** decides what runs next (ARCH-053). It works off the entries of the host: launches of up to 32
-  kernels, and images for the display. When none waits, it draws the images of a shader: it writes the uniforms, launches
+- **`command_processor`** decides what runs next (ARCH-053). First comes what the last kernel has launched itself
+  (`LAUNCH`), and then the entries of the host: launches of up to 32 kernels, and images for the display. When none waits, it draws the images of a shader: it writes the uniforms, launches
   the kernel, waits, and hands the image to the display. Three framebuffers are used in turn.
 - **`memory_port`** joins the requests of host, command processor and cores. Answers come in order.
 - **Two cores** share each launch. `just bitstream --mhz 75 --cores 1` builds the unit with one, see
@@ -235,7 +235,7 @@ faster clock would help, and faster memory would not.
 The hardware counts what each launch or image spends its cycles on (DEC-086). `just run NAME --board PORT` prints a
 summary, `just measure` does it for all kernels, and `Board.counts()` returns everything. The counters are 32-bit
 registers from number 25 on, in the order of `shader/counters.py`. They start at 0 with each launch, read as 0 while it
-runs, and stay until the next one.
+runs, and stay until the next one. What a kernel has launched itself adds to them.
 
 **Kinds of cycles.** Each cycle has one, so they add up to `CYCLES`:
 
@@ -305,4 +305,5 @@ is forgotten after about 0.1 s.
 
 **Several launches at once:** the next command may follow a `W` without waiting for its `K`. So the host can send data, up
 to 32 entries and their new count (`SUBMITTED`) in one go, and later ask how many are done (`DONE`). `Board.submit` and
-`Board.wait` do this, and `programs/display.py` uses them.
+`Board.wait` do this, and `programs/display.py` uses them. `Board.stop` drops all that waits, and also ends kernels that
+launch each other for ever.

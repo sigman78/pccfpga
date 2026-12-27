@@ -25,6 +25,7 @@ class Request:
     addr: int
     data: int = 0
     strobe: int = 0
+    launch: bool = False  # for the command processor (ISA-077), and answered like a write
 
 
 class DramModel:
@@ -54,6 +55,7 @@ class DramModel:
         self._cycle = 0
         self._waiting: deque[tuple[int, int]] = deque()  # (cycle, data)
         self.ready = True
+        self.launches: list[tuple[int, int]] = []  # const_base, and the kernel with its grid
 
     @property
     def response(self) -> int | None:
@@ -79,6 +81,12 @@ class DramModel:
     def _access(self, r: Request) -> int:
         if r.addr % self.bus_bytes:
             raise BusError(f"bus address {r.addr:#010x} is not a multiple of {self.bus_bytes}")
+        if r.launch:
+            if not r.write:
+                raise BusError("a LAUNCH must be a write")
+            place = (r.strobe & -r.strobe).bit_length() - 1  # the word on a wide bus
+            self.launches.append((r.addr + place, r.data))
+            return self._rng.getrandbits(8 * self.bus_bytes)
         if not r.write:
             return self._read_word(r.addr)
         for n in range(self.bus_bytes):

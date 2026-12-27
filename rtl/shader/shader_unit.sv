@@ -60,7 +60,7 @@ module shader_unit
   // The cores and what they talk to ---------------------------------------------------------------
 
   logic core_rst, core_reset;
-  logic [USERS-1:0] req_valid, req_ready, req_write, req_atomic, resp_valid;
+  logic [USERS-1:0] req_valid, req_ready, req_write, req_atomic, req_launch, resp_valid;
   logic [USERS-1:0][22:0] req_word;
   logic [USERS-1:0][31:0] req_data;
   logic [USERS-1:0][3:0] req_strobe;
@@ -73,7 +73,10 @@ module shader_unit
   logic [CORES-1:0] ready, turn, claim, core_fault_valid;
   fault_t [CORES-1:0] core_fault;
   events_t [CORES-1:0] events;
-  logic advance, running;
+  logic advance, running, is_child;
+  logic launch_taken;  // a LAUNCH of a kernel
+  logic [22:0] launch_word;
+  logic [31:0] launch_data;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [11:0] imem_addr;
   logic [USERS-1:0] pending;
@@ -138,6 +141,7 @@ module shader_unit
         .mem_req_ready(req_ready[CORE+n]),
         .mem_req_write(req_write[CORE+n]),
         .mem_req_atomic(req_atomic[CORE+n]),
+        .mem_req_launch(req_launch[CORE+n]),
         .mem_req_addr(address),
         .mem_req_data(req_data[CORE+n]),
         .mem_req_strobe(req_strobe[CORE+n]),
@@ -173,6 +177,7 @@ module shader_unit
   assign reg_data = setting | (COUNTERS != 0 ? counts[$clog2(CORES+1)'(counted_core)] : '0);  // the one that does not have this register gives 0
   assign req_strobe[HOST] = '1;
   assign req_atomic[PROCESSOR:HOST] = '0;
+  assign req_launch[PROCESSOR:HOST] = '0;
   host_port #(
       .CLK_HZ(CORE_HZ),
       .BAUD(BAUD)
@@ -211,6 +216,7 @@ module shader_unit
       .mem_word(req_word[PROCESSOR]),
       .mem_data(req_data[PROCESSOR]),
       .launch_ready(launch_ready && !core_rst),
+      .launch_taken(launch_taken && !core_rst),
       .frame_end(frame_end_core),
       .late(late_core),
       .*

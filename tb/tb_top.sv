@@ -30,6 +30,7 @@ module tb_top;
   /* verilator lint_off UNUSEDSIGNAL */
   /* verilator lint_off UNDRIVEN */
   logic mem_req_atomic, turn, claim, advance;  // for several cores
+  logic mem_req_launch;  // the stub has none
   /* verilator lint_on UNDRIVEN */
   /* verilator lint_on UNUSEDSIGNAL */
   assign turn = 1'b1;

@@ -38,3 +38,4 @@ missing, because nothing follows it.
 | `ST` (`b32 lds`, `u8 lds`, `u16 lds`, `f16 lds`) | vector, 3 vGPRs | 6 / 3 | - | 6 | 6 / 3.1 |
 | `ATOM_ADD` (`u32 glob`) | vector, 3 vGPRs | 6 / 3 | 74 / 72 | 6 | 56 |
 | `ATOM_ADD` (`u32 lds`) | vector, 3 vGPRs | 6 / 3 | 32 / 30 | 6 | 8 |
+| `LAUNCH` | control | 2 | - | 6 | 2.8 |

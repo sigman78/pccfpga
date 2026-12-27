@@ -32,13 +32,14 @@ class Register(IntEnum):
     SUBMITTED = 2  # entries of the host, as a running count of 16 bits. Writing it starts them
     DONE = 3  # the same for those that have ended
     WORKED = 4  # cycles of all launches together, as a running count of 32 bits
+    KERNELS = 5  # write only: how many the table has. A LAUNCH of another one is a fault
     BUFFER_0 = 11
     BUFFER_1 = 12
     BUFFER_2 = 13
     FRAME = 14
     TIME = 15
     TIME_STEP = 16
-    CYCLES = 17  # of the last launch
+    CYCLES = 17  # of the last launch, with all that came out of it
     REFRESHES = 18  # of the display
     FAULT_PC = 19
     FAULT_X = 20
@@ -61,6 +62,7 @@ class Control(IntEnum):
     IMAGE = 2  # draw one image
     RUN = 4  # draw images as long as this is set
     RESET = 8  # keep the core in reset
+    STOP = 16  # drop all entries that wait or arrive, also those of kernels (ARCH-055)
 
 
 class Status(IntEnum):
@@ -171,6 +173,7 @@ def load_kernels(words: Sequence[int], kernels: Sequence[KernelDescriptor]) -> W
         (Register.CONTROL.address, [Control.RESET]),
         (PROGRAM, program_words(words)),
         *(write for number, kernel in enumerate(kernels) for write in describe(kernel, number)),
+        (Register.KERNELS.address, [len(kernels)]),
         (Register.CONTROL.address, [0]),
     ]
 
