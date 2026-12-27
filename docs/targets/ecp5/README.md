@@ -299,6 +299,10 @@ Clocks of the shader unit, from two PLLs: 100 MHz for the SDRAM, 25 and 125 MHz 
 the core. In simulation at 75 MHz, a load that misses the cache takes about 53 cycles of the core, and long runs of
 loads or stores move about 1.8 bytes per cycle, or 130 MB/s, of the 200 MB/s of the SDRAM.
 
+**SDRAM at 125 MHz:** the design can be built for it (`--memory 125`, DEC-136), but it has not run on the board yet. Two
+things are open until then. The phase of the clock at the chip is calculated, not measured. And the datasheet of a later
+revision of the chip allows a CAS latency of 2 at 133 MHz, while the table for the revision on the board was not found.
+
 **Loading:** `just bitstream --load` writes only the memory of the FPGA. After a power cycle the board has its old content.
 
 The figures above are for speed grade 6, so they apply to this board.
