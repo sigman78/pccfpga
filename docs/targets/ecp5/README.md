@@ -188,6 +188,8 @@ counters.
 - **With shorter paths in the clock of the memory, too (DEC-136),** all 8 placements reach every clock (core 80.2 / 83.5 /
   85.6). Two cores need 69,816 LUTs (83%), 33,042 flip-flops, 113 EBRs and 48 multipliers. With the SDRAM at 125 MHz, 6 of
   8 do (core 74.3 / 85.0 / 87.4), with 69,989 LUTs and 33,043 flip-flops.
+- **With the command processor for the host (DEC-137),** 6 of 8 placements reach every clock (core 79.0 / 83.1 / 84.5), with
+  69,927 LUTs (83%), 33,071 flip-flops, 114 EBRs and 48 multipliers. It takes one EBR for the table and the queue.
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement

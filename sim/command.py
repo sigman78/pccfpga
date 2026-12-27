@@ -36,6 +36,20 @@ Entry = LaunchEntry | ShowEntry
 Start = Callable[[int, KernelDescriptor, Callable[[LaunchEntry], None]], Counters]
 
 
+def check_entry(entry: Entry, kernels: int) -> None:
+    """What the host has to check, because the hardware does not. `kernels` are in the table."""
+    if isinstance(entry, ShowEntry):
+        if entry.address % 4:
+            raise ValueError("the address of an image must be a multiple of 4")
+        return
+    if not 0 <= entry.kernel < kernels:
+        raise ValueError(f"there is no kernel {entry.kernel} in the table")
+    if not all(0 <= side <= LONGEST for side in entry.grid_dim):
+        raise ValueError(f"each side of a grid has 0 to {LONGEST} workgroups")
+    if entry.const_base % 4:
+        raise ValueError("const_base must be a multiple of 4")
+
+
 class CommandProcessor:
     """Both queues, and the table of kernels that are in the program memory together.
 
@@ -86,13 +100,7 @@ class CommandProcessor:
         for entry in entries:
             if self.submitted - self.done >= ENTRIES:
                 raise ValueError(f"the host has {ENTRIES} entries that are not done")
-            if isinstance(entry, LaunchEntry):
-                if not 0 <= entry.kernel < len(self.table):
-                    raise ValueError(f"there is no kernel {entry.kernel} in the table")
-                if not all(0 <= side <= LONGEST for side in entry.grid_dim):
-                    raise ValueError(f"each side of a grid has 0 to {LONGEST} workgroups")
-                if entry.const_base % 4:
-                    raise ValueError("const_base must be a multiple of 4")
+            check_entry(entry, len(self.table))
             self.host.append(entry)
             self.submitted += 1
         return self.submitted

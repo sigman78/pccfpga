@@ -39,9 +39,13 @@ FREE = 0x300000  # memory that no shader uses
 
 
 def test_the_registers_are_those_of_the_hardware():
-    source = (cosim.ROOT / "rtl" / "shader" / "frame_sequencer.sv").read_text(encoding="utf-8")
-    names = re.findall(r"^    R_(\w+?)(?:,| = 6'd63.*)?$", source, re.MULTILINE)
-    assert names == [register.name for register in Register] and Register.CORE == 63
+    source = (cosim.ROOT / "rtl" / "shader" / "command_processor.sv").read_text(encoding="utf-8")
+    names = re.findall(r"^    R_(\w+)(?: = 6'd(\d+))?(?:,.*)?$", source, re.MULTILINE)
+    found, number = {}, -1
+    for name, given in names:
+        number = int(given) if given else number + 1
+        found[name] = number
+    assert found == {register.name: register for register in Register}
 
 
 def test_commands():
@@ -456,7 +460,7 @@ def test_watch_without_an_image():
 
 @needs_tools
 def test_the_host_works_while_images_are_drawn(tmp_path):
-    """Host, sequencer, core and display use the memory at the same time."""
+    """Host, command processor, core and display use the memory at the same time."""
     rng = random.Random(3)
     blocks = [[rng.getrandbits(32) for _ in range(48)] for _ in range(12)]
     control = Register.CONTROL.address

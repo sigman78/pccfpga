@@ -42,9 +42,9 @@ These are the values of the default bitstream for the ULX3S, with a Lattice ECP5
 
 | Resource | Whole system on the board | Of the ECP5-85F |
 | :--- | ---: | ---: |
-| LUTs | 69,816 | 83% |
-| Flip-flops | 33,042 | 39% |
-| 18Kb EBRs | 113 | 54% |
+| LUTs | 69,927 | 83% |
+| Flip-flops | 33,071 | 39% |
+| 18Kb EBRs | 114 | 55% |
 | `18x18` multipliers | 48 | 31% |
 
 A core uses 54 of the EBRs: 16 for vGPRs, 2 for sGPRs, 8 for instructions, 8 for `LDS`, 4 for the caches and 16 for the `SFU` tables. It uses 24 multipliers, 6 in each lane. How these were measured is in `docs/targets/ecp5/README.md`, and how the parts work together in `docs/microarchitecture.md`.
@@ -129,11 +129,12 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 - Hardware does not find other program errors, such as a register number above `vgpr_count` or an address that nobody allocated. The simulator does.
 
 ### Command processor
-The simulator has it, and the RTL does not yet (ISS-073). Until then, the host launches one kernel at a time through ARCH-051.
+The simulator has all of it. The hardware has the side of the host (`rtl/shader/command_processor.sv`), and no launches from kernels yet (ISS-073). It starts the cores through ARCH-051.
 
 **ARCH-053** **Entries:** One command processor starts all launches. It has a table of 32 kernels, and takes entries from the host and from kernels. (DEC-135)
 - **Table:** the host writes the fields of the kernel descriptor (ARCH-050) that all launches of a kernel share: `entry_pc`, `block_dim`, `vgpr_count`, `lds_bytes` and `const_size`. It checks them against the target (TGT-002). All kernels of the table are in the program memory together.
 - **A launch** names a kernel by its number, and brings its own `grid_dim` and `const_base`. A grid with a 0 does nothing. Each side of a grid is at most 4,095.
+- **Images of a shader:** the hardware can also launch kernel 0 of the table once, or for one image after the other, with a grid and a `const_base` that are in the table for this. It does so only when no entry waits. (DEC-137)
 - **An image:** the host can also hand over the address of an image for the display. Kernels cannot.
 - **Waiting:** 32 entries of the host, and 32 of kernels. The host never has more than 32 that are not done.
 
@@ -143,12 +144,13 @@ The simulator has it, and the RTL does not yet (ISS-073). Until then, the host l
 - A launch starts when the one before it has ended and all its accesses to memory are done. So it sees what its parent wrote, also after the `LAUNCH`. The parent may write the arguments of a launch that waits, but not its own `CONST` (ARCH-046).
 
 **ARCH-055** **Faults:** A `LAUNCH` faults if its kernel is not in the table, or if 32 launches of kernels already wait. It never waits for room, because the queue only empties after the running launch. (DEC-135)
-- A fault ends all work until `rst`, as in ARCH-052. The entry of the host after the last one that is done is the one at fault. How the hardware reports the cause comes with the RTL (ISS-073).
+- A fault ends all work until `rst`, as in ARCH-052. The entry of the host after the last one that is done is the one at fault. How the hardware reports a wrong `LAUNCH` comes with the RTL for it (ISS-073).
 - Kernels may launch each other for ever. The host can end such a chain after the running launch. How it does that comes with the RTL, too.
 
 ---
 
 ## Changelog
+- **0.18** (2026.12.27): Applied DEC-137: the hardware has the command processor for entries of the host, and ARCH-053 says how shaders fit in.
 - **0.17** (2026.12.27): Applied DEC-135: added ARCH-053 to ARCH-055, the command processor.
 - **0.16** (2026.12.26): Applied DEC-132: programs may have 2,048 instructions.
 - **0.15** (2026.12.25): Applied DEC-119: ARCH-022 also names the number in an instruction.

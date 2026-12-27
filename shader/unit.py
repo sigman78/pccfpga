@@ -1,7 +1,8 @@
 """What the host of the shader unit has to know: registers, memory layout and serial commands.
 
-The hardware side is in rtl/shader/: `frame_sequencer.sv` has the registers and `host_port.sv` the
-commands. `simulate` draws the same image with the simulator, bit for bit.
+The hardware side is in rtl/shader/: `command_processor.sv` has the registers, the table of kernels
+and the entries, and `host_port.sv` the commands. `simulate` draws the same image with the
+simulator, bit for bit.
 """
 
 import struct
@@ -11,11 +12,13 @@ from enum import IntEnum
 
 from shader.scene import ARGUMENTS, Scene
 from shader.toy import BLOCK, FIXED, Shader
+from sim.command import ENTRIES, KERNELS, LONGEST, Entry, ShowEntry
 from sim.core import Core, KernelDescriptor, run
 from sim.memory import Memory
 from sim.sanitizers import Counters
 
 BAUD = 3_000_000
+TABLE = 0xD000_0000  # 32 kernels of 8 words, and then the entries of the host
 PROGRAM = 0xE000_0000  # address of the program, for the host
 REGISTERS = 0xF000_0000
 CONST_BYTES = 256
@@ -26,15 +29,9 @@ TIME_STEP = 1101  # of the time in one image of the display, 59.5 per second
 class Register(IntEnum):
     CONTROL = 0
     STATUS = 1
-    ENTRY_PC = 2
-    GRID_X = 3
-    GRID_Y = 4
-    BLOCK_X = 5
-    BLOCK_Y = 6
-    VGPRS = 7
-    LDS_BYTES = 8
-    CONST_BASE = 9
-    CONST_SIZE = 10
+    SUBMITTED = 2  # entries of the host, as a running count of 16 bits. Writing it starts them
+    DONE = 3  # the same for those that have ended
+    WORKED = 4  # cycles of all launches together, as a running count of 32 bits
     BUFFER_0 = 11
     BUFFER_1 = 12
     BUFFER_2 = 13
@@ -60,14 +57,14 @@ class Register(IntEnum):
 class Control(IntEnum):
     """Bits of CONTROL. A write replaces all of them."""
 
-    LAUNCH = 1  # run a kernel once, without uniforms and without showing anything
+    LAUNCH = 1  # run kernel 0 of the table once, without uniforms and without showing anything
     IMAGE = 2  # draw one image
     RUN = 4  # draw images as long as this is set
     RESET = 8  # keep the core in reset
 
 
 class Status(IntEnum):
-    BUSY = 1
+    BUSY = 1  # something runs, or an entry waits
     FAULT = 2
     LATE = 4  # the display did not get a line in time
     READY = 8  # the memory has started
@@ -130,27 +127,57 @@ def program_words(instructions: Sequence[int]) -> Words:
     return [half for word in instructions for half in (word & 0xFFFFFFFF, word >> 32)]
 
 
-def describe(kernel: KernelDescriptor) -> Writes:
-    """Write a kernel descriptor into the registers."""
-    fields = [kernel.entry_pc, *kernel.grid_dim, *kernel.block_dim, kernel.vgpr_count]
-    fields += [kernel.lds_bytes, kernel.const_base, kernel.const_size]
-    return [(Register.ENTRY_PC.address, fields)]
+def launch_word(kernel: int, grid: tuple[int, int]) -> int:
+    """The number of a kernel and a grid in one word, as `LAUNCH` has them (ISA-077)."""
+    if not all(0 <= side <= LONGEST for side in grid):
+        raise ValueError(f"each side of a grid has 0 to {LONGEST} workgroups")
+    return grid[1] << 20 | grid[0] << 8 | kernel
 
 
-def load_kernel(words: Sequence[int], kernel: KernelDescriptor) -> Writes:
-    """Any kernel, for `Control.LAUNCH`. Its data is up to the host.
+def describe(kernel: KernelDescriptor, number: int = 0) -> Writes:
+    """Write a kernel into the table. The grid and `const_base` only count for `Control`, which
+    launches kernel 0. An entry brings its own."""
+    fields = [kernel.entry_pc, *kernel.block_dim, kernel.vgpr_count, kernel.lds_bytes]
+    fields += [kernel.const_size, launch_word(number, kernel.grid_dim), kernel.const_base]
+    return [(TABLE + 32 * number, fields)]
 
-    The reset ends what runs at the moment. Without it, a running shader would execute parts of the
-    new program. Raises a ValueError for a launch that the target must refuse (TGT-002), because the
-    hardware would wait for ever (DEC-079).
+
+def hand_over(entries: Sequence[Entry], submitted: int) -> Writes:
+    """Write entries behind the `submitted` ones of before, and start them. The host has to check
+    them (`sim.command.check_entry`), and that no more than ENTRIES are not done."""
+    writes: Writes = []
+    for number, entry in enumerate(entries, submitted):
+        if isinstance(entry, ShowEntry):
+            words = [0, entry.address, 2, 0]
+        else:
+            words = [launch_word(entry.kernel, entry.grid_dim), entry.const_base, 1, 0]
+        writes.append((TABLE + 32 * KERNELS + 16 * (number % ENTRIES), words))
+    end = submitted + len(entries) & 0xFFFF
+    return [*writes, (Register.SUBMITTED.address, [end])]
+
+
+def load_kernels(words: Sequence[int], kernels: Sequence[KernelDescriptor]) -> Writes:
+    """Kernels that are in the program memory together. Their data is up to the host.
+
+    The reset ends what runs at the moment, and forgets all entries. Without it, a running shader
+    would execute parts of the new program. Raises a ValueError for a kernel that the target must
+    refuse (TGT-002), because the hardware would wait for ever (DEC-079).
     """
-    Core(list(words), kernel, Memory(size=4096), target=TARGET)  # checks the limits
+    if len(kernels) > KERNELS:
+        raise ValueError(f"the table has room for {KERNELS} kernels, not {len(kernels)}")
+    for kernel in kernels:
+        Core(list(words), kernel, Memory(size=4096), target=TARGET)  # checks the limits
     return [
         (Register.CONTROL.address, [Control.RESET]),
         (PROGRAM, program_words(words)),
-        *describe(kernel),
+        *(write for number, kernel in enumerate(kernels) for write in describe(kernel, number)),
         (Register.CONTROL.address, [0]),
     ]
+
+
+def load_kernel(words: Sequence[int], kernel: KernelDescriptor) -> Writes:
+    """Any kernel, for `Control.LAUNCH`."""
+    return load_kernels(words, [kernel])
 
 
 def launch_of(shader: Shader | Scene, layout: Layout, vgpr_count: int) -> KernelDescriptor:

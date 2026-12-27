@@ -36,8 +36,8 @@ What this gives, measured on the board with both cores:
 | Task | Speed |
 | :--- | :--- |
 | Compiled pixel shaders at 320 × 240: `plasma`, `ball`, `julia` | Fast enough for 361, 308 and 85 images/s at the slowest image. The display shows 59.5 |
-| 288 textured triangles at 320 × 240 | 19.8 images/s at 75 MHz. The cores could do 32, but wait for the host |
-| 1024 particles with trails at 320 × 240 | 28.8 images/s at 75 MHz. The cores could do 41 |
+| 288 textured triangles at 320 × 240 | 44.2 images/s |
+| 1024 particles with trails at 320 × 240 | 48.5 images/s |
 | Edge filter (Sobel), 64 × 64 image | 0.52 ms |
 | Histogram with 256 bins, 64 × 64 image | 0.19 ms |
 | Sort of two blocks of 128 keys with a payload | 0.18 ms |

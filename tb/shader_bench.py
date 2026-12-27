@@ -19,10 +19,14 @@ from shader.unit import (
     Register,
     Status,
     Words,
+    hand_over,
+    load_kernels,
     load_shader,
     read_command,
     write_command,
 )
+from sim.command import Entry
+from sim.core import KernelDescriptor
 from tb.shader_sim import Result
 
 BIT = round(1e12 / BAUD)  # ps
@@ -94,6 +98,7 @@ class Session:
         self.dut, self.host, self.result = dut, Host(dut), result
         self.layout = Layout(640 // scale, 480 // scale)
         self.last_refresh = -1e9  # us
+        self.submitted = 0
         cocotb.start_soon(self.watch())
 
     async def start(self, buttons: int) -> None:
@@ -146,6 +151,31 @@ class Session:
             await Timer(50, "us")
         self.result.cycles.append(await self.get(Register.CYCLES))
         return True
+
+    async def kernels(self, words: Words, kernels: list[KernelDescriptor]) -> None:
+        for address, data in load_kernels(words, kernels):
+            await self.host.write(address, data)
+        self.submitted = 0
+
+    async def submit(self, *entries: Entry) -> None:
+        """All commands follow each other without a gap, and the answers come in between."""
+        writes = hand_over(entries, self.submitted)
+        answer = cocotb.start_soon(self.host.receive_late(len(writes)))
+        await self.host.send(b"".join(write_command(*write) for write in writes))
+        assert await answer == b"K" * len(writes)
+        self.submitted += len(entries)
+
+    async def wait(self, number: int | None = None) -> None:
+        """Until as many entries are done, or all of them."""
+        number = self.submitted if number is None else number
+        while True:
+            status, _, done = await self.host.read(Register.STATUS.address, 3)
+            if status & Status.FAULT:
+                self.result.faults.append(status)
+                return
+            if (done - number) & 0xFFFF < 0x8000:
+                return
+            await Timer(50, "us")
 
     async def counts(self) -> None:
         found = []

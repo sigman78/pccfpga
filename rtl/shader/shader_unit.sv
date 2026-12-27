@@ -50,7 +50,7 @@ module shader_unit
     output logic sdram_dq_oe,
     input logic [15:0] sdram_dq_in
 );
-  localparam int unsigned HOST = 0, SEQUENCER = 1, CORE = 2;  // and the ones after it
+  localparam int unsigned HOST = 0, PROCESSOR = 1, CORE = 2;  // and the ones after it
   localparam int unsigned USERS = CORE + CORES;
 
   if (T.mem_bus_width != 32) begin : g_unsupported
@@ -167,11 +167,12 @@ module shader_unit
     );
   end
 
-  logic reg_we;
+  logic reg_we, table_we;
+  logic [8:0] table_addr;
   logic [31:0] reg_data, setting;
   assign reg_data = setting | (COUNTERS != 0 ? counts[$clog2(CORES+1)'(counted_core)] : '0);  // the one that does not have this register gives 0
   assign req_strobe[HOST] = '1;
-  assign req_atomic[SEQUENCER:HOST] = '0;
+  assign req_atomic[PROCESSOR:HOST] = '0;
   host_port #(
       .CLK_HZ(CORE_HZ),
       .BAUD(BAUD)
@@ -191,24 +192,24 @@ module shader_unit
   logic memory_ready, init_done, frame_end, frame_end_core, late, late_core, show, show_memory;
   logic [22:0] show_word;
   logic [6:0] buttons_core;
-  assign req_write[SEQUENCER] = 1'b1;
-  assign req_strobe[SEQUENCER] = '1;
-  frame_sequencer #(
+  assign req_write[PROCESSOR] = 1'b1;
+  assign req_strobe[PROCESSOR] = '1;
+  command_processor #(
       .CLK_HZ(CORE_HZ),
       .WIDTH(640 / SCALE),
       .HEIGHT(480 / SCALE),
       .CORES(CORES),
       .REFETCHED(COUNTERS >= 2)
-  ) sequencer (
+  ) processor (
       .clk(clk_core),
       .rst(rst_core),
       .reg_in(req_data[HOST]),
       .reg_data(setting),
       .buttons(buttons_core),
-      .mem_valid(req_valid[SEQUENCER]),
-      .mem_ready(req_ready[SEQUENCER]),
-      .mem_word(req_word[SEQUENCER]),
-      .mem_data(req_data[SEQUENCER]),
+      .mem_valid(req_valid[PROCESSOR]),
+      .mem_ready(req_ready[PROCESSOR]),
+      .mem_word(req_word[PROCESSOR]),
+      .mem_data(req_data[PROCESSOR]),
       .launch_ready(launch_ready && !core_rst),
       .frame_end(frame_end_core),
       .late(late_core),

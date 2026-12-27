@@ -217,9 +217,10 @@ faster clock would help, and faster memory would not.
 
 ![Blocks of the shader unit](../docs/diagrams/shader-unit.svg)
 
-- **`frame_sequencer`** writes the uniforms of an image, launches the kernel, waits, and hands the image to the display.
-  Three framebuffers are used in turn.
-- **`memory_port`** joins the requests of host, sequencer and cores. Answers come in order.
+- **`command_processor`** decides what runs next (ARCH-053). It works off the entries of the host: launches of up to 32
+  kernels, and images for the display. When none waits, it draws the images of a shader: it writes the uniforms, launches
+  the kernel, waits, and hands the image to the display. Three framebuffers are used in turn.
+- **`memory_port`** joins the requests of host, command processor and cores. Answers come in order.
 - **Two cores** share each launch. `just bitstream --mhz 75 --cores 1` builds the unit with one, see
   [`docs/microarchitecture.md`](../docs/microarchitecture.md#several-cores).
 - **`sdram_port`** lets the display read its line in pieces that come in time (DEC-131), and makes two 16-bit accesses out
@@ -298,5 +299,10 @@ pixels. If an instruction is wrong, `BoardError` names it (ARCH-052), and the ne
 | `W`, address (4 bytes), number of words (2 bytes), the words | `K` when all are written |
 | `R`, address (4 bytes), number of words (2 bytes) | The words |
 
-The highest 4 bits of the address choose memory (0), the program (14) or registers (15). `Register` in `shader/unit.py`
-lists the registers. A command that stops in the middle is forgotten after about 0.1 s.
+The highest 4 bits of the address choose memory (0), the kernels and entries of the command processor (13, write only),
+the program (14) or registers (15). `Register` in `shader/unit.py` lists the registers. A command that stops in the middle
+is forgotten after about 0.1 s.
+
+**Several launches at once:** the next command may follow a `W` without waiting for its `K`. So the host can send data, up
+to 32 entries and their new count (`SUBMITTED`) in one go, and later ask how many are done (`DONE`). `Board.submit` and
+`Board.wait` do this, and `programs/display.py` uses them.

@@ -61,6 +61,9 @@ class Result:
 #   read ADDRESS COUNT
 #   image                      draw one image, and copy it from memory
 #   launch                     run the loaded kernel once
+#   kernels WORDS KERNELS      write a program with several kernels, and the table of them
+#   submit ENTRIES...          hand over entries of the command processor
+#   wait [NUMBER]              until as many entries are done since `kernels`, or all
 #   counts                     read the performance counters of the last image or launch
 #   refreshes N                wait for the display
 #   visible                    wait until the display is in the upper half of an image
@@ -150,14 +153,14 @@ def run(
     buttons: int = 0,
     times: bool = False,
     sdram: bool = False,
-    show: bool = False,
+    show: int | None = None,
     relaxed: dict[str, int] | None = None,
     cores: int = 1,
     memory_hz: int = 100_000_000,
 ) -> Result:
     """Let the host do `steps` on the unit in simulation. A failed step is in `error`.
 
-    With `show`, the display reads buffer 0 all the time, even if no image was drawn.
+    With `show`, the display reads the image at this address all the time, even if none was drawn.
     `relaxed` runs a copy of the unit with other limits: the plusargs of tb/limits.patch.
     Both `times` and `relaxed` are only for one core. `sdram` needs only the probe of the SDRAM.
     """
@@ -172,7 +175,7 @@ def run(
     names = PROBED if times else ("sdram",) if sdram else ()
     probes = {name: folder / f"{name}.txt" for name in names}
     plusargs = [f"+{name}={path}" for name, path in probes.items()]
-    plusargs += ["+show"] if show else []
+    plusargs += [f"+show={show}"] if show is not None else []
     plusargs += [f"+{name}={value}" for name, value in (relaxed or {}).items()]
     with suppress(SystemExit, RuntimeError):  # what counts is the result that the bench writes
         get_runner("verilator").test(

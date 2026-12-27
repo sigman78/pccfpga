@@ -58,7 +58,6 @@ def run(
     control = Register.CONTROL.address
     steps: list[shader_sim.Step] = [
         ("write", control, [Control.RESET]),
-        ("write", Register.BUFFER_0.address, [SHOWN] * 3),
         ("program", words),
         ("fill", base, image),
         *(("write", *write) for write in describe(kernel)),
@@ -75,7 +74,7 @@ def run(
             *UNIT,
             times=probes,
             sdram=True,
-            show=display,
+            show=SHOWN if display else None,
             relaxed=relaxed,
             cores=cores,
         )

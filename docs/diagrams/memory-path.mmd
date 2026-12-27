@@ -11,8 +11,8 @@ flowchart TB
   end
   write["gpu_core, write<br/>in a free cycle, or after 8"]
   other["lsu of the<br/>other core"]
-  first["host_port,<br/>frame_sequencer"]
-  port["memory_port<br/>host and sequencer first, then<br/>the cores in turns of 16 requests,<br/>adds for ATOM_ADD, 8 at a time,<br/>up to 64 without an answer"]
+  first["host_port,<br/>command_processor"]
+  port["memory_port<br/>host and processor first, then<br/>the cores in turns of 16 requests,<br/>adds for ATOM_ADD, 8 at a time,<br/>up to 64 without an answer"]
   subgraph memory["Memory clock, 100 MHz"]
     direction LR
     halves["sdram_port<br/>2 halves of a word"]

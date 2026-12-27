@@ -1,7 +1,8 @@
 # Proposal: A queue of launches (command processor)
 
 Issue: ISS-053. Section 5 is about ISS-052.
-Status: proposed. Nothing here is decided or built. **Step 2 is only theoretical for now.**
+Status: the queue of section 4 is built in another form, as part of `docs/proposals/ISS-073-command-processor.md` (DEC-137). This page
+stays for section 5, which ISS-052 needs. The rest is as it was proposed. **Step 2 is only theoretical for now.**
 
 **Goal:** the host hands over many launches at once and goes on with other work. The cores no longer wait for the serial
 line between two launches.

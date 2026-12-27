@@ -19,14 +19,18 @@ from shader.unit import (
     Register,
     Status,
     Words,
+    Writes,
+    hand_over,
     load_kernel,
+    load_kernels,
     load_shader,
     read_command,
     write_command,
 )
+from sim.command import ENTRIES, Entry, check_entry
 from sim.core import KernelDescriptor
 
-CHUNK = 4096  # words in one command
+CHUNK = 4096  # words in one command, and in all that are sent together
 
 
 class BoardError(RuntimeError):
@@ -43,6 +47,7 @@ class Watched:
 
 class Board:
     def __init__(self, port: str, timeout: float = 2.0):
+        self.kernels = self.submitted = self.done = self.worked = 0  # since `load_kernels`
         self.port = serial.Serial(port, BAUD, timeout=timeout)
         self.port.reset_input_buffer()
         width_height = self.get(Register.SCREEN)
@@ -64,10 +69,26 @@ class Board:
         self.port.close()
 
     def write(self, address: int, words: Words) -> None:
-        for start in range(0, len(words), CHUNK):
-            self.port.write(write_command(address + 4 * start, words[start : start + CHUNK]))
-            if self.port.read(1) != b"K":
-                raise BoardError(f"the board does not confirm a write to {address:#x}")
+        self.send([(address, words)])
+
+    def send(self, writes: Writes) -> None:
+        """Several writes in as few round trips as possible. The board takes a command while it
+        confirms the one before."""
+        commands, size = [], 0
+        for address, words in writes:
+            for start in range(0, len(words), CHUNK):
+                part = words[start : start + CHUNK]
+                if size + len(part) > CHUNK:
+                    self._send(commands)
+                    commands, size = [], 0
+                commands.append(write_command(address + 4 * start, part))
+                size += len(part)
+        self._send(commands)
+
+    def _send(self, commands: list[bytes]) -> None:
+        self.port.write(b"".join(commands))
+        if self.port.read(len(commands)) != b"K" * len(commands):
+            raise BoardError("the board does not confirm all that was written")
 
     def read(self, address: int, count: int) -> Words:
         words: Words = []
@@ -86,7 +107,7 @@ class Board:
     def set(self, register: Register, value: int) -> None:
         self.write(register.address, [value])
 
-    def check(self) -> None:
+    def check(self, where: str = "") -> None:
         """Raise an error if an instruction of the kernel was wrong (ISS-043)."""
         status = self.get(Register.STATUS)
         if status & Status.FAULT:
@@ -94,7 +115,7 @@ class Board:
                 self.get(r) for r in (Register.FAULT_PC, Register.FAULT_X, Register.FAULT_Y)
             )
             cause, warp = status >> 8 & 7, status >> 11 & 7
-            raise BoardError(f"fault {cause} at pc {pc}, workgroup ({x}, {y}), warp {warp}")
+            raise BoardError(f"{where}fault {cause} at pc {pc}, workgroup ({x}, {y}), warp {warp}")
 
     def load(self, shader: Shader | Scene, frame: int = 0, time_: int = 0) -> None:
         for address, words in load_shader(shader, self.layout, frame, time_):
@@ -105,6 +126,44 @@ class Board:
         for address, data in load_kernel(words, kernel):
             self.write(address, data)
         return self.launch(Control.LAUNCH, timeout)
+
+    def load_kernels(self, words: Sequence[int], kernels: Sequence[KernelDescriptor]) -> None:
+        """Kernels for `submit`, which names them by their place in `kernels`."""
+        for address, data in load_kernels(words, kernels):
+            self.write(address, data)
+        self.kernels, self.submitted, self.done, self.worked = len(kernels), 0, 0, 0
+        self._worked = self.get(Register.WORKED)  # the count of the hardware
+
+    def submit(self, *entries: Entry, data: Writes = ()) -> int:
+        """Write `data`, and hand over entries that run in their order (ARCH-054). Does not wait,
+        unless there is no room. What an entry reads must not change until it is done.
+
+        Returns the number for `wait`. All goes in one round trip.
+        """
+        if len(entries) > ENTRIES:
+            raise ValueError(f"the board has room for {ENTRIES} entries, not {len(entries)}")
+        for entry in entries:
+            check_entry(entry, self.kernels)
+        self.wait(self.submitted + len(entries) - ENTRIES)
+        self.send([*data, *hand_over(entries, self.submitted)])
+        self.submitted += len(entries)
+        return self.submitted
+
+    def wait(self, number: int, timeout: float = 30.0) -> None:
+        """Until as many entries are done. For an image, it then waits for the display.
+
+        `worked` has the cycles of all launches until now.
+        """
+        end = time.monotonic() + timeout
+        while self.done < number:
+            status, _, count, worked = self.read(Register.STATUS.address, 4)
+            self.worked += (worked - self._worked) & 0xFFFFFFFF
+            self._worked = worked
+            self.done += (count - self.done) & 0xFFFF
+            if status & Status.FAULT:
+                self.check(f"entry {self.done + 1}: ")
+            if self.done < number and time.monotonic() > end:
+                raise BoardError(f"entry {self.done + 1} is not done after {timeout:g} s")
 
     def launch(self, command: Control = Control.LAUNCH, timeout: float = 30.0) -> int:
         """Run the loaded kernel once, or draw one image. Returns the cycles that it took."""

@@ -113,8 +113,13 @@ module shader_tb;
       $readmemh("program.hex", unit.g_core[n].core.imem, 0, count - 1);
   end
 
-  // With +show, the display reads buffer 0 from the start, and not only when an image is finished.
-  initial if ($test$plusargs("show")) force unit.sequencer.show = 1'b1;
+  // With +show=ADDRESS, the display reads an image there from the start, and not only when one is finished.
+  logic [31:0] shown;
+  initial
+    if ($value$plusargs("show=%d", shown)) begin
+      force unit.processor.show = 1'b1;
+      force unit.processor.show_word = shown[24:2];
+    end
 
   // Counted with this clock: the pixel clock is slower, and sees such a short pulse only at some
   // phases.

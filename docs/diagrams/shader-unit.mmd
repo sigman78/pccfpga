@@ -2,7 +2,7 @@ flowchart TB
   pc["Host computer"]
   subgraph core_clock["Core clock, 80 MHz"]
     host["host_port<br/>serial port, 3 Mbaud"]
-    sequencer["frame_sequencer<br/>1 launch for each image,<br/>3 framebuffers in turn"]
+    processor["command_processor<br/>32 kernels, 32 entries of the host,<br/>images of a shader"]
     subgraph cores["Two cores share each launch"]
       direction LR
       subgraph core0["gpu_core 0: 8 warps"]
@@ -19,7 +19,7 @@ flowchart TB
       end
       core0 <-. "workgroup<br/>is taken" .-> core1
     end
-    port["memory_port<br/>host first, then sequencer, then the cores in turns"]
+    port["memory_port<br/>host first, then processor, then the cores in turns"]
   end
   subgraph memory_clock["Memory clock, 100 MHz"]
     halves["sdram_port<br/>2 halves of a word"]
@@ -34,12 +34,12 @@ flowchart TB
   screen["Display"]
 
   pc <--> host
-  host -- "registers" --> sequencer
+  host -- "registers, kernels, entries" --> processor
   host -- "program" --> cores
-  sequencer -- "kernel descriptor" --> cores
+  processor -- "kernel descriptor" --> cores
   cores <--> port
   host <--> port
-  sequencer -- "shader parameters" --> port
+  processor -- "shader parameters" --> port
   port == "16 requests" ==> halves
   halves == "64 words" ==> port
   halves <--> arbiter
@@ -47,9 +47,9 @@ flowchart TB
   arbiter <--> control
   memory_clock <--> sdram
   scan == "2 lines" ==> timing
-  sequencer -. "framebuffer<br/>to show" .-> scan
+  processor -. "framebuffer<br/>to show" .-> scan
   timing -. "next line" .-> scan
-  timing -. "end of the image" .-> sequencer
+  timing -. "end of the image" .-> processor
   pixel_clock --> screen
   classDef ram fill:#dae8fc,stroke:#6c8ebf
   class ram0,ram1,sdram ram

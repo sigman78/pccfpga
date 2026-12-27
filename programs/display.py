@@ -1,9 +1,9 @@
 """Show `mesh`, `particles` and `spectral` on the display of the board, in motion and at full size.
 
 `just run NAME` starts it. The kernels are those of programs/kernels/. Without a board, the
-simulator draws some images. All kernels of a program are loaded at once. An image takes several
-plain launches, and then the display gets its address. There are three framebuffers in turn, so
-nothing is shown half done.
+simulator draws some images. All kernels of a program are loaded at once. The host hands over all
+launches of an image together, and then its address for the display (ARCH-053). Meanwhile, it
+prepares the next one. There are three framebuffers in turn, so nothing is shown half done.
 """
 
 import struct
@@ -18,18 +18,12 @@ from host import fixed
 from host.fixed import Q16, Q24
 from host.png import write_png
 from lang.kernel import CompiledKernel
+from lang.source import Source
 from programs.kernels import mesh, particles, spectral
 from programs.kernels.spectral import Scene
-from shader.unit import (
-    TARGET,
-    Control,
-    Layout,
-    Register,
-    Status,
-    describe,
-    load_kernel,
-)
-from sim.core import Core, KernelDescriptor
+from shader.unit import TARGET, Layout, Register, Status, Writes
+from sim.command import CommandProcessor, Entry, ShowEntry
+from sim.core import KernelDescriptor, LaunchEntry
 from sim.memory import Memory
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,28 +31,62 @@ WIDTH, HEIGHT = 320, 240
 FIRST, BYTES = 1 << 20, 4 << 20  # of the memory for buffers. The framebuffers are before it
 
 
+COPIES = 2  # of what the host writes for each image: one is drawn while the host prepares the next
+CLEAR = """kernel(32, 1) void clear(global u32 words[]) {
+    words[32 * workgroup_x + thread] = 0;
+}
+"""
+
+
 class Machine(Protocol):
     """The simulator or the board."""
 
+    worked: int  # cycles of all launches that are done, 0 in the simulator
+
     def load(self, words: Sequence[int], kernels: Sequence[KernelDescriptor]) -> None: ...
-    def write(self, address: int, words: list[int]) -> None: ...
+    def submit(self, *entries: Entry, data: Writes = ()) -> int: ...
+    def wait(self, number: int) -> None: ...
     def read(self, address: int, count: int) -> Sequence[int]: ...
-    def launch(self, kernel: KernelDescriptor) -> int: ...
 
 
 class Program:
-    """Kernels that are in the program memory together, and the buffers of their launches."""
+    """Kernels that are in the program memory together, and the buffers of their launches.
 
-    def __init__(self, machine: Machine, kernels: dict[str, CompiledKernel]):
+    `write` and `launch` only collect what they get. `show` and `finish` hand all of it over: first
+    the data, and then the launches in their order. `blocks` has the size of the workgroups of the
+    kernels that do not say it themselves.
+    """
+
+    def __init__(
+        self,
+        machine: Machine,
+        kernels: dict[str, CompiledKernel],
+        blocks: dict[str, tuple[int, int]] | None = None,
+    ):
         self.machine, self.kernels, self.next = machine, kernels, FIRST
-        self.words: list[int] = []
-        self.entry: dict[str, int] = {}
-        for name, kernel in kernels.items():
-            self.entry[name] = len(self.words)
-            self.words += kernel.program().words()
+        self.numbers = {name: number for number, name in enumerate(kernels)}
         self.consts: dict[tuple[int, ...], int] = {}
-        loaded = [self.describe(n, k.size or (8, 1), (1, 1), 0, 0) for n, k in kernels.items()]
-        machine.load(self.words, loaded)
+        self.data: Writes = []
+        self.entries: list[Entry] = []
+        self.images: list[int] = []  # what to wait for, for each image
+        words: list[int] = []
+        table = []
+        for name, kernel in kernels.items():
+            block = (blocks or {}).get(name) or kernel.size
+            if block is None:
+                raise ValueError(f"`{name}` needs a size of its workgroups")
+            kernel.check_size(block)
+            table.append(
+                KernelDescriptor(
+                    entry_pc=len(words),
+                    block_dim=block,
+                    vgpr_count=kernel.program().vgpr_count,
+                    lds_bytes=kernel.lds_bytes,
+                    const_size=4 * len(kernel.arguments),
+                )
+            )
+            words += kernel.program().words()
+        machine.load(words, table)
 
     def alloc(self, count: int) -> int:
         address = self.next
@@ -75,44 +103,58 @@ class Program:
     def write(self, address: int, array: np.ndarray) -> None:
         data = array.tobytes()
         data += bytes(-len(data) % 4)
-        self.machine.write(address, list(struct.unpack(f"<{len(data) // 4}I", data)))
-
-    def describe(
-        self, name: str, block: tuple[int, int], grid: tuple[int, int], const: int, size: int
-    ) -> KernelDescriptor:
-        kernel = self.kernels[name]
-        kernel.check_size(block)
-        return KernelDescriptor(
-            entry_pc=self.entry[name],
-            block_dim=block,
-            grid_dim=grid,
-            vgpr_count=kernel.program().vgpr_count,
-            lds_bytes=kernel.lds_bytes,
-            const_base=const,
-            const_size=size,
-        )
+        self.data.append((address, list(struct.unpack(f"<{len(data) // 4}I", data))))
 
     def launch(
-        self, name: str, args: Sequence[int], block: tuple[int, int], grid: tuple[int, int]
-    ) -> int:
-        """Launch a kernel. Equal arguments are sent only once."""
+        self, name: str, args: Sequence[int], grid: tuple[int, int], place: int | None = None
+    ) -> None:
+        """Equal arguments are sent only once, unless they have their own `place`."""
+        if len(args) != len(self.kernels[name].arguments):
+            raise ValueError(f"`{name}` has {len(self.kernels[name].arguments)} arguments")
         key = tuple(int(a) & 0xFFFFFFFF for a in args)
-        if key not in self.consts:
-            self.consts[key] = self.upload(np.array(key, np.uint32))
-        kernel = self.describe(name, block, grid, self.consts[key], 4 * len(key))
-        return self.machine.launch(kernel)
+        if place is not None:
+            self.write(place, np.array(key, np.uint32))
+        elif key in self.consts:
+            place = self.consts[key]
+        else:
+            place = self.consts[key] = self.upload(np.array(key, np.uint32))
+        self.entries.append(LaunchEntry(self.numbers[name], grid, place))
+
+    def submit(self) -> int:
+        number = self.machine.submit(*self.entries, data=self.data)
+        self.entries, self.data = [], []
+        return number
+
+    def finish(self) -> None:
+        """Wait for all launches, so that the host can read what they wrote."""
+        self.machine.wait(self.submit())
+
+    def begin(self) -> int:
+        """Start with an image. Returns which of the COPIES no older image reads any more."""
+        if len(self.images) >= COPIES:
+            self.machine.wait(self.images[-COPIES])
+        return len(self.images) % COPIES
+
+    def show(self, buffer: int) -> int:
+        """The end of an image. It is on the display soon after `wait` for the number."""
+        self.entries.append(ShowEntry(buffer))
+        self.images.append(self.submit())
+        return self.images[-1]
 
 
 def draw_mesh(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[int, int]]:
-    """Draws one image after the other. Gives the address of each, and the cycles it took."""
-    p = Program(machine, mesh.kernels())
+    """Draws one image after the other. Gives the address of each, and the number to wait for."""
+    blocks = {"transform": (32, 1), "setup": (32, 1), "tile": (mesh.TILE, 4)}
+    kernels = mesh.kernels() | {"clear": CompiledKernel(Source("clear.pcc", CLEAR), "clear")}
+    p = Program(machine, kernels, blocks)
     corners, triangles = mesh.scene()
     count, tiles = len(triangles), (WIDTH // mesh.TILE, HEIGHT // mesh.TILE)
     bins_count = tiles[0] * tiles[1]
     source, indices = p.upload(mesh.words(corners)), p.upload(triangles.astype(np.uint16))
     screen, values = p.alloc(2 * len(corners)), p.alloc(6 * len(corners))
     records, bins = p.alloc(32 * count), p.alloc(bins_count * mesh.CAPACITY // 2)
-    counts, places = p.alloc(bins_count), [p.alloc(18), p.alloc(18)]
+    groups = -(-bins_count // 32)
+    counts, places = p.alloc(32 * groups), [[p.alloc(18), p.alloc(18)] for _ in range(COPIES)]
     textures, keys = p.upload(mesh.textures()), p.alloc(WIDTH * HEIGHT)
     split = 2 * mesh.AROUND * mesh.ACROSS
     image = 0
@@ -121,32 +163,32 @@ def draw_mesh(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[int, i
         c, s = np.cos(2 * angle), np.sin(2 * angle)
         turn = mesh.turned(-35 + 18 * np.sin(angle), 20 * np.cos(angle))
         turn = turn @ [[c, 0, s], [0, 1, 0], [-s, 0, c]]
-        cycles = 0
-        p.write(counts, np.zeros(bins_count, np.uint32))
+        copy = p.begin()
+        p.launch("clear", [counts], (groups, 1))
         for place, (first, size, numbers) in zip(
-            places, mesh.objects(WIDTH, HEIGHT, turn), strict=True
+            places[copy], mesh.objects(WIDTH, HEIGHT, turn), strict=True
         ):
             p.write(place, mesh.words(numbers))
             args = [source, place, screen, values, first, size]
-            cycles += p.launch("transform", args, (32, 1), (-(-size // 32), 1))
+            p.launch("transform", args, (-(-size // 32), 1))
         args = [indices, screen, values, records, counts, bins, count, WIDTH, HEIGHT, mesh.CAPACITY]
-        cycles += p.launch("setup", args, (32, 1), (-(-count // 32), 1))
+        p.launch("setup", args, (-(-count // 32), 1))
         args = [records, counts, bins, textures, buffer, keys, WIDTH, mesh.CAPACITY, split]
-        cycles += p.launch("tile", args, (mesh.TILE, 4), tiles)
-        yield buffer, cycles
+        p.launch("tile", args, tiles)
+        yield buffer, p.show(buffer)
         image += 1
 
 
 def draw_particles(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[int, int]]:
     """The same for the particles. The centers move, or all would come to rest."""
-    p = Program(machine, particles.kernels())
+    p = Program(machine, particles.kernels(), {"move": (32, 1), "splat": (32, 1), "show": (8, 8)})
     count, rng = 1024, np.random.default_rng(5)
     place = rng.uniform((2, 2), (WIDTH - 2, HEIGHT - 2), (count, 2))
     position = p.upload(mesh.words(place))
     speed = p.upload(np.round(rng.normal(0, 0.6, (count, 2)) * 2**Q24).astype(np.int32))
     inverse_mass = p.upload((1 / np.exp2(rng.uniform(-1, 3, count))).astype(np.float16))
     middle = particles.CENTERS[:, :2] * (WIDTH / particles.WIDTH)
-    centers, center = len(middle), p.alloc(2 * len(middle))
+    centers, copies = len(middle), [p.alloc(2 * len(middle)) for _ in range(COPIES)]
     strength = p.upload((particles.CENTERS[:, 2] * 12).astype(np.float16))
     light = p.upload(np.zeros(2 * WIDTH * HEIGHT, np.uint32))
     walls = [WIDTH - 1 << Q16, HEIGHT - 1 << Q16]
@@ -155,14 +197,15 @@ def draw_particles(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[i
     while True:
         buffer = buffers[image % 3]
         angle = image / 60 * np.array([1.1, -0.8, 0.6, 1.3])
+        center = copies[p.begin()]
         p.write(center, mesh.words(middle + 28 * np.stack([np.cos(angle), np.sin(angle)], -1)))
         state = [position, speed, inverse_mass, center, strength, centers, 1, *walls]
-        cycles = p.launch("move", state, (32, 1), (count // 32, 1))
+        p.launch("move", state, (count // 32, 1))
         args = [position, speed, light, WIDTH]
-        cycles += p.launch("splat", args, (32, 1), (count // 32, 1))
+        p.launch("splat", args, (count // 32, 1))
         args = [light, buffer, center, strength, centers, WIDTH]
-        cycles += p.launch("show", args, (8, 8), (WIDTH // 8, HEIGHT // 8))
-        yield buffer, cycles
+        p.launch("show", args, (WIDTH // 8, HEIGHT // 8))
+        yield buffer, p.show(buffer)
         image += 1
 
 
@@ -198,7 +241,7 @@ def draw_spectral(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[in
     All of them end before the prism moves, so each image is right on average for its own scene.
     What the display shows is their mean, in which older ones count less.
     """
-    p = Program(machine, spectral.kernels())
+    p = Program(machine, spectral.kernels(), {"trace": (32, 1), "show": (8, 8)})
     threads, paths, bounces, fade = 512, 1, 8, 10
     colors, waiting = p.upload(spectral.spectrum()), p.alloc(1)
     rays = p.upload(np.zeros((threads, 4), np.int32))
@@ -206,31 +249,29 @@ def draw_spectral(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[in
     film = p.upload(np.zeros(3 * WIDTH * HEIGHT, np.uint32))
     first = room()
     count, lamp = len(first.shapes), p.upload(spectral.words(first.lamp))
-    shapes, kinds = p.alloc(8 * count), p.upload(first.kinds())
-    # These change with each image. Program.launch would keep a copy of all of them.
-    trace_args, show_args = p.alloc(15), p.alloc(10)
+    kinds = p.upload(first.kinds())
+    # These change with each image: the shapes, and arguments of which Program would keep all.
+    copies = [(p.alloc(8 * count), p.alloc(15), p.alloc(10)) for _ in range(COPIES)]
     unit = fixed.constant(4 / WIDTH, Q24)
     image, total = 0, 0.0
     while True:
-        buffer, cycles = buffers[image % 3], 0
+        buffer = buffers[image % 3]
+        shapes, trace_args, show_args = copies[p.begin()]
         p.write(shapes, room(*wander(image)).numbers())
         args = [shapes, kinds, lamp, colors, rays, state, film, waiting, count, WIDTH]
         args += [WIDTH // 4 << Q16, threads, spectral.SEED, paths * (image + 1), bounces]
-        p.write(trace_args, np.array(args, np.uint32))
         while True:
-            p.write(waiting, np.zeros(1, np.uint32))
-            trace = p.describe("trace", (32, 1), (threads // 32, 1), trace_args, 4 * len(args))
-            cycles += machine.launch(trace)
+            p.write(waiting, np.zeros(1, np.uint32))  # no older image reads it
+            p.launch("trace", args, (threads // 32, 1), trace_args)
+            p.finish()
             if not machine.read(waiting, 1)[0]:
                 break
         total += threads * paths
         args = [film, buffer, shapes, kinds, count, WIDTH, unit]
         args += [spectral.exposure(total, 14), fade, image]
-        p.write(show_args, np.array(args, np.uint32))
-        show = p.describe("show", (8, 8), (WIDTH // 8, HEIGHT // 8), show_args, 4 * len(args))
-        cycles += machine.launch(show)
+        p.launch("show", args, (WIDTH // 8, HEIGHT // 8), show_args)
         total *= 1 - fade / 256
-        yield buffer, cycles
+        yield buffer, p.show(buffer)
         image += 1
 
 
@@ -238,23 +279,28 @@ PROGRAMS = {"mesh": draw_mesh, "particles": draw_particles, "spectral": draw_spe
 
 
 class Simulated:
+    worked = 0
+
     def __init__(self) -> None:
         self.memory = Memory(size=FIRST + BYTES)
         self.memory.alloc(FIRST + BYTES - self.memory.alloc(4))
-        self.words: list[int] = []
+        self.processor: CommandProcessor | None = None
 
     def load(self, words: Sequence[int], kernels: Sequence[KernelDescriptor]) -> None:
-        self.words = list(words)
+        self.processor = CommandProcessor(list(words), kernels, self.memory, target=TARGET)
 
-    def write(self, address: int, words: list[int]) -> None:
-        self.memory.write(address, struct.pack(f"<{len(words)}I", *words))
+    def submit(self, *entries: Entry, data: Writes = ()) -> int:
+        for address, words in data:
+            self.memory.write(address, struct.pack(f"<{len(words)}I", *words))
+        number = self.processor.submit(*entries)
+        self.processor.run()
+        return number
+
+    def wait(self, number: int) -> None:
+        """All is done at once."""
 
     def read(self, address: int, count: int) -> Sequence[int]:
         return struct.unpack(f"<{count}I", self.memory.read(address, 4 * count))
-
-    def launch(self, kernel: KernelDescriptor) -> int:
-        Core(self.words, kernel, self.memory, target=TARGET).run()
-        return 0
 
     def image(self, buffer: int) -> list[int]:
         return list(self.read(buffer, WIDTH * HEIGHT))
@@ -262,62 +308,29 @@ class Simulated:
 
 class OnBoard:
     def __init__(self, port: str):
-        from programs.shaders.gallery import SHADERS
         from shader.board import Board  # needs pyserial
 
         self.board = Board(port)
         if (self.board.width, self.board.height) != (WIDTH, HEIGHT):
             raise ValueError(f"the display must have {WIDTH} x {HEIGHT} pixels")
         self.board.port.set_low_latency_mode(True)
-        # The display stays dark until an image has been drawn.
-        self.board.load(SHADERS["gradient"])
-        self.board.launch(Control.IMAGE)
-        self.refreshes = 0
+        self.load, self.submit = self.board.load_kernels, self.board.submit
+        self.wait, self.read = self.board.wait, self.board.read
 
-    def load(self, words: Sequence[int], kernels: Sequence[KernelDescriptor]) -> None:
-        for kernel in kernels:
-            writes = load_kernel(words, kernel)  # checks the limits of the target
-        for address, data in writes:
-            self.board.write(address, data)
-
-    def write(self, address: int, words: list[int]) -> None:
-        self.board.write(address, words)
-
-    def read(self, address: int, count: int) -> Sequence[int]:
-        return self.board.read(address, count)
-
-    def state(self) -> list[int]:
-        """All registers up to REFRESHES at once, because each command takes a while."""
-        return self.board.read(Register.CONTROL.address, Register.REFRESHES + 1)
-
-    def launch(self, kernel: KernelDescriptor) -> int:
-        for address, data in describe(kernel):
-            self.board.write(address, data)
-        self.board.set(Register.CONTROL, Control.LAUNCH)
-        end = time.monotonic() + 10
-        while (state := self.state())[0] & Control.LAUNCH or state[1] & Status.BUSY:
-            if state[1] & Status.FAULT or time.monotonic() > end:
-                self.board.check()
-                raise RuntimeError("the kernel is not done after 10 s")
-        self.board.check() if state[1] & Status.FAULT else None
-        return state[Register.CYCLES]
-
-    def show(self, buffer: int) -> None:
-        """Give an image to the display, after it has taken the one before."""
-        while (now := self.state()[Register.REFRESHES]) == self.refreshes:
-            pass
-        self.refreshes = now
-        self.board.write(Register.BUFFER_0.address, [buffer] * 3)
+    @property
+    def worked(self) -> int:
+        return self.board.worked
 
     def image(self, buffer: int) -> list[int]:
         return self.board.read(buffer, WIDTH * HEIGHT)
 
 
 def check(name: str, machine: OnBoard, buffers: Sequence[int], images: int) -> bool:
-    simulated, good = Simulated(), True
+    simulated, good, before = Simulated(), True, 0
     pairs = zip(PROGRAMS[name](machine, buffers), PROGRAMS[name](simulated, buffers), strict=True)
-    for number, ((buffer, cycles), _) in zip(range(images), pairs, strict=False):
-        machine.show(buffer)
+    for number, ((buffer, ticket), _) in zip(range(images), pairs, strict=False):
+        machine.wait(ticket)
+        cycles, before = machine.worked - before, machine.worked
         found, wanted = machine.image(buffer), simulated.image(buffer)
         wrong = sum(a != b for a, b in zip(found, wanted, strict=True))
         verdict = "equal to the simulator" if not wrong else f"{wrong} PIXELS ARE WRONG"
@@ -327,18 +340,19 @@ def check(name: str, machine: OnBoard, buffers: Sequence[int], images: int) -> b
 
 
 def play(name: str, machine: OnBoard, buffers: Sequence[int], seconds: float) -> None:
-    drawing, cycles = PROGRAMS[name](machine, buffers), []
-    machine.show(next(drawing)[0])
-    start = time.monotonic()
+    drawing, images = PROGRAMS[name](machine, buffers), 0
+    machine.wait(next(drawing)[1])
+    start, before = time.monotonic(), machine.worked
     while time.monotonic() < start + seconds:
-        buffer, spent = next(drawing)
-        machine.show(buffer)
-        cycles.append(spent)
-    rate = len(cycles) / (time.monotonic() - start)
-    alone = machine.board.clock * len(cycles) / sum(cycles)
-    late = machine.state()[1] & Status.LATE
+        ticket = next(drawing)[1]
+        images += 1
+    machine.wait(ticket)
+    rate = images / (time.monotonic() - start)
+    cycles = (machine.worked - before) / images
+    alone = machine.board.clock / cycles
+    late = machine.board.get(Register.STATUS) & Status.LATE
     print(
-        f"{name}: {rate:.1f} images/s, {min(cycles):,} to {max(cycles):,} cycles, enough for "
+        f"{name}: {rate:.1f} images/s, {cycles:,.0f} cycles for each in the mean, enough for "
         f"{alone:.1f} images/s, {'LINES WERE LATE' if late else 'no line was late'}",
         flush=True,
     )

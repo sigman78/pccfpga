@@ -28,6 +28,7 @@ WIDTH, HEIGHT = display.WIDTH, display.HEIGHT
 IMAGES = {"mesh": 10, "particles": 12}  # which image of the demo
 SHADERS = {"ball": 5.0, "julia": 14.0, "storm": 25.0}  # at which second
 NAMES = (*IMAGES, *SHADERS, "spectral")
+BLOCKS = {"trace": (32, 1), "show": (8, 8)}
 RUNS, PATHS, THREADS, BOUNCES, GAIN = 20, 3, 512, 8, 14  # of `spectral`. PATHS for each thread
 
 
@@ -48,7 +49,7 @@ def shader(name: str) -> list[int]:
 def light(seed: int) -> np.ndarray:
     """The film after some paths of light, with 3 words for each pixel."""
     machine, scene = display.Simulated(), display.room()
-    p = display.Program(machine, spectral.kernels())
+    p = display.Program(machine, spectral.kernels(), BLOCKS)
     colors, waiting = p.upload(spectral.spectrum()), p.alloc(1)
     rays = p.upload(np.zeros((THREADS, 4), np.int32))
     state = p.upload(np.tile(np.array([0, spectral.NONE, 0, 0], np.uint32), (THREADS, 1)))
@@ -58,7 +59,8 @@ def light(seed: int) -> np.ndarray:
     args += [len(scene.shapes), WIDTH, WIDTH // 4 << Q16, THREADS, seed, PATHS, BOUNCES]
     while True:
         p.write(waiting, np.zeros(1, np.uint32))
-        p.launch("trace", args, (32, 1), (THREADS // 32, 1))
+        p.launch("trace", args, (THREADS // 32, 1))
+        p.finish()
         if not machine.read(waiting, 1)[0]:
             return np.array(machine.read(film, 3 * WIDTH * HEIGHT), np.uint32)
 
@@ -66,11 +68,13 @@ def light(seed: int) -> np.ndarray:
 def show(light: np.ndarray) -> list[int]:
     """The image of a film."""
     machine, scene = display.Simulated(), display.room()
-    p, buffer = display.Program(machine, spectral.kernels()), Layout(WIDTH, HEIGHT).buffers[0]
+    p = display.Program(machine, spectral.kernels(), BLOCKS)
+    buffer = Layout(WIDTH, HEIGHT).buffers[0]
     exposure = spectral.exposure(RUNS * PATHS * THREADS, GAIN)
     args = [p.upload(light), buffer, p.upload(scene.numbers()), p.upload(scene.kinds())]
     args += [len(scene.shapes), WIDTH, fixed.constant(4 / WIDTH, Q24), exposure, 0, 0]
-    p.launch("show", args, (8, 8), (WIDTH // 8, HEIGHT // 8))
+    p.launch("show", args, (WIDTH // 8, HEIGHT // 8))
+    p.finish()
     return machine.image(buffer)
 
 

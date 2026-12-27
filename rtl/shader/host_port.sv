@@ -2,8 +2,9 @@
 //
 // A command is `W` or `R`, an address of 4 bytes and a number of words of 2 bytes, all with the lowest
 // byte first. `W` goes on with the words, and is answered with `K`. `R` is answered with the words.
-// The highest 4 bits of the address say where: 0 memory, 14 program, 15 registers. After a pause of
-// 2**TIMEOUT cycles inside a command, the next byte starts a new one.
+// The highest 4 bits of the address say where: 0 memory, 13 kernels and entries of the command processor
+// (write only), 14 program, 15 registers. After a pause of 2**TIMEOUT cycles inside a command, the next byte
+// starts a new one.
 
 module host_port #(
     parameter int unsigned CLK_HZ = 80_000_000,
@@ -18,18 +19,20 @@ module host_port #(
     input logic mem_ready,
     output logic mem_write,
     output logic [22:0] mem_word,
-    output logic [31:0] data,  // for all three places
+    output logic [31:0] data,  // for all four places
     input logic mem_resp_valid,
     input logic [31:0] mem_resp_data,
     output logic imem_we,
     output logic [11:0] imem_addr,
     output logic [63:0] imem_data,
+    output logic table_we,
+    output logic [8:0] table_addr,
     output logic reg_we,
     output logic [5:0] reg_index,
     input logic [31:0] reg_data  // of `reg_index`, one cycle later
 );
   localparam logic [7:0] WRITE = "W", READ = "R", DONE = "K";
-  localparam logic [3:0] MEMORY = 4'h0, PROGRAM = 4'hE, REGISTERS = 4'hF;
+  localparam logic [3:0] MEMORY = 4'h0, TABLE = 4'hD, PROGRAM = 4'hE, REGISTERS = 4'hF;
 
   typedef enum logic [2:0] {
     COMMAND,
@@ -76,6 +79,8 @@ module host_port #(
   assign imem_we = state == STORE && address[31:28] == PROGRAM && address[2];
   assign imem_addr = address[14:3];
   assign imem_data = {data, low_word};
+  assign table_we = state == STORE && address[31:28] == TABLE;
+  assign table_addr = address[10:2];
   assign reg_we = state == STORE && address[31:28] == REGISTERS;
   assign reg_index = address[7:2];
   assign tx_valid = state == SEND || state == ANSWER;

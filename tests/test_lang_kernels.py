@@ -809,7 +809,7 @@ def test_a_launch_must_have_the_size_that_the_kernel_says(launch):
         elif launch == "tree":
             interpret_kernel(k, [0], Memory(), (8, 4))
         else:
-            Program(Simulated(), {"test": k}).launch("test", [0], (8, 4), (1, 1))
+            Program(Simulated(), {"test": k}, {"test": (8, 4)})
 
 
 @pytest.mark.parametrize(
