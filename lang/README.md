@@ -213,6 +213,8 @@ kernel(8, 1) void next(global u32 found[1], global Pass pass) {
 - **Each warp launches once** if at least one of its threads gets there. `if (thread == 0) launch ...` launches once for
   a workgroup, and `if (column == 0 && row == 0) launch ...` once for the grid. The grid and the record must be the same for all
   threads of a warp, or it is an error.
+- **The launches of a warp keep the order of the program**: `if` before `else`, and one round of a loop after the other. Those of
+  different warps may mix in any order (ARCH-054).
 - **32 launches may wait.** One more is a fault, so launch one large grid and not many small ones.
 - **`launch` is an ordinary name** everywhere else.
 

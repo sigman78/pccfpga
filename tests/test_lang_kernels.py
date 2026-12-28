@@ -14,7 +14,7 @@ from lang.listing import kernel_listing
 from lang.source import CompileError, Source
 from programs.display import Program, Simulated
 from programs.kernels import histogram, matmul, raster, sobel
-from sim.core import LaunchEntry, run
+from sim.core import run
 from sim.memory import Memory
 from sim.sanitizers import MemoryFault
 from tests.test_lang import RandomFlow, RandomVectors
@@ -40,9 +40,14 @@ def error(body: str, parameters: str = "global u32 out[]", before: str = "", siz
 INDEX = "i32 i = (workgroup_y * 2 + workgroup_x) * 16 + thread;"  # the number of the thread
 
 
-def entry_word(entry: LaunchEntry) -> int:
-    """The sum that `LAUNCH` takes (ISA-077)."""
-    return entry.kernel | entry.grid_dim[0] << 8 | entry.grid_dim[1] << 20
+def launches_of(records: list[dict]) -> list[tuple[int, int]]:
+    """What a trace has of each `LAUNCH`: its sum (ISA-077) and `const_base`. Those of a warp stay
+    in their order, and the warps are in that of `interpret_kernel` (ARCH-054)."""
+    found = [r for r in records if "launch" in r]
+    found.sort(key=lambda r: (*reversed(r["workgroup"]), r["warp_id"]))
+    entries = [r["launch"] for r in found]
+    sums = [e["kernel"] | e["grid_dim"][0] << 8 | e["grid_dim"][1] << 20 for e in entries]
+    return list(zip(sums, (e["const_base"] for e in entries), strict=True))
 
 
 def output(
@@ -61,14 +66,15 @@ def output(
 
     host = Host(check_arrays=True)
     addresses = buffers(host.memory)
-    entries: list[LaunchEntry] = []
-    with mock.patch("host.launch.run", partial(run, launch=entries.append)):
+    records: list[dict] = []
+    options = {"launch": lambda entry: None, "trace": records.append}
+    with mock.patch("host.launch.run", partial(run, **options)):
         host.launch(k, addresses, BLOCK, GRID, lds=k.lds_bytes)
-    launched = sorted((entry_word(e), e.const_base) for e in entries)
+    launched = launches_of(records)
     for fast in (False, True):
         memory = Memory()
         assert buffers(memory) == addresses
-        assert sorted(interpret_kernel(k, addresses, memory, BLOCK, GRID, fast)) == launched
+        assert interpret_kernel(k, addresses, memory, BLOCK, GRID, fast) == launched
         for address, size in zip(addresses, [4 * THREADS, *(a.nbytes for a in data)], strict=True):
             assert memory.peek(address, size) == host.memory.peek(address, size)
     return host.download(addresses[0], THREADS).tolist()

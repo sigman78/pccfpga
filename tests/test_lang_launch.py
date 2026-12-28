@@ -128,6 +128,32 @@ def test_the_interpreter_launches_the_same():
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        "if (thread_x == 7) A; B;",
+        "if (thread_x < 4) A; else B;",
+        "if (thread_x >= 4) A; else B;",
+        "if (thread_x > 1) { if (thread_x < 5) A; else B; C; } else D; A;",
+        "for (k in 0..<thread_x) launch leaf[k + 1, 2](passes[0]); A;",
+        "for (k in 0..<3) { if (thread_x == 7 - k) launch leaf[k + 1, 2](passes[0]); B; }",
+        "for (k in 0..<30) { if (thread_x == (k & 7)) A; if (thread_x == 7 - (k & 7)) B; }",
+        "for (k in 0..<4) { if (thread_x < k + 4) continue; A; } B;",
+        "for (k in 0..<9) { if (thread_x == k) break; A; } B;",
+        "for (j in 0..<3) { for (k in 0..<thread_x - j) A; if (thread_x < 3) B; }",
+        "if (thread_x < 5) { A; return; } B;",
+        "if (thread_x > 5) { A; return; } B;",
+        "if (thread_x == 7) A; barrier(); B;",
+    ],
+)
+def test_the_launches_of_a_warp_keep_their_order(body):
+    """ARCH-054, and `output` compares them in this order, also those that other threads reach."""
+    for n, name in enumerate("ABCD", 1):
+        body = re.sub(rf"\b{name};", f"launch leaf[{n}, 1](passes[0]);", body)
+    data = np.zeros(8, np.uint32)
+    output(f"out[i] = 1; {body}", data, parameters=", global Pass passes[]", before=LEAF)
+
+
+@pytest.mark.parametrize(
     "body, message",
     [
         ("launch leaf[thread, 1](passes[0]);", "the width of a grid must be the same for all"),

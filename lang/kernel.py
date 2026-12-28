@@ -252,8 +252,8 @@ def interpret_kernel(
 ) -> list[tuple[int, int]]:
     """Run the tree alone, one thread after the other up to each barrier.
 
-    Returns what each `LAUNCH` would hand over: its sum and the address of the arguments. Those of
-    different warps are in no special order.
+    Returns what each `LAUNCH` would hand over: its sum and the address of the arguments, one
+    workgroup after the other, in it one warp after the other, and those of a warp in their order.
     """
     kernel.check_size(block)
     tree, shared_bytes = kernel.tree(fast)
@@ -278,5 +278,5 @@ def interpret_kernel(
                 threads.append(interpret(tree, _Thread(words, specials, memory, lds, launched)))
             while threads:
                 threads = [t for t in threads if next(t, "end") is None]
-            entries += launched.values()
+            entries += [launched[key] for key in sorted(launched)]
     return entries

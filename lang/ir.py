@@ -432,7 +432,8 @@ class Machine:
         raise NotImplementedError
 
     def launch(self, place: tuple, what: int, address: int) -> None:
-        """`place` is the same for all threads of a warp that launch together."""
+        """`place` is the same for all threads of a warp that launch together, and larger for what
+        the warp launches later."""
         raise NotImplementedError
 
     def add(self, space: str, address: int, value: int) -> int:
@@ -445,7 +446,9 @@ class Machine:
 def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Iterator[None]:
     """Run a program for one thread, without warps, lanes or registers. Stops at each barrier."""
     found: dict[int, int] = {}
-    rounds: list[int] = []  # of the loops around this place
+    # Where the program is: the item, then the branch of an `if` (0 or 1) or the round of a loop,
+    # then the item in there, and so on. So of two places, the smaller one comes first.
+    path: list[int] = []
 
     def read(v: Value) -> int:
         if v.op == "CONST":
@@ -460,7 +463,7 @@ def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Itera
             word = machine.words[v.imm]
             found[id(v)] = word & 0xFFFF if v.type == "f16" else word
         elif v.op == "LAUNCH":
-            machine.launch((id(v), *rounds), args[0] + args[1] + v.imm & WORD, args[2])
+            machine.launch(tuple(path), args[0] + args[1] + v.imm & WORD, args[2])
         elif v.op in MEMORY:
             address = args[0] + args[1] + v.imm & WORD
             format, space = v.mods
@@ -476,7 +479,9 @@ def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Itera
     def run(block: Block) -> Iterator[None]:
         """Returns the scope that is being left, if any."""
         nonlocal steps
-        for item in block.items:
+        depth = len(path)
+        for number, item in enumerate(block.items):
+            path[depth:] = [number]
             steps -= 1
             if steps < 0:
                 raise RuntimeError("the program does not end")
@@ -492,16 +497,17 @@ def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Itera
                         found[id(phi)] = value
                 case If():
                     taken = (read(item.cond) != 0) != item.inverted
+                    path.append(0 if taken else 1)
                     left = yield from run(item.then if taken else item.other)
                 case Scope():
                     left = yield from run(item.body)
                     left = None if left is item else left
                 case Loop():
-                    rounds.append(0)
+                    round_ = 0
                     while left is None:
+                        path[depth + 1 :] = [round_]
                         left = yield from run(item.body)
-                        rounds[-1] += 1
-                    rounds.pop()
+                        round_ += 1
                 case Leave():
                     left = item.scope
             if left is not None:
