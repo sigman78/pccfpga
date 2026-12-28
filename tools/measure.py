@@ -62,8 +62,13 @@ BY_HAND = {name: name + HAND for name in ALL if name + HAND in NAMES}
 # docs/targets/ecp5/ say about them only changes with the hardware.
 STUDIED = [BY_HAND.get(name, name) for name in ALL]
 # All that can run here. A scene cannot, because it draws in its own way, and neither can kernels
-# that launch each other, because each launch runs alone here
-KNOWN = [name for name, entry in NAMES.items() if entry.kind != "scene" and name not in LAUNCHING]
+# that launch each other, because each launch runs alone here. `programs.launch` cannot run those
+# in motion.
+KNOWN = [
+    name
+    for name, entry in NAMES.items()
+    if entry.kind not in ("scene", "motion") and name not in LAUNCHING
+]
 # The kind of an idle cycle by the cause that the cost model gives (tools/trace/cost.py)
 KIND_OF = {
     **dict.fromkeys(("multiply", "f16", "sfu"), "wait_math"),

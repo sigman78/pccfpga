@@ -464,7 +464,8 @@ def in_parallel(work: Callable, calls: list[tuple]) -> list:
 
 
 KERNELS = [*kernels.KERNELS, *kernels.IMAGES]
-KNOWN = [name for name, entry in NAMES.items() if entry.module]
+# Not those in motion: `programs.launch` cannot run them.
+KNOWN = [name for name, entry in NAMES.items() if entry.module and entry.kind != "motion"]
 SECTIONS = ("features", "constants", "chains", "scalar", "profiles")
 
 
