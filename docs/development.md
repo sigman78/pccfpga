@@ -105,7 +105,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | Command | What it does |
 | :--- | :--- |
 | `just run` | List all programs. A plain name is the version in the kernel language, and `NAME.hand` the one by hand (DEC-124). See `programs/README.md` |
-| `just run NAME ...` | Look at shaders, scenes and examples, and at `mesh`, `particles`, `spectral` and `slug` in motion: images from the simulator, or on the display with `--board PORT`. A group runs all of it: `examples`, `shaders`, `scenes` or `motion` |
+| `just run NAME ...` | Look at shaders, scenes and examples, and at `mesh`, `particles`, `spectral`, `slug` and `film` in motion: images from the simulator, or on the display with `--board PORT`. A group runs all of it: `examples`, `shaders`, `scenes` or `motion` |
 | `just stress [NAME ...]` | Run the stress kernels and compare them with their references. `--mix`, `--trace` and `--report` say more, and `--board PORT` runs them on the board |
 | `just run FILE.pcc` | Draw a shader or scene that is in another file |
 | `just compile NAME` or `FILE.pcc` | Show the instructions of such a shader, or of kernels in this language, next to their source lines |

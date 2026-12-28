@@ -17,7 +17,7 @@ just run ball --time 3.3                draw a shader or scene as it is after 3.
 just run ball ball.hand                 both versions, that in the kernel language and that by hand
 just run my/own.pcc                     one in any other file
 just run mandelbrot --report            an example is also compared with its reference
-just run mesh                           mesh, particles, spectral or slug as on the display, in full size
+just run mesh                           mesh, particles, spectral, slug or film as on the display, in full size
 just run cornell --images 20            its first 20 images, because it keeps light in memory
 just run shaders                        a whole group: examples, shaders, scenes or motion
 just run ball --board /dev/ttyUSB0      on the board. A shader stays on the display
@@ -85,6 +85,7 @@ names, because the compiler does not change them.
 | `dive` | Scene | | yes | A dive into the Mandelbrot set that never ends. Its kernels launch each other |
 | `island` | Scene | | yes | A flight around an island with a castle, by day and by night |
 | `lanterns` | Scene | | yes | A dark hall with 64 moving lamps, whose light is found tile by tile (forward+) |
+| `film` | Motion | | yes | A film in shades of gray, unpacked by kernels that launch each other |
 | `slug` | Motion | | yes | Letters that move, sharp at any size |
 
 A *study* is a kernel that is not in the baseline of the counters. `just measure NAME` still runs it (not `search`, see below), and all others but the
@@ -121,3 +122,29 @@ just run slug --images 20                           with the simulator, one imag
   of a row meet a curve at the same place, and one thread finds it for all 8 of them. For curves of 32 pixels and more, it takes one step
   of Newton's method in fixed-point, because `f16` is too coarse there.
 - **It does not use `LAUNCH`.** The host launches both kernels for each image (ISS-074).
+
+## `film`: a video from packed tiles
+A video in shades of gray, 320 × 240, packed so that the kernels can unpack every tile on its own. The host sends the words of
+each image when its time has come. So a film can be longer than the memory. Without a file, a made-up film of 3 seconds is played.
+
+```text
+python -m tools.pack_film VIDEO.mp4                              pack a video, as build/films/VIDEO.tiles
+python -m tools.play_film FILE.tiles --sound VIDEO.mp4           look at the result on the PC
+just run film --film FILE.tiles --board /dev/ttyUSB0             play it on the board
+just run film --film FILE.tiles --images 3                       with the simulator, one image for each half second
+```
+
+| Part | What it does |
+| :--- | :--- |
+| [`motion/tiles.py`](motion/tiles.py) | The format, and how to pack and unpack an image on the PC. What the kernels do must be equal to its `decode` |
+| [`motion/film.pcc`](motion/film.pcc), `begin` | Reads how many tiles there are of each kind, and launches the next five |
+| `fill`, `smooth`, `blocks`, `entry`, `shaded` | Unpack the tiles of one kind each, with a warp for a tile |
+| `show` | Turns the shades of gray into the image for the display |
+| [`tools/pack_film.py`](../tools/pack_film.py) | Learns a dictionary of 8,192 tiles from the video, and packs it |
+
+- **Only tiles that change are packed.** The gray image stays in memory, so all others cost nothing. Every second there is an image with
+  all tiles, where a film can start.
+- **No tile depends on another one of its image,** so there are no Huffman codes. Each kind has a list of places, and the tile number
+  `n` is found with a few reads.
+- **Speed,** in simulation of the RTL with two cores at 80 MHz: 0.28 to 0.37 million cycles for five images of a real film, one of them the largest.
+  30 images/s allow 2.67 million. `show` takes 0.26 million of them, because it writes every pixel.

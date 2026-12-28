@@ -1,4 +1,4 @@
-"""Show `mesh`, `particles`, `spectral` and `slug` on the display of the board, in motion.
+"""Show `mesh`, `particles`, `spectral`, `slug` and `film` on the display of the board, in motion.
 
 `just run NAME` starts it, at full size. The kernels are those of programs/kernels/ and
 programs/motion/. Without a board, the simulator draws some images. All kernels of a program are
@@ -9,7 +9,8 @@ nothing is shown half done.
 
 import struct
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
@@ -22,8 +23,9 @@ from lang.kernel import CompiledKernel
 from lang.source import Source
 from programs.kernels import mesh, particles, spectral
 from programs.kernels.spectral import Scene
+from programs.motion import film, slug
 from programs.motion import show as slug_show
-from programs.motion import slug
+from programs.motion.tiles import Film
 from shader.unit import TARGET, Layout, Register, Status, Writes
 from sim.command import CommandProcessor, Entry, ShowEntry
 from sim.core import KernelDescriptor, LaunchEntry
@@ -302,11 +304,48 @@ def draw_slug(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[int, i
         image += 1
 
 
-PROGRAMS = {
+def draw_film(
+    machine: Machine, buffers: Sequence[int], played: Film | None = None
+) -> Iterator[tuple[int, int]]:
+    """The same for a film. The host sends the words of each image when its time has come, so the
+    film need not fit into the memory. If images are late, all of them are unpacked and the last one
+    is shown."""
+    p, played = Program(machine, film.kernels()), played or film.made_up()
+    gray, jobs = p.alloc(film.GRAY), p.alloc(film.JOBS)
+    book = p.upload(film.book_words(played.book))
+    room, most = 1 << 16, 16  # words for each copy, and images that wait to be unpacked
+    copies = [p.alloc(room) for _ in range(COPIES)]
+    count, last, image = len(played.images), -1, 0
+    while True:
+        buffer, now = buffers[image % 3], machine.seconds(image)
+        number = int(now * played.rate + 1e-6) % count
+        if number == last:  # The display is faster than the film.
+            time.sleep(0.001)
+            if machine.seconds(image) == now:
+                raise ValueError("a film needs more images in a second")
+            continue
+        at = first = copies[p.begin()]
+        for each in played.steps(last, number):
+            words = played.images[each]
+            if at + 4 * (len(words) + 32) > first + 4 * room or len(p.entries) == most:
+                p.finish()  # so that all of the copy is free again, and the queue too
+                at = first
+            p.write(at + 64, words)
+            p.launch("begin", [at + 64, gray, book, jobs], (1, 1), at)
+            at += 64 + (4 * len(words) + 63) // 64 * 64
+        p.launch("show", [gray, buffer], (WIDTH // 8, HEIGHT // 8))
+        last = number
+        yield buffer, p.show(buffer)
+        image += 1
+
+
+Drawing = Callable[[Machine, Sequence[int]], Iterator[tuple[int, int]]]
+PROGRAMS: dict[str, Drawing] = {
     "mesh": draw_mesh,
     "particles": draw_particles,
     "spectral": draw_spectral,
     "slug": draw_slug,
+    "film": draw_film,
 }
 
 
@@ -366,9 +405,9 @@ class OnBoard:
         return self.board.read(buffer, WIDTH * HEIGHT)
 
 
-def check(name: str, machine: OnBoard, buffers: Sequence[int], images: int) -> bool:
+def check(name: str, draw: Drawing, machine: OnBoard, buffers: Sequence[int], images: int) -> bool:
     simulated, good, before = Simulated(), True, 0
-    pairs = zip(PROGRAMS[name](machine, buffers), PROGRAMS[name](simulated, buffers), strict=True)
+    pairs = zip(draw(machine, buffers), draw(simulated, buffers), strict=True)
     for number, ((buffer, ticket), _) in zip(range(images), pairs, strict=False):
         machine.wait(ticket)
         cycles, before = machine.worked - before, machine.worked
@@ -380,9 +419,11 @@ def check(name: str, machine: OnBoard, buffers: Sequence[int], images: int) -> b
     return good
 
 
-def play(name: str, machine: OnBoard, buffers: Sequence[int], seconds: float) -> None:
+def play(
+    name: str, draw: Drawing, machine: OnBoard, buffers: Sequence[int], seconds: float
+) -> None:
     machine.start = time.monotonic()
-    drawing, images = PROGRAMS[name](machine, buffers), 0
+    drawing, images = draw(machine, buffers), 0
     machine.wait(next(drawing)[1])
     start, before = time.monotonic(), machine.worked
     while time.monotonic() < start + seconds:
@@ -401,19 +442,29 @@ def play(name: str, machine: OnBoard, buffers: Sequence[int], seconds: float) ->
 
 
 def run(
-    names: Sequence[str], port: str | None, compare: bool, seconds: float, images: int, folder: Path
+    names: Sequence[str],
+    port: str | None,
+    compare: bool,
+    seconds: float,
+    images: int,
+    folder: Path,
+    packed: Path | None = None,
 ) -> bool:
-    """On the board for some seconds each, or else some images with the simulator."""
+    """On the board for some seconds each, or else some images with the simulator. `packed` is the
+    film for `film`."""
+    programs = dict(PROGRAMS)
+    if packed:
+        programs["film"] = partial(draw_film, played=Film.load(packed))
     buffers, good = Layout(WIDTH, HEIGHT).buffers, True
     machine = OnBoard(port) if port else None
     for name in names:
         if machine and compare:
-            good &= check(name, machine, buffers, images)
+            good &= check(name, programs[name], machine, buffers, images)
         elif machine:
-            play(name, machine, buffers, seconds)
+            play(name, programs[name], machine, buffers, seconds)
         else:
             simulated = Simulated()
-            drawing = PROGRAMS[name](simulated, buffers)
+            drawing = programs[name](simulated, buffers)
             for number, (buffer, _) in zip(range(images), drawing, strict=False):
                 path = folder / f"{name}-{number}.png"
                 write_png(path, WIDTH, HEIGHT, simulated.image(buffer), scale=2)

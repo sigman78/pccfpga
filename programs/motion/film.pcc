@@ -1,0 +1,250 @@
+// Plays a film of tiles. `tiles.py` says what the words of an image mean, and packs it.
+//
+// The film is unpacked into one image in shades of gray, which stays in memory. It has 4 pixels in a word. So the tiles
+// that do not change cost nothing. The kernels launch each other (ISA-077):
+//
+//   begin    A single warp. It reads how many tiles there are of each kind, finds where their numbers are, and launches
+//            the next five with a warp for each tile.
+//   fill     Tiles with a single shade
+//   smooth   Tiles with what lies between 4 corners
+//   blocks   Tiles of 4 blocks with two shades and what lies between them
+//   entry    Tiles of the dictionary
+//   shaded   The same with two other shades
+//   show     The host launches it when the image is complete. It turns the shades into colors of the display.
+//
+// In the kernels for tiles, each lane has a row of 8 pixels. It computes the pixels of a word together: two of them have
+// 16 bits each in a register. No sum is above 65535, so none runs into its neighbor.
+const WIDTH = 320;
+const HEIGHT = 240;
+const ROW = WIDTH / 4;              // words in a row of the gray image
+const ACROSS = WIDTH / 8;           // tiles
+const HEAD = 4;                     // words
+const TURNED = 8192 * 8;            // from the dictionary to the one with x and y swapped, in words
+const EVEN = 0x00FF00FF_u32;        // the bytes 0 and 2
+
+// The parameters of all kernels for tiles, in their order
+struct Job {
+    u32 words;                      // addresses
+    u32 gray;
+    u32 book;
+    u32 places;                     // The rest are numbers of words in the image: where the tiles are,
+    u32 data;                       // and what is in them, as each kernel says.
+    u32 more;
+    u32 last;
+};
+
+// The first word of a tile in the gray image, or NOWHERE. It is the tile number n of its kind. If a step is too long for
+// its 7 bits, the same tile is there again, with a step of 0. Two warps must not write the same tile, so only the first does.
+const NOWHERE = 0xFFFFFFFF_u32;
+u32 place_of(global u32 words[], u32 places, u32 n) {
+    u32 word = words[places + (n >> 2)];
+    u32 tile = word & 2047;
+    u32 slot = n & 3;
+    u32 step = 1;
+    if (slot > 0) {
+        step = word >> 11 & 127;
+        tile += step;
+    }
+    if (slot > 1) {
+        step = word >> 18 & 127;
+        tile += step;
+    }
+    if (slot > 2) {
+        step = word >> 25;
+        tile += step;
+    }
+    if (step == 0) return NOWHERE;
+    u32 y = tile * 52429 >> 21;                 // tile / 40
+    return tile * 2 + y * (ROW * 8 - ACROSS * 2);
+}
+
+u32 byte_of(global u32 words[], u32 first, u32 n) { return words[first + (n >> 2)] >> ((n & 3) * 8) & 255; }
+u32 half_of(global u32 words[], u32 first, u32 n) { return words[first + (n >> 1)] >> ((n & 1) * 16) & 0xFFFF; }
+
+// Words for a number of parts, with 1 << bits of them in each
+u32 words_for(u32 parts, u32 bits) { return parts + (1_u32 << bits) - 1 >> bits; }
+
+kernel(8, 1) void begin(global u32 words[], global u32 gray[], global u32 book[], global Job jobs[7]) {
+    if (thread != 0) return;
+    u32 black = words[0] & 0xFFFF;
+    u32 white = words[0] >> 16;
+    u32 flat = words[1] & 0xFFFF;
+    u32 smooths = words[1] >> 16;
+    u32 blocked = words[2] & 0xFFFF;
+    u32 entries = words[2] >> 16;
+    u32 others = words[3] & 0xFFFF;
+    u32 patterns = words[3] >> 16;
+    for (n in 0..<7) {
+        jobs[n].words = address(words);
+        jobs[n].gray = address(gray);
+        jobs[n].book = address(book);
+        jobs[n].data = 0;
+        jobs[n].more = 0;
+        jobs[n].last = 0;
+    }
+    u32 at = HEAD;
+    jobs[0].places = at;
+    at += words_for(black, 2);
+    jobs[1].places = at;
+    at += words_for(white, 2);
+    jobs[2].places = at;
+    at += words_for(flat, 2);
+    jobs[3].places = at;
+    at += words_for(smooths, 2);
+    jobs[4].places = at;
+    at += words_for(blocked, 2);
+    jobs[5].places = at;
+    at += words_for(entries, 2);
+    jobs[6].places = at;
+    at += words_for(others, 2);
+    jobs[4].more = at;                          // the patterns before each 8 tiles
+    at += words_for(blocked, 4);
+    jobs[4].data = at;                          // the shades of the blocks
+    at += blocked;
+    jobs[3].data = at;
+    at += smooths;
+    jobs[4].last = at;                          // the patterns
+    at += patterns;
+    jobs[5].data = at;
+    at += words_for(entries, 1);
+    jobs[6].data = at;
+    at += words_for(others, 1);
+    jobs[6].more = at;                          // the two shades
+    at += words_for(others, 2);
+    jobs[2].data = at;
+    jobs[1].more = 0xFFFFFFFF;                  // Black and white have no data. This is their shade, 4 times.
+    launch fill[black, 1](jobs[0]);
+    launch fill[white, 1](jobs[1]);
+    launch fill[flat, 1](jobs[2]);
+    launch smooth[smooths, 1](jobs[3]);
+    launch blocks[blocked, 1](jobs[4]);
+    launch entry[entries, 1](jobs[5]);
+    launch shaded[others, 1](jobs[6]);
+}
+
+kernel(8, 1) void fill(global u32 words[], global u32 gray[], global u32 book[], u32 places, u32 data, u32 more, u32 last) {
+    u32 n = u32(workgroup_x);
+    u32 at = place_of(words, places, n);
+    if (at == NOWHERE) return;
+    at += u32(thread) * ROW;
+    u32 shade = more;
+    if (data != 0) shade = byte_of(words, data, n) * 0x01010101;
+    gray[at] = shade;
+    gray[at + 1] = shade;
+}
+
+kernel(8, 1) void smooth(global u32 words[], global u32 gray[], global u32 book[], u32 places, u32 data, u32 more, u32 last) {
+    u32 n = u32(workgroup_x);
+    u32 at = place_of(words, places, n);
+    if (at == NOWHERE) return;
+    at += u32(thread) * ROW;
+    u32 corners = words[data + n];
+    u32 down = u32(thread) * 2 + 1;             // in 16ths of a tile
+    u32 up = 16 - down;
+    u32 left = (corners & 255) * up + (corners >> 16 & 255) * down;
+    u32 right = (corners >> 8 & 255) * up + (corners >> 24) * down;
+    u32 step = right - left;                    // It may be negative, but the sums are not.
+    u32 value = left * 16 + step + 128;
+    step += step;
+    for (word in 0..<2) {
+        u32 b = value + step;
+        u32 c = b + step;
+        u32 d = c + step;
+        gray[at + u32(word)] = value >> 8 | (b & 0xFF00) | (c & 0xFF00) << 8 | (d & 0xFF00) << 16;
+        value = d + step;
+    }
+}
+
+// How many of the 4 blocks of a tile have a pattern, because their two shades differ: 1 in the byte of each
+u32 used_of(u32 head) { return ((head ^ head >> 4) & 0x0F0F0F0F) + 0x0F0F0F0F >> 4 & 0x01010101; }
+
+kernel(8, 1) void blocks(global u32 words[], global u32 gray[], global u32 book[], u32 places, u32 data, u32 more, u32 last) {
+    u32 n = u32(workgroup_x);
+    u32 at = place_of(words, places, n);
+    if (at == NOWHERE) return;
+    at += u32(thread) * ROW;
+    u32 used = 0;
+    for (before in (n & ~7_u32)..<n) used += used_of(words[data + before]);
+    u32 head = words[data + n];
+    u32 mine = used_of(head);
+    u32 pattern = last + half_of(words, more, n >> 3) + (used * 0x01010101 >> 24);
+    u32 shift = u32(thread) >> 2 << 4;          // The blocks 2 and 3 are below the others.
+    u32 row = (u32(thread) & 3) * 8;
+    // In each byte, the blocks with a pattern before this one
+    u32 order = mine * 0x01010100 >> shift;
+    for (side in 0..<2) {
+        u32 shades = head >> shift >> u32(side * 8);
+        u32 low = shades & 15;
+        u32 wide = (shades >> 4 & 15) - low;
+        // Without a pattern, `wide` is 0, and any word will do.
+        u32 where = if (wide == 0) 0 else pattern + (order >> u32(side * 8) & 255);
+        u32 bits = words[where] >> row & 255;
+        u32 first = low * (3 * 1451) * 0x10001;
+        u32 step = wide * 1451;
+        u32 even = (bits & 3 | (bits & 0x30) << 12) * step + first;
+        u32 odd = (bits >> 2 & 3 | (bits & 0xC0) << 10) * step + first;
+        gray[at + u32(side)] = (even >> 8 & EVEN) | (odd & ~EVEN);
+    }
+}
+
+// A row of a tile of the dictionary, turned: 4 bits for each pixel
+u32 row_of(global u32 book[], u32 entry, u32 row) {
+    u32 turn = entry >> 13;
+    u32 first = (entry & 8191) * 8;
+    u32 mirror = turn & 1;
+    u32 flip = turn >> 1 & 1;
+    if (turn > 3) {                             // x and y change places, and so do both ways to mirror it
+        first += TURNED;
+        mirror = turn >> 1 & 1;
+        flip = turn & 1;
+    }
+    u32 pixels = book[first + (row ^ flip * 7)];
+    if (mirror != 0) {
+        pixels = pixels >> 16 | pixels << 16;
+        pixels = (pixels >> 8 & EVEN) | (pixels & EVEN) << 8;
+        pixels = (pixels >> 4 & 0x0F0F0F0F) | (pixels & 0x0F0F0F0F) << 4;
+    }
+    return pixels;
+}
+
+// Takes 4 numbers of 4 bits apart: 0 and 2 of them, and with a shift by 4 those between them
+u32 two_of(u32 pixels) { return (pixels & 15) | (pixels & 0xF00) << 8; }
+
+kernel(8, 1) void entry(global u32 words[], global u32 gray[], global u32 book[], u32 places, u32 data, u32 more, u32 last) {
+    u32 n = u32(workgroup_x);
+    u32 at = place_of(words, places, n);
+    if (at == NOWHERE) return;
+    at += u32(thread) * ROW;
+    u32 pixels = row_of(book, half_of(words, data, n), u32(thread));
+    for (side in 0..<2) {
+        gray[at + u32(side)] = (two_of(pixels) | two_of(pixels >> 4) << 8) * 17;
+        pixels >>= 16;
+    }
+}
+
+kernel(8, 1) void shaded(global u32 words[], global u32 gray[], global u32 book[], u32 places, u32 data, u32 more, u32 last) {
+    u32 n = u32(workgroup_x);
+    u32 at = place_of(words, places, n);
+    if (at == NOWHERE) return;
+    at += u32(thread) * ROW;
+    u32 pixels = row_of(book, half_of(words, data, n), u32(thread));
+    u32 shades = byte_of(words, more, n);
+    u32 low = shades & 15;
+    u32 step = ((shades >> 4) - low) * 290;
+    u32 first = (low * (15 * 290) + 128) * 0x10001;
+    for (side in 0..<2) {
+        u32 even = two_of(pixels) * step + first;
+        u32 odd = two_of(pixels >> 4) * step + first;
+        gray[at + u32(side)] = (even >> 8 & EVEN) | (odd & ~EVEN);
+        pixels >>= 16;
+    }
+}
+
+kernel(8, 1) void show(global u32 gray[], global u32 image[]) {
+    u32 first = u32(workgroup_y * 8 * WIDTH + column);
+    u32 shift = u32(thread & 3) * 8;
+    for (row in 0..<8) {
+        u32 at = first + u32(row * WIDTH);
+        image[at] = (gray[at >> 2] >> shift & 255) * 0x010101 | 0xFF000000;
+    }
+}

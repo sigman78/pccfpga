@@ -5,7 +5,8 @@ just run ball --time 3.3                draw a shader or scene as it is after 3.
 just run ball ball.hand                 both versions, that in the kernel language and that by hand
 just run my/own.pcc                     one in any other file
 just run mandelbrot --report            an example is also compared with its reference
-just run mesh                           mesh, particles or spectral as on the display, in full size
+just run mesh                           mesh, particles, spectral or slug, in full size
+just run film --film FILE.tiles         a video that tools/pack_film.py has packed
 just run cornell --images 20            its first 20 images, because it keeps light in memory
 just run shaders                        a whole group: examples, shaders, scenes or motion
 just run ball --board /dev/ttyUSB0      on the board. A shader stays on the display
@@ -32,11 +33,11 @@ OPTIONS = {
     "image": {"size", "png", "scale", "target", "seed", "check_arrays", "trace", "report"},
     "shader": {"size", "time", "png", "scale"},
     "scene": {"time", "png", "scale", "images"},
-    "motion": {"images"},
+    "motion": {"images", "film"},
     "image on the board": set[str](),
     "shader on the board": {"check", "seconds", "png"},
     "scene on the board": {"check", "seconds", "png"},
-    "motion on the board": {"check", "seconds", "images"},
+    "motion on the board": {"check", "seconds", "images", "film"},
 }
 
 
@@ -84,6 +85,12 @@ def parse(argv: list[str] | None) -> tuple[argparse.Namespace, dict[str, str]]:
         type=int,
         help="to draw or check in motion (default 2), or for a scene with memory (6)",
     )
+    add(
+        "--film",
+        type=Path,
+        metavar="FILE",
+        help="for film: a video as tiles, see tools/pack_film.py",
+    )
     group = parser.add_argument_group("on the board")
     group.add_argument("--check", action="store_true", help="compare with the simulator")
     group.add_argument("--seconds", type=float, help="for each (default 2, in motion 20)")
@@ -104,6 +111,8 @@ def parse(argv: list[str] | None) -> tuple[argparse.Namespace, dict[str, str]]:
         if wrong := given - OPTIONS[way] - {"names", "board"}:
             options = ", ".join("--" + option.replace("_", "-") for option in sorted(wrong))
             parser.error(f"{options} does nothing for {name}, {way_text(way)}")
+    if args.film and "film" not in ways:
+        parser.error("--film needs the program film")
     if args.png and len(ways) > 1:
         parser.error("--png needs a single program")
     if args.scale is not None and args.scale < 1:
@@ -138,7 +147,7 @@ def run(args: argparse.Namespace, ways: dict[str, str]) -> bool:
     if moving:
         seconds = 20 if args.seconds is None else args.seconds
         images = 2 if args.images is None else args.images
-        good &= display.run(moving, args.board, args.check, seconds, images, PICTURES)
+        good &= display.run(moving, args.board, args.check, seconds, images, PICTURES, args.film)
     return good
 
 
