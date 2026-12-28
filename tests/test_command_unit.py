@@ -2,6 +2,7 @@
 port. sim/command.py is the reference."""
 
 import random
+import re
 import struct
 
 import numpy as np
@@ -35,7 +36,7 @@ from sim.sanitizers import LaunchFault
 from tb import cosim, shader_sim
 from tb.shader_sim import Result
 from tests.test_command import SEARCHES
-from tests.test_shader import shown
+from tests.test_shader import run_small_bench, shown
 
 needs_tools = pytest.mark.skipif(not cosim.available(), reason="needs the tools and a compiler")
 DATA, ARGUMENTS, WORDS = 0x300000, 0x340000, 256  # memory that no shader uses
@@ -436,6 +437,16 @@ def test_the_host_stops_a_chain(cores, tmp_path):
     assert left == later and (1 << 30) - left > 20  # it ran, and does no more
     assert drops[1] == drops[2] == 4 and ends[1] == ends[2] == 5
     assert (data[16] - sum_) & 0xFFFFFFFF == 1  # only the entry after STOP was cleared
+
+
+@needs_tools
+def test_a_stop_at_any_time_starts_nothing_wrong(tmp_path):
+    """ARCH-055, DEC-141: every launch that starts has its own words, at most one starts after STOP,
+    an image that has lost a launch is not shown, and the next entry runs."""
+    modules = ("isa_pkg", "core_pkg", "ram_1r1w", "shader/command_processor")
+    printed = run_small_bench("command_processor_tb", tmp_path, *modules)
+    stops, wrong, images = map(int, re.findall(r"(\d+) (?:stops|wrong|images)", printed))
+    assert (stops, wrong) == (800, 0) and images > 20, printed
 
 
 @needs_tools

@@ -1,7 +1,7 @@
 # Architecture Specification
 
-Rev: 0.17
-Last changed: 2026.12.27
+Rev: 0.20
+Last changed: 2026.12.28
 
 IDs follow `docs/conventions.md`.
 
@@ -146,12 +146,13 @@ A launch that exceeds the limits of the target is refused (TGT-002). The host ha
 **ARCH-055** **Faults:** A `LAUNCH` faults if its kernel is not in the table, or if 32 launches of kernels already wait. It never waits for room, because the queue only empties after the running launch. (DEC-135)
 - A fault ends all work until `rst`, as in ARCH-052. The entry of the host after the last one that is done is the one at fault.
 - **Report:** a cause of its own for each of the two, and the number of the kernel that was refused. The pc is not known. A kernel that is not in the table is a fault even with a grid that has a 0. (DEC-138)
-- **Stop:** the host can drop all entries that wait or arrive, its own and those of kernels. The running launch ends as usual, and then all entries of the host are done. This ends kernels that launch each other for ever. (DEC-138)
+- **Stop:** the host can drop all entries that wait or arrive, its own and those of kernels. The running launch ends as usual, and then all entries of the host are done. This ends kernels that launch each other for ever. A launch or an image whose entry is already being read counts as running. An image of a shader that loses a launch in this way is not finished, so the display does not get it, and `FRAME` and `FINISHED` stay as they were. (DEC-138, DEC-141)
 - Kernels may launch each other for ever. The host can end such a chain after the running launch. How it does that comes with the RTL, too.
 
 ---
 
 ## Changelog
+- **0.20** (2026.12.28): Applied DEC-141 to ARCH-055: what a stop does to a launch that starts at that moment, and to an image.
 - **0.19** (2026.12.27): Applied DEC-138: ARCH-053 to ARCH-055 are all in the hardware. ARCH-055 says how a refused `LAUNCH` is reported, and how the host stops.
 - **0.18** (2026.12.27): Applied DEC-137: the hardware has the command processor for entries of the host, and ARCH-053 says how shaders fit in.
 - **0.17** (2026.12.27): Applied DEC-135: added ARCH-053 to ARCH-055, the command processor.

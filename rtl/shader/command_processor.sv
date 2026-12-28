@@ -24,7 +24,8 @@
 //
 // A LAUNCH that names no kernel of the table (KERNELS says how many there are), or finds no room, is a fault:
 // nothing starts any more until a reset. While STOP is set in CONTROL, all that waits or arrives is dropped,
-// so only the running launch goes on to its end.
+// so only the running launch goes on to its end. A launch whose words are being read counts as running. An image
+// that has lost a launch in this way does not go to the display (DEC-141).
 
 module command_processor
   import core_pkg::*;
@@ -127,13 +128,16 @@ module command_processor
   logic [5:0] queued, begun;
   logic [5:0] kernels;  // in the table
   logic second, accepted;  // one cycle after `launch_taken`
+  logic reads_child;  // the entry of a kernel, whose place must stay the same until all words are there
+  logic is_cut;  // STOP has dropped a launch of what runs
   logic known, empty, full, is_more;
   fault_e refusal;
   logic [7:0] refused;  // the number of the kernel
   assign known = launch_data[7:0] < 8'(kernels);
   assign empty = launch_data[19:8] == '0 || launch_data[31:20] == '0;
   assign full = queued - begun == 6'd32;
-  assign is_more = queued != begun && !stop;
+  assign is_more = queued != begun;
+  assign reads_child = state == ENTRY && is_child;
 
   // The host cannot be held back, but its next word comes hundreds of cycles later. So a word of the host waits
   // here until no kernel launches. After 32 launches the queue is full, so that is not long.
@@ -164,8 +168,11 @@ module command_processor
       else if (!empty && full && !stop) refusal <= FAULT_NO_ROOM;
       refused <= launch_data[7:0];
     end
-    if (stop) begun <= queued;
-    else if (state == ENTRY && is_child && step == 4'd4) begun <= begun + 1;
+    if (reads_child) begin
+      if (step == 4'd4) begun <= begun + 1;
+    end else if (stop) begun <= queued;
+    if (state == IDLE) is_cut <= 1'b0;
+    else if (stop && !reads_child && (is_more || launch_taken && !empty)) is_cut <= 1'b1;
     if (rst || core_reset) begin
       {queued, begun} <= '0;
       {second, accepted} <= '0;
@@ -270,7 +277,7 @@ module command_processor
           cycles <= cycles + 1;
           worked <= worked + 1;
         end
-        if (launch_ready && refusal == FAULT_NONE && is_more) begin
+        if (launch_ready && refusal == FAULT_NONE && is_more && !stop) begin
           is_child <= 1'b1;
           state <= ENTRY;
         end
@@ -298,7 +305,7 @@ module command_processor
         is_waiting <= 1'b0;
       end
     end
-    if (finished && is_image) begin
+    if (finished && is_image && !is_cut) begin
       is_waiting <= 1'b1;
       waiting <= buffers[drawing][24:2];
       finished_buffer <= drawing;
