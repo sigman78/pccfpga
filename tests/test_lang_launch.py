@@ -2,16 +2,21 @@
 
 import re
 import struct
+from dataclasses import replace
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from host.launch import Host, TableKernel
+from host.launch import Host
+from host.table import TableKernel, build
 from lang.kernel import CompiledKernel
 from lang.shader import CompiledShader
 from lang.source import CompileError, Source
 from programs.display import Program, Simulated
+from shader.scene import Scene
+from shader.unit import Layout, table_of
 from sim.core import KernelDescriptor, LaunchEntry, run
 from sim.memory import Memory
 from tests.test_lang_kernels import output
@@ -241,16 +246,42 @@ def test_the_table_must_have_the_kernels_of_the_same_file():
     Host().work([TableKernel(again, (8, 1), 2), rows[1], rows[0]], [])
 
 
-@pytest.mark.parametrize("args, lds", [(1, 64), (3, 64), (2, 60)])
-def test_the_table_must_have_what_a_kernel_needs(args, lds):
+@pytest.mark.parametrize(
+    "args, lds, message",
+    [(1, 64, "needs 2 words, not 1: a, n"), (2, 60, "needs 64 bytes of LDS, not 60")],
+)
+def test_the_table_must_have_what_a_kernel_needs(args, lds, message):
     source = (
         "kernel(8, 1) void f(global u32 a[], u32 n) { shared u32 b[16]; b[0] = n; a[0] = b[0]; }"
     )
     k = CompiledKernel(Source("f.pcc", source), "f")
     Host().work([TableKernel(k, (8, 1), 2, 64)], [])
-    message = f"`f` needs 2 words of CONST and 64 bytes of LDS, not {args} and {lds}"
     with pytest.raises(ValueError, match=message):
         Host().work([TableKernel(k, (8, 1), args, lds)], [])
+
+
+def test_a_compiled_kernel_knows_its_row_of_the_table():
+    text = "kernel(8, 2) void f(global u32 a[]) { shared u32 b[4]; b[0] = 1; a[thread] = b[0]; }"
+    sized = CompiledKernel(Source("f.pcc", text), "f")
+    words, (row,) = build([TableKernel(sized)])
+    assert (row.block_dim, row.const_size, row.lds_bytes) == ((8, 2), 4, 16)
+    free = CompiledKernel(Source("g.pcc", text.replace("(8, 2) void f", " void g")), "g")
+    with pytest.raises(ValueError, match="`g` needs a size of its workgroups"):
+        build([TableKernel(free)])
+    # Behind each other, and each knows where it starts.
+    twice, (_, second) = build([TableKernel(sized), TableKernel(free, (8, 1))])
+    assert second.entry_pc == len(words) < len(twice)
+    assert twice[: len(words)] == words
+
+
+def test_the_unit_refuses_a_scene_with_another_order():
+    """Its first kernel is the one that the unit starts, and the others follow as in the file."""
+    scene = Scene.load(Path("programs/scenes/dive.pcc"))
+    layout = Layout(320, 240)
+    assert len(table_of(scene, layout)[1]) == 1 + len(scene.others)
+    wrong = replace(scene, others=scene.others[::-1])
+    with pytest.raises(ValueError, match="of the table, but there is"):
+        table_of(wrong, layout)
 
 
 RECORDS = """

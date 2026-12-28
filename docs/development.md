@@ -82,7 +82,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `tb/lockstep.py`, `tb/dram_model.py` | Compares commits with the simulator, and the memory model. Neither needs an HDL simulator |
 | `tb/stub_core.sv`, `tb/stub.py` | A stand-in for the core that replays a recorded run, to test the test bench |
 | `lang/` | The kernel language and its compiler (DEC-087). `lang/README.md` describes the language. Steps: `syntax.py` (parser), `include.py` (other files), `check.py` (types, inlining), `ir.py` (the tree of values and its interpreter), `passes.py` (uniform values, addresses, `FMA`, work out of loops), `machine.py` (`EXEC` and virtual registers), `schedule.py` (order of instructions), `registers.py` (their numbers), `emit.py` (instructions). `shader.py` and `kernel.py` are the ways in, and `build.py` has what they share. `listing.py` prints them next to the source. `prelude.pcc` has the built-in functions written in the language, and `library/` those that a file can include |
-| `host/` | The host side of a kernel in the simulator: launches, NumPy models of the arithmetic, PNG files |
+| `host/` | The host side of a kernel in the simulator: launches, the table of kernels that are loaded together (`table.py`), NumPy models of the arithmetic, PNG files |
 | `programs/` | All programs for the core. `catalogue.py` gives each its name, which all tools use. `programs/README.md` lists them |
 | `programs/kernels/` | Stress kernels and examples with their references, and what they revealed about the ISA |
 | `programs/shaders/`, `programs/scenes/` | Pixel shaders in the kernel language (`*.pcc`) and by hand (`gallery.py`), and whole scenes |

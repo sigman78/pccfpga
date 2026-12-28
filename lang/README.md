@@ -223,7 +223,7 @@ and `Host.work` and `Program` refuse another order:
 
 ```python
 kernels = CompiledKernel.load_all(Path("programs/kernels/search.pcc"))
-table = [TableKernel(k, k.size, len(k.arguments), k.lds_bytes) for k in kernels]
+table = [TableKernel(k) for k in kernels]
 host.work(table, [LaunchEntry(0, (1, 1), address_of_the_arguments)])
 ```
 

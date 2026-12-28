@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from host.launch import Host
+from host.table import build
 from lang.kernel import CompiledKernel
 from lang.source import Source
 from programs.kernels import bfs, search
@@ -502,7 +503,7 @@ def test_bfs_without_the_host(cores, version, tmp_path):
     host = Host()
     entries, levels, visits = search.prepare(host)
     image, kernels = host.memory.image(), SEARCHES[version]()
-    words, table_ = host.table(kernels)
+    words, table_ = build(kernels)
     processor = host.work(kernels, entries)
     steps = [("kernels", words, table_), ("fill", host.memory.base, image)]
     steps += [("submit", *entries), ("wait",)]

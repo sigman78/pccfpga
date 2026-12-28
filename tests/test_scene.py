@@ -10,7 +10,7 @@ from lang.kernel import interpret_kernel
 from lang.source import CompileError
 from programs.catalogue import find_shader
 from shader.scene import Scene
-from shader.unit import CONST_BYTES, SECOND, TARGET, Layout, launch_of, load_shader, simulate
+from shader.unit import CONST_BYTES, SECOND, TARGET, Layout, load_shader, simulate, table_of
 from sim.core import run
 from sim.memory import Memory
 from tb import shader_sim
@@ -153,7 +153,7 @@ def test_scenes_equal_their_source(path):
     found = Scene.load(path)
     width, height, *_ = found.sizes
     layout, images = Layout(width, height), []
-    launch = launch_of(found, layout, found.program(width, height).vgpr_count)
+    _, (launch, *_) = table_of(found, layout)
     launch = replace(launch, grid_dim=(8 if found.sizes[2:3] == (1,) else 1, found.grid[1]))
     words = [layout.buffers[0], 238, 4 * SECOND, 0, layout.own][: len(found.kernel.arguments)]
     size = found.memory_bytes

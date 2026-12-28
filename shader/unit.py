@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 
+from host.table import TableKernel, build
 from shader.scene import ARGUMENTS, Scene
 from shader.toy import BLOCK, FIXED, Shader
 from sim.command import ENTRIES, KERNELS, LONGEST, CommandProcessor, Entry, ShowEntry
@@ -106,15 +107,6 @@ class Layout:
         size = 4 * self.width * self.height
         return [memory.alloc(CONST_BYTES), *(memory.alloc(size, align=4096) for _ in range(3))]
 
-    def descriptor(self, vgpr_count: int) -> KernelDescriptor:
-        return KernelDescriptor(
-            block_dim=(BLOCK, BLOCK),
-            vgpr_count=vgpr_count,
-            grid_dim=(1, self.height // BLOCK),  # each warp draws a whole row
-            const_base=self.const,
-            const_size=CONST_BYTES,
-        )
-
 
 def write_command(address: int, words: Sequence[int]) -> bytes:
     """The unit answers with `K`."""
@@ -185,32 +177,18 @@ def load_kernel(words: Sequence[int], kernel: KernelDescriptor) -> Writes:
     return load_kernels(words, [kernel])
 
 
-def launch_of(shader: Shader | Scene, layout: Layout, vgpr_count: int) -> KernelDescriptor:
-    kernel = layout.descriptor(vgpr_count)
-    if isinstance(shader, Scene):
-        lds_bytes = shader.lds_bytes
-        kernel = replace(kernel, block_dim=shader.block, grid_dim=shader.grid, lds_bytes=lds_bytes)
-    return kernel
-
-
 def table_of(shader: Shader | Scene, layout: Layout) -> tuple[list[int], list[KernelDescriptor]]:
     """The program memory, and the table. The unit starts the first kernel for each image."""
-    first = shader.program(layout.width, layout.height)
-    words, kernels = first.words(), [launch_of(shader, layout, first.vgpr_count)]
-    others = shader.others if isinstance(shader, Scene) else ()
-    for kernel in others:
-        program = kernel.program()
-        kernels.append(
-            KernelDescriptor(
-                block_dim=kernel.size or (0, 0),
-                vgpr_count=program.vgpr_count,
-                entry_pc=len(words),
-                lds_bytes=kernel.lds_bytes,
-                const_size=4 * len(kernel.arguments),
-            )
-        )
-        words += program.words()
-    return words, kernels
+    program = shader.program(layout.width, layout.height)  # refuses another size
+    size = CONST_BYTES // 4
+    if isinstance(shader, Scene):
+        table = [TableKernel(shader.kernel, shader.block, size), *map(TableKernel, shader.others)]
+        grid = shader.grid
+    else:
+        table = [TableKernel(program, (BLOCK, BLOCK), size)]
+        grid = 1, layout.height // BLOCK  # each warp draws a whole row
+    words, (first, *others) = build(table)
+    return words, [replace(first, grid_dim=grid, const_base=layout.const), *others]
 
 
 def load_shader(shader: Shader | Scene, layout: Layout, frame: int = 0, time: int = 0) -> Writes:

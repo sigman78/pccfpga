@@ -1,11 +1,12 @@
 """Run kernels in the simulator: buffers as NumPy arrays, launches, and what they did."""
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 
+from host.table import TableKernel, build
 from lang.kernel import CompiledKernel
 from sim.asm import Kernel
 from sim.command import CommandProcessor, Entry
@@ -29,16 +30,6 @@ class Launch:
     vgprs: int
     counters: Counters
     profile: Profile | None  # the same for each instruction, if the host was asked for it
-
-
-@dataclass(frozen=True)
-class TableKernel:
-    """A kernel in the table of the command processor, with all that its launches have in common."""
-
-    kernel: Kernel | CompiledKernel
-    block: tuple[int, int]
-    args: int  # words of CONST
-    lds: int = 0
 
 
 class Host:
@@ -94,21 +85,9 @@ class Host:
         """Assemble and run a kernel, with `args` as the words of CONST (ARCH-041)."""
         if self.instead:
             kernel = self.instead[len(self.launches)]
-            if kernel.lds_bytes > lds:
-                raise ValueError(
-                    f"`{kernel.name}` needs {kernel.lds_bytes} bytes of LDS, not {lds}"
-                )
-        if isinstance(kernel, CompiledKernel):
-            kernel.check_size(block)
         program = kernel.program()
-        descriptor = KernelDescriptor(
-            block_dim=block,
-            vgpr_count=program.vgpr_count,
-            grid_dim=grid,
-            lds_bytes=lds,
-            const_base=self.upload(args),
-            const_size=4 * len(args),
-        )
+        descriptor = TableKernel(kernel, block, len(args), lds).descriptor(program)
+        descriptor = replace(descriptor, grid_dim=grid, const_base=self.upload(args))
         options = {}
         if self.check_arrays and isinstance(kernel, CompiledKernel):
             options["limits"] = kernel.limits(args, block, self.memory)
@@ -120,14 +99,16 @@ class Host:
         The kernels are in the program memory together, and `LAUNCH` names them by their place in
         `table`. The arguments of an entry are already in memory.
         """
-        words, kernels = self.table(table)
+        if self.instead:
+            raise ValueError("`instead` is only for launches that the host starts one by one")
+        words, kernels = build(table)
 
         def start(
             number: int, descriptor: KernelDescriptor, launch: Callable[[LaunchEntry], None]
         ) -> Counters:
             kernel, options = table[number].kernel, {"launch": launch}
             if self.check_arrays and isinstance(kernel, CompiledKernel):
-                args = self.download(descriptor.const_base, table[number].args).tolist()
+                args = self.download(descriptor.const_base, len(kernel.arguments)).tolist()
                 found = kernel.limits(args, descriptor.block_dim, self.memory)
                 options["limits"] = {descriptor.entry_pc + pc: at for pc, at in found.items()}
             return self._run(words, descriptor, **options)
@@ -137,34 +118,6 @@ class Host:
         processor.submit(*entries)
         processor.run()
         return processor
-
-    def table(self, table: Sequence[TableKernel]) -> tuple[list[int], list[KernelDescriptor]]:
-        """The program memory with all of these kernels, and the table of the command processor."""
-        if self.instead:
-            raise ValueError("`instead` is only for launches that the host starts one by one")
-        words: list[int] = []
-        kernels = []
-        for each in table:
-            if isinstance(each.kernel, CompiledKernel):
-                each.kernel.check_size(each.block)
-                each.kernel.check_table([other.kernel for other in table])
-                needs = len(each.kernel.arguments), each.kernel.lds_bytes
-                if each.args != needs[0] or each.lds < needs[1]:
-                    wanted = f"{needs[0]} words of CONST and {needs[1]} bytes of LDS"
-                    message = f"`{each.kernel.name}` needs {wanted}, not {each.args} and {each.lds}"
-                    raise ValueError(message)
-            program = each.kernel.program()
-            kernels.append(
-                KernelDescriptor(
-                    block_dim=each.block,
-                    vgpr_count=program.vgpr_count,
-                    entry_pc=len(words),
-                    lds_bytes=each.lds,
-                    const_size=4 * each.args,
-                )
-            )
-            words += read_hex(program.hex())
-        return words, kernels
 
     def _run(self, words: list[int], descriptor: KernelDescriptor, **options) -> Counters:
         """Run one launch, with a trace and a profile if the host was asked for them."""

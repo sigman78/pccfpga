@@ -20,6 +20,7 @@ from host import fixed
 from host.fixed import Q16, Q24
 from host.png import write_png
 from host.sound import Sound
+from host.table import TableKernel, build
 from lang.kernel import CompiledKernel
 from lang.source import Source
 from programs.kernels import mesh, particles, spectral
@@ -76,25 +77,8 @@ class Program:
         self.data: Writes = []
         self.entries: list[Entry] = []
         self.images: list[int] = []  # what to wait for, for each image
-        words: list[int] = []
-        table = []
-        for name, kernel in kernels.items():
-            block = (blocks or {}).get(name) or kernel.size
-            if block is None:
-                raise ValueError(f"`{name}` needs a size of its workgroups")
-            kernel.check_size(block)
-            kernel.check_table(list(kernels.values()))
-            table.append(
-                KernelDescriptor(
-                    entry_pc=len(words),
-                    block_dim=block,
-                    vgpr_count=kernel.program().vgpr_count,
-                    lds_bytes=kernel.lds_bytes,
-                    const_size=4 * len(kernel.arguments),
-                )
-            )
-            words += kernel.program().words()
-        machine.load(words, table)
+        table = [TableKernel(kernel, (blocks or {}).get(name)) for name, kernel in kernels.items()]
+        machine.load(*build(table))
 
     def alloc(self, count: int) -> int:
         address = self.next

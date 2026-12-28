@@ -38,7 +38,7 @@ from shader import counters
 from shader.counters import Counts
 from shader.scene import Scene
 from shader.toy import Shader
-from shader.unit import SECOND, Control, Layout, Register
+from shader.unit import SECOND, Control, Layout, Register, table_of
 from sim.core import Core, KernelDescriptor
 from sim.memory import Memory
 from sim.sanitizers import Counters
@@ -228,12 +228,12 @@ class Recorder:
 def shader_launch(shader: Shader | CompiledShader) -> tuple[list[int], KernelDescriptor, Memory]:
     """One image, but smaller than on the board."""
     layout = Layout(*SHADER_SIZE)
-    program = shader.program(*SHADER_SIZE)
+    words, (kernel,) = table_of(shader, layout)
     memory = Memory(size=layout.bytes)
     layout.allocate(memory)
     const = [layout.buffers[0], 0, 3 * SECOND, 0, 0, 0, 0, 0, *shader.parameters]
     memory.write(layout.const, struct.pack("<64I", *const, *[0] * (64 - len(const))))
-    return program.words(), layout.descriptor(program.vgpr_count), memory
+    return words, kernel, memory
 
 
 def launch_all(name: str, run: Callable[..., Counters]) -> bool:

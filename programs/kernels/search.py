@@ -11,7 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-from host.launch import Arrays, Host, TableKernel
+from host.launch import Arrays, Host
+from host.table import TableKernel
 from lang.kernel import CompiledKernel
 from programs.kernels import bfs
 from sim.core import LaunchEntry
@@ -23,8 +24,7 @@ ABOUT = (
 
 
 def table() -> list[TableKernel]:
-    kernels = CompiledKernel.load_all(Path(__file__).with_suffix(".pcc"))
-    return [TableKernel(k, k.size, len(k.arguments), k.lds_bytes) for k in kernels]
+    return [TableKernel(k) for k in CompiledKernel.load_all(Path(__file__).with_suffix(".pcc"))]
 
 
 def prepare(host: Host) -> tuple[list[LaunchEntry], int, int]:

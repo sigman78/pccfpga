@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from host.launch import Host, TableKernel
+from host.launch import Host
+from host.table import TableKernel, build
 from sim.command import Entry
 
 if TYPE_CHECKING:
@@ -22,7 +23,7 @@ class BoardHost(Host):
 
     def work(self, table: Sequence[TableKernel], entries: Sequence[Entry]) -> None:
         """Like that of `Host`, but nobody sees the launches of the kernels."""
-        words, kernels = self.table(table)
+        words, kernels = build(table)
         image = self.memory.image()
         self.board.load_kernels(words, kernels)
         self.board.write(self.memory.base, struct.unpack(f"<{len(image) // 4}I", image))

@@ -3,7 +3,8 @@
 import numpy as np
 import pytest
 
-from host.launch import Host, TableKernel
+from host.launch import Host
+from host.table import TableKernel
 from programs.display import Simulated, draw_film
 from programs.motion import film
 from programs.motion.tiles import (
@@ -31,7 +32,7 @@ def unpacked(words: np.ndarray, before: np.ndarray, book: Dictionary, seed=None)
     gray = host.upload(before.astype(np.uint8))
     jobs = host.alloc(film.JOBS)
     arguments = host.upload([host.upload(words), gray, host.upload(film.book_words(book)), jobs])
-    table = [TableKernel(k, k.size, len(k.arguments), k.lds_bytes) for k in kernels]
+    table = [TableKernel(k) for k in kernels]
     host.work(table, [LaunchEntry(0, (1, 1), arguments)])
     return host.download(gray, HEIGHT * WIDTH, np.uint8).reshape(HEIGHT, WIDTH)
 

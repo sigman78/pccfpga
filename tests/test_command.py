@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 
 from host.board import BoardHost
-from host.launch import Host, TableKernel
+from host.launch import Host
 from host.snippets import arguments, constant
+from host.table import TableKernel
 from lang.kernel import CompiledKernel
 from lang.source import Source
 from programs.kernels import bfs, search
