@@ -55,7 +55,8 @@ class CommandProcessor:
 
     `table` has a descriptor for each kernel. Its grid and `const_base` do not count, because every
     launch brings its own. `start` runs a launch in place of a plain `Core`, for hosts that also
-    trace it. `launch_budget` limits all launches, because kernels may launch each other for ever.
+    trace it. `launch_budget` limits what may come out of one entry of the host, because kernels may
+    launch each other for ever. After a fault, only a new command processor helps.
     """
 
     def __init__(
@@ -84,6 +85,7 @@ class CommandProcessor:
         self.kernels: deque[LaunchEntry] = deque()
         self.submitted = self.done = 0  # entries of the host
         self.launches = 0  # that were started, whoever asked for them
+        self.fault: BaseException | None = None  # what ended all work (ARCH-055)
         self.shown: list[int] = []  # addresses of the images, in order
 
     def _run_core(
@@ -97,12 +99,12 @@ class CommandProcessor:
 
         An entry is done when `done` has reached the number that this returned for it.
         """
+        if self.submitted - self.done + len(entries) > ENTRIES:
+            raise ValueError(f"the host has room for {ENTRIES} entries that are not done")
         for entry in entries:
-            if self.submitted - self.done >= ENTRIES:
-                raise ValueError(f"the host has {ENTRIES} entries that are not done")
             check_entry(entry, len(self.table))
-            self.host.append(entry)
-            self.submitted += 1
+        self.host += entries
+        self.submitted += len(entries)
         return self.submitted
 
     def launch(self, entry: LaunchEntry) -> None:
@@ -118,21 +120,31 @@ class CommandProcessor:
         self.kernels.append(entry)
 
     def run(self) -> None:
-        """Work until both queues are empty."""
+        """Work until both queues are empty. After a fault, nothing starts any more."""
+        if self.fault:
+            raise LaunchFault(f"nothing starts after a fault: {self.fault}") from self.fault
+        try:
+            self._work()
+        except BaseException as e:
+            self.fault = e
+            raise
+
+    def _work(self) -> None:
         while self.host:
+            budget = self.launches + self.launch_budget
             entry = self.host.popleft()
             if isinstance(entry, ShowEntry):
                 self.shown.append(entry.address)
             else:
-                self._begin(entry)
+                self._begin(entry, budget)
                 while self.kernels:
-                    self._begin(self.kernels.popleft())
+                    self._begin(self.kernels.popleft(), budget)
             self.done += 1
 
-    def _begin(self, entry: LaunchEntry) -> None:
+    def _begin(self, entry: LaunchEntry, budget: int) -> None:
         if 0 in entry.grid_dim:
             return
-        if self.launches >= self.launch_budget:
+        if self.launches >= budget:
             raise LaunchFault(f"the queues are not empty after {self.launch_budget} launches")
         self.launches += 1
         kernel = replace(

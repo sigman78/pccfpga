@@ -363,9 +363,9 @@ class Simulated:
         self.processor = CommandProcessor(list(words), kernels, self.memory, target=TARGET)
 
     def submit(self, *entries: Entry, data: Writes = ()) -> int:
+        number = self.processor.submit(*entries)
         for address, words in data:
             self.memory.write(address, struct.pack(f"<{len(words)}I", *words))
-        number = self.processor.submit(*entries)
         self.processor.run()
         return number
 

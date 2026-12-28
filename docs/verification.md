@@ -1,7 +1,7 @@
 # Simulator & Verification Specification
 
-Rev: 0.23
-Last changed: 2026.12.27
+Rev: 0.26
+Last changed: 2026.12.28
 
 IDs follow `docs/conventions.md`.
 
@@ -51,7 +51,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
   - If the core reports a fault (ARCH-052), the simulator must refuse the same instruction, and its error says that the RTL found it too. (DEC-079)
 - **SIM-016** **System Test:** The shader unit runs as a whole in simulation, with models of the SDRAM and of the host at the serial port. Every pixel must equal the simulator's, in memory and as the display gets it. The same comparison runs on the board. (DEC-081)
 - **SIM-017** **Own Array:** An option, `check_arrays`, which is off by default. With it, each load, store and atomic of a compiled kernel belongs to one array of the source. An access outside of that array is a program error, also if it hits another buffer or another `shared` array. The message has the place in the source, the array and the element. Lengths come from the declaration and the words of the launch, and an unknown one goes to the end of the buffer. A launch whose buffer is smaller than the declared array is refused. (DEC-116)
-- **SIM-018** **Command processor:** `sim/command.py` has the table, both queues and the order of ARCH-053 to ARCH-055. Each launch runs as a launch of its own, with all checks and its own trace. The host does nothing while it works. A limit for the number of launches finds kernels that launch each other for ever, which hardware would allow. The same entries run on the whole shader unit in simulation, and must leave the same memory. (DEC-135)
+- **SIM-018** **Command processor:** `sim/command.py` has the table, both queues and the order of ARCH-053 to ARCH-055. Each launch runs as a launch of its own, with all checks and its own trace. The host does nothing while it works. A limit for the number of launches that come out of one entry of the host finds kernels that launch each other for ever, which hardware would allow. After a fault of any kind, nothing starts any more, as in ARCH-055. The same entries run on the whole shader unit in simulation, and must leave the same memory. (DEC-135)
 
 ## 3. Coverage
 
@@ -68,6 +68,7 @@ The simulator (`sim/core.py`) is both a **golden architectural oracle** and a **
 ---
 
 ## Changelog
+- **0.26** (2026.12.28): SIM-018: the limit is for each entry of the host, and nothing starts after a fault.
 - **0.25** (2026.12.27): Applied DEC-138: `LAUNCH` is compared with the RTL, in SIM-015 and SIM-018.
 - **0.24** (2026.12.27): Applied DEC-137: SIM-018 compares the entries of the host with the RTL.
 - **0.23** (2026.12.27): Applied DEC-135: added SIM-018, and `launch` in SIM-007.

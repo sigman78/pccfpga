@@ -15,7 +15,7 @@ from sim.command import ENTRIES, KERNELS, CommandProcessor, ShowEntry
 from sim.core import KernelDescriptor, LaunchEntry, run
 from sim.isa import IllegalInstruction, Instr, load
 from sim.memory import Memory
-from sim.sanitizers import LaunchFault, MemoryFault, PoisonError
+from sim.sanitizers import LaunchFault, MemoryFault, PoisonError, SimError
 from tools.trace.reader import Trace
 
 
@@ -39,6 +39,10 @@ def launching(*sums: int) -> str:
     lines = ["LD.b32.const s0, [0]", "MOVI s2, 0x1000"]
     lines += [line for n in sums for line in (f"MOVI s1, {n}", "LAUNCH [s1], s2")]
     return "\n".join([*lines, "EXIT"])
+
+
+def entry(kernel: int, grid: tuple[int, int] = (1, 1)) -> LaunchEntry:
+    return LaunchEntry(kernel, grid, 0x1000)
 
 
 class Watched(CommandProcessor):
@@ -336,3 +340,35 @@ def test_the_host_of_the_board():
     host = BoardHost(SimulatedBoard())
     assert not differences(search.run(host), search.reference())
     assert host.cycles == 100 * 2 * len(bfs.reference()["sizes"])
+
+
+@pytest.mark.parametrize("last", ["LAUNCH", "poison"])
+def test_nothing_starts_after_a_fault(last):
+    """ARCH-055, whatever the fault was."""
+    parent = launching(what(1, 2), *([what(9, 1)] if last == "LAUNCH" else []))
+    if last == "poison":
+        parent = parent.replace("EXIT", "ADD.u32 s9, s8, s8\nEXIT")
+    p = Watched(parent, "EXIT", "EXIT")
+    p.submit(entry(2), entry(0), entry(2), ShowEntry(0x40))
+    with pytest.raises(SimError):
+        p.run()
+    for _ in range(2):
+        with pytest.raises(LaunchFault):
+            p.run()
+    assert p.ran == [(2, (1, 1)), (0, (1, 1))] and p.done == 1 and not p.shown
+
+
+def test_all_or_no_entries_are_taken():
+    p = Watched("EXIT")
+    for wrong in ([entry(0), entry(3)], [ShowEntry(0)] * (ENTRIES + 1)):
+        with pytest.raises(ValueError):
+            p.submit(*wrong)
+        assert p.submitted == 0 and not p.host
+
+
+def test_the_budget_is_for_each_entry_of_the_host():
+    p = Watched(launching(what(1, 1), what(1, 1)), "EXIT", launch_budget=3)
+    for _ in range(5):
+        p.submit(entry(0), entry(1))
+        p.run()
+    assert p.launches == 20 and p.done == 10
