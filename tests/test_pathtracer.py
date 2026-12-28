@@ -77,6 +77,42 @@ def test_split_keeps_the_surface() -> None:
     assert np.allclose(np.bincount(number, area(small)), area(corners))
 
 
+def test_tree_holds_every_triangle() -> None:
+    """Each triangle is in one leaf, inside of all boxes above it, and a ray finds what is there."""
+    rng = np.random.default_rng(1)
+    corners = rng.integers(0, 1000, (500, 1, 3)) + rng.integers(0, 40, (500, 3, 3))
+    corners[7] = corners[7, 0]  # without area
+    corners[20:30] = corners[20]  # all in one place
+    found = tree.build(corners.astype(float))
+    assert sorted(found.order) == [n for n in range(500) if n != 7]
+    seen: list[int] = []
+
+    def visit(number: int, low: np.ndarray, high: np.ndarray) -> None:
+        node = found.nodes[number].astype(int)
+        for n in range(tree.WIDTH):
+            child, sides = node[12 + n], node[n:12:4]
+            if child == tree.NOTHING:
+                continue
+            inner = sides & 0xFFFF, sides >> 16
+            assert (inner[0] >= low).all() and (inner[1] <= high).all()
+            if child < tree.LEAF:
+                visit(child, *inner)
+                continue
+            first = child & (1 << tree.COUNT_SHIFT) - 1
+            count = (child >> tree.COUNT_SHIFT & 3) + 1
+            seen.extend(range(first, first + count))
+            inside = found.corners[first : first + count].astype(int)
+            assert (inside > inner[0]).all() and (inside < inner[1]).all()
+
+    visit(0, np.zeros(3, int), np.full(3, tree.LAST))
+    assert seen == list(range(499))
+    assert tree.deepest(found.nodes) <= tree.DEPTH
+
+
+def test_the_stack_is_as_deep_as_the_tree_may_be() -> None:
+    assert f"const DEPTH = {tree.DEPTH};" in SOURCE.read_text("utf-8")
+
+
 def test_error_is_split_by_size() -> None:
     rng = np.random.default_rng(1)
     clean = np.full((96, 96, 3), 100.0)

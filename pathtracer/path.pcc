@@ -27,7 +27,7 @@
 #include <reciprocal.pcc>
 
 const THREADS = 64;
-const DEPTH = 48;              // of the stack
+const DEPTH = 60;              // of the stack
 const TURNS = 8;               // rays of a thread in `trace`. It starts the next one when one ends
 const LEAF = 0x100000_u32;     // see tree.py
 const COUNT = 0x40000_u32;     // one more triangle in a leaf

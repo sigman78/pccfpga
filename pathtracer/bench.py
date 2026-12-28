@@ -73,7 +73,7 @@ def counting(source: str) -> str:
 
 
 def packed(folder: Path, width: int, height: int) -> coffee.Packed:
-    """The scene. It takes more than a minute to build the tree, so it is kept in build/."""
+    """The scene, which is kept in build/ because it takes some seconds to pack it."""
     sources = [Path(module.__file__ or "") for module in (coffee, mitsuba, tree)]
     files = [*sources, *sorted(p for p in folder.rglob("*") if p.is_file())]
     key = hashlib.sha256(f"{width} {height}".encode())

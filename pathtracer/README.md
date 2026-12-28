@@ -32,23 +32,27 @@ and with two cores at 80 MHz:
 
 | What | How much |
 | :--- | :--- |
-| Rays | 49,000 per second, 29% of them to lamps. 60,000 in the first half minute and 43,000 in the last one |
-| Paths | 11,900 per second, with 4.1 rays each. After 2 minutes, a pixel has 0 to 20 of them, and 7.9 on average |
-| Images | One in 8.8 s, with three steps of all paths in the chosen tiles |
-| A ray | 1,633 cycles, 11.7 nodes and 7.6 triangles |
-| Error | 32.7 levels of 255 after 1 minute, and 11.3 after 2 |
-| Sending the scene | 8.85 MB in 30 s. Building its tree takes 73 s on the PC before that |
+| Rays | 54,000 per second, 28% of them to lamps. 65,000 in the first half minute and 46,000 in the last one |
+| Paths | 13,000 per second, with 4.1 rays each. After 2 minutes, a pixel has 0 to 24 of them, and 8.7 on average |
+| Images | One in 7.3 s, with three steps of all paths in the chosen tiles |
+| A ray | 1,485 cycles, 11.6 nodes and 4.4 triangles |
+| Error | 17.5 levels of 255 after 1 minute, and 10.3 after 2 |
+| Sending the scene | 8.85 MB in 30 s |
 
 | Kernel | Of the time | Lanes busy | What it waits for |
 | :--- | ---: | ---: | :--- |
-| `trace` | 76% | 65% | Results of integer instructions, 14%. Memory, 13% |
-| `shade` | 12% | 28% | Memory, 55% |
-| `smooth` | 10% | 89% | Nothing |
-| `mean`, `show` | 2% | 24%, 63% | Memory |
+| `trace` | 72% | 62% | Results of integer instructions, 15%. Memory, 14% |
+| `shade` | 13% | 28% | Memory, 55% |
+| `smooth` | 12% | 89% | Nothing |
+| `mean`, `show` | 3% | 24%, 63% | Memory |
 
-`trace` does not wait for memory much, but it runs 411 instructions for 8 steps of rays. A warp whose rays are at a node and
-at a triangle runs the code for both. For comparison, `reference.cpp` traces 790,000 paths per second on one core of a Ryzen 9
-7950X, 66 times as many.
+**What limits `trace`:** a thread has the rays of its own pixels, and waits when they have ended before those of the others. So
+only half of the lanes do something at a node, and a third at a triangle. If the threads share their rays, `trace` runs 20%
+fewer instructions, but takes only 2% less time: more lanes then ask for nodes at once, and wait for memory. To let each
+warp do only nodes or only triangles does not help. All this was found with the real rays of the board, on the PC and then on
+the board.
+
+For comparison, `reference.cpp` traces 790,000 paths per second on one core of a Ryzen 9 7950X, 61 times as many.
 
 **Judge every change against the clean picture.** The eye did not find these faults, but the comparison did: a lamp that
 stood in its own light (17% too dark at one wall), a camera whose tilt was ignored (up to 2 pixels), and a filter that
