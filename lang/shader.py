@@ -11,7 +11,7 @@ from lang.emit import Places
 from lang.include import read, whole
 from lang.ir import Block, Graph, If, Leave, Loop, Machine, Scope, Set, Value
 from lang.ir import interpret as run
-from lang.source import CompileError, Position, Source
+from lang.source import CompileError, Position, Source, not_too_deep
 from lang.syntax import VECTORS, Function, Module, parse
 from shader.toy import BLOCK, FIXED, Uniform
 from sim import f16
@@ -145,7 +145,8 @@ class CompiledShader:
         x = _scaled(checker, number, Fraction(1, height), Fraction(1 - width, 2 * height))
         color = checker.inline(entry, [x, y], [p.at for p in entry.parameters])
         # What a file includes is checked only as far as it is used.
-        checker.unused(PRELUDE_SOURCE, self.source)
+        with not_too_deep(lambda: entry.at):
+            checker.unused(PRELUDE_SOURCE, self.source)
 
         g.at = None  # the rest belongs to no line
         g.value("ST", "none", address, offset, color, mods=("b32", "glob"), imm=0)
@@ -160,7 +161,8 @@ class CompiledShader:
         g.add(If(done, Block([Leave(scope)]), Block()))
         g.add(Set(moves))
 
-        finish(program, g, checker, fast)
+        with not_too_deep(lambda: entry.at):
+            finish(program, g, checker, fast)
         return program
 
     def parameter(self, g: Graph, index: int, type_: str) -> Value:
@@ -173,7 +175,9 @@ class CompiledShader:
 
     def make(self, width: int, height: int) -> tuple[Program, Places]:
         if (width, height) not in self._made:
-            self._made[width, height] = make(self.tree(width, height), self.costs)
+            tree = self.tree(width, height)
+            with not_too_deep(lambda: self.entry().at):
+                self._made[width, height] = make(tree, self.costs)
         return self._made[width, height]
 
 

@@ -444,11 +444,10 @@ Operators are those of C: `+ - * / % & | ^ ~ << >>`, `== != < <= > >=`, and `&& 
 | `rgb8(r, g, b)`, `rgba8(r, g, b, a)` | A color from `i32` between 0 and 255, or from `f16` between 0 and 1. Values outside are cut off |
 | `unpack_rgb8(word)`, `unpack_rgba8(word)` | The channels of a color as a `vec3` or `vec4` between 0 and 1 |
 | `pack_f16(a, b)`, `unpack_f16(word)` | Two `f16` in one word of memory, and back as a `vec2` |
-| `phase(speed)`, `wave(speed, size, middle, turn)` | Values that change with the time |
-| `rgb(color)`, `levels(r, g, b)` | A color from a `vec3` between 0 and 1, or from three `f16` between 0 and 255 |
+| `phase(speed)`, `wave(speed, size, middle, turn)` | Values that change with the time. Only in a pixel shader |
 | `rainbow(a)`, `palette(a, r, g, b)` | A color that goes around with `a` |
 
-The last three rows are written in the language itself: [`prelude.pcc`](prelude.pcc).
+The last two rows are written in the language itself: [`prelude.pcc`](prelude.pcc).
 
 ## Where it differs from C
 | Topic | Rule |

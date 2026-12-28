@@ -12,7 +12,7 @@ from lang.emit import Places
 from lang.include import read, whole
 from lang.ir import Array, Block, Graph, Machine, Value, interpret, walk
 from lang.shader import prelude
-from lang.source import CompileError, Position, Source
+from lang.source import CompileError, Position, Source, not_too_deep
 from lang.syntax import TYPES, Function, Module, parse
 from sim.asm import Program
 from sim.memory import Limit, Memory
@@ -144,8 +144,9 @@ class CompiledKernel:
                 values.append(g.word(n, p.type))
         checker.inline(entry, values, [p.at for p in entry.parameters])
         # What a file includes is checked only as far as it is used.
-        checker.unused(self.source)
-        finish(program, g, checker, fast)
+        with not_too_deep(lambda: entry.at):
+            checker.unused(self.source)
+            finish(program, g, checker, fast)
         return program, checker.shared_bytes
 
     @cached_property
@@ -155,7 +156,8 @@ class CompiledKernel:
     @cached_property
     def made(self) -> tuple[Program, Places, int]:
         tree, shared_bytes = self.compiled
-        return *make(tree, self.costs), shared_bytes
+        with not_too_deep(lambda: self.entry.at):
+            return *make(tree, self.costs), shared_bytes
 
     def program(self) -> Program:
         return self.made[0]

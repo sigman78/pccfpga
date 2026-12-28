@@ -1,5 +1,7 @@
 """Source text, positions in it, and the errors that point there."""
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 
@@ -36,3 +38,13 @@ class CompileError(Exception):
         rows = [f"{at}: {message}", f"    {line}", f"    {margin}^"]
         rows += [f"called from {call}" for call in reversed(calls)]
         super().__init__("\n".join(rows))
+
+
+@contextmanager
+def not_too_deep(at: Callable[[], Position]) -> Iterator[None]:
+    """The compiler calls itself for each part of a part, and Python ends that at some depth."""
+    try:
+        yield
+    except RecursionError:
+        message = "this is nested too deeply, or has too many parts; divide it into variables"
+        raise CompileError(message, at()) from None

@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 
-from lang.source import CompileError, Position, Source
+from lang.source import CompileError, Position, Source, not_too_deep
 
 TYPES = ("u32", "i32", "q16", "q24", "f16")  # also what a number can end with
 POSITION = "ivec2"  # the type that finds an element of an image
@@ -412,6 +412,9 @@ def _include(token: Token) -> Include:
     return Include(token.at, m[1] or m[2], bool(m[2]))
 
 
+LONGEST = 100  # digits of a number, and its exponent
+
+
 class Parser:
     def __init__(self, source: Source):
         self.tokens, self.index = tokens(source), 0
@@ -454,6 +457,9 @@ class Parser:
         if not (space := self.accept(*SPACES)):
             kind, name = self.type(records=True), self.name("a name")
             return Variable(name.at, uniform, kind, name.text)
+        if uniform:
+            message = f"leave out `uniform`; it is only for values, and `{space.text}` is in memory"
+            raise CompileError(message, space.at)
         element = self.element()
         if self.next.text == "*":
             message = f"there are no pointers; an array is `{space.text} {element} name[]`"
@@ -851,6 +857,9 @@ class Parser:
             self.advance()
             digits, _, suffix = token.text.partition("_")
             hexadecimal = digits[:2] in ("0x", "0X")
+            exponent = "" if hexadecimal else digits.lower().partition("e")[2]
+            if len(digits) > LONGEST or abs(int(exponent or 0)) > LONGEST:
+                raise CompileError("this number has too many digits", token.at)
             value = Fraction(int(digits, 16)) if hexadecimal else Fraction(digits)
             return Number(token.at, value, suffix or None)
         if self.accept("true", "false"):
@@ -879,4 +888,6 @@ def _one(at: Position) -> Number:
 
 
 def parse(source: Source) -> Module:
-    return Parser(source).module()
+    parser = Parser(source)
+    with not_too_deep(lambda: parser.next.at):
+        return parser.module()

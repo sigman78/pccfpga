@@ -30,7 +30,7 @@ from lang.ir import (
     machine,
     walk,
 )
-from lang.source import CompileError, Position, Source
+from lang.source import CompileError, Position, Source, not_too_deep
 from lang.syntax import (
     POSITION,
     VECTORS,
@@ -263,7 +263,7 @@ class Checker:
                 raise self.error(f"there already is a record `{struct.name}`", struct.at)
             self.structs[struct.name] = struct
         for function in module.functions:
-            if function.name in self.functions or function.name in BUILT_IN:
+            if function.name in (*self.functions, *BUILT_IN, *EFFECTS):
                 known = self.functions.get(function.name)
                 where = (
                     f", in {known.at}" if known and known.at.source != function.at.source else ""
@@ -415,7 +415,8 @@ class Checker:
     def expression(self, node: syntax.Expression, type_: str = "") -> Result:
         """A value. Only a parameter and `[]` take a whole array.
 
-        `type_` is what the place around it needs, if that is known. Only `{ }` looks at it.
+        `type_` is what the place around it needs, if that is known. Only `{ }` looks at it, and a
+        choice between plain numbers that runs only one side.
         """
         value = self.anything(node, type_)
         if value is None:
@@ -487,6 +488,10 @@ class Checker:
         second, b = self.side(node.second, type_, runs=may_be(condition, False))
         self.graph.at = node.at
         if self.uses_memory(first, second):
+            if type_ in syntax.TYPES and isinstance(a, Exact) and isinstance(b, Exact):
+                old = self.into(first)
+                a = self.typed(a, type_, node.first.at)
+                self.into(old)
             return self.branch(condition, (first, a), (second, b), node.at, node.word)
         self.graph.block.items += first.items + second.items
         if isinstance(a, Exact) and isinstance(b, Exact):
@@ -754,6 +759,8 @@ class Checker:
             raise self.error("a table is constant and cannot be changed", node.at)
         if not isinstance(array, Buffer):
             raise self.error("only an array has elements in [ ]", node.at)
+        if not array.lengths:
+            raise self.error(f"one record has no elements in [ ]; {self.part_of(array)}", node.at)
         index = self.expression(node.index)
         if array.image:
             if not isinstance(index, Vector) or index.type != POSITION:
@@ -899,7 +906,7 @@ class Checker:
             raise self.error("only an element or a field can be changed here", node.target.at)
         place = self.address(target, node.target.at)
         type_ = ELEMENTS[place[0].element][2]
-        value = self.expression(node.value)
+        value = self.expression(node.value, "" if node.op else type_)
         if node.op:
             both = Binary(node.at, node.op, node.target, node.value)
             value = self.combine(both, self.load(place, node.at), value)
@@ -917,7 +924,7 @@ class Checker:
         element = place[0].element
         if element not in INTEGERS:
             raise self.error(f"`atomic_add` needs u32 or i32 elements, not {element}", target.at)
-        value = self.typed(self.expression(addend), element, addend.at)
+        value = self.typed(self.expression(addend, element), element, addend.at)
         self.graph.at = node.at
         old = self.memory("ATOM_ADD", "u32", place, self.graph.bits(value, "u32"))
         return self.graph.bits(old, element)
@@ -1317,10 +1324,15 @@ class Checker:
             if a.op == "CONST" and a.imm == f16.ONE:
                 return inverse
             return self.multiply(a, inverse, "f16")
+        if op == "%" and (a.type != "u32" or b.op != "CONST" or b.imm & b.imm - 1):
+            hint = {"f16": "write a - b * floor(a / b)", "u32": "write a - a / b * b"}.get(
+                a.type, "convert it to u32"
+            )
+            raise self.error(f"`%` works only for u32 by a power of 2; {hint}", at)
         if a.type != "u32" or b.op != "CONST":
             hint = " or >> for a power of 2" if a.type in INTEGERS else ""
             raise self.error(
-                f"there is no divider: `{op}` works for f16 and for u32 by a constant. "
+                "there is no divider: `/` works for f16 and for u32 by a constant. "
                 f"Use a * with the inverse{hint}",
                 at,
             )
@@ -1331,8 +1343,6 @@ class Checker:
             if op == "%":
                 return self.graph.binary("AND", a, self.graph.constant("u32", n - 1))
             return self.graph.binary("SHR", a, self.graph.constant("u32", n.bit_length() - 1))
-        if op == "%":
-            raise self.error("`%` works only by a power of 2", at)
         return self.divide_by(a, n)
 
     def divide_by(self, a: Value, n: int) -> Value:
@@ -1577,6 +1587,10 @@ class Checker:
         self.names.pop()
 
     def statement(self, node: syntax.Statement) -> None:
+        with not_too_deep(lambda: node.at):
+            self.run_statement(node)
+
+    def run_statement(self, node: syntax.Statement) -> None:
         match node:
             case syntax.Block():
                 self.block(node)
@@ -2251,6 +2265,8 @@ def assignments(node: object) -> list[Assign]:
 
 def show(value: Fraction) -> str:
     """An exact constant in the way that a person would write it."""
+    if max(abs(value.numerator), value.denominator).bit_length() > 1000:
+        return "a number with hundreds of digits"  # Python refuses to write some of them
     if value.denominator == 1:
         return str(value.numerator)
     text = f"{float(value):.6g}"
@@ -2391,6 +2407,7 @@ def _pack_f16(c: Checker, node: Call, values: list[Result]) -> Value:
     )
 
 
+EFFECTS = ("atomic_add", "barrier")  # built in as well, but they do more than give a value
 BUILT_IN: dict[str, tuple[int, BuiltIn]] = {
     "min": (2, _limit("MIN")),
     "max": (2, _limit("MAX")),
