@@ -35,6 +35,8 @@ def test_the_table_lists_all_programs():
 
 def test_every_file_is_in_the_catalogue():
     files = {path for path in (ROOT / "programs").rglob("*.pcc") if path.parent.name != "parts"}
+    # It needs a scene that is not in the repository, so it has a command of its own
+    files.remove(ROOT / "programs" / "render" / "path.pcc")
     assert files == {entry.file for entry in PROGRAMS.values() if entry.file}
     assert all(entry.file or entry.by_hand for entry in PROGRAMS.values())
 
