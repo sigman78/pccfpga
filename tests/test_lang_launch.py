@@ -229,6 +229,60 @@ def test_addresses(place, wanted):
     assert struct.unpack("<I", memory.read(out, 4)) == (start + wanted,)
 
 
+SMALL = """
+struct Six { u16 a; u16 b; u16 c; };
+struct Two { u8 a; u8 b; };
+struct Nest { u8 first; Six sixes[3]; Two twos[2]; };
+struct Big { u32 first; u8 bytes[7]; Six sixes[2]; };
+"""
+
+
+@pytest.mark.parametrize(
+    "array, place, wanted",
+    [  # n is 5 and i is -2
+        *(
+            (f"{type_} a[]", place, size * count)
+            for type_, size in (
+                ("u8", 1),
+                ("i8", 1),
+                ("u16", 2),
+                ("i16", 2),
+                ("f16", 2),
+                ("u32", 4),
+            )
+            for place, count in (("a[7]", 7), ("a[n]", 5), ("a[n + 3]", 8), ("a[i + 1]", -1))
+        ),
+        ("u8 a[]", "a[3_u32]", 3),
+        ("u8 a[_, 9]", "a[n, 2]", 47),
+        ("u8 a[_, 9]", "a[2, n]", 23),
+        ("u16 a[_, 9]", "a[n, n]", 100),
+        ("u16 a[_, n]", "a[2, 3]", 26),
+        ("u16 a[ivec2(9, _)]", "a[ivec2(i + 3, 4)]", 74),
+        ("Six a[]", "a[2].c", 16),
+        ("Six a[]", "a[n].c", 34),
+        ("Two a[]", "a[i]", -4),
+        ("Nest a[]", "a[n].sixes[i + 3].b", 5 * 24 + 2 + 6 + 2),
+        ("Nest a[]", "a[n].twos[1].b", 5 * 24 + 20 + 3),
+        ("Big a[]", "a[n].bytes[n]", 5 * 24 + 4 + 5),
+        ("Big a[]", "a[n].sixes[1]", 5 * 24 + 12 + 6),
+    ],
+)
+def test_addresses_of_small_elements(array, place, wanted):
+    """The places come from the sizes of the types. Loads and stores cannot show a wrong one,
+    because the interpreter takes the same address as the program."""
+    parameters = f"global u32 out[], global {array}, u32 n, i32 i"
+    if "n]" in array:
+        parameters = f"global u32 out[], u32 n, i32 i, global {array}"
+    k = program(f"if (thread == 0) out[0] = address({place});", parameters, SMALL)
+    memory, start = Memory(), 0x8000
+    out, const = memory.alloc(4), memory.alloc(16)
+    words = [out, 5, -2, start] if "n]" in array else [out, start, 5, -2]
+    memory.write(const, struct.pack("<4I", *(word & 0xFFFFFFFF for word in words)))
+    descriptor = KernelDescriptor((8, 2), k.program().vgpr_count, (1, 1), 0, 0, const, 16)
+    run(k.program().words(), descriptor, memory)
+    assert struct.unpack("<I", memory.read(out, 4))[0] - start == wanted
+
+
 @pytest.mark.parametrize(
     "place, message",
     [

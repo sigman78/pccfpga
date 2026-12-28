@@ -994,7 +994,13 @@ class Checker:
                 offset += int(place.row) * size
             else:
                 outer += ((place.row, size),)
-        first = replace(place, element="u32", lengths=(), image=False, row=None, outer=outer)
+        # `address` counts in elements, so take the largest whose size divides every distance.
+        unit = next(
+            name
+            for name in ("u32", "u16", "u8")
+            if all(size % (1 << ELEMENTS[name][1]) == 0 for _, size in outer)
+        )
+        first = replace(place, element=unit, lengths=(), image=False, row=None, outer=outer)
         _, distance = self.address(first, at)
         g = self.graph
         g.at = at
