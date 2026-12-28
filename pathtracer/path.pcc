@@ -783,8 +783,9 @@ void trace(global u32 list[], global Node nodes[], global u16 corners[], global 
                     best = number;
                     t = far;
                     limit = i32(far) + 1;
-                    paths[here].where = pack_f16(f16(q16.bits(v)) * whole, f16(q16.bits(w)) * whole);
-                    if ((turn & 1) != 0) {  // anything in front of a lamp is enough
+                    if ((turn & 1) == 0) {
+                        paths[here].where = pack_f16(f16(q16.bits(v)) * whole, f16(q16.bits(w)) * whole);
+                    } else {  // anything in front of a lamp is enough
                         now = LEAF;
                         top = thread;
                     }
