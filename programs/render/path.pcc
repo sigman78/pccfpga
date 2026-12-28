@@ -1,0 +1,811 @@
+// Pictures with real light: lamps with a size, glass, chrome, gloss, and light that goes from surface to surface.
+//
+// Each pixel follows light backwards, from the camera through the scene to a lamp. When such a path ends, the pixel
+// starts the next one. It shows the mean of all until now, so the picture gets cleaner with every image.
+//
+// - A surface without gloss asks one lamp: a ray goes to a random point on it, and anything between makes a shadow.
+// - Gloss, chrome and glass follow one ray. If it meets a lamp, its light counts. After a surface without gloss it does
+//   not, because the ray to the lamp has counted it.
+//
+// The kernels launch each other (ISA-077), without the host:
+//
+//   begin    Launches the next five.
+//   mean     Computes the mean of the paths. For each tile of 8 x 8 pixels, it guesses how large the noise is, and lists
+//            the tiles where one more path helps more than the average.
+//   smooth   Mixes each pixel with others that look like the same surface and differ no more than the noise. It runs three
+//            times, for pixels that are 1, 2 and 4 away. Nothing of this gets into the paths, so it ends with the noise.
+//   show     Draws the result, and black next to it.
+//   next     A single warp, which launches the last two for the tiles of the list.
+//   shade    Looks at what the rays have hit, and computes the light and the next rays of the paths.
+//   trace    Finds what these hit, in the tree of tree.py.
+//
+// `shade` and `trace` are apart because each needs nearly all registers. All that a path keeps is in memory.
+//
+// A ray is `from + slope * t`. The slope is 1 or -1 along its main axis, and smaller along the others.
+// So `t` counts along the main axis, and is never larger than the scene.
+
+#include <reciprocal.pcc>
+
+const THREADS = 64;
+const DEPTH = 48;              // of the stack
+const TURNS = 8;               // rays of a thread in `trace`. It starts the next one when one ends
+const LEAF = 0x100000_u32;     // see tree.py
+const COUNT = 0x40000_u32;     // one more triangle in a leaf
+const NUMBER = 0x3FFFF_u32;    // of a triangle
+const CHILD = 0x1FFFFF_u32;    // the part of an entry of the stack that is not the distance
+const NOTHING = 0xFFFFFFFF_u32;
+const FAR = 32767;
+const FLATTEST = 0.001;        // a smaller slope is made this large, so 1 / slope is less than 1024
+const LIFT = 3.0;              // from the surface to the start of the next ray
+
+// Materials, by their numbers in scene.py
+const ORANGE = 0;
+const BLACK = 1;
+const GLASS = 2;
+const METAL = 3;
+const FLOOR = 4;
+const LAMP = 5;
+
+const RADIANCE = 2.0;          // of all lamps
+const LAMPS = 3;
+const LONGEST = 24;            // surfaces of a path
+const BRIGHTEST = 8.0;         // of a path. A few would be much brighter, and stay as dots
+// How paths choose between a reflection and what is behind the surface. The mean is the same with any numbers, but lamps
+// are bright, so without these most of the noise would come from the few paths that a surface reflects to them.
+const OFTEN = 0.2;             // paths that glass reflects at least
+const BELOW = 0.1;             // how bright the light from below the gloss is, compared with the reflection
+const BELOW_FLOOR = 0.8;       // the same for the floor. Both were tried on the PC, for the least noise per ray
+const DIMENSIONS = 32;         // choices of a path that have their own steps
+
+struct Node { u32 x[4]; u32 y[4]; u32 z[4]; u32 child[4]; };
+struct Axis { q24 x; q24 y; q24 z; };
+
+// `right` and `down` go half a pixel on. All directions are divided by the part of `middle` along the main axis, which is z.
+// The z of `right` and `down` is what they add to the length along z.
+struct Camera { Axis middle; Axis right; Axis down; q16 x; q16 y; q16 z; };
+
+// How the surface of a triangle looks: the directions of its corners, 2 x 16 bits each, and its material
+struct Surface { u32 normals[3]; u32 material; };
+
+const COUNTS = 1;  // if the ray of the path meets a lamp, its light counts
+const ENDS = 2;    // only the ray to a lamp is left
+
+// What a pixel keeps. The parts that `trace` needs are in the first two lines of the cache.
+struct Path {
+    q16 from[3];
+    q24 slope[3];
+    q16 t;             // of what the ray has hit
+    u32 best;          // the triangle
+
+    q24 to_lamp[3];    // the slope of the ray to a lamp. It starts at the same point
+    q16 reach;         // how far away that is. 0 without such a ray, or if something is in front of the lamp
+    u32 where;         // the weights of the second and the third corner of the triangle
+    f16 lamp[3];       // the light of the lamp
+    u16 counts;        // COUNTS and ENDS
+
+    f16 weight[3];     // how much of the next light counts
+    f16 got[3];        // the light that the path has found
+    u16 choice;        // random numbers that it has used
+    u16 length;        // surfaces until now
+    u16 number;        // of paths until now
+    u16 surface;       // what the pixel shows first: its material and direction, see `smooth`
+    u32 sum[3];        // of the light of all paths, with 12 bits behind the point
+    u32 half;          // the sum of red, green and blue of every other path
+};
+
+// A lamp goes from -1 to 1 along `u` and `v`. Lengths are in 1024 steps, except for the place.
+struct Lamp { q16 x; q16 y; q16 z; q16 u[3]; q16 v[3]; q16 normal[3]; q16 area; };
+
+u32 stir(u32 a) {
+    u32 b = (a ^ a >> 16) * 0x7FEB352D_u32;
+    u32 c = (b ^ b >> 15) * 0x846CA68B_u32;
+    return c ^ c >> 16;
+}
+
+// From 0 to 1
+f16 part(u32 bits) { return f16(q16.bits(bits & 0xFFFF)); }
+
+q24 steep(q24 slope) {
+    q24 least = if (slope < 0.0) -FLATTEST else FLATTEST;
+    return if (abs(slope) < FLATTEST) least else slope;
+}
+
+// Where a ray meets the side of a box, which is in the upper half of `side`
+i32 meet(u32 side, q16 inverse, i32 start) { return i32.fma(q16.bits(side), inverse, start); }
+
+// An entry for the stack: how far away the box is, and what is in it. NOTHING if the ray misses it.
+u32 enter(u32 x, u32 y, u32 z, u32 child, q16 inverse_x, q16 inverse_y, q16 inverse_z, i32 start_x, i32 start_y,
+          i32 start_z, u32 near_x, u32 near_y, u32 near_z, i32 limit) {
+    i32 first = max(max(meet(x << near_x, inverse_x, start_x), meet(y << near_y, inverse_y, start_y)),
+                    max(meet(z << near_z, inverse_z, start_z), 0));
+    i32 last = min(min(meet(x << 16 - near_x, inverse_x, start_x), meet(y << 16 - near_y, inverse_y, start_y)),
+                   min(meet(z << 16 - near_z, inverse_z, start_z), limit));
+    return if (first <= last) (u32(first) >> 4 << 21) | child else NOTHING;
+}
+
+
+// Two numbers from 0 to 1 for a choice of a path. Over the images, each choice gets evenly spread numbers.
+vec2 roll(global u32 steps[DIMENSIONS], u32 start, u32 path, u32 choice) {
+    u32 both = stir(start + choice * 0x9E3779B9_u32) + path * steps[choice & DIMENSIONS - 1];
+    return vec2(f16(q16.bits(both >> 16)), f16(q16.bits(both & 0xFFFF)));
+}
+
+// A direction from two half words: the octahedron, unfolded into a square
+vec3 direction(u32 word) {
+    f16 x = f16(q16.bits(i32.bits(word << 16) >> 15));
+    f16 y = f16(q16.bits(i32.bits(word) >> 16 << 1));
+    f16 z = 1.0 - abs(x) - abs(y);
+    f16 back = max(-z, 0.0);
+    return normalize(vec3(if (x < 0.0) x + back else x - back, if (y < 0.0) y + back else y - back, z));
+}
+
+// How much of the light a smooth surface reflects. `eta` is the index behind it, divided by that in front.
+f16 fresnel(f16 cosine, f16 eta) {
+    f16 rest = 1.0 - (1.0 - cosine * cosine) * rcp(eta * eta);
+    f16 inner = sqrt(max(rest, 0.0));
+    f16 across = (cosine - eta * inner) / (cosine + eta * inner);
+    f16 along = (eta * cosine - inner) / (eta * cosine + inner);
+    return if (rest <= 0.0) 1.0 else (across * across + along * along) * 0.5;
+}
+
+// What the colors of plastic do to light that goes in and comes out again, also after more turns inside
+vec3 paint(u32 material) {
+    return match (material) {
+        ORANGE => vec3(1.1001, 0.2173, 0.00604),
+        FLOOR => vec3(0.3925),
+        else => vec3(0.00282),
+    };
+}
+
+// For the display, close to the curve of sRGB
+f16 shown(f16 light) {
+    f16 a = sqrt(clamp(light, 0.0, 1.0));
+    f16 b = sqrt(a);
+    f16 c = sqrt(b);
+    return a * 0.662 + b * 0.6841 - c * 0.3236 - clamp(light, 0.0, 1.0) * 0.02254;
+}
+
+
+// The display, and the picture in its middle, which is as high
+const WIDTH = 320;
+const HEIGHT = 240;
+const ACROSS = 192;
+const LEFT = (WIDTH - ACROSS) / 2;
+
+const TILES = ACROSS / 8 * (HEIGHT / 8);
+const EVENLY = 5;              // images in which all tiles have their turn, before anyone knows where the noise is
+
+// The parameters of the kernels, in their order
+struct Shade {
+    u32 list; u32 paths; u32 corners; u32 surfaces; u32 camera; u32 lamps; u32 steps; i32 width; i32 height; u32 round;
+};
+struct Trace { u32 list; u32 nodes; u32 corners; u32 paths; u32 count; };
+struct Mean { u32 paths; u32 colors; u32 levels; u32 noise; u32 list; u32 round; };
+struct Smooth { u32 before; u32 after; u32 levels; i32 step; q16 strength; };
+struct Show { u32 colors; u32 image; u32 round; };
+struct Next { u32 memory; };
+
+// The light of a pixel, and Path.surface
+struct Color { f16 red; f16 green; f16 blue; u16 surface; };
+
+struct Noise {
+    u32 count;                 // of tiles in the list
+    u32 sum;                   // of the noise of all tiles
+    u32 limit;                 // a tile with more is listed
+};
+
+// The host fills it once, up to `noise`, also with the parameters of the kernels that are always the same. See coffee.py.
+const NODES = 30208;
+const TRIANGLES = 203520;
+const MEMORY = 14018776;       // its size in bytes
+struct Memory {
+    Shade shade;
+    Trace trace;
+    Mean mean;
+    Smooth smooth[3];
+    Show show;
+    Next next;
+    Camera camera;
+    Lamp lamps[LAMPS];
+    u32 steps[DIMENSIONS];
+    Node nodes[NODES];
+    Surface surfaces[TRIANGLES];
+    u16 corners[TRIANGLES * 9];
+    Noise noise;
+    u32 list[TILES];
+    f16 levels[TILES];         // of the noise
+    Color colors[2 * ACROSS * HEIGHT];
+    Path paths[ACROSS * HEIGHT];
+};
+
+kernel(8, 1) void begin(global u32 image[], u32 frame, q16 time, u32 buttons, global Memory memory) {
+    if (thread != 0) return;
+    memory.shade.round = frame;
+    memory.mean.round = frame;
+    memory.show.round = frame;
+    memory.show.image = address(image);
+    // This is the mean of the image before, when `mean` has seen all tiles
+    memory.noise.limit = if (frame < EVENLY) 0 else memory.noise.sum / TILES;
+    memory.noise.count = 0;
+    memory.noise.sum = 0;
+    launch mean[ACROSS / 8, HEIGHT / 8](memory.mean);
+    launch smooth[ACROSS / 8, HEIGHT](memory.smooth[0]);
+    launch smooth[ACROSS / 8, HEIGHT](memory.smooth[1]);
+    launch smooth[ACROSS / 8, HEIGHT](memory.smooth[2]);
+    launch show[WIDTH / 8, HEIGHT](memory.show);
+    launch next[1, 1](memory.next);
+}
+
+kernel(8, 1) void next(global Memory memory) {
+    if (thread != 0) return;
+    u32 count = memory.noise.count;
+    memory.trace.count = count;
+    u32 groups = (count + TURNS / 2 - 1) / (TURNS / 2);
+    launch shade[count, 1](memory.shade);
+    launch trace[groups, 1](memory.trace);
+    if (memory.shade.round != 0) {
+        // Two more steps of the paths, so that the time goes into them and not into the display
+        launch shade[count, 1](memory.shade);
+        launch trace[groups, 1](memory.trace);
+        launch shade[count, 1](memory.shade);
+        launch trace[groups, 1](memory.trace);
+    }
+}
+
+// How bright a color looks, about
+f16 bright(vec3 color) { return sqrt((color.r + color.g + color.b) * 0.3333); }
+
+// The mean of a sum of light, with 12 bits behind the point. `inverse` is 1 / the number of paths.
+f16 mean_of(u32 sum, q24 inverse) { return f16(q24.mul(q16.bits(sum), inverse)) * 16.0; }
+
+// The mean of the paths of a tile. The tile is listed if more paths help more there than elsewhere.
+kernel(8, 8)
+void mean(global Path paths[], global Color colors[], global f16 levels[], global Noise noise, global u32 list[],
+          u32 round) {
+    shared u32 sum[2];
+    if (thread < 2) sum[thread] = 0;
+    barrier();
+    u32 tile = u32(workgroup_y * (ACROSS / 8) + workgroup_x);
+    i32 here = i32(tile) * THREADS + thread;
+    i32 there = (workgroup_y * 8 + thread_y) * ACROSS + workgroup_x * 8 + thread_x;
+    u32 number = if (round == 0) 0 else paths[here].number;
+    f16 red = 0.0;
+    f16 green = 0.0;
+    f16 blue = 0.0;
+    if (number != 0) {
+        q24 inverse = rcp_q24(q16(i32(number)));
+        red = mean_of(paths[here].sum[0], inverse);
+        green = mean_of(paths[here].sum[1], inverse);
+        blue = mean_of(paths[here].sum[2], inverse);
+        // What half of the paths say is as far from the mean as the mean is from the truth
+        f16 half = mean_of(paths[here].half, rcp_q24(q16(i32(number + 1 >> 1))));
+        f16 level = abs(bright(vec3(red, green, blue)) - sqrt(half * 0.3333));
+        atomic_add(sum[0], u32.bits(q24(level)) >> 4);
+        // One more path among many helps less
+        atomic_add(sum[1], u32.bits(q24(level * rsq(f16(i32(number))))) >> 6);
+    }
+    colors[there].red = red;
+    colors[there].green = green;
+    colors[there].blue = blue;
+    colors[there].surface = paths[here].surface;
+    barrier();
+    if (thread == 0) {
+        levels[tile] = f16(q24.bits(sum[0] >> 2));
+        u32 found = sum[1];
+        atomic_add(noise.sum, found);
+        if (found >= noise.limit) list[atomic_add(noise.count, 1)] = tile;
+    }
+}
+
+vec3 color_of(global Color color) { return vec3(color.red, color.green, color.blue); }
+
+// It mixes light, and not what the display shows, which would make noise darker. A speckle is brighter or darker than all
+// but one of its neighbors by more than the noise. The first pass makes it like them. The light that this takes away is not
+// given to others, because that would draw a ring.
+kernel(8, 1)
+void smooth(global Color before[], global Color after[], global f16 levels[], i32 step, q16 strength) {
+    i32 here = row * ACROSS + column;
+    u32 surface = before[here].surface;
+    f16 noise = levels[(row >> 3) * (ACROSS / 8) + (column >> 3)];
+    f16 light = bright(color_of(before[here]));
+    f16 lowest = 0.0;
+    f16 limit = 255.0;
+    if (step == 1) {
+        f16 first = 0.0;
+        f16 second = 0.0;
+        f16 last = 255.0;
+        lowest = 255.0;
+        for (n in 0..<9) {
+            i32 x = clamp(column + i32(0x24924_u32 >> 2 * n & 3) - 1, 0, ACROSS - 1);
+            i32 y = clamp(row + i32(0x2A540_u32 >> 2 * n & 3) - 1, 0, HEIGHT - 1);
+            if (n != 4) {
+                f16 other = bright(color_of(before[y * ACROSS + x]));
+                second = max(second, min(first, other));
+                first = max(first, other);
+                lowest = min(lowest, max(last, other));
+                last = min(last, other);
+            }
+        }
+        limit = second + noise * 2.0;
+        lowest = lowest - noise;
+        light = max(min(light, limit), lowest);
+    }
+    f16 narrow = rcp(f16(strength) * noise + 0.006);
+    vec3 sum = vec3(0.0);
+    f16 weights = 0.0;
+    for (n in 0..<9) {
+        i32 right = i32(0x24924_u32 >> 2 * n & 3) - 1;
+        i32 down = i32(0x2A540_u32 >> 2 * n & 3) - 1;
+        i32 there = clamp(row + down * step, 0, HEIGHT - 1) * ACROSS + clamp(column + right * step, 0, ACROSS - 1);
+        vec3 other = color_of(before[there]);
+        f16 its = bright(other);
+        f16 wanted = max(min(its, limit), lowest);
+        if (its != wanted) {
+            f16 change = wanted / max(its, 0.02);
+            other *= change * change;
+            its = wanted;
+        }
+        // 3 bits for the material, and 2 x 6 for the direction
+        u32 kind = before[there].surface;
+        i32 turned = abs(i32(kind & 63) - i32(surface & 63)) + abs(i32(kind >> 6 & 63) - i32(surface >> 6 & 63));
+        f16 apart = (its - light) * narrow;
+        f16 weight = max(1.0 - apart * apart, 0.0) * f16(max(16 - turned, 0) * (2 - abs(right)) * (2 - abs(down))) * 0.0625;
+        if (kind >> 12 == surface >> 12) {
+            weights += weight;
+            sum += other * weight;
+        }
+    }
+    sum = sum * rcp(weights);
+    after[here].red = sum.r;
+    after[here].green = sum.g;
+    after[here].blue = sum.b;
+    after[here].surface = surface;
+}
+
+kernel(8, 1) void show(global Color colors[], global u32 image[], u32 round) {
+    u32 found = 0xFF000000;
+    i32 x = column - LEFT;
+    if (x >= 0 && x < ACROSS) {
+        i32 here = row * ACROSS + x;
+        // A little noise hides the steps between two levels
+        f16 more = (f16(q16.bits(stir(u32(here) ^ round << 16) >> 16)) - 0.5) * (1.0 / 255.0);
+        found = rgb8(shown(colors[here].red) + more, shown(colors[here].green) + more, shown(colors[here].blue) + more);
+    }
+    image[row * WIDTH + column] = found;
+}
+
+// The slope of a ray along one axis
+q24 slope_of(f16 way, f16 most, f16 scale) {
+    q24 whole = if (way < 0.0) -1.0_q24 else 1.0_q24;
+    return if (abs(way) == most) whole else steep(q24(way * scale));
+}
+
+// One step of the paths of 8 x 8 pixels
+kernel(8, 8)
+void shade(global u32 list[], global Path paths[], global u16 corners[], global Surface surfaces[], global Camera camera,
+           global Lamp lamps[LAMPS], global u32 steps[DIMENSIONS], i32 width, i32 height, u32 round) {
+    i32 tile = i32(list[workgroup_x]);
+    i32 here = tile * THREADS + thread;
+    i32 tile_y = i32(u32(tile) / (ACROSS / 8));
+    i32 column_ = (tile - tile_y * (ACROSS / 8)) * 8 + thread_x;
+    i32 row_ = tile_y * 8 + thread_y;
+    u32 start = stir(u32(here) + 1);
+    if (round == 0) {
+        for (n in 0..<3) paths[here].sum[n] = 0;
+        paths[here].number = 0;
+        paths[here].half = 0;
+        paths[here].surface = 0;
+    }
+    bool over = true;   // the path ends here
+    u32 number = paths[here].number;
+    if (round != 0) {
+        if (paths[here].reach > 0.0) for (n in 0..<3) paths[here].got[n] = paths[here].got[n] + paths[here].lamp[n];
+        u32 best = paths[here].best;
+        if (best != NOTHING && (paths[here].counts & ENDS) == 0) {
+            q24 slope_x = paths[here].slope[0];
+            q24 slope_y = paths[here].slope[1];
+            q24 slope_z = paths[here].slope[2];
+            vec3 light = vec3(paths[here].weight[0], paths[here].weight[1], paths[here].weight[2]);
+            u32 material = surfaces[best].material;
+            vec3 to = normalize(vec3(f16(slope_x), f16(slope_y), f16(slope_z)));
+            vec2 share = unpack_f16(paths[here].where);
+            vec3 smooth = direction(surfaces[best].normals[0]) * (1.0 - share.x - share.y)
+                        + direction(surfaces[best].normals[1]) * share.x
+                        + direction(surfaces[best].normals[2]) * share.y;
+            smooth = normalize(smooth);
+            // The real direction of the triangle, on the same side
+            u32 first = best * 9;
+            i32 x0 = i32(corners[first]);
+            i32 y0 = i32(corners[first + 1]);
+            i32 z0 = i32(corners[first + 2]);
+            i32 ax = i32(corners[first + 3]) - x0;
+            i32 ay = i32(corners[first + 4]) - y0;
+            i32 az = i32(corners[first + 5]) - z0;
+            i32 bx = i32(corners[first + 6]) - x0;
+            i32 by = i32(corners[first + 7]) - y0;
+            i32 bz = i32(corners[first + 8]) - z0;
+            vec3 flat = vec3(f16(q16.bits((ay * bz - az * by) * 8)), f16(q16.bits((az * bx - ax * bz) * 8)),
+                             f16(q16.bits((ax * by - ay * bx) * 8)));
+            flat *= rcp(max(max(abs(flat.x), abs(flat.y)), abs(flat.z)));
+            flat = normalize(flat);
+            if (dot(flat, smooth) < 0.0) flat = -flat;
+            bool inside = dot(to, flat) > 0.0;
+            if (inside) {
+                flat = -flat;
+                smooth = -smooth;
+            }
+            f16 facing = max(-dot(to, smooth), 0.01);
+            if (material == LAMP) {
+                if ((paths[here].counts & COUNTS) != 0 && !inside) {
+                    paths[here].got[0] = paths[here].got[0] + light.r * RADIANCE;
+                    paths[here].got[1] = paths[here].got[1] + light.g * RADIANCE;
+                    paths[here].got[2] = paths[here].got[2] + light.b * RADIANCE;
+                }
+            } else {
+                u32 choice = paths[here].choice;
+                i32 length = i32(paths[here].length) + 1;
+                paths[here].length = u32(length);
+                if (length == 1) {
+                    u32 word = surfaces[best].normals[0] ^ 0x80008000;
+                    paths[here].surface = material << 12 | word >> 26 << 6 | word >> 10 & 63;
+                }
+                over = length >= LONGEST;
+                vec2 dice = roll(steps, start, number, choice);
+                vec2 turns = roll(steps, start, number, choice + 1);
+                q16 t = paths[here].t;
+                q16 at_x = q16.fma(slope_x, t, paths[here].from[0]);
+                q16 at_y = q16.fma(slope_y, t, paths[here].from[1]);
+                q16 at_z = q16.fma(slope_z, t, paths[here].from[2]);
+                f16 side = 1.0;    // the next ray starts on this side of the surface
+                bool asks = false; // whether there is a ray to a lamp
+                vec3 aim = to;
+                vec3 way = to;
+                bool counts = true;
+                f16 eta = if (inside) 0.66667 else 1.5;
+                f16 mirrored = fresnel(facing, if (material == GLASS) eta else 1.5);
+                vec3 half = smooth;
+                if (material == BLACK) {
+                    // A rough surface has many small mirrors, and this is one of them
+                    f16 up = sqrt((1.0 - turns.x) / (1.0 - turns.x * 0.99));
+                    f16 out = sqrt(max(1.0 - up * up, 0.0));
+                    vec3 u = if (abs(smooth.y) < 0.7) vec3(smooth.z, 0.0, -smooth.x) else vec3(0.0, smooth.z, -smooth.y);
+                    u = normalize(u);
+                    vec3 v = vec3(smooth.y * u.z - smooth.z * u.y, smooth.z * u.x - smooth.x * u.z,
+                                  smooth.x * u.y - smooth.y * u.x);
+                    half = normalize(smooth * up + u * (cos(turns.y) * out) + v * (sin(turns.y) * out));
+                }
+                f16 away = dot(to, half);
+                way = to - half * (2.0 * away);
+
+                if (material == GLASS) {
+                    f16 often = max(mirrored, OFTEN);
+                    if (dice.x < often) {
+                        light *= mirrored / often;
+                    } else {
+                        light *= (1.0 - mirrored) / max(1.0 - often, 0.001);
+                        f16 bend = rcp(eta);
+                        f16 inner = sqrt(max(1.0 - bend * bend * (1.0 - facing * facing), 0.0));
+                        way = to * bend + smooth * (bend * facing - inner);
+                        side = -1.0;
+                    }
+                } else if (material != METAL) {
+                    vec3 color = paint(material) * (1.0 - mirrored);  // what goes in
+                    vec3 under = color * light;
+
+                    // Straight from a lamp
+                    i32 n = min(i32(dice.y * f16(LAMPS)), LAMPS - 1);
+                    vec2 place = roll(steps, start, number, choice + 2);
+                    f16 along = place.x * 2.0 - 1.0;
+                    f16 across = place.y * 2.0 - 1.0;
+                    vec3 lift = flat * LIFT;
+                    vec3 far = vec3(f16(lamps[n].x - at_x) - lift.x,
+                                    f16(lamps[n].y - at_y) - lift.y,
+                                    f16(lamps[n].z - at_z) - lift.z) * (1.0 / 1024.0);
+                    far += vec3(f16(lamps[n].u[0]), f16(lamps[n].u[1]), f16(lamps[n].u[2])) * along
+                         + vec3(f16(lamps[n].v[0]), f16(lamps[n].v[1]), f16(lamps[n].v[2])) * across;
+                    f16 square = dot(far, far);
+                    f16 shorter = rsq(square);
+                    vec3 toward = far * shorter;
+                    f16 seen = dot(toward, smooth);
+                    f16 leaves = -(toward.x * f16(lamps[n].normal[0]) + toward.y * f16(lamps[n].normal[1])
+                                   + toward.z * f16(lamps[n].normal[2]));
+                    if (seen > 0.0 && leaves > 0.0 && dot(toward, flat) > 0.0) {
+                        // In this order, because f16 has nothing between 0 and 0.00006
+                        f16 strength = (seen * shorter * f16(lamps[n].area)) * (leaves * shorter)
+                                             * (1.0 - fresnel(max(seen, 0.01), 1.5)) * (RADIANCE * 3.0 / 3.14159);
+                        paths[here].lamp[0] = under.r * strength;
+                        paths[here].lamp[1] = under.g * strength;
+                        paths[here].lamp[2] = under.b * strength;
+                        asks = true;
+                        aim = far;
+                    }
+
+                    // And on: on the gloss, or from below it
+                    f16 dark = max(max(color.r, color.g), color.b);
+                    f16 gloss = clamp(mirrored / (mirrored + dark * (if (material == FLOOR) BELOW_FLOOR else BELOW)), 0.1, 0.95);
+                    if (dice.x < gloss) {
+                        light *= mirrored / gloss;
+                        if (material == BLACK) {
+                            // The small mirrors hide each other when seen from the side
+                            f16 leaving = max(dot(way, smooth), 0.01);
+                            f16 a = sqrt(0.01 + 0.99 * facing * facing);
+                            f16 b = sqrt(0.01 + 0.99 * leaving * leaving);
+                            f16 upright = max(dot(half, smooth), 0.01);
+                            light *= min(4.0 * leaving * -away / ((facing + a) * (leaving + b) * upright), 4.0)
+                                   * (fresnel(max(-away, 0.01), 1.5) / mirrored);
+                            if (away >= 0.0) over = true;
+                        }
+                    } else {
+                        f16 up = turns.x * 2.0 - 1.0;
+                        f16 out = sqrt(max(1.0 - up * up, 0.0));
+                        way = normalize(smooth * 1.01 + vec3(cos(turns.y) * out, sin(turns.y) * out, up));
+                        light = under * ((1.0 - fresnel(max(dot(way, smooth), 0.01), 1.5)) / (1.0 - gloss));
+                        counts = false;
+                    }
+                }
+                if (dot(way, flat) * side <= 0.0) over = true;
+
+                // Most paths that carry little end here, and the others carry more
+                if (length > 8) {
+                    f16 keep = min(max(max(light.r, light.g), light.b), 0.95);
+                    if (roll(steps, start, number, choice + 3).x >= keep) over = true;
+                    else light *= rcp(max(keep, 0.001));
+                }
+                paths[here].counts = (if (counts) COUNTS else 0_u32) | (if (over) ENDS else 0_u32);
+                if (asks) over = false;
+                paths[here].choice = choice + 4;
+                paths[here].weight[0] = light.r;
+                paths[here].weight[1] = light.g;
+                paths[here].weight[2] = light.b;
+                paths[here].from[0] = at_x + q16(flat.x * (LIFT * side));
+                paths[here].from[1] = at_y + q16(flat.y * (LIFT * side));
+                paths[here].from[2] = at_z + q16(flat.z * (LIFT * side));
+                f16 most = max(max(abs(way.x), abs(way.y)), abs(way.z));
+                f16 scale = rcp(most);
+                paths[here].slope[0] = slope_of(way.x, most, scale);
+                paths[here].slope[1] = slope_of(way.y, most, scale);
+                paths[here].slope[2] = slope_of(way.z, most, scale);
+                q16 reach = 0.0;
+                if (asks) {
+                    f16 longest = max(max(abs(aim.x), abs(aim.y)), abs(aim.z));
+                    f16 shrink = rcp(longest);
+                    paths[here].to_lamp[0] = slope_of(aim.x, longest, shrink);
+                    paths[here].to_lamp[1] = slope_of(aim.y, longest, shrink);
+                    paths[here].to_lamp[2] = slope_of(aim.z, longest, shrink);
+                    // Not as far as the lamp. A ray that meets it at a flat angle finds it too early, because the slopes
+                    // are not exact.
+                    reach = q16(longest) * 1008;
+                }
+                paths[here].reach = reach;
+            }
+        }
+        if (over) {
+            u32 sum = 0;
+            for (n in 0..<3) {
+                f16 light = paths[here].got[n];
+                // A wrong number is not larger than 0
+                u32 more = if (light > 0.0) u32(i32.rnd(min(light, BRIGHTEST) * 4096.0)) else 0;
+                paths[here].sum[n] = paths[here].sum[n] + more;
+                sum += more;
+            }
+            if ((number & 1) == 0) paths[here].half = paths[here].half + sum;
+            number++;
+            paths[here].number = number;
+        }
+    }
+    if (over) {
+        // The next path, through a random point near the middle of the pixel. It may also be in one of its neighbors.
+        vec2 place = roll(steps, start, number, 0) * 2.0 - 1.0;
+        f16 a = place.x;
+        f16 b = place.y;
+        f16 near_a = 1.0 - sqrt(1.0 - abs(a));
+        f16 near_b = 1.0 - sqrt(1.0 - abs(b));
+        q16 right = q16(column_ * 2 + 1 - width) + q16(if (a < 0.0) -near_a else near_a) * 2;
+        q16 down = q16(row_ * 2 + 1 - height) + q16(if (b < 0.0) -near_b else near_b) * 2;
+        q24 slope_x = camera.middle.x + q24.mul(right, camera.right.x) + q24.mul(down, camera.down.x);
+        q24 slope_y = camera.middle.y + q24.mul(right, camera.right.y) + q24.mul(down, camera.down.y);
+        // The camera may be tilted a little, so the part along z is 1 + more. This is about 1 / (1 + more).
+        q24 more = q24.mul(right, camera.right.z) + q24.mul(down, camera.down.z);
+        q24 less = 1.0 - more + q24.mul(more, more);
+        paths[here].slope[0] = steep(q24.mul(slope_x, less));
+        paths[here].slope[1] = steep(q24.mul(slope_y, less));
+        paths[here].slope[2] = camera.middle.z;
+        paths[here].from[0] = camera.x;
+        paths[here].from[1] = camera.y;
+        paths[here].from[2] = camera.z;
+        paths[here].reach = 0.0;
+        paths[here].length = 0;
+        paths[here].choice = 1;
+        paths[here].counts = COUNTS;
+        for (n in 0..<3) {
+            paths[here].got[n] = 0.0;
+            paths[here].weight[n] = 1.0;
+        }
+    }
+}
+
+// Finds what the rays hit. A thread has the rays of one pixel in each of TURNS / 2 tiles, and takes one after
+// the other. Each round of the loop is one step of one ray, at a node or at a triangle, so no thread waits for
+// the rays of the others.
+kernel(8, 8)
+void trace(global u32 list[], global Node nodes[], global u16 corners[], global Path paths[], u32 count) {
+    shared u32 stack[THREADS * DEPTH];
+    u32 place = u32(workgroup_x * (TURNS / 2));  // in the list
+    i32 here = 0;
+
+    // The ray
+    q16 from_x = 0.0;
+    q16 from_y = 0.0;
+    q16 from_z = 0.0;
+    q24 slope_x = 1.0;
+    q24 slope_y = 1.0;
+    q24 slope_z = 1.0;
+    i32 axis = 2;         // the main one
+    q16 inverse_x = 1.0;  // 1 / slope
+    q16 inverse_y = 1.0;
+    q16 inverse_z = 1.0;
+    i32 start_x = 0;      // -from / slope
+    i32 start_y = 0;
+    i32 start_z = 0;
+
+    u32 near_x = 0;       // the shift that brings the closer side of a box to the upper half
+    u32 near_y = 0;
+    u32 near_z = 0;
+
+    // What it has hit
+    u32 best = NOTHING;
+    q16 t = 0.0;
+    i32 limit = 0;
+
+    u32 now = NOTHING;    // the node or the triangles to look at
+    i32 top = thread;     // of the stack
+    i32 turn = -1;        // even for the ray of a path, and odd for one to a lamp
+    while (true) {
+        if (now == NOTHING) {
+            // The ray has ended, or it is the first round
+            if (turn >= 0) {
+                if ((turn & 1) == 0) {
+                    paths[here].best = best;
+                    paths[here].t = t;
+                } else if (best != NOTHING) {
+                    paths[here].reach = 0.0;
+                }
+            }
+            turn++;
+            if (turn == TURNS) break;
+            best = NOTHING;
+            if ((turn & 1) == 0) {
+                if (place >= count) break;
+                here = i32(list[place]) * THREADS + thread;
+                place++;
+                from_x = paths[here].from[0];
+                from_y = paths[here].from[1];
+                from_z = paths[here].from[2];
+                slope_x = paths[here].slope[0];
+                slope_y = paths[here].slope[1];
+                slope_z = paths[here].slope[2];
+                t = if ((paths[here].counts & ENDS) == 0) q16(FAR) else 0.0;
+            } else {
+                slope_x = paths[here].to_lamp[0];
+                slope_y = paths[here].to_lamp[1];
+                slope_z = paths[here].to_lamp[2];
+                t = paths[here].reach;
+            }
+            if (t == 0.0) continue;  // there is no such ray
+            axis = match { abs(slope_z) == 1.0 => 2, abs(slope_y) == 1.0 => 1, else => 0 };
+            inverse_x = rcp_q16(slope_x);
+            inverse_y = rcp_q16(slope_y);
+            inverse_z = rcp_q16(slope_z);
+            start_x = -i32.mul(from_x, inverse_x);
+            start_y = -i32.mul(from_y, inverse_y);
+            start_z = -i32.mul(from_z, inverse_z);
+            limit = i32(t) + 1;
+            near_x = if (slope_x < 0.0) 0 else 16;
+            near_y = if (slope_y < 0.0) 0 else 16;
+            near_z = if (slope_z < 0.0) 0 else 16;
+            now = 0;
+        }
+
+        bool ended = true;  // look at the stack for what comes next
+        if (now < LEAF) {
+            u32 a = enter(nodes[now].x[0], nodes[now].y[0], nodes[now].z[0], nodes[now].child[0], inverse_x, inverse_y,
+                          inverse_z, start_x, start_y, start_z, near_x, near_y, near_z, limit);
+            u32 b = enter(nodes[now].x[1], nodes[now].y[1], nodes[now].z[1], nodes[now].child[1], inverse_x, inverse_y,
+                          inverse_z, start_x, start_y, start_z, near_x, near_y, near_z, limit);
+            u32 c = enter(nodes[now].x[2], nodes[now].y[2], nodes[now].z[2], nodes[now].child[2], inverse_x, inverse_y,
+                          inverse_z, start_x, start_y, start_z, near_x, near_y, near_z, limit);
+            u32 d = enter(nodes[now].x[3], nodes[now].y[3], nodes[now].z[3], nodes[now].child[3], inverse_x, inverse_y,
+                          inverse_z, start_x, start_y, start_z, near_x, near_y, near_z, limit);
+            // The closest one comes first
+            u32 ab = min(a, b);
+            u32 ba = max(a, b);
+            u32 cd = min(c, d);
+            u32 dc = max(c, d);
+            u32 low = max(ab, cd);
+            u32 high = min(ba, dc);
+            u32 fourth = max(ba, dc);
+            u32 third = max(low, high);
+            u32 second = min(low, high);
+            u32 closest = min(ab, cd);
+            if (fourth != NOTHING) {
+                stack[top] = fourth;
+                top += THREADS;
+            }
+            if (third != NOTHING) {
+                stack[top] = third;
+                top += THREADS;
+            }
+            if (second != NOTHING) {
+                stack[top] = second;
+                top += THREADS;
+            }
+            if (closest != NOTHING) {
+                now = closest & CHILD;
+                ended = false;
+            }
+        } else {
+            // The corners as the ray sees them: `a` and `b` across, and `along` it. Neighbors get the same numbers for
+            // the corners that they share, so no ray goes through between them.
+            u32 number = now & NUMBER;
+            i32 first = i32(number * 9);
+            i32 at_a = first + (if (axis == 2) 0 else axis + 1);
+            i32 at_b = first + (if (axis == 0) 2 else axis - 1);
+            i32 at_c = first + axis;
+            q16 from_a = match (axis) { 0 => from_y, 1 => from_z, else => from_x };
+            q16 from_b = match (axis) { 0 => from_z, 1 => from_x, else => from_y };
+            q16 from_c = match (axis) { 0 => from_x, 1 => from_y, else => from_z };
+            q24 slope_a = match (axis) { 0 => slope_y, 1 => slope_z, else => slope_x };
+            q24 slope_b = match (axis) { 0 => slope_z, 1 => slope_x, else => slope_y };
+            q24 slope_c = match (axis) { 0 => slope_x, 1 => slope_y, else => slope_z };
+            q16 along0 = q16.bits(corners[at_c] << 16) - from_c;
+            q16 along1 = q16.bits(corners[at_c + 3] << 16) - from_c;
+            q16 along2 = q16.bits(corners[at_c + 6] << 16) - from_c;
+            if (slope_c < 0.0) {
+                along0 = -along0;
+                along1 = -along1;
+                along2 = -along2;
+            }
+            i32 a0 = i32.bits(q16.bits(corners[at_a] << 16) - from_a - q16.mul(slope_a, along0)) >> 15;
+            i32 a1 = i32.bits(q16.bits(corners[at_a + 3] << 16) - from_a - q16.mul(slope_a, along1)) >> 15;
+            i32 a2 = i32.bits(q16.bits(corners[at_a + 6] << 16) - from_a - q16.mul(slope_a, along2)) >> 15;
+            i32 b0 = i32.bits(q16.bits(corners[at_b] << 16) - from_b - q16.mul(slope_b, along0)) >> 15;
+            i32 b1 = i32.bits(q16.bits(corners[at_b + 3] << 16) - from_b - q16.mul(slope_b, along1)) >> 15;
+            i32 b2 = i32.bits(q16.bits(corners[at_b + 6] << 16) - from_b - q16.mul(slope_b, along2)) >> 15;
+            i32 u = a2 * b1 - b2 * a1;
+            i32 v = a0 * b2 - b0 * a2;
+            i32 w = a1 * b0 - b1 * a0;
+            i32 area = u + v + w;
+            if ((min(min(u, v), w) >= 0 || max(max(u, v), w) <= 0) && area != 0) {
+                f16 whole = rcp(f16(q16.bits(area)));
+                q16 far = along0 + q16.mul(q24(f16(q16.bits(v)) * whole), along1 - along0)
+                        + q16.mul(q24(f16(q16.bits(w)) * whole), along2 - along0);
+                if (far > 0.0 && far < t) {
+                    best = number;
+                    t = far;
+                    limit = i32(far) + 1;
+                    paths[here].where = pack_f16(f16(q16.bits(v)) * whole, f16(q16.bits(w)) * whole);
+                    if ((turn & 1) != 0) {  // anything in front of a lamp is enough
+                        now = LEAF;
+                        top = thread;
+                    }
+                }
+            }
+            if (now >= LEAF + COUNT) {
+                now = now - COUNT + 1;
+                ended = false;
+            }
+        }
+
+        if (ended) {
+            now = NOTHING;
+            while (top >= THREADS) {
+                top -= THREADS;
+                u32 next = stack[top];
+                if (i32(next >> 21) <= i32(t) >> 4) {
+                    now = next & CHILD;
+                    break;
+                }
+            }
+        }
+    }
+}
