@@ -1,9 +1,9 @@
-"""Render the coffee maker on the board: python -m pathtracer PORT FOLDER
+"""Render the coffee maker on the board: python -m pathtracer PORT
 
-FOLDER has the unpacked files of https://benedikt-bitterli.me/resources/mitsuba/coffee.zip (see
-coffee.py for the credit). The picture is as high as the image of the bitstream: 240 lines, or 480
-with one that was built with `just bitstream --scale 1`. The board needs the host only to get the
-scene, and goes on with the picture until something else is loaded.
+The scene is in scenes/coffee/ (see coffee.py for the credit). The picture is as high as the image
+of the bitstream: 240 lines, or 480 with one that was built with `just bitstream --scale 1`. The
+board needs the host only to get the scene, and goes on with the picture until something else is
+loaded.
 """
 
 import argparse
@@ -21,6 +21,7 @@ from shader.unit import Control, Register
 
 SOURCE = Path(__file__).with_name("path.pcc")
 BUILD = Path(__file__).parents[1] / "build" / "pathtracer"
+FOLDER = Path(__file__).with_name("scenes") / "coffee"
 
 
 def sized(source: str, width: int, height: int) -> str:
@@ -56,7 +57,7 @@ def load(board: Board, folder: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("port")
-    parser.add_argument("folder", type=Path, help="with scene_v0.6.xml")
+    parser.add_argument("--folder", type=Path, default=FOLDER, help="with scene_v0.6.xml")
     parser.add_argument("--seconds", type=float, default=120, help="then read it (default 120)")
     parser.add_argument("-o", "--output", type=Path, default=BUILD / "coffee.png")
     args = parser.parse_args()

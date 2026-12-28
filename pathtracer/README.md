@@ -7,16 +7,18 @@ long as it may. It is a showcase, and not made for speed.
 
 ```text
 just bitstream --scale 1 --load             once, for 640 x 480. Any other bitstream gives 320 x 240
-python -m pathtracer PORT FOLDER       send the scene, wait 2 minutes, and save the picture
+uv run python -m pathtracer PORT            send the scene, wait 2 minutes, and save the picture
 ```
 
-`FOLDER` has the unpacked files of <https://benedikt-bitterli.me/resources/mitsuba/coffee.zip>. The model is "Coffee Maker"
-by cekuhnen (<http://www.blendswap.com/blends/view/81696>), as a scene for Mitsuba by Benedikt Bitterli, under
-[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). It is not in this repository.
+**The scene** is in `scenes/coffee/`. It is "Coffee Maker" by cekuhnen (<http://www.blendswap.com/blends/view/81696>), as a
+scene for Mitsuba by Benedikt Bitterli, under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The files are those
+of <https://benedikt-bitterli.me/resources/mitsuba/coffee.zip>, unchanged, but without the finished pictures and the version
+for Mitsuba 3.
 
 | File | What it does |
 | :--- | :--- |
 | `path.pcc` | The kernels. Its first comment explains how they work together |
+| `scenes/coffee/` | The scene, with its license |
 | `coffee.py`, `mitsuba.py`, `tree.py` | Pack the scene, read its files, and build the tree of boxes |
 | `reference.cpp` | Renders the same scene on the PC, with other code. With enough paths, this is the clean picture |
 | `compare.py` | Splits the error of a picture into noise, blotches and drift |

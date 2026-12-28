@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from pathtracer import coffee, compare, mitsuba, tree
-from pathtracer.__main__ import SOURCE, sized
+from pathtracer.__main__ import FOLDER, SOURCE, sized
 from shader.scene import Scene
 from shader.unit import Layout
 from sim.core import read_hex
@@ -25,6 +25,13 @@ def test_kernels_fit(tmp_path: Path, width: int, height: int) -> None:
     assert Layout(width, height).own + scene.memory_bytes <= MEMORY
     kernels = scene.kernel, *scene.others
     assert sum(len(read_hex(kernel.program().hex())) for kernel in kernels) <= WORDS
+
+
+def test_the_scene_is_complete() -> None:
+    scene = mitsuba.load(FOLDER / "scene_v0.6.xml")
+    assert sum(len(mesh.corners) for mesh in scene.meshes) == 235_271
+    assert sum(bool(mesh.light) for mesh in scene.meshes) == 3
+    assert {mesh.material for mesh in scene.meshes if not mesh.light} <= {*coffee.MATERIALS}
 
 
 def model() -> mitsuba.Model:
