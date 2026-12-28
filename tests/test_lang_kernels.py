@@ -1,6 +1,8 @@
 """Kernels with buffers, LDS and barriers in the kernel language (DEC-087)."""
 
+from functools import partial
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -12,6 +14,7 @@ from lang.listing import kernel_listing
 from lang.source import CompileError, Source
 from programs.display import Program, Simulated
 from programs.kernels import histogram, matmul, raster, sobel
+from sim.core import LaunchEntry, run
 from sim.memory import Memory
 from sim.sanitizers import MemoryFault
 from tests.test_lang import RandomFlow, RandomVectors
@@ -37,6 +40,11 @@ def error(body: str, parameters: str = "global u32 out[]", before: str = "", siz
 INDEX = "i32 i = (workgroup_y * 2 + workgroup_x) * 16 + thread;"  # the number of the thread
 
 
+def entry_word(entry: LaunchEntry) -> int:
+    """The sum that `LAUNCH` takes (ISA-077)."""
+    return entry.kernel | entry.grid_dim[0] << 8 | entry.grid_dim[1] << 20
+
+
 def output(
     body: str, *data: np.ndarray, parameters: str = "", before: str = "", size: str = ""
 ) -> list[int]:
@@ -53,11 +61,14 @@ def output(
 
     host = Host(check_arrays=True)
     addresses = buffers(host.memory)
-    host.launch(k, addresses, BLOCK, GRID, lds=k.lds_bytes)
+    entries: list[LaunchEntry] = []
+    with mock.patch("host.launch.run", partial(run, launch=entries.append)):
+        host.launch(k, addresses, BLOCK, GRID, lds=k.lds_bytes)
+    launched = sorted((entry_word(e), e.const_base) for e in entries)
     for fast in (False, True):
         memory = Memory()
         assert buffers(memory) == addresses
-        interpret_kernel(k, addresses, memory, BLOCK, GRID, fast)
+        assert sorted(interpret_kernel(k, addresses, memory, BLOCK, GRID, fast)) == launched
         for address, size in zip(addresses, [4 * THREADS, *(a.nbytes for a in data)], strict=True):
             assert memory.peek(address, size) == host.memory.peek(address, size)
     return host.download(addresses[0], THREADS).tolist()
@@ -1335,6 +1346,7 @@ class RandomKernel(RandomVectors):
     known = "g"  # an f16 that is there from the start
     shaped = False  # whether the arrays have rows
     sized = False  # whether the kernel says the size of its workgroups
+    launching = False  # whether it launches others
 
     def __init__(self, seed: int):
         super().__init__(seed)
@@ -1439,6 +1451,11 @@ class RandomKernel(RandomVectors):
         return super().value(type_, depth)
 
     def statement(self, depth: int, loops: int) -> str:
+        if self.launching and self.rng.random() < 0.25:
+            self.count += 1  # so that each has its own grid
+            side = self.rng.choice(["1", "workgroup_x", "workgroup_y + 1", "workgroup_x * 7 + 2"])
+            place = self.rng.choice(["3", "workgroup_x", f"workgroup_y + {self.count & 3}"])
+            return f"launch leaf[{self.count}, {side}](passes[{place}]);"
         kind = self.rng.random()
         if kind < 0.15:
             op = self.rng.choice(["=", "+=", "^="])
@@ -1483,7 +1500,15 @@ def test_random_kernels_with_few_registers(seed, monkeypatch):
     check_random(seed)
 
 
-def check_random(seed: int) -> None:
+@pytest.mark.parametrize("seed", range(200, 240))
+def test_random_kernels_that_launch(seed, monkeypatch):
+    """Once for each warp of which a thread gets there, in all of this control flow."""
+    if seed % 4 == 3:
+        monkeypatch.setattr(machine, "SHORT", 1000)
+    check_random(seed, launching=True)
+
+
+def check_random(seed: int, launching: bool = False) -> None:
     data = np.random.default_rng(seed).integers(0, 1 << 32, 2048, np.uint32)
     mine, bins = np.zeros(4 * THREADS, np.uint32), np.zeros(8, np.uint32)
     wide = np.arange(21 * THREADS, dtype=np.uint32)
@@ -1501,6 +1526,11 @@ def check_random(seed: int) -> None:
     before = """
         struct Edge { u32 a; u16 b[2]; };
         struct Shape { u8 kind; Edge edges[4]; u32 color; };"""
+    if launching:
+        random.launching = True
+        before += " struct Pass { u32 a[2]; }; kernel void leaf(global u32 a[], u32 n) {}"
+        parameters += ", global Pass passes[]"
+        arrays.append(np.zeros(16, np.uint32))
     size = "(8, 2)" if random.sized else ""
     body = f"out[i] = 0; {random.body()}"
     output(body, *arrays, parameters=parameters, before=before, size=size)

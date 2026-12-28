@@ -10,7 +10,7 @@ import pytest
 from host.launch import Host
 from lang.kernel import CompiledKernel
 from lang.source import Source
-from programs.kernels import bfs
+from programs.kernels import bfs, search
 from programs.shaders.gallery import SHADERS
 from shader.board import Board, BoardError
 from shader.unit import (
@@ -34,7 +34,7 @@ from sim.memory import Memory
 from sim.sanitizers import LaunchFault
 from tb import cosim, shader_sim
 from tb.shader_sim import Result
-from tests.test_command import search
+from tests.test_command import SEARCHES
 from tests.test_shader import shown
 
 needs_tools = pytest.mark.skipif(not cosim.available(), reason="needs the tools and a compiler")
@@ -484,23 +484,16 @@ def test_an_image_is_done_with_all_that_came_out_of_it(tmp_path):
 
 
 @needs_tools
+@pytest.mark.parametrize("version", SEARCHES)
 @pytest.mark.parametrize("cores", [1, 2])
-def test_bfs_without_the_host(cores, tmp_path):
+def test_bfs_without_the_host(cores, version, tmp_path):
     """ISS-073: the kernels find the depth of the search themselves, with two entries."""
     host = Host()
-    kernels, entries, levels, visits = search(host)
-    image = host.memory.image()
-    found = {}
-    original = CommandProcessor.__init__
-
-    def keep(self, words, table_, *args, **options):
-        found.update(words=words, kernels=table_)
-        original(self, words, table_, *args, **options)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(CommandProcessor, "__init__", keep)
-        processor = host.work(kernels, entries)
-    steps = [("kernels", found["words"], found["kernels"]), ("fill", host.memory.base, image)]
+    entries, levels, visits = search.prepare(host)
+    image, kernels = host.memory.image(), SEARCHES[version]()
+    words, table_ = host.table(kernels)
+    processor = host.work(kernels, entries)
+    steps = [("kernels", words, table_), ("fill", host.memory.base, image)]
     steps += [("submit", *entries), ("wait",)]
     steps += [("save", at, 4 * bfs.NODES) for at in (levels, visits)]
     steps += [("read", Register.DONE.address, 2)]
@@ -511,7 +504,7 @@ def test_bfs_without_the_host(cores, tmp_path):
         assert np.frombuffer(data, np.uint32).tolist() == wanted[name].tolist()
     ((done, worked),) = result.answers
     assert done == processor.done == 2
-    print(f"{cores} cores: {worked:,} cycles in {processor.launches} launches")
+    print(f"{version}, {cores} cores: {worked:,} cycles in {processor.launches} launches")
 
 
 # The host ---------------------------------------------------------------------------------------

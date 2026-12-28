@@ -1,0 +1,43 @@
+// The breadth-first search of `bfs`, without a host between its levels: `step` launches the next level itself.
+
+// The arguments of `expand`. The host writes the addresses, and `step` the last two.
+struct Pass {
+    u32 rows;
+    u32 targets;
+    u32 visits;
+    u32 levels;
+    u32 now;
+    u32 next;
+    u32 tail;
+    u32 count;
+    u32 level;
+};
+
+// Those of `step`
+struct Step { u32 tail; u32 pass; u32 next; u32 after; };
+
+// Visits all neighbors of the nodes in `now`, and lists those that are new in `next`.
+kernel(32, 1) void expand(global u32 rows[], global u32 targets[], global u32 visits[], global u32 levels[],
+                          global u32 now[], global u32 next[], global u32 tail[1], u32 count, u32 level) {
+    if (u32(column) >= count) return;
+    u32 node = now[column];
+    for (edge in rows[node]..<rows[node + 1]) {
+        u32 found = targets[edge];
+        // Many threads may find a node at the same time. The first one takes it.
+        if (atomic_add(visits[found], 1) == 0) {
+            levels[found] = level;
+            next[atomic_add(tail[0], 1)] = found;
+        }
+    }
+}
+
+// Runs after each level. Two records take turns, because a launch that waits may not change.
+kernel(8, 1) void step(global u32 tail[1], global Pass pass, global Pass next, global Step after) {
+    u32 count = tail[0];
+    if (count == 0) return;
+    next.count = count;
+    next.level = pass.level + 1;
+    tail[0] = 0;
+    launch expand[(count + 31) >> 5, 1](next);
+    launch step[1, 1](after);
+}

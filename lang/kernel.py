@@ -10,7 +10,7 @@ from lang.build import COSTS, finish, make
 from lang.check import Buffer, Checker, Result, Vector
 from lang.emit import Places
 from lang.include import read, whole
-from lang.ir import Array, Block, Graph, Machine, interpret
+from lang.ir import Array, Block, Graph, Machine, Value, interpret, walk
 from lang.shader import prelude
 from lang.source import CompileError, Position, Source
 from lang.syntax import TYPES, Function, Module, parse
@@ -149,12 +149,34 @@ class CompiledKernel:
         return program, checker.shared_bytes
 
     @cached_property
+    def compiled(self) -> tuple[Block, int]:
+        return self.tree()
+
+    @cached_property
     def made(self) -> tuple[Program, Places, int]:
-        tree, shared_bytes = self.tree()
+        tree, shared_bytes = self.compiled
         return *make(tree, self.costs), shared_bytes
 
     def program(self) -> Program:
         return self.made[0]
+
+    @cached_property
+    def launches(self) -> dict[str, int]:
+        """The kernels that this one may launch, with their numbers in the table."""
+        names = [f.name for f in self.module.functions if f.role == "kernel"]
+        items = walk(self.compiled[0])
+        found = {i.mods[0] for i in items if isinstance(i, Value) and i.op == "LAUNCH"}
+        return {name: n for n, name in enumerate(names) if name in found}
+
+    def check_table(self, names: Sequence[str | None]) -> None:
+        """`LAUNCH` has the number of a kernel, so each must be where this one expects it."""
+        for name, number in self.launches.items():
+            found = names[number] if number < len(names) else None
+            if found != name:
+                message = f"`{self.name}` launches `{name}` as kernel {number} of the table"
+                raise ValueError(
+                    f"{message}, but there is {f'`{found}`' if found else 'no such one'}"
+                )
 
     @property
     def lds_bytes(self) -> int:
@@ -192,12 +214,25 @@ def kernel_names(source: Source) -> list[str]:
 
 
 class _Thread(Machine):
-    def __init__(self, words: list[int], specials: dict[str, int], glob: Memory, lds: Memory):
+    def __init__(
+        self,
+        words: list[int],
+        specials: dict[str, int],
+        glob: Memory,
+        lds: Memory,
+        launched: dict[tuple, tuple[int, int]],
+    ):
         super().__init__(words)
-        self.specials, self.spaces = specials, {"glob": glob, "lds": lds}
+        self.specials, self.spaces, self.launched = specials, {"glob": glob, "lds": lds}, launched
 
     def special(self, name: str) -> int:
         return self.specials[name]
+
+    def launch(self, place: tuple, what: int, address: int) -> None:
+        """The first thread of a warp launches. The others get there with it, and must agree."""
+        key = (self.specials["sr_warp_id"], *place)
+        if self.launched.setdefault(key, (what, address)) != (what, address):
+            raise RuntimeError("the threads of a warp do not agree about a launch")
 
     def load(self, space: str, address: int, format: str) -> int:
         return self.spaces[space].load(address, SIZES[format], signed=format[0] == "i")
@@ -214,15 +249,21 @@ def interpret_kernel(
     block: tuple[int, int],
     grid: tuple[int, int] = (1, 1),
     fast: bool = True,
-) -> None:
-    """Run the tree alone, one thread after the other up to each barrier."""
+) -> list[tuple[int, int]]:
+    """Run the tree alone, one thread after the other up to each barrier.
+
+    Returns what each `LAUNCH` would hand over: its sum and the address of the arguments. Those of
+    different warps are in no special order.
+    """
     kernel.check_size(block)
     tree, shared_bytes = kernel.tree(fast)
     words = [w & 0xFFFFFFFF for w in words]
+    entries: list[tuple[int, int]] = []
     for group_y in range(grid[1]):
         for group_x in range(grid[0]):
             lds = Memory.lds(shared_bytes)
             threads: list[Iterator[None]] = []
+            launched: dict[tuple, tuple[int, int]] = {}
             for n in range(block[0] * block[1]):
                 specials = {
                     "sr_tid_x": n % block[0],
@@ -234,6 +275,8 @@ def interpret_kernel(
                     "sr_bdim_x": block[0],
                     "sr_bdim_y": block[1],
                 }
-                threads.append(interpret(tree, _Thread(words, specials, memory, lds)))
+                threads.append(interpret(tree, _Thread(words, specials, memory, lds, launched)))
             while threads:
                 threads = [t for t in threads if next(t, "end") is None]
+            entries += launched.values()
+    return entries

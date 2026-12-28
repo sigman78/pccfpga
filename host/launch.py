@@ -120,24 +120,7 @@ class Host:
         The kernels are in the program memory together, and `LAUNCH` names them by their place in
         `table`. The arguments of an entry are already in memory.
         """
-        if self.instead:
-            raise ValueError("`instead` is only for launches that the host starts one by one")
-        words: list[int] = []
-        kernels = []
-        for each in table:
-            if isinstance(each.kernel, CompiledKernel):
-                each.kernel.check_size(each.block)
-            program = each.kernel.program()
-            kernels.append(
-                KernelDescriptor(
-                    block_dim=each.block,
-                    vgpr_count=program.vgpr_count,
-                    entry_pc=len(words),
-                    lds_bytes=each.lds,
-                    const_size=4 * each.args,
-                )
-            )
-            words += read_hex(program.hex())
+        words, kernels = self.table(table)
 
         def start(
             number: int, descriptor: KernelDescriptor, launch: Callable[[LaunchEntry], None]
@@ -154,6 +137,30 @@ class Host:
         processor.submit(*entries)
         processor.run()
         return processor
+
+    def table(self, table: Sequence[TableKernel]) -> tuple[list[int], list[KernelDescriptor]]:
+        """The program memory with all of these kernels, and the table of the command processor."""
+        if self.instead:
+            raise ValueError("`instead` is only for launches that the host starts one by one")
+        words: list[int] = []
+        kernels = []
+        names = [getattr(each.kernel, "name", None) for each in table]
+        for each in table:
+            if isinstance(each.kernel, CompiledKernel):
+                each.kernel.check_size(each.block)
+                each.kernel.check_table(names)
+            program = each.kernel.program()
+            kernels.append(
+                KernelDescriptor(
+                    block_dim=each.block,
+                    vgpr_count=program.vgpr_count,
+                    entry_pc=len(words),
+                    lds_bytes=each.lds,
+                    const_size=4 * each.args,
+                )
+            )
+            words += read_hex(program.hex())
+        return words, kernels
 
     def _run(self, words: list[int], descriptor: KernelDescriptor, **options) -> Counters:
         """Run one launch, with a trace and a profile if the host was asked for them."""

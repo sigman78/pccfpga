@@ -234,6 +234,16 @@ class Array:
 
 
 @dataclass(frozen=True)
+class Launch:
+    """`launch kernel[width, height](record);`"""
+
+    at: Position
+    kernel: str
+    grid: tuple[Expression, Expression]
+    record: Expression  # its fields are the words that the kernel gets
+
+
+@dataclass(frozen=True)
 class Return:
     at: Position
     value: Expression | None
@@ -307,7 +317,7 @@ class Jump:
 
 
 Statement = Call | Store | Array | Variable | Constant | Assign | Return | Block
-Statement |= Condition | Repeat | Each | Element | Jump
+Statement |= Condition | Repeat | Each | Element | Jump | Launch
 
 
 @dataclass(frozen=True)
@@ -513,6 +523,10 @@ class Parser:
 
     # Declarations -------------------------------------------------------------------------------
 
+    def launches(self) -> bool:
+        """`launch` is an ordinary name everywhere else, even that of a record."""
+        return self.names_a_record() and self.tokens[self.index + 2].text in ("[", "(")
+
     def module(self) -> Module:
         functions, parameters, includes, constants, structs = [], [], [], [], []
         while self.next.kind != "end":
@@ -608,12 +622,30 @@ class Parser:
         elif self.accept("shared"):
             element, name = self.element(), self.name("a name")
             found = Array(name.at, element, name.text, *self.lengths())
+        elif self.next.text == "launch" and self.launches():
+            found = self.launch(self.advance().at)
         elif self.next.kind == "name" and self.tokens[self.index + 1].text == "(":
             found = self.primary()
         else:
             found = self.simple()
         self.expect(";")
         return found
+
+    def launch(self, at: Position) -> Launch:
+        """`launch expand[groups, 1](passes[next])`"""
+        kernel = self.name("the name of a kernel")
+        if self.next.text != "[":
+            message = f"a launch needs its grid: `launch {kernel.text}[width, height](record)`"
+            raise CompileError(message, self.next.at)
+        self.expect("[")
+        width = self.expression()
+        self.expect(",")
+        height = self.expression()
+        self.expect("]")
+        self.expect("(")
+        record = self.expression()
+        self.expect(")")
+        return Launch(at, kernel.text, (width, height), record)
 
     def simple(self) -> Statement:
         """A declaration or an assignment."""

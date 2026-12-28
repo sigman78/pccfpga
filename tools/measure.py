@@ -31,6 +31,7 @@ from unittest import mock
 
 from lang.shader import CompiledShader
 from programs.catalogue import HAND, NAMES, find_shader, resolve
+from programs.kernels import LAUNCHING
 from programs.launch import differences, launch, reference
 from programs.shaders.gallery import SHADERS
 from shader import counters
@@ -60,8 +61,9 @@ BY_HAND = {name: name + HAND for name in ALL if name + HAND in NAMES}
 # All as they are by hand, if they are. The compiler does not change these, so what the pages in
 # docs/targets/ecp5/ say about them only changes with the hardware.
 STUDIED = [BY_HAND.get(name, name) for name in ALL]
-# All that can run here. A scene cannot, because it draws in its own way
-KNOWN = [name for name, entry in NAMES.items() if entry.kind != "scene"]
+# All that can run here. A scene cannot, because it draws in its own way, and neither can kernels
+# that launch each other, because each launch runs alone here
+KNOWN = [name for name, entry in NAMES.items() if entry.kind != "scene" and name not in LAUNCHING]
 # The kind of an idle cycle by the cause that the cost model gives (tools/trace/cost.py)
 KIND_OF = {
     **dict.fromkeys(("multiply", "f16", "sfu"), "wait_math"),

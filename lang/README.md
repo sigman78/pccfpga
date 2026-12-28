@@ -187,6 +187,44 @@ kernel void draw(global Triangle triangles[count], global u32 image[], i32 count
   size of a record is a multiple of its largest element's. In Python, `np.dtype([...], align=True)` is the same.
 - **A path costs no more than an offset by hand.** Fields and constant indexes become a part of the instruction.
 
+### Kernels that launch kernels
+```c
+struct Pass { u32 bins; u32 count; };  // the parameters of `add`, in their order
+
+kernel(64, 1) void add(global u32 bins[], u32 count) { ... }
+
+kernel(8, 1) void next(global u32 found[1], global Pass pass) {
+    u32 count = found[0];
+    pass.count = count;
+    if (count != 0) launch add[(count + 63) >> 6, 1](pass);
+}
+```
+
+- **`launch kernel[width, height](record);`** hands a launch to the command processor and does not wait (ISA-077). It runs after
+  this launch has ended, and before the next one of the host. So it sees all that this one writes, also after `launch`.
+- **The kernel** is one of the same file, and may be the one that launches. A pixel shader cannot launch.
+- **The grid** counts workgroups, as in Python. A side is `u32` or `i32`, from 0 to 4095, and a grid with a 0 does nothing. The
+  compiler checks constants only: a larger width at run time runs into the height.
+- **The record** is one in `global` memory, with a word for each parameter: the address of an array as `u32`, and numbers with
+  their own type. A `bool` or `f16` takes a `u32`. The compiler compares the number of words and their types. A kernel must not
+  write the record from which it got its own parameters, so a chain of launches takes turns with two of them.
+- **Each warp launches once** if at least one of its threads gets there. `if (thread == 0) launch ...` launches once for
+  a workgroup, and `if (column == 0 && row == 0) launch ...` once for the grid. The grid and the record must be the same for all
+  threads of a warp, or it is an error.
+- **32 launches may wait.** One more is a fault, so launch one large grid and not many small ones.
+- **`launch` is an ordinary name** everywhere else.
+
+The number of a kernel is its place in the file, so the table needs all kernels of the file in this order. `load_all` gives them so,
+and `Host.work` and `Program` refuse another order:
+
+```python
+kernels = CompiledKernel.load_all(Path("programs/kernels/search.pcc"))
+table = [TableKernel(k, k.size, len(k.arguments), k.lds_bytes) for k in kernels]
+host.work(table, [LaunchEntry(0, (1, 1), address_of_the_arguments)])
+```
+
+`programs/kernels/search.pcc` is a complete example.
+
 ### Records as values
 ```c
 struct Sea { vec2 at; vec2 slope; f16 height; };
@@ -451,7 +489,7 @@ on every target. After new measurements in `spec/costs.yaml`, the compiler uses 
 `tests/test_lang.py` compares three things on every bit: the compiled program in the simulator, an interpreter that knows
 nothing of warps and registers, and the same shader written by hand. Random programs do the first two, for operators and
 nested control flow in combinations that nobody would write. `tests/test_lang_kernels.py` does the same for kernels, and
-compares all of memory.
+compares all of memory and all launches.
 
 **How fast it is:** cycles on the board, compared with the version by hand, with small images.
 `just measure --compiled --board PORT` repeats this, and without `--board` it does so in simulation of the RTL. The

@@ -463,7 +463,7 @@ def split_addresses(program: Block, graph: Graph) -> None:
         old, block.items = block.items, []
         graph.block = block
         for item in old:
-            if isinstance(item, Value) and item.op in MEMORY and item.args:
+            if isinstance(item, Value) and item.op in ("LD", "ST", "ATOM_ADD"):
                 address(item)
             if isinstance(item, Loop):
                 loops.append(_Loop(item, _counters(item, sets), computed_in(item)))

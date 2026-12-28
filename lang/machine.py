@@ -296,6 +296,9 @@ class Lowering:
             message = "some threads may not get to this barrier, and then the others wait for ever"
             raise CompileError(message, value.at)
         operands = [self.operand(a) for a in value.args]
+        if op == "LAUNCH":
+            self.add(op, (), None, operands, imm)
+            return
         if op in ("ST", "BAR") or op == "ATOM_ADD" and id(value) not in self.uses:
             self.add(op, mods, None, operands, imm)
             return
@@ -467,11 +470,11 @@ class Lowering:
 
 
 def _is_short(block: Block) -> bool:
-    """A load into an sGPR has no guard, so it may only run if the lanes go this way."""
+    """A load into an sGPR and a launch have no guard, so they may only run if lanes go this way."""
     return all(
         isinstance(i, Set)
         or isinstance(i, Value)
-        and i.op != "BAR"
+        and i.op not in ("BAR", "LAUNCH")
         and (i.varying or i.op not in ("LD", "ST"))
         for i in block.items
     )

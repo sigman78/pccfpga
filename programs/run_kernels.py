@@ -4,16 +4,22 @@ import argparse
 import time
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from host.launch import Host
 from host.launch import Launch as Launched
 from host.png import write_png
+from programs.catalogue import NAMES
+from programs.kernels import LAUNCHING
 from programs.launch import differences, launch, reference
 from sim.core import TRACES
 from sim.target import DEFAULT_TARGET, load_target, load_targets
 from tools.page import open_page
 from tools.trace.reader import Trace
 from tools.trace.report import write_report
+
+if TYPE_CHECKING:
+    from shader.board import Board
 
 PICTURES = TRACES.parent / "images"
 SHOWN_WIDTH = 512  # small images are enlarged to about this many pixels
@@ -125,6 +131,18 @@ def print_mix(host: Host) -> None:
     print("  mix: " + ", ".join(f"{name} {n / total:.0%}" for name, n in mix.most_common()))
 
 
+def work_on_board(name: str, board: "Board") -> int:
+    """Run kernels that launch each other. Returns the cycles of all their launches."""
+    from host.board import BoardHost
+
+    module = NAMES[name].module
+    assert module
+    host = BoardHost(board)
+    if problems := differences(module.run(host), reference(name)):
+        raise RuntimeError(f"{name} is wrong: {'; '.join(problems)}")
+    return host.cycles
+
+
 def on_board(names: list[str], port: str) -> bool:
     """Run them once on the board, with the data and the checks of `just measure`."""
     from tools.measure import OnBoard, measure  # needs pyserial, and the test benches
@@ -134,6 +152,11 @@ def on_board(names: list[str], port: str) -> bool:
 
     for name in names:
         try:
+            if name in LAUNCHING:
+                machine.known = b""  # what the last kernel has left is not there any more
+                cycles = work_on_board(name, machine.board)
+                print(f"{name}: right, {cycles:,} cycles for all launches", flush=True)
+                continue
             counts = measure(name, machine).counts
         except RuntimeError as e:
             print(f"{name}: WRONG. {e}", flush=True)

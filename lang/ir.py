@@ -17,6 +17,9 @@ An operation has the name of its instruction. These are the others:
 - BITS     the bits of its argument as another type, in the same register
 - NOT      the opposite of a bool
 - LD, ST and ATOM_ADD have the address `args[0] + args[1] + imm`, and then what they store
+- LAUNCH   the same sum has the number of a kernel and its grid (ISA-077), and then comes the
+           address of its arguments. `mods` has its name. Once for all threads of a warp that get
+           there
 - TEST     a varying bool: is this uniform u32 different from 0?
 
 The types `q16` and `q24` exist only here and in the source. They say where the point of an i32
@@ -36,7 +39,7 @@ from sim.isa import load
 INTEGERS = ("u32", "i32")
 FRACTIONS = {"u32": 0, "i32": 0, "q16": 16, "q24": 24}  # bits behind the point
 FLOATING = ("CONST", "SPECIAL", "ARGUMENT")  # they belong to no block
-EFFECTS = ("ST", "ATOM_ADD", "BAR")  # these must run
+EFFECTS = ("ST", "ATOM_ADD", "BAR", "LAUNCH")  # these must run
 MEMORY = ("LD", *EFFECTS)  # these stay where they are, in order
 
 
@@ -428,6 +431,10 @@ class Machine:
     def store(self, space: str, address: int, format: str, value: int) -> None:
         raise NotImplementedError
 
+    def launch(self, place: tuple, what: int, address: int) -> None:
+        """`place` is the same for all threads of a warp that launch together."""
+        raise NotImplementedError
+
     def add(self, space: str, address: int, value: int) -> int:
         """The word before the atomic addition."""
         old = self.load(space, address, "b32")
@@ -438,6 +445,7 @@ class Machine:
 def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Iterator[None]:
     """Run a program for one thread, without warps, lanes or registers. Stops at each barrier."""
     found: dict[int, int] = {}
+    rounds: list[int] = []  # of the loops around this place
 
     def read(v: Value) -> int:
         if v.op == "CONST":
@@ -451,6 +459,8 @@ def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Itera
         if v.op == "WORD":
             word = machine.words[v.imm]
             found[id(v)] = word & 0xFFFF if v.type == "f16" else word
+        elif v.op == "LAUNCH":
+            machine.launch((id(v), *rounds), args[0] + args[1] + v.imm & WORD, args[2])
         elif v.op in MEMORY:
             address = args[0] + args[1] + v.imm & WORD
             format, space = v.mods
@@ -487,8 +497,11 @@ def interpret(program: Block, machine: Machine, steps: int = 1_000_000) -> Itera
                     left = yield from run(item.body)
                     left = None if left is item else left
                 case Loop():
+                    rounds.append(0)
                     while left is None:
                         left = yield from run(item.body)
+                        rounds[-1] += 1
+                    rounds.pop()
                 case Leave():
                     left = item.scope
             if left is not None:

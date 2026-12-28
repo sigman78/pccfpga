@@ -45,6 +45,7 @@ from lang.syntax import (
     Unary,
 )
 from sim import f16
+from sim.command import LONGEST
 from sim.core import pack
 
 COMPARE = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
@@ -921,6 +922,94 @@ class Checker:
         old = self.memory("ATOM_ADD", "u32", place, self.graph.bits(value, "u32"))
         return self.graph.bits(old, element)
 
+    def launch(self, node: syntax.Launch) -> None:
+        """Hand a launch to the command processor (ISA-077). Its number is its place in the file."""
+        if self.functions[self.stack[0]].role == "pixel":
+            raise self.error("a pixel shader cannot launch a kernel, only another kernel", node.at)
+        kernels = [f.name for f in self.functions.values() if f.role == "kernel"]
+        if node.kernel not in kernels:
+            known = ", ".join(kernels) or "none"
+            raise self.error(f"this file has no kernel `{node.kernel}`, but: {known}", node.at)
+        width, height = (
+            self.grid_side(side, what)
+            for side, what in zip(node.grid, ("width", "height"), strict=True)
+        )
+        address = self.arguments_at(node)
+        g = self.graph
+        g.at = node.at
+        # What is known goes into the instruction as far as it fits there.
+        known, unknown = kernels.index(node.kernel), []
+        for side, shift in ((width, 8), (height, 20)):
+            if side.op == "CONST":
+                known += side.imm << shift
+            else:
+                unknown.append(g.binary("SHL", g.bits(side, "u32"), g.constant("u32", shift)))
+        small = known if len(unknown) == 2 else known & 0x7FFF
+        parts = [*unknown, g.constant("u32", known - small), g.constant("u32", 0)][:2]
+        g.value("LAUNCH", "none", *parts, address, mods=(node.kernel,), imm=small)
+
+    def grid_side(self, node: syntax.Expression, what: str) -> Value:
+        value = self.expression(node)
+        if isinstance(value, Exact):
+            value = self.typed(value, "i32", node.at, f"the {what} of a grid")
+        if not isinstance(value, Value) or value.type not in INTEGERS:
+            raise self.error(f"the {what} of a grid must be u32 or i32", node.at)
+        if value.op == "CONST" and not 0 <= known_number(value) <= LONGEST:
+            raise self.error(f"the {what} of a grid is 0 to {LONGEST} workgroups", node.at)
+        message = f"the {what} of a grid must be the same for all threads, but this is varying"
+        self.promises.append(Promise(value, self.error(message, node.at)))
+        return value
+
+    def arguments_at(self, node: syntax.Launch) -> Value:
+        """The address of the record with the arguments, whose fields must be what a kernel gets."""
+        at, kernel = node.record.at, self.functions[node.kernel]
+        place = self.place(node.record) or self.anything(node.record)
+        whole = isinstance(place, Buffer) and not place.lengths and place.element not in ELEMENTS
+        if not whole or place.space != "global":
+            message = "the arguments of a launch are a record in `global` memory, such as passes[n]"
+            raise self.error(message, at)
+        words = self.words_of(place.element, place.element, at)
+        if len(words) != len(kernel.parameters):
+            wanted, found = len(kernel.parameters), len(words)
+            message = f"`{kernel.name}` needs {wanted} words, but `{place.element}` has {found}"
+            raise self.error(message, at)
+        for parameter, (field, type_) in zip(kernel.parameters, words, strict=True):
+            array = in_memory(parameter.type)
+            wanted = "u32" if array or parameter.type in ("bool", "f16") else parameter.type
+            if type_ != wanted:
+                what = "the address of an array" if array else f"a {parameter.type}"
+                message = f"`{parameter.name}` of `{kernel.name}` is {what}, so `{field}` must be"
+                raise self.error(f"{message} {wanted}, not {type_}", at)
+        size, _ = self.size(place.element, at)
+        offset, outer = place.offset, place.outer
+        if isinstance(place.row, Fraction):
+            offset += int(place.row) * size
+        elif place.row is not None:
+            outer += ((place.row, size),)
+        first = replace(place, element="u32", row=None, outer=outer)
+        _, distance = self.address(first, at)
+        g = self.graph
+        address = g.binary("ADD", place.base, distance)
+        address = g.binary("ADD", address, g.constant("u32", offset))
+        message = "all threads of a launch must name the same record, but this one is varying"
+        self.promises.append(Promise(address, self.error(message, at)))
+        return address
+
+    def words_of(self, record: str, path: str, at: Position) -> list[tuple[str, str]]:
+        """The name and the type of each word of a record in memory."""
+        found = []
+        for name, (_, element, lengths, _) in self.record(record, at).fields.items():
+            here = f"{path}.{name}"
+            if element not in ELEMENTS:
+                part = self.words_of(element, here, at)
+            elif ELEMENTS[element][1] != 2:
+                message = f"each argument of a launch fills a word, but `{here}` is {element}"
+                raise self.error(message, at)
+            else:
+                part = [(here, element)]
+            found += part * int(prod(lengths))
+        return found
+
     def array(self, node: syntax.Array) -> None:
         if len(self.stack) != 1 or self.functions[self.stack[0]].role != "kernel":
             raise self.error("a shared array must be declared in a kernel function", node.at)
@@ -1481,6 +1570,8 @@ class Checker:
                 self.assign(node)
             case syntax.Store():
                 self.store(node)
+            case syntax.Launch():
+                self.launch(node)
             case Call():
                 self.anything(node)
             case syntax.Array():

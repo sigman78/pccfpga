@@ -68,6 +68,7 @@ names, because the compiler does not change them.
 | `join` | Study | | yes | Keys looked up in a hash table |
 | `adpcm` | Study | | yes | Blocks of compressed sound |
 | `fft` | Study | | yes | The spectrum of a sound |
+| `search` | Study | | yes | `bfs`, whose kernels launch each other |
 | `gradient` | Shader | yes | yes | Colors from the position and the time |
 | `plasma` | Shader | yes | yes | Three moving waves |
 | `blobs` | Shader | yes | yes | Three moving charges |
@@ -85,7 +86,7 @@ names, because the compiler does not change them.
 | `lanterns` | Scene | | yes | A dark hall with 64 moving lamps, whose light is found tile by tile (forward+) |
 | `slug` | Motion | | yes | Letters that move, sharp at any size |
 
-A *study* is a kernel that is not in the baseline of the counters. `just measure NAME` still runs it, and all others but the
+A *study* is a kernel that is not in the baseline of the counters. `just measure NAME` still runs it (not `search`, see below), and all others but the
 scenes.
 
 A new shader or scene is found by its file: `shaders/NAME.pcc` or `scenes/NAME.pcc`. One by hand goes into

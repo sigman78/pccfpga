@@ -15,8 +15,8 @@ and when it is done, and the host does nothing.
 | Balls of glass and mirrors | Rays that are sorted again after each bounce | One launch for each bounce | Doubtful: to store the rays may take 20 ms for each image |
 | A field of asteroids | Thousands of rocks, of which few can be seen | Only rocks and tiles that can be seen | Yes, but more work, and less to see of the feature |
 
-**What all of them need first:** `LAUNCH` in the RTL and in the kernel language (ISS-073, steps 3 and 5), and scenes with several
-kernels: `shader/scene.py` takes one.
+**What all of them need first:** scenes with several kernels, because `shader/scene.py` takes one. `LAUNCH` is built in the RTL and in
+the kernel language (DEC-138, DEC-139).
 
 ## 2. `dive`
 | Kernel | What it does | What it launches |

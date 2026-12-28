@@ -18,7 +18,7 @@ EM = 8192  # units in the size of a letter
 TILE, LISTED = 16, 160  # pixels, and parts of a letter at most, as in the kernel
 PARTS = 3  # of a curve at most: it turns around once in x and once in y
 OUTLINES = Path(__file__).with_name("fonts") / "outlines.json"
-ABOUT = "Letters that move, drawn from the curves of their outlines and sharp at any size"
+ABOUT = "Letters that move, drawn from the curves of their outlines and sharp at any size."
 CURVE = np.dtype([(name, "i2") for name in "x1 y1 x2 y2 x3 y3".split()])
 PART = np.dtype(
     [(name, "i4") for name in "x1 y1 x3 y3".split()]

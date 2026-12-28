@@ -210,7 +210,7 @@ class _Writer:
                 continue
             node = self.copy(item) if item.name == "COPY" else item
             operands = [self.operand(o) for o in node.reads]
-            if node.name in ("LD", "ST", "ATOM_ADD"):
+            if node.name in ("LD", "ST", "ATOM_ADD", "LAUNCH"):
                 operands.insert(2, node.imm)
             elif node.imm is not None:
                 operands.append(node.imm)

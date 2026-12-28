@@ -30,8 +30,8 @@ Every output is compared with a NumPy reference. The exit code is 1 if one diffe
 | `mesh` | 288 textured triangles in perspective with Gouraud shading, 64 × 64 image | Long programs, 32 words per triangle, reciprocals with Newton's method, bilinear loads that depend on the image |
 | `spectral` | Light in a flat world: a prism that moves, a lens, a ball, mirrors and rough walls, 48 × 36 image | The longest program, paths that wait in memory for the next launch, materials that send lanes different ways, six `ATOM_ADD`s for each pixel of a line |
 
-Five more are in `STUDY` in `__init__.py`. They exist only in the kernel language, and are not in the baseline of the counters. All but
-`fft` come from the study of other cores on the branch `core-v2-study`. `just stress study` runs them:
+Six more are in `STUDY` in `__init__.py`. They exist only in the kernel language, and are not in the baseline of the counters. All but
+`fft` and `search` come from the study of other cores on the branch `core-v2-study`. `just stress study` runs them:
 
 | Kernel | Workload | Stresses |
 | :--- | :--- | :--- |
@@ -40,10 +40,16 @@ Five more are in `STUDY` in `__init__.py`. They exist only in the kernel languag
 | `join` | 1024 keys looked up in a hash table | Random loads, an `if` with two sides |
 | `adpcm` | 192 blocks of compressed sound | Signed loads of 8 and 16 bits, long chains of dependent integers |
 | `fft` | The spectrum of a sound: 32 transforms of 256 samples, two at a time, and the loudest tone of each | Complex numbers in `f16` between loads and stores in `LDS`, whose strides change with each of 4 passes |
+| `search` | The search of `bfs`. A small kernel launches the next level and then itself, without the host | `launch` (ISA-077), a grid that a kernel computes |
 
 In `fft`, the arithmetic of `f16` is only 23% of the beats. `PACK` and `UNPACK` of the pairs take 21%, because they need two
 beats for a warp, and most `f16` instructions one (DEC-100). Most of the rest computes addresses. With two cores it is 1.7
 times as fast.
+
+`search` has the graph and the reference of `bfs`. Its launches cannot run one by one, because only the command processor
+knows what comes next. So `just stress search --board PORT` hands all of it over at once and counts the cycles of all launches
+together, and `just measure` does not know it. In simulation of the RTL it takes 39,516 cycles with two cores, and 36,836 with
+both kernels by hand. The board needs 39,690 to 39,874 cycles, or 0.5 ms at 80 MHz, and found the right levels in 7 of 7 runs.
 
 `histogram`, `raster` and `sobel` exist in the kernel language ([`lang/README.md`](../../lang/README.md)) and by hand, as
 `histogram.hand` and so on. `particles`, `mesh` and `spectral` exist only in that language. All others are written by hand,

@@ -3,11 +3,13 @@
 import numpy as np
 import pytest
 
+from host.board import BoardHost
 from host.launch import Host, TableKernel
 from host.snippets import arguments, constant
 from lang.kernel import CompiledKernel
 from lang.source import Source
-from programs.kernels import bfs
+from programs.kernels import bfs, search
+from programs.launch import differences
 from sim.asm import C, Kernel, parse
 from sim.command import ENTRIES, KERNELS, CommandProcessor, ShowEntry
 from sim.core import KernelDescriptor, LaunchEntry, run
@@ -277,37 +279,23 @@ def step_kernel() -> Kernel:
     return k
 
 
-def search(host: Host) -> tuple[list[TableKernel], list[LaunchEntry], int, int]:
-    """Prepares `bfs`. Returns the table, the entries, and where the levels and visits are."""
-    rows, targets = (host.upload(array) for array in bfs.graph())
-    first = np.zeros(bfs.NODES, np.uint32)
-    first[bfs.SOURCE] = 1
-    visits = host.upload(first)
-    levels = host.upload(np.where(first, 0, bfs.UNREACHED).astype(np.uint32))
-    lists = [host.alloc(bfs.NODES), host.alloc(bfs.NODES)]
-    host.write(lists[0], np.array([bfs.SOURCE], np.uint32))
-    tail = host.upload([0])
-    shared = [rows, targets, visits, levels]
-    passes = [host.upload([*shared, *lists, tail, 1, 1])]
-    passes.append(host.upload([*shared, *lists[::-1], tail, 0, 0]))
-    steps = [host.alloc(4), host.alloc(4)]
-    for n in (0, 1):
-        words = [tail, passes[n], passes[1 - n], steps[1 - n]]
-        host.write(steps[n], np.array(words, np.uint32))
-    kernels = [
+def by_hand() -> list[TableKernel]:
+    return [
         TableKernel(bfs.expand_kernel(), (bfs.THREADS, 1), 9),
         TableKernel(step_kernel(), (8, 1), 4),
     ]
-    entries = [LaunchEntry(EXPAND, (1, 1), passes[0]), LaunchEntry(STEP, (1, 1), steps[0])]
-    return kernels, entries, levels, visits
 
 
+SEARCHES = {"by_hand": by_hand, "compiled": search.table}
+
+
+@pytest.mark.parametrize("version", SEARCHES)
 @pytest.mark.parametrize("seed", [None, 1, 2])
-def test_bfs_without_the_host(seed, tmp_path):
+def test_bfs_without_the_host(seed, version, tmp_path):
     """ISS-073: two entries of the host, and the kernels find the depth of the search themselves."""
     host = Host(seed=seed, trace=tmp_path / "bfs", profile=True)
-    kernels, entries, levels, visits = search(host)
-    processor = host.work(kernels, entries)
+    entries, levels, visits = search.prepare(host)
+    processor = host.work(SEARCHES[version](), entries)
     wanted = bfs.reference()
     assert host.download(levels, bfs.NODES).tolist() == wanted["levels"].tolist()
     assert host.download(visits, bfs.NODES).tolist() == wanted["visits"].tolist()
@@ -316,3 +304,35 @@ def test_bfs_without_the_host(seed, tmp_path):
     launched = [r["launch"] for r in Trace(host.traces[1]) if "launch" in r]
     assert [entry["kernel"] for entry in launched] == [EXPAND, STEP]  # SIM-007
     assert launched[0]["grid_dim"] == [-(-int(wanted["sizes"][1]) // bfs.THREADS), 1]
+
+
+class SimulatedBoard:
+    """What `BoardHost` needs of a board."""
+
+    def load_kernels(self, words, kernels):
+        self.table, self.memory = (words, kernels), None
+
+    def write(self, address, words):
+        self.memory = Memory(size=4 * len(words) + 64)
+        assert self.memory.alloc(4 * len(words)) == address
+        self.memory.write(address, np.array(words, np.uint32).tobytes())
+
+    def submit(self, *entries):
+        self.processor = CommandProcessor(*self.table, self.memory)
+        self.processor.submit(*entries)
+        return len(entries)
+
+    def wait(self, number):
+        self.processor.run()
+        assert self.processor.done == number
+        self.worked = 100 * self.processor.launches
+
+    def read(self, address, count):
+        return np.frombuffer(self.memory.read(address, 4 * count), np.uint32).tolist()
+
+
+def test_the_host_of_the_board():
+    """It hands over the memory, the table and the entries once, and takes the memory back."""
+    host = BoardHost(SimulatedBoard())
+    assert not differences(search.run(host), search.reference())
+    assert host.cycles == 100 * 2 * len(bfs.reference()["sizes"])

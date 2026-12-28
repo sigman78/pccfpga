@@ -80,6 +80,7 @@ class Program:
             if block is None:
                 raise ValueError(f"`{name}` needs a size of its workgroups")
             kernel.check_size(block)
+            kernel.check_table([k.name for k in kernels.values()])
             table.append(
                 KernelDescriptor(
                     entry_pc=len(words),

@@ -2,9 +2,9 @@
 
 Issue: ISS-073. It takes up section 4 (a queue in order) and section 6 (launches from kernels) of
 `docs/proposals/ISS-053-launch-queue.md`, and would replace both.
-Status: the three questions of section 10 are decided (DEC-135). Steps 1 to 4 are done: the simulator, and
-the command processor with `LAUNCH` in the RTL (DEC-137, DEC-138). `launch` is missing in the kernel language. Where the RTL
-differs from this page, the decisions count.
+Status: built. The three questions of section 10 are decided (DEC-135), and the simulator, the command processor with
+`LAUNCH` in the RTL (DEC-137, DEC-138) and `launch` in the kernel language (DEC-139) are done. A scene that uses it is ISS-074.
+Where the RTL or the language differs from this page, the decisions count.
 
 **Goal:** one part of the hardware decides what runs next, whoever asks for it: the host, the images of a shader, or a
 kernel. A kernel asks with a new instruction, `LAUNCH`, and does not wait for what it has launched.
@@ -175,7 +175,7 @@ both cores idle.
 | **2. Command processor** | Done (DEC-137): 44.2 and 48.5 images/s at 80 MHz, which is all that the cores allow. The host's side only: table, queue, `SHOW`, `DONE`. Shaders keep working | `mesh` and `particles` reach 95% of what the cores allow: 32 and 41 images/s |
 | **3. `LAUNCH` in the RTL** | Done (DEC-138). Memory unit, port, second queue, faults. Tests: a full queue, both cores at once, a `LAUNCH` as the last instruction before `EXIT`, a grid of 0, a chain with `STOP` | Co-simulation passes |
 | **4. Clock** | Done: 7 of 8 (core 79.0 / 82.9 / 84.1 MHz). `just bitstream --check` | At least 6 of 8 placements reach every clock (DEC-083) |
-| **5. Language** | `launch` in the compiler, `bfs` in the kernel language, a scene with two passes | |
+| **5. Language** | Done (DEC-139): `launch` in the compiler, and `bfs` in the kernel language as `search`. The scene is ISS-074 | |
 
 Step 2 is of use without step 3. Step 0 of ISS-053, fewer round trips in software, would no longer be needed.
 

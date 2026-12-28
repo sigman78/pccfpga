@@ -32,7 +32,7 @@ Nothing here is decided. These are the steps with the most to gain, with what is
 
 | Step | Why |
 | :--- | :--- |
-| Launches from kernels | ISS-073: the simulator and the hardware have them (DEC-138), but the kernel language has no word for them, and no program uses them yet |
+| Launches from kernels | ISS-073: built, also in the kernel language (DEC-139). Only `search` uses them. A scene that needs them is still to be made (ISS-074) |
 | Launches that overlap | ISS-052: a core that has no more work could go on with the next launch. Only theoretical for now |
 | Several lanes per cycle in `GLOB` and `CONST` | ISS-044. `LDS` has it (DEC-093). Matters for kernels that load textures, not for the shaders so far |
 | Input from the last image | Shadertoy calls it a buffer. Framebuffers are ordinary memory, so it needs only a uniform with their address |
