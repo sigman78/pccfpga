@@ -13,6 +13,8 @@ from shader.scene import Scene
 from shader.unit import CONST_BYTES, SECOND, TARGET, Layout, launch_of, load_shader, simulate
 from sim.core import run
 from sim.memory import Memory
+from tb import shader_sim
+from tests.test_shader import needs_tools, shown
 
 FILES = sorted((Path(__file__).parent.parent / "programs" / "scenes").glob("*.pcc"))
 SMALL = """// Stripes
@@ -80,6 +82,62 @@ def test_a_scene_with_memory_keeps_it(tmp_path):
     assert const[4] == layout.own >= layout.buffers[2] + 4 * 32 * 8
 
 
+SEVERAL = """// Stripes in two halves
+const WIDTH = 32;
+const HEIGHT = 16;
+const MEMORY = 64;
+struct Half { u32 out; u32 marks; u32 first; };
+struct Own { u32 marks[4]; Half halves[2]; };
+
+kernel(8, 1) void begin(global u32 image[], u32 frame, q16 time, u32 buttons, global Own memory) {
+    if (thread != 0) return;
+    for (n in 0..<2) {
+        memory.halves[n].out = address(image[n * 256]);
+        memory.halves[n].marks = address(memory.marks);
+        memory.halves[n].first = u32(n * 256) + frame;
+        launch half[4, 1](memory.halves[n]);
+    }
+}
+
+kernel(8, 8) void half(global u32 image[_, WIDTH], global u32 marks[4], u32 first) {
+    image[row, column] = first + u32(row * WIDTH + column);
+    if (thread == 0) marks[workgroup_x] = first;
+}
+"""
+
+
+def test_a_scene_of_several_kernels(tmp_path):
+    """The unit starts the first one, and that one launches the others."""
+    small = scene(tmp_path, SEVERAL)
+    assert (small.sizes, small.grid, small.block) == ((32, 16), (1, 1), (8, 1))
+    own = bytearray(small.memory_bytes)
+    pixels, counters = simulate(small, 32, 16, frame=7, own=own)
+    assert pixels == [n + 7 for n in range(512)]
+    assert struct.unpack_from("<4I", own) == (263,) * 4
+    assert counters.stores > 512 // 8
+
+
+def test_every_kernel_of_a_scene_has_a_size(tmp_path):
+    with pytest.raises(CompileError, match="`half` needs a size"):
+        scene(tmp_path, SEVERAL.replace("kernel(8, 8)", "kernel"))
+
+
+@needs_tools
+@pytest.mark.parametrize("cores", [1, 2])
+def test_a_scene_of_several_kernels_in_hardware(cores, tmp_path):
+    text = SEVERAL.replace("WIDTH = 32", "WIDTH = 320").replace("HEIGHT = 16", "HEIGHT = 240")
+    text = text.replace("n * 256", "n * 38400").replace("half[4, 1]", "half[40, 15]")
+    text = text.replace("(thread == 0)", "(workgroup_x < 4 && workgroup_y + thread == 0)")
+    small, layout = scene(tmp_path, text), Layout(320, 240)
+    steps = [("write", *write) for write in load_shader(small, layout, 7)]
+    steps += [("image",), ("image",), ("display",)]
+    result = shader_sim.run(steps, tmp_path, cores=cores)
+    assert not result.error and not result.faults, result.error
+    for number, image in enumerate(result.images, 7):
+        assert image == simulate(small, 320, 240, number)[0]
+    assert result.display == shown(result.images[-1], 2)
+
+
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
 def test_scenes_fit_the_board(path):
     found = Scene.load(path)
@@ -90,12 +148,13 @@ def test_scenes_fit_the_board(path):
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
 def test_scenes_equal_their_source(path):
     """The first 16 columns, from the top to the bottom of the image. 64 if they are more narrow
-    than a workgroup, because the edge of the image may be black."""
+    than a workgroup, because the edge of the image may be black. Of several kernels, only the first
+    one: what it launches is left out."""
     found = Scene.load(path)
     width, height, *_ = found.sizes
     layout, images = Layout(width, height), []
     launch = launch_of(found, layout, found.program(width, height).vgpr_count)
-    launch = replace(launch, grid_dim=(1 if found.sizes[2] > 1 else 8, found.grid[1]))
+    launch = replace(launch, grid_dim=(8 if found.sizes[2:3] == (1,) else 1, found.grid[1]))
     words = [layout.buffers[0], 238, 4 * SECOND, 0, layout.own][: len(found.kernel.arguments)]
     size = found.memory_bytes
     for compiled in (True, False):
@@ -108,7 +167,8 @@ def test_scenes_equal_their_source(path):
         memory.write(layout.const, const.ljust(CONST_BYTES, b"\0"))
         memory.write(layout.buffers[0], bytes(4 * width * height))
         if compiled:
-            run(found.program(width, height).words(), launch, memory, target=TARGET)
+            code = found.program(width, height).words()
+            run(code, launch, memory, target=TARGET, launch=lambda entry: None)
         else:
             interpret_kernel(
                 found.kernel, words, memory, launch.block_dim, launch.grid_dim, fast=False

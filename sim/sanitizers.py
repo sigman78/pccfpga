@@ -7,7 +7,7 @@ import gzip
 import json
 from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import TextIO
 
@@ -130,6 +130,13 @@ class Counters:
     stores: int = 0
     atomics: int = 0
     lanes: int = 0  # that accessed any memory
+
+    def add(self, other: "Counters") -> None:
+        """Count another launch as well."""
+        for each in fields(self):
+            if each.name != "target":
+                total = getattr(self, each.name) + getattr(other, each.name)
+                setattr(self, each.name, total)
 
     def access(self, name: str, lanes: int) -> None:
         """Count one instruction that accesses memory, of any address space."""

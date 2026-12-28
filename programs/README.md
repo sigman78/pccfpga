@@ -82,6 +82,7 @@ names, because the compiler does not change them.
 | `cistern2` | Scene | | yes | The same flight with better rays |
 | `cornell` | Scene | | yes | The Cornell box, whose light gets better with every image |
 | `cornell_glass` | Scene | | yes | The Cornell box with a ball of glass, which bends and reflects light |
+| `dive` | Scene | | yes | A dive into the Mandelbrot set that never ends. Its kernels launch each other |
 | `island` | Scene | | yes | A flight around an island with a castle, by day and by night |
 | `lanterns` | Scene | | yes | A dark hall with 64 moving lamps, whose light is found tile by tile (forward+) |
 | `slug` | Motion | | yes | Letters that move, sharp at any size |

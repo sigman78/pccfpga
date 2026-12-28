@@ -1,5 +1,6 @@
 """`launch` in the kernel language: kernels that launch kernels (ISA-077, ISS-073)."""
 
+import re
 import struct
 from fractions import Fraction
 
@@ -29,9 +30,11 @@ def program(body: str, parameters: str = PASSES, before: str = LEAF) -> Compiled
     return CompiledKernel(Source("test.pcc", text), "test")
 
 
-def launched(body: str, n: int = 5, grid: tuple[int, int] = (1, 1)) -> list[tuple]:
+def launched(
+    body: str, n: int = 5, grid: tuple[int, int] = (1, 1), before: str = LEAF
+) -> list[tuple]:
     """What two warps for each workgroup launch: grid and record. `passes` is at 0x1000."""
-    k, memory = program(body), Memory()
+    k, memory = program(body, before=before), Memory()
     assert memory.alloc(8 * 64) == 0x1000
     const = memory.alloc(8)
     memory.write(const, struct.pack("<2I", 0x1000, n))
@@ -193,3 +196,54 @@ def test_the_table_must_have_the_order_of_the_file():
     with pytest.raises(ValueError, match=message):
         Program(Simulated(), {"test": k, "leaf": leaf}, {"leaf": (8, 1)})
     Host().work([rows["leaf"], rows["test"]], [])
+
+
+RECORDS = """
+struct Part { u32 a; f16 b; u32 list[3]; };
+struct All { u32 first; Part parts[4]; };
+"""
+ADDRESSES = "global u32 out[], global All all[], u32 n"
+
+
+@pytest.mark.parametrize(
+    "place, wanted",
+    [
+        ("all", 0),
+        ("all[2]", 2 * 84),
+        ("all[1].parts", 84 + 4),
+        ("all[0].parts[3]", 4 + 3 * 20),
+        ("all[n].parts[n + 1]", 84 + 4 + 2 * 20),
+        ("all[1].parts[2].list", 84 + 4 + 2 * 20 + 8),
+        ("all[n].parts[2].list[n]", 84 + 4 + 2 * 20 + 8 + 4),
+        ("all[1].parts[n].b", 84 + 4 + 20 + 4),
+    ],
+)
+def test_addresses(place, wanted):
+    """What `address` gives is what a record needs for a parameter that is an array."""
+    k = program(f"if (thread == 0) out[0] = address({place});", ADDRESSES, RECORDS)
+    memory = Memory()
+    out, start, const = memory.alloc(4), memory.alloc(3 * 84), memory.alloc(12)
+    memory.write(const, struct.pack("<3I", out, start, 1))
+    descriptor = KernelDescriptor((8, 2), k.program().vgpr_count, (1, 1), 0, 0, const, 12)
+    run(k.program().words(), descriptor, memory)
+    assert struct.unpack("<I", memory.read(out, 4)) == (start + wanted,)
+
+
+@pytest.mark.parametrize(
+    "place, message",
+    [
+        ("n", "only an array, a record or an element in `global` memory has an address"),
+        ("all[0].first + 1", "only an array, a record or an element in `global` memory has"),
+        ("mine", "only an array, a record or an element in `global` memory has an address"),
+        ("grid[1]", "take the address of the whole array, or that of an element"),
+    ],
+)
+def test_what_has_no_address(place, message):
+    parameters = f"{ADDRESSES}, global u32 grid[_, 8]"
+    with pytest.raises(CompileError, match=re.escape(message)):
+        program(f"shared u32 mine[4]; out[0] = address({place});", parameters, RECORDS).program()
+
+
+def test_address_is_an_ordinary_name_too():
+    before = LEAF + "u32 address(u32 a) { return a + 1; }"
+    assert launched("launch leaf[address(4), 1](passes[0]);", before=before) == [(5, 1, 0)] * 2

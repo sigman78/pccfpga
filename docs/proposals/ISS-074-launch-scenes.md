@@ -1,8 +1,9 @@
 # Proposal: Scenes that need launches from kernels
 
 Issue: ISS-074.
-Status: proposed on 2026-12-27. The letters of `crawl` are built as the program `slug` (`programs/README.md`), with a show of its own and without
-`LAUNCH`. Nothing else here is decided or built, and the speeds on this page are estimates.
+Status: `dive` is built (DEC-140, 2026-12-27), and section 2 says what became different. `crawl` is open. Its letters are
+built as the program `slug` (`programs/README.md`), with a show of its own and without `LAUNCH`. The speeds on this page are
+estimates from before.
 
 **Goal:** a scene that shows what `LAUNCH` (ISA-077) is for. The image itself decides how much work there is, where it is
 and when it is done, and the host does nothing.
@@ -15,10 +16,21 @@ and when it is done, and the host does nothing.
 | Balls of glass and mirrors | Rays that are sorted again after each bounce | One launch for each bounce | Doubtful: to store the rays may take 20 ms for each image |
 | A field of asteroids | Thousands of rocks, of which few can be seen | Only rocks and tiles that can be seen | Yes, but more work, and less to see of the feature |
 
-**What all of them need first:** scenes with several kernels, because `shader/scene.py` takes one. `LAUNCH` is built in the RTL and in
+**What all of them needed first:** scenes with several kernels, which are there since DEC-140. `LAUNCH` is built in the RTL and in
 the kernel language (DEC-138, DEC-139).
 
 ## 2. `dive`
+**Built.** `shader/README.md` describes it. These things are not as proposed below:
+
+- **A round takes about 1 cycle for each pixel,** and not 0.3. So filling the black was not enough, and even cells are drawn from their corners, too.
+- **Cells of 4 × 4 pixels in place of rectangles** that are split. Their size is fixed, and samples at their corners decide.
+- **It never turns back.** Each dive ends at a small copy of the set, where the next one starts.
+- **Pixels are averaged over several images,** which was not planned. It takes away most of the shimmer and makes the scene faster.
+- **Colors for the passes** with FIRE2 are not built. The program memory is full.
+- **Speed:** 44.5 images/s over a whole round, and 15 in the slowest moment.
+
+The proposal was:
+
 | Kernel | What it does | What it launches |
 | :--- | :--- | :--- |
 | `begin` | Places the camera, and lists the first large rectangles | `split` for all of them |
@@ -83,7 +95,7 @@ estimate of 2.6, because one thread finds the crossing of a curve for all pixels
 the only open question, and needs no `LAUNCH`.
 
 ## 4. Recommendation
-`dive` first, because it tests and shows all of `LAUNCH`. Then `crawl`, whose kernel for one glyph can start at any time.
+`dive` came first, because it tests and shows all of `LAUNCH`. `crawl` is next, if it is still wanted beside `slug`.
 
 ## Sources
 - [Slug: reference shaders](https://github.com/EricLengyel/Slug), files `SlugPixelShader.hlsl` and `README.md`

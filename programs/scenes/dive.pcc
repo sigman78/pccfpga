@@ -1,0 +1,545 @@
+// A dive into the Mandelbrot set that never ends, in which the image decides how much work there is
+//
+// Every dive ends at a small copy of the whole set, which stands as the set stood at the start. There the next one begins.
+//
+// Black is what never escapes, so each of its pixels would take 512 rounds. A pixel elsewhere takes 5 to 100. Nobody
+// knows which it is before it is computed. So the kernels launch each other (ISA-077), without the host:
+//
+//   begin    Finds the camera, and launches `sample` and `next`.
+//   sample   Follows every fourth point of every fourth row for one pass of rounds.
+//   follow   Goes on with the points that are still inside after a pass. The others have left the list, so no lane waits.
+//   judge    Looks at the 16 samples around each cell of 4 x 4 pixels. If they change evenly, it draws the cell from its
+//            corners, or black. If not, the cell goes into a list.
+//   cells    Follows every other pixel of the cells in the list. `follow` goes on with those, too. The pixels between them
+//            come from the image before, and the next image takes the others.
+//   next     A single warp, which runs between the others. It reads how much is left, and launches as much as that.
+//
+// Only the camera moves, and a point keeps its color. So each pixel of a cell in the list is the average of several
+// images, whose samples lie elsewhere in the pixel. This needs an image that is less than half a second old.
+const WIDTH = 320;
+const HEIGHT = 240;
+const MEMORY = 2514944;
+
+const OPAQUE = 0xFF000000;
+const CELL = 4;
+const ACROSS = WIDTH / CELL;
+const DOWN = HEIGHT / CELL;
+// Samples are corners of cells, with one more on each side.
+const COLUMNS = ACROSS + 3;
+const ROWS = DOWN + 3;
+const MOST = 76800;        // points in a list, enough for every pixel
+const ROUNDS = 512;        // after which a point counts as inside
+const LIMIT = 8.0;         // of |z| * |z|. The squares of the next round are below 128, which q24 can hold
+// A point that is this close to where it was a pass before goes around for ever. A copy is smaller than the set.
+const STILL = 1.0 / 1024.0;
+const STILL_IN_COPY = 1.0 / 16384.0;
+const FIRST = 24;          // rounds in the first pass
+const EVEN = 140;          // how far a sample may be from the middle of its neighbors, in levels
+const TILT = 1.3;          // half of the height of the image at the start
+
+// A dive goes to the point (x, y), which stays where it is. (from_x, from_y) is the way from there to the middle of
+// the image at the start. At the end, all is smaller by 2^depth and turned.
+struct Dive { q24 x; q24 y; q24 from_x; q24 from_y; q24 depth; q24 turn; u32 period; };
+const Dive DIVES[] = {
+    { -0.21759415, 1.11448692, -0.38240585, -1.11448692, 13.888025, 0.14750640, 6 },
+    { 0.44224247, 0.23943393, -1.04224247, -0.23943393, 11.546474, -0.07150338, 8 },
+    { 0.35245098, 0.69839137, -0.95245098, -0.69839137, 13.608018, 0.15838963, 7 },
+};
+
+struct Complex { q24 x; q24 y; };
+struct Point { u32 at; q24 x; q24 y; };                    // x + 512 * y of a sample or a pixel, and z
+struct Args { u32 image; u32 memory; };                    // of all kernels but the first
+struct Plane { q24 x; q24 y; q24 unit_x; q24 unit_y; };    // the middle of the image, and half of its height upwards
+// z after the first rounds, for a place w in the image: z + a * w + b * w * w. All pixels skip these rounds.
+struct Series { q24 x; q24 y; q24 ax; q24 ay; q24 bx; q24 by; u32 rounds; };
+struct Memory {
+    Args args;
+    Plane plane;        // of c
+    Plane copy;         // the same, but seen from the set or its copy, whichever may be large
+    Series series;
+    u32 period;
+    u32 pass;           // rounds in this one
+    u32 passes;
+    q24 still;
+    q24 edge;
+    f16 fog;
+    u32 fog_level;      // 256 is full
+    u32 fog_red_blue;   // the color of the fog times how much there is
+    u32 fog_green;
+    u32 stage;
+    u32 done;           // rounds that all points in the list have behind them
+    u32 side;           // which list is read. The other one is written
+    u32 count;          // of the points in it
+    u32 found;          // points in the other one until now
+    u32 cells;          // in the list
+    u32 dive;
+    q24 now;
+    u32 known;          // the image before this one can be used
+    u32 frame;
+    Complex shift;      // of the samples in this image, within a pixel
+    Complex back;       // A place w in this image was at back + turned * w in the one before.
+    Complex turned;
+    u32 written;        // which of the images is this one
+    u32 list[4800];
+    u32 samples[ROWS, 88];
+    Point points[153600];
+    u32 images[2, 76800];
+};
+
+Complex times(Complex a, Complex b) { return { a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x }; }
+
+// The sine of a number of turns
+q24 sine(uniform q24 turns) {
+    q24 a = turns - q24(floor(turns + 0.5));
+    if (a > 0.25) a = 0.5 - a;
+    if (a < -0.25) a = -0.5 - a;
+    a *= 6.283185307;
+    q24 s = a * a;
+    return a + a * s * (s * (s * (s * 0.0000027557 - 0.0001984127) + 0.0083333333) - 0.1666666667);
+}
+
+// (1 / 2)^depth, turned
+Complex zoomed(uniform q24 depth, uniform q24 turns) {
+    i32 whole = i32(depth);
+    q24 a = (q24(whole) - depth) * 0.69314718056;      // -0.69 to 0
+    q24 size = 1.0 + a * (1.0 + a * (0.5 + a * (0.1666666667 + a * (0.0416666667 + a * 0.0083333333))));
+    q24 x = sine(turns + 0.25) * size;
+    q24 y = sine(turns) * size;
+    if (whole < 0) return { q24.bits(i32.bits(x) << u32(-whole)), q24.bits(i32.bits(y) << u32(-whole)) };
+    return { q24.bits(i32.bits(x) >> u32(whole)), q24.bits(i32.bits(y) >> u32(whole)) };
+}
+
+void place(global Plane plane, q24 x, q24 y, Complex from, Complex zoom) {
+    Complex way = times(from, zoom);
+    plane.x = x + way.x;
+    plane.y = y + way.y;
+    plane.unit_x = zoom.x * TILT;
+    plane.unit_y = zoom.y * TILT;
+}
+
+// Where a pixel is in the image, whose half height is 1
+Complex spot(i32 x, i32 y) {
+    return { q24.bits(x * 139810) - (WIDTH - 1) / HEIGHT, (HEIGHT - 1) / HEIGHT - q24.bits(y * 139810) };
+}
+
+// And where that is in the plane
+Complex point(global Plane plane, Complex w) {
+    return { plane.x + w.x * plane.unit_x - w.y * plane.unit_y, plane.y + w.x * plane.unit_y + w.y * plane.unit_x };
+}
+
+q24 large(Complex a) { return max(abs(a.x), abs(a.y)); }
+
+// Does the first rounds for all pixels at once. They end where the next term would move a point by a tenth of a pixel.
+void expand(global Memory memory) {
+    Complex c = { memory.plane.x, memory.plane.y };
+    Complex unit = { memory.plane.unit_x, memory.plane.unit_y };
+    Complex z = c;
+    Complex a = unit;
+    Complex b = { 0.0, 0.0 };
+    Complex d = { 0.0, 0.0 };
+    u32 rounds = 0;
+    while (rounds < 40) {
+        Complex twice = { z.x + z.x, z.y + z.y };
+        Complex ab = times(a, b);
+        Complex da = times(twice, a);
+        Complex db = times(twice, b);
+        Complex dd = times(twice, d);
+        Complex aa = times(a, a);
+        Complex zz = times(z, z);
+        Complex next_a = { da.x + unit.x, da.y + unit.y };
+        Complex next_b = { db.x + aa.x, db.y + aa.y };
+        Complex next_d = { dd.x + ab.x + ab.x, dd.y + ab.y + ab.y };
+        // The corners are at 1.67.
+        q24 reach = large(next_a) + large(next_b);
+        if (reach > 0.25 || large(next_d) > reach * (1.0 / 4096.0)) break;
+        a = next_a;
+        b = next_b;
+        d = next_d;
+        z.x = zz.x + c.x;
+        z.y = zz.y + c.y;
+        if (z.x * z.x + z.y * z.y > 4.0) break;
+        rounds++;
+    }
+    memory.series.x = z.x;
+    memory.series.y = z.y;
+    memory.series.ax = a.x;
+    memory.series.ay = a.y;
+    memory.series.bx = b.x;
+    memory.series.by = b.y;
+    memory.series.rounds = rounds;
+}
+
+// Finds how the image before this one lies under it. It was drawn with the plane that is still in memory.
+void look_back(global Memory memory, Plane old) {
+    q24 x = old.unit_x;
+    q24 y = old.unit_y;
+    q24 way_x = memory.plane.x - old.x;
+    q24 way_y = memory.plane.y - old.y;
+    Complex unit = { memory.plane.unit_x, memory.plane.unit_y };
+    u32 steps = 0;
+    while (max(abs(x), abs(y)) < 0.5 && steps < 24) {
+        x += x;
+        y += y;
+        way_x += way_x;
+        way_y += way_y;
+        unit.x += unit.x;
+        unit.y += unit.y;
+        steps++;
+    }
+    q24 size = x * x + y * y;                              // 0.25 to 3.4
+    q24 inverse = q24(1.0 / f16(size));
+    inverse = inverse * (2.0 - size * inverse);
+    inverse = inverse * (2.0 - size * inverse);
+    Complex over = { x * inverse, -y * inverse };
+    Complex way = { way_x, way_y };
+    Complex back = times(way, over);
+    Complex turned = times(unit, over);
+    memory.back.x = back.x;
+    memory.back.y = back.y;
+    memory.turned.x = turned.x;
+    memory.turned.y = turned.y;
+}
+
+kernel(8, 1) void begin(global u32 image[], u32 frame, q16 time, u32 buttons, global Memory memory) {
+    if (thread != 0) return;
+    memory.args.image = address(image);
+    memory.args.memory = address(memory);
+    u32 bits = u32.bits(time);                             // 16 of them behind the point, so 21 for the 32 seconds
+    q24 now = q24.bits((bits & 0x1FFFFF) << 3);
+    u32 dives = bits >> 21;
+    u32 turn = dives - (dives * 21846 >> 16) * 3;          // the rest of a division by 3
+    q24 since = now - memory.now;
+    bool known = frame > 0 && dives == memory.dive && since >= 0.0 && since < 0.016;
+    memory.now = now;
+    memory.dive = dives;
+    memory.known = if (known) 1 else 0;
+    memory.frame = frame;
+    memory.written = memory.written & 1 ^ 1;               // It may start with anything.
+    Plane old = { memory.plane.x, memory.plane.y, memory.plane.unit_x, memory.plane.unit_y };
+    Dive dive = DIVES[0];
+    if (turn == 1) dive = DIVES[1];
+    if (turn == 2) dive = DIVES[2];
+    q24 calm = now * (1.0 - now) * 4.0;
+    q24 near = 1.0 - calm * calm * 0.75;
+    Complex from = { dive.from_x * near, dive.from_y * near };
+    place(memory.plane, dive.x, dive.y, from, zoomed(now * dive.depth, now * dive.turn));
+    q24 left = (now - 1.0) * dive.depth;
+    bool late = left > -5.0;
+    q24 over = if (late) now - 1.0 else now;
+    place(memory.copy, dive.x, dive.y, from, zoomed(over * dive.depth, over * dive.turn));
+    memory.still = if (late) STILL_IN_COPY else STILL;
+    memory.edge = if (late) 0.002 else 0.0;
+    memory.period = dive.period;
+    q24 fog = 1.0 - min(calm * 5.0, 1.0);
+    memory.fog = f16(fog);
+    memory.fog_level = u32(i32(fog * 127.0) * 2);
+    memory.fog_red_blue = u32(i32(fog * 5.1)) | u32(i32(fog * 40.8)) << 16;
+    memory.fog_green = u32(i32(fog * 12.7));
+    if (known) {
+        look_back(memory, old);
+        // Multiples of these two fractions fill a square evenly. A pixel is 1 / 120 wide.
+        memory.shift.x = (q24.bits(frame * 3242174889 >> 8) - 0.5) * (1.0 / 120.0);
+        memory.shift.y = (q24.bits(frame * 2447445414 >> 8) - 0.5) * (1.0 / 120.0);
+    } else {
+        memory.shift.x = 0.0;
+        memory.shift.y = 0.0;
+    }
+    expand(memory);
+    memory.stage = 0;
+    memory.pass = FIRST;
+    memory.passes = 0;
+    memory.done = memory.series.rounds;
+    memory.side = 0;
+    memory.found = 0;
+    memory.cells = 0;
+    launch sample[(COLUMNS + 7) >> 3, ROWS](memory.args);
+    launch next[1, 1](memory.args);
+}
+
+// About log2(a)
+f16 log2(f16 a) {
+    u32 bits = u32.bits(a);
+    f16 part = f16(i32(bits & 1023)) * (1.0 / 1024.0);
+    return f16(i32(bits >> 10)) - 15.0 + part + part * (1.0 - part) * 0.34;
+}
+
+// The color of a point that has left after some rounds with this |z| * |z|, as a number from 1 on. 0 is black.
+u32 level_of(u32 rounds, q24 size) {
+    f16 more = log2(log2(f16(size)) * (1.0 / 3.0));
+    f16 smooth = f16(i32(rounds)) + 2.0 - more;
+    return u32(i32(log2(smooth) * 2048.0)) + 1;
+}
+
+u32 color_of(u32 level) {
+    f16 a = f16(i32(level)) * (0.55 / 2048.0);
+    vec3 color = vec3(cos(a + 0.55), cos(a + 0.68), cos(a + 0.8)) * 0.5 + 0.5;
+    return rgb8(color.x, color.y, color.z) | OPAQUE;
+}
+
+// Is it in the two largest parts of the set, which have a formula? In a copy they are not exact, so leave out their edge.
+bool well_inside(Complex c, uniform q24 edge) {
+    q24 x = clamp(c.x, -1.5, 1.5) - 0.25;
+    q24 y = clamp(c.y, -1.5, 1.5);
+    q24 yy = y * y;
+    q24 q = x * x + yy;
+    if (q * (q + x) < yy * 0.25 - edge) return true;
+    q24 left = x + 1.25;
+    return left * left + yy < 0.0625 - edge;
+}
+
+// Splits a color, so that sums have room
+struct Parts { u32 red_blue; u32 rest; };
+
+Parts parts_of(u32 color) { return { color & 0xFF00FF, color >> 8 & 0xFF00FF }; }
+
+u32 color_from(Parts p) { return (p.red_blue & 0xFF00FF) | (p.rest & 0xFF00FF) << 8; }
+
+// The color that the image before this one had at the place of a pixel. All that moves is the camera, and a point keeps
+// its color, so this is right but for the rounding.
+Parts before(global Memory memory, i32 x, i32 y) {
+    Complex turned = { memory.turned.x, memory.turned.y };
+    Complex w = times(spot(x, y), turned);
+    // In 256ths of a pixel
+    i32 right = ((i32.bits(w.x + memory.back.x) >> 4) * 120 >> 12) + 40832;
+    i32 down = 30592 - ((i32.bits(w.y + memory.back.y) >> 4) * 120 >> 12);
+    right = clamp(right, 0, 81663);
+    down = clamp(down, 0, 61183);
+    u32 a = u32(right & 255);
+    u32 b = u32(down & 255);
+    u32 both = a * b >> 8;
+    u32 at = u32((down >> 8) * WIDTH + (right >> 8));
+    uniform u32 old = memory.written ^ 1;
+    Parts p = parts_of(memory.images[old, at]);
+    Parts q = parts_of(memory.images[old, at + 1]);
+    Parts r = parts_of(memory.images[old, at + WIDTH]);
+    Parts s = parts_of(memory.images[old, at + WIDTH + 1]);
+    u32 first = 256 - a - b + both;
+    u32 red_blue = p.red_blue * first + q.red_blue * (a - both) + r.red_blue * (b - both) + s.red_blue * both;
+    u32 rest = p.rest * first + q.rest * (a - both) + r.rest * (b - both) + s.rest * both;
+    return { red_blue + 0x800080 >> 8 & 0xFF00FF, rest + 0x800080 >> 8 & 0xFF00FF };
+}
+
+// Keeps a color for the next image, and shows it in the fog of this one. Its highest byte is how much of it is not black:
+// Fog does not lie over what is black.
+void show(global u32 image[], global Memory memory, u32 at, u32 color) {
+    memory.images[memory.written, at] = color;
+    uniform u32 fog = memory.fog_level;
+    if (fog != 0) {
+        Parts p = parts_of(color);
+        u32 open = color >> 24;
+        uniform u32 clear = 256 - fog;
+        p.red_blue = p.red_blue * clear + open * memory.fog_red_blue >> 8;
+        p.rest = p.rest * clear + open * memory.fog_green >> 8;
+        color = color_from(p);
+    }
+    image[at] = color | OPAQUE;
+}
+
+void draw(global u32 image[], global Memory memory, bool sampling, u32 at, u32 level) {
+    u32 x = at & 511;
+    u32 y = at >> 9;
+    if (sampling) {
+        memory.samples[y, x] = level;
+        return;
+    }
+    u32 color = if (level == 0) 0 else color_of(level);
+    if (memory.known != 0) {
+        // The sample lies elsewhere in the pixel each time, so this averages the last few of them.
+        Parts old = before(memory, i32(x), i32(y));
+        Parts new = parts_of(color);
+        new.red_blue = new.red_blue + old.red_blue + 0x10001 >> 1;
+        new.rest = new.rest + old.rest + 0x10001 >> 1;
+        color = color_from(new);
+    }
+    show(image, memory, y * WIDTH + x, color);
+}
+
+struct Run { u32 rounds; q24 x; q24 y; q24 size; };
+
+// Rounds until |z| * |z| is above LIMIT, or as many as the pass has
+Run run(Complex c, q24 x, q24 y, uniform u32 rounds) {
+    q24 limit = c.x + LIMIT;
+    q24 size = 0.0;
+    u32 n = 0;
+    while (n < rounds) {
+        for (k in 0..<3) {
+            q24 xx = x * x + c.x;
+            q24 yy = y * y;
+            size = xx + yy;
+            if (size > limit) return { n + u32(k), x, y, size - c.x };
+            y = (x + x) * y + c.y;
+            x = xx - yy;
+        }
+        n += 3;
+    }
+    return { rounds, x, y, 0.0 };
+}
+
+// Follows a point for a pass of rounds, and draws it or puts it into the list.
+void pass(global u32 image[], global Memory memory, bool sampling, u32 at, Complex c, q24 x, q24 y, bool first) {
+    uniform u32 rounds = memory.pass;
+    uniform u32 done = memory.done;
+    Run r = run(c, x, y, rounds);
+    uniform q24 near = memory.still;
+    bool still = !first && abs(r.x - x) < near && abs(r.y - y) < near;
+    bool out = r.size > LIMIT;
+    if (out || still || done + rounds >= ROUNDS) {
+        draw(image, memory, sampling, at, if (out) level_of(done + r.rounds, r.size) else 0);
+        return;
+    }
+    u32 place = atomic_add(memory.found, 1);
+    place += (memory.side ^ 1) * MOST;
+    memory.points[place].at = at;
+    memory.points[place].x = r.x;
+    memory.points[place].y = r.y;
+}
+
+// Where the sample of a pixel is, or one of the first samples
+Complex aim(global Memory memory, bool sampling, i32 x, i32 y) {
+    Complex w = spot(x, y);
+    if (!sampling) {
+        w.x += memory.shift.x;
+        w.y += memory.shift.y;
+    }
+    return w;
+}
+
+void start(global u32 image[], global Memory memory, bool sampling, u32 at, i32 x, i32 y) {
+    Complex w = aim(memory, sampling, x, y);
+    if (well_inside(point(memory.copy, w), memory.edge)) {
+        draw(image, memory, sampling, at, 0);
+        return;
+    }
+    Complex b = { memory.series.bx, memory.series.by };
+    Complex slope = times(w, b);
+    slope.x += memory.series.ax;
+    slope.y += memory.series.ay;
+    Complex z = times(w, slope);
+    pass(image, memory, sampling, at, point(memory.plane, w), z.x + memory.series.x, z.y + memory.series.y, true);
+}
+
+kernel(8, 1) void sample(global u32 image[], global Memory memory) {
+    if (column >= COLUMNS) return;
+    start(image, memory, true, u32(row * 512 + column), (column - 1) * CELL, (row - 1) * CELL);
+}
+
+kernel(64, 1) void follow(global u32 image[], global Memory memory) {
+    if (u32(column) >= memory.count) return;
+    u32 place = u32(column) + memory.side * MOST;
+    u32 at = memory.points[place].at;
+    i32 x = i32(at & 511);
+    i32 y = i32(at >> 9);
+    uniform bool sampling = memory.stage == 0;
+    if (sampling) {
+        x = (x - 1) * CELL;
+        y = (y - 1) * CELL;
+    }
+    pass(image, memory, sampling, at, point(memory.plane, aim(memory, sampling, x, y)), memory.points[place].x, memory.points[place].y, false);
+}
+
+// How far b is from the middle between a and c
+i32 bend(u32 a, u32 b, u32 c) { return abs(i32(a + c) - i32(b + b)); }
+
+// The threads of a warp have the cells of a row next to each other.
+kernel(16, 1) void judge(global u32 image[], global Memory memory) {
+    i32 x = thread + workgroup_x * 16;
+    i32 y = workgroup_y;
+    u32 a = memory.samples[y + 1, x + 1];
+    u32 b = memory.samples[y + 1, x + 2];
+    u32 c = memory.samples[y + 2, x + 1];
+    u32 d = memory.samples[y + 2, x + 2];
+    i32 at = (y * WIDTH + x) * CELL;
+    if ((a | b | c | d) == 0) {
+        for (j in 0..<CELL) for (i in 0..<CELL) show(image, memory, u32(at + j * WIDTH + i), 0);
+        return;
+    }
+    i32 most = 10000;
+    if (a != 0 && b != 0 && c != 0 && d != 0) {
+        most = max(bend(memory.samples[y + 1, x], a, b), bend(a, b, memory.samples[y + 1, x + 3]));
+        most = max(most, max(bend(memory.samples[y + 2, x], c, d), bend(c, d, memory.samples[y + 2, x + 3])));
+        most = max(most, max(bend(memory.samples[y, x + 1], a, c), bend(a, c, memory.samples[y + 3, x + 1])));
+        most = max(most, max(bend(memory.samples[y, x + 2], b, d), bend(b, d, memory.samples[y + 3, x + 2])));
+    }
+    // Less of a change is seen in the fog.
+    if (f16(most) * (1.0 - memory.fog) > EVEN) {
+        memory.list[atomic_add(memory.cells, 1)] = u32((y * 512 + x) * CELL);
+        return;
+    }
+    Parts p = parts_of(color_of(a));
+    Parts q = parts_of(color_of(b));
+    Parts r = parts_of(color_of(c));
+    Parts s = parts_of(color_of(d));
+    // In 16ths. A sum is right in the end, even if a step is negative.
+    u32 left1 = p.red_blue * 16 + 0x80008;
+    u32 left2 = p.rest * 16 + 0x80008;
+    u32 down1 = (r.red_blue - p.red_blue) * 4;
+    u32 down2 = (r.rest - p.rest) * 4;
+    u32 step1 = (q.red_blue - p.red_blue) * 4;
+    u32 step2 = (q.rest - p.rest) * 4;
+    u32 more1 = s.red_blue - r.red_blue - q.red_blue + p.red_blue;
+    u32 more2 = s.rest - r.rest - q.rest + p.rest;
+    for (j in 0..<CELL) {
+        u32 now1 = left1;
+        u32 now2 = left2;
+        for (i in 0..<CELL) {
+            show(image, memory, u32(at + j * WIDTH + i), (now1 >> 4 & 0xFF00FF) | (now2 << 4 & 0xFF00FF00));
+            now1 += step1;
+            now2 += step2;
+        }
+        left1 += down1;
+        left2 += down2;
+        step1 += more1;
+        step2 += more2;
+    }
+}
+
+kernel(64, 1) void cells(global u32 image[], global Memory memory) {
+    uniform bool known = memory.known != 0;
+    u32 place = u32(if (known) column >> 3 else column >> 4);
+    if (place >= memory.cells) return;
+    u32 cell = memory.list[place];
+    i32 x = i32(cell & 511);
+    i32 y = i32(cell >> 9);
+    if (known) {
+        // Two pixels next to each other. One is computed, and the other one comes from the image before. They take turns.
+        y += column >> 1 & 3;
+        x += (column & 1) * 2 + (y + i32(memory.frame) & 1);
+        i32 other = x ^ 1;
+        Parts old = before(memory, other, y);
+        show(image, memory, u32(y * WIDTH + other), color_from(old));
+    } else {
+        y += column >> 2 & 3;
+        x += column & 3;
+    }
+    start(image, memory, false, u32(y * 512 + x), x, y);
+}
+
+kernel(8, 1) void next(global u32 image[], global Memory memory) {
+    if (thread != 0) return;
+    u32 found = min(memory.found, MOST);
+    memory.found = 0;
+    if (found > 0) {
+        memory.count = found;
+        memory.side ^= 1;
+        memory.done += memory.pass;
+        u32 passes = memory.passes;
+        memory.pass = memory.period * (match (passes) { 0 => 4, 1 => 4, 2 => 8, 3 => 10, 4 => 12, 5 => 14, else => 9 });
+        memory.passes = if (passes == 6) 2 else passes + 1;
+        launch follow[(found + 63) >> 6, 1](memory.args);
+        launch next[1, 1](memory.args);
+        return;
+    }
+    memory.done = memory.series.rounds;
+    memory.pass = FIRST;
+    memory.passes = 0;
+    u32 stage = memory.stage;
+    memory.stage = stage + 1;
+    if (stage == 0) {
+        launch judge[ACROSS / 16, DOWN](memory.args);
+        launch next[1, 1](memory.args);
+    } else if (stage == 1) {
+        u32 groups = if (memory.known != 0) (memory.cells + 7) >> 3 else (memory.cells + 3) >> 2;
+        launch cells[groups, 1](memory.args);
+        launch next[1, 1](memory.args);
+    }
+}

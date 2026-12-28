@@ -980,20 +980,39 @@ class Checker:
                 what = "the address of an array" if array else f"a {parameter.type}"
                 message = f"`{parameter.name}` of `{kernel.name}` is {what}, so `{field}` must be"
                 raise self.error(f"{message} {wanted}, not {type_}", at)
-        size, _ = self.size(place.element, at)
-        offset, outer = place.offset, place.outer
-        if isinstance(place.row, Fraction):
-            offset += int(place.row) * size
-        elif place.row is not None:
-            outer += ((place.row, size),)
-        first = replace(place, element="u32", row=None, outer=outer)
-        _, distance = self.address(first, at)
-        g = self.graph
-        address = g.binary("ADD", place.base, distance)
-        address = g.binary("ADD", address, g.constant("u32", offset))
+        address = self.start_of(place, at)
         message = "all threads of a launch must name the same record, but this one is varying"
         self.promises.append(Promise(address, self.error(message, at)))
         return address
+
+    def start_of(self, place: Buffer, at: Position) -> Value:
+        """The address of a whole array or record, or of an element."""
+        offset, outer = place.offset, place.outer
+        if place.row is not None:
+            size, _ = self.size(place.element, at)
+            if isinstance(place.row, Fraction):
+                offset += int(place.row) * size
+            else:
+                outer += ((place.row, size),)
+        first = replace(place, element="u32", lengths=(), image=False, row=None, outer=outer)
+        _, distance = self.address(first, at)
+        g = self.graph
+        g.at = at
+        address = g.binary("ADD", place.base, distance)
+        return g.binary("ADD", address, g.constant("u32", offset))
+
+    def address_of(self, node: Call) -> Value:
+        """`address(place)`: what the record of a launch needs for a parameter that is an array."""
+        self.count(node, 1)
+        (argument,) = node.arguments
+        place = self.place(argument) or self.anything(argument)
+        if not isinstance(place, Buffer) or place.space != "global":
+            message = "only an array, a record or an element in `global` memory has an address"
+            raise self.error(message, argument.at)
+        if place.row is not None and place.lengths:
+            message = "take the address of the whole array, or that of an element"
+            raise self.error(message, argument.at)
+        return self.start_of(place, argument.at)
 
     def words_of(self, record: str, path: str, at: Position) -> list[tuple[str, str]]:
         """The name and the type of each word of a record in memory."""
@@ -1336,6 +1355,8 @@ class Checker:
             raise self.error(message, node.at)
         if node.name == "atomic_add":
             return self.atomic_add(node)
+        if node.name == "address" and node.name not in self.functions:
+            return self.address_of(node)
         if node.name == "barrier":
             self.count(node, 0)
             if self.functions[self.stack[0]].role == "pixel":

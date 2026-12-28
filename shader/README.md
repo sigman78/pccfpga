@@ -163,6 +163,52 @@ lamp, an image would take 10 million cycles. It takes 1.6 million, because lamps
 
 While FIRE2 or a direction button of the board is held, colors show how many lights each tile has: blue for none, green for 10, and red for 20 and more.
 
+### A scene of several kernels
+If the file has several kernels, the unit starts only the first one, with a single workgroup. That one launches the others (DEC-140):
+
+```c
+const WIDTH = 320;
+const HEIGHT = 240;
+const MEMORY = 1024;
+
+struct Args { u32 image; u32 memory; };
+struct Memory { Args args; ... };
+
+kernel(8, 1) void begin(global u32 image[], u32 frame, q16 time, u32 buttons, global Memory memory) {
+    if (thread != 0) return;
+    memory.args.image = address(image);
+    memory.args.memory = address(memory);
+    launch draw[40, 30](memory.args);
+}
+
+kernel(8, 8) void draw(global u32 image[_, WIDTH], global Memory memory) { ... }
+```
+
+- **The image is done when all launches are.** Nothing else has to be said, and the host does nothing.
+- **Each kernel says its size,** and `BLOCK_X` and `BLOCK_Y` are not needed.
+- **All kernels share the 2,048 words** of program memory.
+
+[`scenes/dive.pcc`](../programs/scenes/dive.pcc) is a dive into the Mandelbrot set that never ends, with 6 kernels in 2,018 words. The image decides how much work
+there is. A pixel that is black would need 512 rounds and others 5 to 100, and nobody knows which it is before:
+
+- **Every fourth point of every fourth row comes first.** Where these change evenly, a cell of 4 × 4 pixels is drawn from its corners. Only
+  the others get into a list, and one launch is as large as that list.
+- **Points go in passes.** What is still inside after a pass gets into the next list, and a single warp launches as much as is left. So no lane
+  waits for a pixel that takes longer.
+- **Black is found early** in two ways: the two largest parts of the set have a formula, and a point that is back where it was a pass before
+  goes around for ever.
+- **The first rounds are shared.** Near each other, all pixels do almost the same, so `begin` does them once, for a square function of the place.
+- **Each dive ends at a small copy of the set,** which then stands as the whole set stood at the start. There are three dives of 32 s.
+- **Pixels are the average of several images.** Only the camera moves and a point keeps its color, so the place of a pixel in the last image is known. Each
+  image computes every other pixel of the cells in the list, elsewhere in the pixel each time, and takes the others from the last image. Against 16
+  samples for each pixel, the error went from 26 to 18 of 255, and its change between two images from 36 to 21 (9 moments, only cells in the list). It also takes 23% fewer cycles.
+- **The last seconds of a dive are slow,** down to 15 images per second, because the edge of the copy fills the image.
+
+What did not pay off: to split the cells in the list again, into 2 × 2 pixels. That skips a fifth of the pixels, but the cheap ones, so it saved 7% of the
+slowest images and nothing on average.
+
+`tests/test_dive.py` compares it with every pixel computed on its own.
+
 ## Speed
 Measured on the board, each shader for 10 s and `julia` for 40 s, with 4 physical lanes for each core and 320 × 240
 pixels. The display shows 59.5 images per second, and faster shaders wait for it. No line of the display was ever late.
@@ -191,6 +237,7 @@ one. `blobs` and `lattice` by hand became shorter after they were measured with 
 | `lanterns`, a scene | 51.3 | 1,406,000 to 1,774,000 | 45 | - | - | A dark hall with 64 moving lamps, sorted into tiles, with light for every pixel (2026-12-26) |
 | `storm` | 55.1 | 1,452,000 to 1,454,000 | 55 | - | - | A sea of 16 waves that pull each other along, with foam and gusts |
 | `lagoon` | 49.1 | 1,626,000 to 1,628,000 | 49 | - | - | 9 gentle waves over dunes of sand, with a web of light on the ground |
+| `dive`, a scene | 44.5 | 698,000 to 5,482,000 | 15 | - | - | A dive into the Mandelbrot set, whose kernels launch each other. Over a whole round of 96 s (2026-12-27) |
 | `cistern2`, a scene | 41.1 | 1,619,000 to 2,287,000 | 35 | - | - | The same flight with better rays for half of the pixels. Over a whole round of 25.6 s |
 | `cistern`, a scene | 38.5 | 1,855,000 to 2,401,000 | 33 | - | - | A flight through a drowned hall, with reflections, shadows and beams of light. Over a whole round of 25.6 s |
 

@@ -6,16 +6,17 @@ simulator, bit for bit.
 """
 
 import struct
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 
 from shader.scene import ARGUMENTS, Scene
 from shader.toy import BLOCK, FIXED, Shader
-from sim.command import ENTRIES, KERNELS, LONGEST, Entry, ShowEntry
-from sim.core import Core, KernelDescriptor, run
+from sim.command import ENTRIES, KERNELS, LONGEST, CommandProcessor, Entry, ShowEntry
+from sim.core import Core, KernelDescriptor, LaunchEntry, run
 from sim.memory import Memory
 from sim.sanitizers import Counters
+from sim.target import load_target
 
 BAUD = 3_000_000
 TABLE = 0xD000_0000  # 32 kernels of 8 words, and then the entries of the host
@@ -73,6 +74,7 @@ class Status(IntEnum):
 
 
 TARGET = "ecp5_85f"
+Launch = Callable[[LaunchEntry], None]
 Words = list[int]
 Writes = list[tuple[int, Words]]
 
@@ -191,14 +193,33 @@ def launch_of(shader: Shader | Scene, layout: Layout, vgpr_count: int) -> Kernel
     return kernel
 
 
+def table_of(shader: Shader | Scene, layout: Layout) -> tuple[list[int], list[KernelDescriptor]]:
+    """The program memory, and the table. The unit starts the first kernel for each image."""
+    first = shader.program(layout.width, layout.height)
+    words, kernels = first.words(), [launch_of(shader, layout, first.vgpr_count)]
+    others = shader.others if isinstance(shader, Scene) else ()
+    for kernel in others:
+        program = kernel.program()
+        kernels.append(
+            KernelDescriptor(
+                block_dim=kernel.size or (0, 0),
+                vgpr_count=program.vgpr_count,
+                entry_pc=len(words),
+                lds_bytes=kernel.lds_bytes,
+                const_size=4 * len(kernel.arguments),
+            )
+        )
+        words += program.words()
+    return words, kernels
+
+
 def load_shader(shader: Shader | Scene, layout: Layout, frame: int = 0, time: int = 0) -> Writes:
     """Everything that has to be written before images can be drawn."""
-    program = shader.program(layout.width, layout.height)
     const = [0] * FIXED + list(shader.parameters)
     const[len(ARGUMENTS)] = layout.own  # only a scene with its own memory reads it
     const += [0] * (CONST_BYTES // 4 - len(const))
     return [
-        *load_kernel(program.words(), launch_of(shader, layout, program.vgpr_count)),
+        *load_kernels(*table_of(shader, layout)),
         (layout.const, const),
         (Register.BUFFER_0.address, [*layout.buffers, frame, time]),
     ]
@@ -229,9 +250,20 @@ def simulate(
     const = [layout.buffers[0], frame, time, buttons, layout.own, 0, 0, 0, *shader.parameters]
     const += [0] * (CONST_BYTES // 4 - len(const))
     memory.write(layout.const, struct.pack(f"<{len(const)}I", *const))
-    program = shader.program(width, height)
-    kernel = launch_of(shader, layout, program.vgpr_count)
-    counters = run(program.words(), kernel, memory, target=target, seed=seed)
+    words, kernels = table_of(shader, layout)
+    if len(kernels) == 1:
+        counters = run(words, kernels[0], memory, target=target, seed=seed)
+    else:
+        counters = Counters(load_target(target))
+
+        def start(number: int, kernel: KernelDescriptor, launch: Launch) -> Counters:
+            found = run(words, kernel, memory, target=target, seed=seed, launch=launch)
+            counters.add(found)
+            return found
+
+        processor = CommandProcessor(words, kernels, memory, target=target, seed=seed, start=start)
+        processor.submit(LaunchEntry(0, kernels[0].grid_dim, layout.const))
+        processor.run()
     if own is not None:
         own[:] = memory.read(layout.own, size)
     data = memory.read(layout.buffers[0], 4 * width * height)

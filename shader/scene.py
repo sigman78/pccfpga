@@ -1,4 +1,4 @@
-"""A whole scene in one kernel, which draws blocks of pixels. It can be used like a `Shader`.
+"""A whole scene in one or more kernels, which draw blocks of pixels. Used like a `Shader`.
 
 A pixel shader computes every pixel alone. A scene is a kernel of the kernel language with the
 parameters `(global u32 image[], u32 frame, q16 time, u32 buttons)`. The unit writes these words for
@@ -8,6 +8,10 @@ can share work between them. A workgroup is one warp, which draws 8 blocks next 
 A scene may have a fifth parameter `global T memory[...]` and the constant MEMORY, its size in
 bytes. This memory is its own and keeps what one image writes for the next ones. It holds anything
 at the start, so the image with the number 0 must not read it.
+
+If the file has several kernels, the unit starts only the first one, and with a single workgroup.
+It has the parameters above and must launch the others (ISA-077), which say the size of their
+workgroups. The image is done when all of them are. BLOCK_X and BLOCK_Y are not needed then.
 """
 
 from dataclasses import dataclass
@@ -30,17 +34,25 @@ SIZES = ("WIDTH", "HEIGHT", "BLOCK_X", "BLOCK_Y")  # constants that the file mus
 
 @dataclass(frozen=True)
 class Scene:
-    kernel: CompiledKernel
+    kernel: CompiledKernel  # that the unit starts
     parameters: tuple[int, ...] = ()
+    others: tuple[CompiledKernel, ...] = ()  # that it launches, behind it in the table
 
     @classmethod
     def load(cls, path: Path) -> "Scene":
-        scene = cls(CompiledKernel.load(path))
+        first, *others = CompiledKernel.load_all(path)
+        scene = cls(first, others=tuple(others))
         at = scene.kernel.entry.at
         if scene.kernel.arguments not in (ARGUMENTS, (*ARGUMENTS, MEMORY)):
             raise CompileError(f"a scene needs the parameters {', '.join(ARGUMENTS)}", at)
         if (MEMORY in scene.kernel.arguments) != (scene.memory_bytes > 0):
             raise CompileError("the parameter memory and the constant MEMORY need each other", at)
+        for kernel in (first, *others) if others else ():
+            if not kernel.size:
+                message = f"`{kernel.name}` needs a size, such as kernel(8, 1)"
+                raise CompileError(message, kernel.entry.at)
+        if others:
+            return scene
         width, height, block_x, block_y = scene.sizes
         if width % (WARP * block_x) or height % block_y:
             raise CompileError("the blocks do not fill the image", at)
@@ -58,8 +70,8 @@ class Scene:
 
     @cached_property
     def sizes(self) -> tuple[int, ...]:
-        """The values of SIZES."""
-        return self._constants(SIZES)
+        """The values of SIZES. Only width and height if there are several kernels."""
+        return self._constants(SIZES[:2] if self.others else SIZES)
 
     @cached_property
     def memory_bytes(self) -> int:
@@ -76,10 +88,12 @@ class Scene:
     @property
     def block(self) -> tuple[int, int]:
         """Threads of a workgroup."""
-        return WARP, 1
+        return (self.kernel.size if self.others else None) or (WARP, 1)
 
     @property
     def grid(self) -> tuple[int, int]:
+        if self.others:
+            return 1, 1
         width, height, block_x, block_y = self.sizes
         return width // (WARP * block_x), height // block_y
 

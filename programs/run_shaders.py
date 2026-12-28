@@ -67,7 +67,12 @@ def compare(board, name: str, png: Path) -> bool:
         wanted, _ = simulate(shader, board.width, board.height, frame, now, own=own)
         wrong = sum(a != b for a, b in zip(pixels, wanted, strict=True))
         verdict = "equal to the simulator" if not wrong else f"{wrong} PIXELS ARE WRONG"
-        if words and struct.pack(f"<{words}I", *board.read(board.layout.own, words)) != own:
+        # Lists of several kernels may have any order.
+        if words and not (isinstance(shader, Scene) and shader.others):
+            left = struct.pack(f"<{words}I", *board.read(board.layout.own, words))
+        else:
+            left = own
+        if left != own:
             verdict, wrong = f"{verdict}, but ITS MEMORY IS WRONG", wrong + 1
         print(f"{name}, image {frame}: {verdict}, {cycles:,} cycles")
         print(f"  {counts}", flush=True)

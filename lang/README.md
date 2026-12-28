@@ -208,6 +208,8 @@ kernel(8, 1) void next(global u32 found[1], global Pass pass) {
 - **The record** is one in `global` memory, with a word for each parameter: the address of an array as `u32`, and numbers with
   their own type. A `bool` or `f16` takes a `u32`. The compiler compares the number of words and their types. A kernel must not
   write the record from which it got its own parameters, so a chain of launches takes turns with two of them.
+- **`address(place)`** is the address of an array, a record or an element in `global` memory, as `u32`. A kernel can fill a record with
+  it: `pass.bins = address(bins);`. A file with a function of its own named `address` uses that one.
 - **Each warp launches once** if at least one of its threads gets there. `if (thread == 0) launch ...` launches once for
   a workgroup, and `if (column == 0 && row == 0) launch ...` once for the grid. The grid and the record must be the same for all
   threads of a warp, or it is an error.
