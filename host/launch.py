@@ -144,11 +144,15 @@ class Host:
             raise ValueError("`instead` is only for launches that the host starts one by one")
         words: list[int] = []
         kernels = []
-        names = [getattr(each.kernel, "name", None) for each in table]
         for each in table:
             if isinstance(each.kernel, CompiledKernel):
                 each.kernel.check_size(each.block)
-                each.kernel.check_table(names)
+                each.kernel.check_table([other.kernel for other in table])
+                needs = len(each.kernel.arguments), each.kernel.lds_bytes
+                if each.args != needs[0] or each.lds < needs[1]:
+                    wanted = f"{needs[0]} words of CONST and {needs[1]} bytes of LDS"
+                    message = f"`{each.kernel.name}` needs {wanted}, not {each.args} and {each.lds}"
+                    raise ValueError(message)
             program = each.kernel.program()
             kernels.append(
                 KernelDescriptor(

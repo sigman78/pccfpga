@@ -168,15 +168,19 @@ class CompiledKernel:
         found = {i.mods[0] for i in items if isinstance(i, Value) and i.op == "LAUNCH"}
         return {name: n for n, name in enumerate(names) if name in found}
 
-    def check_table(self, names: Sequence[str | None]) -> None:
-        """`LAUNCH` has the number of a kernel, so each must be where this one expects it."""
+    def check_table(self, kernels: Sequence[object]) -> None:
+        """`LAUNCH` has the number of a kernel, so each must be where this one expects it. It must
+        also be from the same file, because the compiler has checked the arguments with that."""
         for name, number in self.launches.items():
-            found = names[number] if number < len(names) else None
+            kernel = kernels[number] if number < len(kernels) else None
+            found = getattr(kernel, "name", None)
+            message = (
+                f"`{self.name}` launches `{name}` as kernel {number} of the table, but there is"
+            )
             if found != name:
-                message = f"`{self.name}` launches `{name}` as kernel {number} of the table"
-                raise ValueError(
-                    f"{message}, but there is {f'`{found}`' if found else 'no such one'}"
-                )
+                raise ValueError(f"{message} {f'`{found}`' if found else 'no such one'}")
+            if isinstance(kernel, CompiledKernel) and kernel.source.text != self.source.text:
+                raise ValueError(f"{message} one of another file, {kernel.source.name}")
 
     @property
     def lds_bytes(self) -> int:

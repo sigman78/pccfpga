@@ -224,6 +224,35 @@ def test_the_table_must_have_the_order_of_the_file():
     Host().work([rows["leaf"], rows["test"]], [])
 
 
+def test_the_table_must_have_the_kernels_of_the_same_file():
+    """The compiler has checked the record with them. The same types may mean something else."""
+    swapped = LEAF.replace("global u32 out[], i32 n)", "i32 n, global u32 out[])")
+    k, other = program("launch leaf[1, 1](passes[0]);"), Source("other.pcc", swapped)
+    rows = [TableKernel(CompiledKernel(other, "leaf"), (8, 1), 2), TableKernel(k, (8, 2), 2)]
+    message = (
+        "launches `leaf` as kernel 0 of the table, but there is one of another file, other.pcc"
+    )
+    with pytest.raises(ValueError, match=message):
+        Host().work(rows, [])
+    with pytest.raises(ValueError, match=message):
+        Program(Simulated(), {"leaf": rows[0].kernel, "test": k}, {"leaf": (8, 1)})
+    # The same text that was loaded twice is no other file, and one that nobody launches may be.
+    again = CompiledKernel(Source("again.pcc", k.source.text), "leaf")
+    Host().work([TableKernel(again, (8, 1), 2), rows[1], rows[0]], [])
+
+
+@pytest.mark.parametrize("args, lds", [(1, 64), (3, 64), (2, 60)])
+def test_the_table_must_have_what_a_kernel_needs(args, lds):
+    source = (
+        "kernel(8, 1) void f(global u32 a[], u32 n) { shared u32 b[16]; b[0] = n; a[0] = b[0]; }"
+    )
+    k = CompiledKernel(Source("f.pcc", source), "f")
+    Host().work([TableKernel(k, (8, 1), 2, 64)], [])
+    message = f"`f` needs 2 words of CONST and 64 bytes of LDS, not {args} and {lds}"
+    with pytest.raises(ValueError, match=message):
+        Host().work([TableKernel(k, (8, 1), args, lds)], [])
+
+
 RECORDS = """
 struct Part { u32 a; f16 b; u32 list[3]; };
 struct All { u32 first; Part parts[4]; };
