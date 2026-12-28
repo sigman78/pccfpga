@@ -52,8 +52,9 @@ const LONGEST = 24;            // surfaces of a path
 const BRIGHTEST = 8.0;         // of a path. A few would be much brighter, and stay as dots
 // How paths choose between a reflection and what is behind the surface. The mean is the same with any numbers, but lamps
 // are bright, so without these most of the noise would come from the few paths that a surface reflects to them.
-const OFTEN = 0.3;             // paths that glass reflects at least
-const BELOW = 0.12;            // how bright the light from below the gloss is, compared with the reflection
+const OFTEN = 0.2;             // paths that glass reflects at least
+const BELOW = 0.1;             // how bright the light from below the gloss is, compared with the reflection
+const BELOW_FLOOR = 0.8;       // the same for the floor. Both were tried on the PC, for the least noise per ray
 const DIMENSIONS = 32;         // choices of a path that have their own steps
 
 struct Node { u32 x[4]; u32 y[4]; u32 z[4]; u32 child[4]; };
@@ -81,17 +82,15 @@ struct Path {
     u32 where;         // the weights of the second and the third corner of the triangle
     f16 lamp[3];       // the light of the lamp
     u16 counts;        // COUNTS and ENDS
-    i32 length;        // surfaces until now
 
     f16 weight[3];     // how much of the next light counts
     f16 got[3];        // the light that the path has found
-    u32 choice;        // random numbers that it has used
-    u32 number;        // of paths until now
-    u32 sum[3];        // of their light, with 12 bits behind the point
-
+    u16 choice;        // random numbers that it has used
+    u16 length;        // surfaces until now
+    u16 number;        // of paths until now
+    u16 surface;       // what the pixel shows first: its material and direction, see `smooth`
+    u32 sum[3];        // of the light of all paths, with 12 bits behind the point
     u32 half;          // the sum of red, green and blue of every other path
-    u32 surface;       // what the pixel shows first: its material and direction, see `smooth`
-    u32 unused[6];
 };
 
 // A lamp goes from -1 to 1 along `u` and `v`. Lengths are in 1024 steps, except for the place.
@@ -196,9 +195,9 @@ struct Noise {
 };
 
 // The host fills it once, up to `noise`, also with the parameters of the kernels that are always the same. See coffee.py.
-const NODES = 32768;
-const TRIANGLES = 212992;
-const MEMORY = 15979224;       // its size in bytes
+const NODES = 30208;
+const TRIANGLES = 203520;
+const MEMORY = 14018776;       // its size in bytes
 struct Memory {
     Shade shade;
     Trace trace;
@@ -283,7 +282,7 @@ void mean(global Path paths[], global Color colors[], global f16 levels[], globa
         f16 level = abs(bright(vec3(red, green, blue)) - sqrt(half * 0.3333));
         atomic_add(sum[0], u32.bits(q24(level)) >> 4);
         // One more path among many helps less
-        atomic_add(sum[1], u32.bits(q24(level * rsq(f16(i32(number))))) >> 4);
+        atomic_add(sum[1], u32.bits(q24(level * rsq(f16(i32(number))))) >> 6);
     }
     colors[there].red = red;
     colors[there].green = green;
@@ -300,29 +299,39 @@ void mean(global Path paths[], global Color colors[], global f16 levels[], globa
 
 vec3 color_of(global Color color) { return vec3(color.red, color.green, color.blue); }
 
-// It mixes light, and not what the display shows, which would make noise darker. A dot is a pixel that is brighter than all
-// its neighbors. In the first pass, it keeps as much light as the second brightest, and the neighbors get the rest.
+// It mixes light, and not what the display shows, which would make noise darker. A speckle is brighter or darker than all
+// but one of its neighbors by more than the noise. The first pass makes it like them. The light that this takes away is not
+// given to others, because that would draw a ring.
 kernel(8, 1)
 void smooth(global Color before[], global Color after[], global f16 levels[], i32 step, q16 strength) {
     i32 here = row * ACROSS + column;
     u32 surface = before[here].surface;
+    f16 noise = levels[(row >> 3) * (ACROSS / 8) + (column >> 3)];
     f16 light = bright(color_of(before[here]));
+    f16 lowest = 0.0;
     f16 limit = 255.0;
     if (step == 1) {
         f16 first = 0.0;
-        limit = 0.0;
+        f16 second = 0.0;
+        f16 last = 255.0;
+        lowest = 255.0;
         for (n in 0..<9) {
             i32 x = clamp(column + i32(0x24924_u32 >> 2 * n & 3) - 1, 0, ACROSS - 1);
             i32 y = clamp(row + i32(0x2A540_u32 >> 2 * n & 3) - 1, 0, HEIGHT - 1);
-            f16 other = bright(color_of(before[y * ACROSS + x]));
-            limit = max(limit, min(first, other));
-            first = max(first, other);
+            if (n != 4) {
+                f16 other = bright(color_of(before[y * ACROSS + x]));
+                second = max(second, min(first, other));
+                first = max(first, other);
+                lowest = min(lowest, max(last, other));
+                last = min(last, other);
+            }
         }
-        light = min(light, limit);
+        limit = second + noise * 2.0;
+        lowest = lowest - noise;
+        light = max(min(light, limit), lowest);
     }
-    f16 narrow = rcp(f16(strength) * levels[(row >> 3) * (ACROSS / 8) + (column >> 3)] + 0.006);
+    f16 narrow = rcp(f16(strength) * noise + 0.006);
     vec3 sum = vec3(0.0);
-    vec3 rest = vec3(0.0);
     f16 weights = 0.0;
     for (n in 0..<9) {
         i32 right = i32(0x24924_u32 >> 2 * n & 3) - 1;
@@ -330,25 +339,23 @@ void smooth(global Color before[], global Color after[], global f16 levels[], i3
         i32 there = clamp(row + down * step, 0, HEIGHT - 1) * ACROSS + clamp(column + right * step, 0, ACROSS - 1);
         vec3 other = color_of(before[there]);
         f16 its = bright(other);
-        f16 near = f16((2 - abs(right)) * (2 - abs(down)));
-        if (its > limit) {
-            f16 kept = limit / its;
-            kept *= kept;
-            if (n != 4) rest += other * ((1.0 - kept) * near * 0.0833);
-            other *= kept;
-            its = limit;
+        f16 wanted = max(min(its, limit), lowest);
+        if (its != wanted) {
+            f16 change = wanted / max(its, 0.02);
+            other *= change * change;
+            its = wanted;
         }
         // 3 bits for the material, and 2 x 6 for the direction
         u32 kind = before[there].surface;
         i32 turned = abs(i32(kind & 63) - i32(surface & 63)) + abs(i32(kind >> 6 & 63) - i32(surface >> 6 & 63));
         f16 apart = (its - light) * narrow;
-        f16 weight = max(1.0 - apart * apart, 0.0) * f16(max(16 - turned, 0)) * near * 0.0625;
+        f16 weight = max(1.0 - apart * apart, 0.0) * f16(max(16 - turned, 0) * (2 - abs(right)) * (2 - abs(down))) * 0.0625;
         if (kind >> 12 == surface >> 12) {
             weights += weight;
             sum += other * weight;
         }
     }
-    sum = sum * rcp(weights) + rest;
+    sum = sum * rcp(weights);
     after[here].red = sum.r;
     after[here].green = sum.g;
     after[here].blue = sum.b;
@@ -402,31 +409,31 @@ void shade(global u32 list[], global Path paths[], global u16 corners[], global 
             u32 material = surfaces[best].material;
             vec3 to = normalize(vec3(f16(slope_x), f16(slope_y), f16(slope_z)));
             vec2 share = unpack_f16(paths[here].where);
-        vec3 smooth = direction(surfaces[best].normals[0]) * (1.0 - share.x - share.y)
-                    + direction(surfaces[best].normals[1]) * share.x
-                    + direction(surfaces[best].normals[2]) * share.y;
-        smooth = normalize(smooth);
-        // The real direction of the triangle, on the same side
-        u32 first = best * 9;
-        i32 x0 = i32(corners[first]);
-        i32 y0 = i32(corners[first + 1]);
-        i32 z0 = i32(corners[first + 2]);
-        i32 ax = i32(corners[first + 3]) - x0;
-        i32 ay = i32(corners[first + 4]) - y0;
-        i32 az = i32(corners[first + 5]) - z0;
-        i32 bx = i32(corners[first + 6]) - x0;
-        i32 by = i32(corners[first + 7]) - y0;
-        i32 bz = i32(corners[first + 8]) - z0;
-        vec3 flat = vec3(f16(q16.bits((ay * bz - az * by) * 8)), f16(q16.bits((az * bx - ax * bz) * 8)),
-                         f16(q16.bits((ax * by - ay * bx) * 8)));
-        flat *= rcp(max(max(abs(flat.x), abs(flat.y)), abs(flat.z)));
-        flat = normalize(flat);
-        if (dot(flat, smooth) < 0.0) flat = -flat;
-        bool inside = dot(to, flat) > 0.0;
-        if (inside) {
-            flat = -flat;
-            smooth = -smooth;
-        }
+            vec3 smooth = direction(surfaces[best].normals[0]) * (1.0 - share.x - share.y)
+                        + direction(surfaces[best].normals[1]) * share.x
+                        + direction(surfaces[best].normals[2]) * share.y;
+            smooth = normalize(smooth);
+            // The real direction of the triangle, on the same side
+            u32 first = best * 9;
+            i32 x0 = i32(corners[first]);
+            i32 y0 = i32(corners[first + 1]);
+            i32 z0 = i32(corners[first + 2]);
+            i32 ax = i32(corners[first + 3]) - x0;
+            i32 ay = i32(corners[first + 4]) - y0;
+            i32 az = i32(corners[first + 5]) - z0;
+            i32 bx = i32(corners[first + 6]) - x0;
+            i32 by = i32(corners[first + 7]) - y0;
+            i32 bz = i32(corners[first + 8]) - z0;
+            vec3 flat = vec3(f16(q16.bits((ay * bz - az * by) * 8)), f16(q16.bits((az * bx - ax * bz) * 8)),
+                             f16(q16.bits((ax * by - ay * bx) * 8)));
+            flat *= rcp(max(max(abs(flat.x), abs(flat.y)), abs(flat.z)));
+            flat = normalize(flat);
+            if (dot(flat, smooth) < 0.0) flat = -flat;
+            bool inside = dot(to, flat) > 0.0;
+            if (inside) {
+                flat = -flat;
+                smooth = -smooth;
+            }
             f16 facing = max(-dot(to, smooth), 0.01);
             if (material == LAMP) {
                 if ((paths[here].counts & COUNTS) != 0 && !inside) {
@@ -436,8 +443,8 @@ void shade(global u32 list[], global Path paths[], global u16 corners[], global 
                 }
             } else {
                 u32 choice = paths[here].choice;
-                i32 length = paths[here].length + 1;
-                paths[here].length = length;
+                i32 length = i32(paths[here].length) + 1;
+                paths[here].length = u32(length);
                 if (length == 1) {
                     u32 word = surfaces[best].normals[0] ^ 0x80008000;
                     paths[here].surface = material << 12 | word >> 26 << 6 | word >> 10 & 63;
@@ -453,97 +460,97 @@ void shade(global u32 list[], global Path paths[], global u16 corners[], global 
                 bool asks = false; // whether there is a ray to a lamp
                 vec3 aim = to;
                 vec3 way = to;
-        bool counts = true;
-        f16 eta = if (inside) 0.66667 else 1.5;
-        f16 mirrored = fresnel(facing, if (material == GLASS) eta else 1.5);
-        vec3 half = smooth;
-        if (material == BLACK) {
-            // A rough surface has many small mirrors, and this is one of them
-            f16 up = sqrt((1.0 - turns.x) / (1.0 - turns.x * 0.99));
-            f16 out = sqrt(max(1.0 - up * up, 0.0));
-            vec3 u = if (abs(smooth.y) < 0.7) vec3(smooth.z, 0.0, -smooth.x) else vec3(0.0, smooth.z, -smooth.y);
-            u = normalize(u);
-            vec3 v = vec3(smooth.y * u.z - smooth.z * u.y, smooth.z * u.x - smooth.x * u.z,
-                          smooth.x * u.y - smooth.y * u.x);
-            half = normalize(smooth * up + u * (cos(turns.y) * out) + v * (sin(turns.y) * out));
-        }
-        f16 away = dot(to, half);
-        way = to - half * (2.0 * away);
-
-        if (material == GLASS) {
-            f16 often = max(mirrored, OFTEN);
-            if (dice.x < often) {
-                light *= mirrored / often;
-            } else {
-                light *= (1.0 - mirrored) / max(1.0 - often, 0.001);
-                f16 bend = rcp(eta);
-                f16 inner = sqrt(max(1.0 - bend * bend * (1.0 - facing * facing), 0.0));
-                way = to * bend + smooth * (bend * facing - inner);
-                side = -1.0;
-            }
-        } else if (material != METAL) {
-            vec3 color = paint(material) * (1.0 - mirrored);  // what goes in
-            vec3 under = color * light;
-
-            // Straight from a lamp
-            i32 n = min(i32(dice.y * f16(LAMPS)), LAMPS - 1);
-            vec2 place = roll(steps, start, number, choice + 2);
-            f16 along = place.x * 2.0 - 1.0;
-            f16 across = place.y * 2.0 - 1.0;
-            vec3 lift = flat * LIFT;
-            vec3 far = vec3(f16(lamps[n].x - at_x) - lift.x,
-                            f16(lamps[n].y - at_y) - lift.y,
-                            f16(lamps[n].z - at_z) - lift.z) * (1.0 / 1024.0);
-            far += vec3(f16(lamps[n].u[0]), f16(lamps[n].u[1]), f16(lamps[n].u[2])) * along
-                 + vec3(f16(lamps[n].v[0]), f16(lamps[n].v[1]), f16(lamps[n].v[2])) * across;
-            f16 square = dot(far, far);
-            f16 shorter = rsq(square);
-            vec3 toward = far * shorter;
-            f16 seen = dot(toward, smooth);
-            f16 leaves = -(toward.x * f16(lamps[n].normal[0]) + toward.y * f16(lamps[n].normal[1])
-                           + toward.z * f16(lamps[n].normal[2]));
-            if (seen > 0.0 && leaves > 0.0 && dot(toward, flat) > 0.0) {
-                // In this order, because f16 has nothing between 0 and 0.00006
-            f16 strength = (seen * shorter * f16(lamps[n].area)) * (leaves * shorter)
-                                 * (1.0 - fresnel(max(seen, 0.01), 1.5)) * (RADIANCE * 3.0 / 3.14159);
-                paths[here].lamp[0] = under.r * strength;
-                paths[here].lamp[1] = under.g * strength;
-                paths[here].lamp[2] = under.b * strength;
-                asks = true;
-                aim = far;
-            }
-
-            // And on: on the gloss, or from below it
-            f16 dark = max(max(color.r, color.g), color.b);
-            f16 gloss = clamp(mirrored / (mirrored + dark * BELOW), 0.1, 0.95);
-            if (dice.x < gloss) {
-                light *= mirrored / gloss;
+                bool counts = true;
+                f16 eta = if (inside) 0.66667 else 1.5;
+                f16 mirrored = fresnel(facing, if (material == GLASS) eta else 1.5);
+                vec3 half = smooth;
                 if (material == BLACK) {
-                    // The small mirrors hide each other when seen from the side
-                    f16 leaving = max(dot(way, smooth), 0.01);
-                    f16 a = sqrt(0.01 + 0.99 * facing * facing);
-                    f16 b = sqrt(0.01 + 0.99 * leaving * leaving);
-                    f16 upright = max(dot(half, smooth), 0.01);
-                    light *= min(4.0 * leaving * -away / ((facing + a) * (leaving + b) * upright), 4.0)
-                           * (fresnel(max(-away, 0.01), 1.5) / mirrored);
-                    if (away >= 0.0) over = true;
+                    // A rough surface has many small mirrors, and this is one of them
+                    f16 up = sqrt((1.0 - turns.x) / (1.0 - turns.x * 0.99));
+                    f16 out = sqrt(max(1.0 - up * up, 0.0));
+                    vec3 u = if (abs(smooth.y) < 0.7) vec3(smooth.z, 0.0, -smooth.x) else vec3(0.0, smooth.z, -smooth.y);
+                    u = normalize(u);
+                    vec3 v = vec3(smooth.y * u.z - smooth.z * u.y, smooth.z * u.x - smooth.x * u.z,
+                                  smooth.x * u.y - smooth.y * u.x);
+                    half = normalize(smooth * up + u * (cos(turns.y) * out) + v * (sin(turns.y) * out));
                 }
-            } else {
-                f16 up = turns.x * 2.0 - 1.0;
-                f16 out = sqrt(max(1.0 - up * up, 0.0));
-                way = normalize(smooth * 1.01 + vec3(cos(turns.y) * out, sin(turns.y) * out, up));
-                light = under * ((1.0 - fresnel(max(dot(way, smooth), 0.01), 1.5)) / (1.0 - gloss));
-                counts = false;
-            }
-        }
-        if (dot(way, flat) * side <= 0.0) over = true;
+                f16 away = dot(to, half);
+                way = to - half * (2.0 * away);
 
-        // Most paths that carry little end here, and the others carry more
-        if (length > 3) {
-            f16 keep = min(max(max(light.r, light.g), light.b), 0.95);
-            if (roll(steps, start, number, choice + 3).x >= keep) over = true;
-            else light *= rcp(max(keep, 0.001));
-        }
+                if (material == GLASS) {
+                    f16 often = max(mirrored, OFTEN);
+                    if (dice.x < often) {
+                        light *= mirrored / often;
+                    } else {
+                        light *= (1.0 - mirrored) / max(1.0 - often, 0.001);
+                        f16 bend = rcp(eta);
+                        f16 inner = sqrt(max(1.0 - bend * bend * (1.0 - facing * facing), 0.0));
+                        way = to * bend + smooth * (bend * facing - inner);
+                        side = -1.0;
+                    }
+                } else if (material != METAL) {
+                    vec3 color = paint(material) * (1.0 - mirrored);  // what goes in
+                    vec3 under = color * light;
+
+                    // Straight from a lamp
+                    i32 n = min(i32(dice.y * f16(LAMPS)), LAMPS - 1);
+                    vec2 place = roll(steps, start, number, choice + 2);
+                    f16 along = place.x * 2.0 - 1.0;
+                    f16 across = place.y * 2.0 - 1.0;
+                    vec3 lift = flat * LIFT;
+                    vec3 far = vec3(f16(lamps[n].x - at_x) - lift.x,
+                                    f16(lamps[n].y - at_y) - lift.y,
+                                    f16(lamps[n].z - at_z) - lift.z) * (1.0 / 1024.0);
+                    far += vec3(f16(lamps[n].u[0]), f16(lamps[n].u[1]), f16(lamps[n].u[2])) * along
+                         + vec3(f16(lamps[n].v[0]), f16(lamps[n].v[1]), f16(lamps[n].v[2])) * across;
+                    f16 square = dot(far, far);
+                    f16 shorter = rsq(square);
+                    vec3 toward = far * shorter;
+                    f16 seen = dot(toward, smooth);
+                    f16 leaves = -(toward.x * f16(lamps[n].normal[0]) + toward.y * f16(lamps[n].normal[1])
+                                   + toward.z * f16(lamps[n].normal[2]));
+                    if (seen > 0.0 && leaves > 0.0 && dot(toward, flat) > 0.0) {
+                        // In this order, because f16 has nothing between 0 and 0.00006
+                        f16 strength = (seen * shorter * f16(lamps[n].area)) * (leaves * shorter)
+                                             * (1.0 - fresnel(max(seen, 0.01), 1.5)) * (RADIANCE * 3.0 / 3.14159);
+                        paths[here].lamp[0] = under.r * strength;
+                        paths[here].lamp[1] = under.g * strength;
+                        paths[here].lamp[2] = under.b * strength;
+                        asks = true;
+                        aim = far;
+                    }
+
+                    // And on: on the gloss, or from below it
+                    f16 dark = max(max(color.r, color.g), color.b);
+                    f16 gloss = clamp(mirrored / (mirrored + dark * (if (material == FLOOR) BELOW_FLOOR else BELOW)), 0.1, 0.95);
+                    if (dice.x < gloss) {
+                        light *= mirrored / gloss;
+                        if (material == BLACK) {
+                            // The small mirrors hide each other when seen from the side
+                            f16 leaving = max(dot(way, smooth), 0.01);
+                            f16 a = sqrt(0.01 + 0.99 * facing * facing);
+                            f16 b = sqrt(0.01 + 0.99 * leaving * leaving);
+                            f16 upright = max(dot(half, smooth), 0.01);
+                            light *= min(4.0 * leaving * -away / ((facing + a) * (leaving + b) * upright), 4.0)
+                                   * (fresnel(max(-away, 0.01), 1.5) / mirrored);
+                            if (away >= 0.0) over = true;
+                        }
+                    } else {
+                        f16 up = turns.x * 2.0 - 1.0;
+                        f16 out = sqrt(max(1.0 - up * up, 0.0));
+                        way = normalize(smooth * 1.01 + vec3(cos(turns.y) * out, sin(turns.y) * out, up));
+                        light = under * ((1.0 - fresnel(max(dot(way, smooth), 0.01), 1.5)) / (1.0 - gloss));
+                        counts = false;
+                    }
+                }
+                if (dot(way, flat) * side <= 0.0) over = true;
+
+                // Most paths that carry little end here, and the others carry more
+                if (length > 8) {
+                    f16 keep = min(max(max(light.r, light.g), light.b), 0.95);
+                    if (roll(steps, start, number, choice + 3).x >= keep) over = true;
+                    else light *= rcp(max(keep, 0.001));
+                }
                 paths[here].counts = (if (counts) COUNTS else 0_u32) | (if (over) ENDS else 0_u32);
                 if (asks) over = false;
                 paths[here].choice = choice + 4;

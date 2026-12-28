@@ -296,10 +296,15 @@ int main(int count, char **args) {
                 Random random{(seed * height + y) * width + x + 0x123456789ull};
                 random.state = uint64_t(random() * 0x1p24) << 40 ^ random.state * 0xD1342543DE82EF95ull;
                 double *sum = &sums[(size_t(y) * width + x) * 9];
-                if (longest == 0) {  // only the material in the middle of the pixel, or -1
+                if (longest == 0) {  // only the material in the middle of the pixel, or -1, and the direction
                     float right = 2 * x + 1 - width, down = 2 * y + 1 - height;
                     Hit hit = trace(head.eye, normalize(head.middle + head.right * right + head.down * down), 1e30f, false);
-                    sum[0] = hit.number < 0 ? -1 : triangles[hit.number].material;
+                    sum[0] = -1;
+                    if (hit.number < 0) continue;
+                    const Triangle &t = triangles[hit.number];
+                    V smooth = t.normals[0] * (1 - hit.u - hit.v) + t.normals[1] * hit.u + t.normals[2] * hit.v;
+                    smooth = normalize(smooth);
+                    sum[0] = t.material, sum[1] = smooth.x, sum[2] = smooth.y, sum[3] = smooth.z;
                     continue;
                 }
                 for (int n = 0; n < paths; n++) {

@@ -15,17 +15,17 @@ from programs.render import mitsuba, tree
 # The numbers of path.pcc
 MATERIALS = ("Plastic_Orange", "Plastic_Black", "Glass", "Metal", "Floor", "")
 LAMP = len(MATERIALS) - 1
-NODES, TRIANGLES, DIMENSIONS = 32768, 212992, 32
+NODES, TRIANGLES, DIMENSIONS = 30208, 203520, 32
 
 AXIS = [("x", "<i4"), ("y", "<i4"), ("z", "<i4")]
 CAMERA = [("middle", AXIS), ("right", AXIS), ("down", AXIS), ("at", "<i4", 3)]
 LAMPS = [("at", "<i4", 3), ("u", "<i4", 3), ("v", "<i4", 3), ("normal", "<i4", 3), ("area", "<i4")]
 SURFACE = [("normals", "<u4", 3), ("material", "<u4")]
-PATH = 128  # bytes
-LONGEST = 1000  # steps of an edge
+PATH = 96  # bytes
+LONGEST = 2000  # steps of an edge
 # Two pixels are mixed if they differ less than this many times the noise, and how that goes on from
 # one pass to the next
-FILTER, FILTER_NEXT = 6.0, 0.6
+FILTER, FILTER_NEXT = 4.5, 0.6
 
 
 def layout(width: int, height: int) -> np.dtype:
