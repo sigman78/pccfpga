@@ -36,22 +36,24 @@ def sized(source: str, width: int, height: int) -> str:
     return source
 
 
-def load(board: Board, folder: Path) -> None:
-    """Send the scene, and start."""
+def compiled(source: str, width: int, height: int, name: str = "path") -> Scene:
+    """The kernels of `source`, which is path.pcc or a version of it."""
     BUILD.mkdir(parents=True, exist_ok=True)
-    kernels = BUILD / f"path{board.height}.pcc"
-    kernels.write_text(sized(SOURCE.read_text("utf-8"), board.width, board.height), "utf-8")
-    scene = Scene.load(kernels)
-    packed = coffee.load(folder, board.height * 4 // 5, board.height)
+    kernels = BUILD / f"{name}{height}.pcc"
+    kernels.write_text(sized(source, width, height), "utf-8")
+    return Scene.load(kernels)
+
+
+def send(board: Board, packed: coffee.Packed) -> int:
+    """Send the scene. Returns how many bytes that are."""
     own = board.layout.own
     data = packed.memory(own)
     data += bytes(-len(data) % 4)
-    if own + scene.memory_bytes > 1 << 25:
+    if own + coffee.layout(*packed.size).itemsize > 1 << 25:
         raise ValueError("the scene and the picture do not fit into 32 MB")
     board.set(Register.CONTROL, Control.RESET)
     board.write(own, np.frombuffer(data, np.uint32).tolist())
-    board.load(scene)
-    board.run()
+    return len(data)
 
 
 def main() -> None:
@@ -62,7 +64,10 @@ def main() -> None:
     parser.add_argument("-o", "--output", type=Path, default=BUILD / "coffee.png")
     args = parser.parse_args()
     with Board(args.port) as board:
-        load(board, args.folder)
+        kernels = compiled(SOURCE.read_text("utf-8"), board.width, board.height)
+        send(board, coffee.load(args.folder, board.height * 4 // 5, board.height))
+        board.load(kernels)
+        board.run()
         print(f"{board.width} x {board.height}, picture after {args.seconds:g} s", flush=True)
         time.sleep(args.seconds)
         board.check()

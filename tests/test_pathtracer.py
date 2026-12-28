@@ -1,5 +1,6 @@
 """The path tracer: its kernels fit, the scene is packed as they read it, and errors are split."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -7,6 +8,7 @@ import pytest
 
 from pathtracer import coffee, compare, mitsuba, tree
 from pathtracer.__main__ import FOLDER, SOURCE, sized
+from pathtracer.bench import counting
 from shader.scene import Scene
 from shader.unit import Layout
 from sim.core import read_hex
@@ -15,10 +17,11 @@ WORDS = 2048  # of the instruction memory
 MEMORY = 1 << 25
 
 
+@pytest.mark.parametrize("change", [str, counting])
 @pytest.mark.parametrize(("width", "height"), [(320, 240), (640, 480)])
-def test_kernels_fit(tmp_path: Path, width: int, height: int) -> None:
+def test_kernels_fit(tmp_path: Path, width: int, height: int, change: Callable[[str], str]) -> None:
     path = tmp_path / "path.pcc"
-    path.write_text(sized(SOURCE.read_text("utf-8"), width, height), "utf-8")
+    path.write_text(sized(change(SOURCE.read_text("utf-8")), width, height), "utf-8")
     scene = Scene.load(path)
     across = height * 4 // 5
     assert scene.memory_bytes == coffee.layout(across, height).itemsize
