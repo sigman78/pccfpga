@@ -115,6 +115,7 @@ class Session:
     async def load(self, shader: Shader, frame: int = 0, time: int = 0) -> None:
         for address, words in load_shader(shader, self.layout, frame, time):
             await self.host.write(address, words)
+        self.submitted = 0
 
     async def write(self, address: int, words: Words) -> None:
         await self.host.write(address, words)

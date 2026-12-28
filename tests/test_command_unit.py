@@ -620,3 +620,48 @@ def test_what_the_host_refuses():
         stopped = board([2], Status.FAULT)
         stopped.submit(entry, entry, entry)
         stopped.wait(3)
+
+
+@pytest.mark.parametrize("how", ["load", "compute"])
+def test_a_load_forgets_the_entries(how):
+    """The hardware does, so the host must count from 0 too, and the old kernels are gone."""
+    made = board([5, 1])
+    made.layout = Layout(320, 240)
+    made.submit(*[LaunchEntry(1, (1, 1), 0)] * 5)
+    made.wait(5)
+    if how == "load":
+        made.load(SHADERS["gradient"])
+    else:
+        made.compute(parse("EXIT").words(), KernelDescriptor((8, 1), 0))
+    with pytest.raises(ValueError, match="no kernel 1"):
+        made.submit(LaunchEntry(1, (1, 1), 0))
+    assert made.submit(ShowEntry(0x40)) == 1
+    assert made.port.sent[-1] == (Register.SUBMITTED.address, [1])
+
+
+def test_a_load_that_fails_leaves_no_kernels():
+    made = board([])
+    made.port.read = lambda count: b""
+    with pytest.raises(BoardError):
+        made.load_kernels(parse("EXIT").words(), [KernelDescriptor((8, 1), 0)])
+    assert made.kernels == 0
+
+
+def test_a_reset_written_directly_forgets_the_entries():
+    made = board([5])
+    made.submit(*[LaunchEntry(1, (1, 1), 0)] * 5)
+    made.wait(5)
+    made.set(Register.CONTROL, Control.RESET)
+    assert (made.kernels, made.submitted, made.done) == (0, 0, 0)
+    with pytest.raises(ValueError, match="nothing is loaded"):
+        made.submit(ShowEntry(0x40))
+
+
+def test_wait_finds_a_reset_from_outside():
+    """Only if it looks before as many entries are done again."""
+    made = board([5, 0])
+    made.submit(*[LaunchEntry(1, (1, 1), 0)] * 5)
+    made.wait(5)
+    ticket = made.submit(LaunchEntry(1, (1, 1), 0))
+    with pytest.raises(BoardError, match="not from here"):
+        made.wait(ticket)

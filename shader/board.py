@@ -52,12 +52,13 @@ class Watched:
 
 class Board:
     def __init__(self, port: str, timeout: float = 2.0):
-        self.kernels = self.submitted = self.done = self.worked = 0  # since `load_kernels`
+        self.kernels = self.submitted = self.done = self.worked = 0  # since the last reset
         self.port = serial.Serial(port, BAUD, timeout=timeout)
         self.port.reset_input_buffer()
         width_height = self.get(Register.SCREEN)
         self.width, self.height = width_height & 0xFFFF, width_height >> 16
         self.clock = self.get(Register.CLOCK_HZ)
+        self._worked = self.get(Register.WORKED)  # the count of the hardware, which a reset keeps
         self.layout = Layout(self.width, self.height)
         if not self.get(Register.STATUS) & Status.READY:
             raise BoardError("the memory of the board has not started")
@@ -88,7 +89,17 @@ class Board:
                     commands, size = [], 0
                 commands.append(write_command(address + 4 * start, part))
                 size += len(part)
+            self._note(address, words)
         self._send(commands)
+
+    def _note(self, address: int, words: Words) -> None:
+        """A reset forgets all entries. `kernels` is what the table has, whoever has written it."""
+        if not words:
+            return
+        if address == Register.CONTROL.address and words[0] & Control.RESET:
+            self.kernels = self.submitted = self.done = self.worked = 0
+        elif address == Register.KERNELS.address:
+            self.kernels = words[0]
 
     def _send(self, commands: list[bytes]) -> None:
         self.port.write(b"".join(commands))
@@ -138,7 +149,6 @@ class Board:
         """Kernels for `submit`, which names them by their place in `kernels`."""
         for address, data in load_kernels(words, kernels):
             self.write(address, data)
-        self.kernels, self.submitted, self.done, self.worked = len(kernels), 0, 0, 0
         self._worked = self.get(Register.WORKED)  # the count of the hardware
 
     def submit(self, *entries: Entry, data: Writes = ()) -> int:
@@ -149,6 +159,8 @@ class Board:
         """
         if len(entries) > ENTRIES:
             raise ValueError(f"the board has room for {ENTRIES} entries, not {len(entries)}")
+        if not self.kernels:  # the counts of the hardware may be those of somebody else
+            raise ValueError("nothing is loaded")
         for entry in entries:
             check_entry(entry, self.kernels)
         self.wait(self.submitted + len(entries) - ENTRIES)
@@ -166,7 +178,10 @@ class Board:
             status, _, count, worked = self.read(Register.STATUS.address, 4)
             self.worked += (worked - self._worked) & 0xFFFFFFFF
             self._worked = worked
-            self.done += (count - self.done) & 0xFFFF
+            done = (count - self.done) & 0xFFFF
+            if done > self.submitted - self.done:
+                raise BoardError(f"the board has done {count} entries that are not from here")
+            self.done += done
             if status & Status.FAULT:
                 self.check(f"entry {self.done + 1}: ")
             if self.done < number and time.monotonic() > end:
