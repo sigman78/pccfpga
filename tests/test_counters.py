@@ -188,7 +188,7 @@ def test_measure(tmp_path, capsys):
         kinds=counts.kinds | {"slots": counts.kinds["slots"] + counts.cycles},
     )
     [_, row] = measure.estimate_table([again])
-    assert row[0] == "gradient.hand" and row[1] == "-0.9%" and row[2] == "87% / 87%"
+    assert row[0] == "gradient.hand" and row[1] == "-1.1%" and row[2] == "87% / 87%"
     [_, row] = measure.changes_table([replace(again, counts=slower, programs="x")], before)
     assert row[3:] == ["+100.0%", "ANOTHER PROGRAM, wait slot +100%"]
 

@@ -192,6 +192,9 @@ counters.
   69,927 LUTs (83%), 33,071 flip-flops, 114 EBRs and 48 multipliers. It takes one EBR for the table and the queue.
 - **With `LAUNCH` (DEC-138),** 7 of 8 placements reach every clock (core 79.0 / 82.9 / 84.1), with 70,323 LUTs (84%),
   33,214 flip-flops, 114 EBRs and 48 multipliers. None of the slowest paths is in the new logic.
+- **With the six short paths of the review (DEC-142),** all 8 placements reach every clock (core 81.8 / 85.5 / 86.9), with
+  70,112 LUTs (84%), 33,350 flip-flops, 114 EBRs and 48 multipliers. Without the registers inside of the multipliers for `f16`,
+  which `synth/f16_product.sv` uses, it was 7 of 8 (79.9 / 83.2 / 87.2). Before, it was 7 of 8 as well (77.2 / 82.5 / 83.9).
 - **Each physical lane has 6 multipliers:** 4 for the integer product, and 1 for each `f16` unit.
 - **What limits the core now** is spread over several paths: rounding an `f16`, the start of an access, and the
   bookkeeping of the scoreboard and the dispatcher. Rounding an `f16` was among the slowest paths of every placement

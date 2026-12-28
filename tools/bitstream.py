@@ -64,7 +64,8 @@ def synthesize(folder: Path, parameters: dict[str, int]) -> None:
     files += sorted(set((ROOT / "rtl").glob("*.sv")) - set(files))
     for part in ("rtl/pvrfpga", "rtl/shader"):
         files += sorted((ROOT / part).glob("*.sv"))
-    board = ("pll_sys", "pll_core", "sdram_pads", "gpdi_out", TOP)
+    board = ("pll_sys", "pll_core", "sdram_pads", "gpdi_out", "f16_product", TOP)
+    files = [path for path in files if path.stem not in board]  # has a version for the ECP5
     files += [ROOT / "synth" / f"{name}.sv" for name in board]
     for path in files:  # relative names, because `read_slang` cannot read quoted ones
         shutil.copy(path, folder)

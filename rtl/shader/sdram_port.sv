@@ -74,7 +74,7 @@ module sdram_port #(
       .out_ready(arrived_ready)
   );
 
-  // The output of a block RAM comes late, so it goes into a register first.
+  // The output of the memory in LUTs comes late, so it goes into a register first.
   pipe_reg #(
       .WIDTH($bits(request_t)),
       .REGISTER_READY(1'b1)

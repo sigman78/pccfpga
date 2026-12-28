@@ -68,6 +68,7 @@ module command_processor
     input logic frame_end,
     input logic late,
     output logic show,
+    output logic was_late,  // the same as in STATUS
     output logic [22:0] show_word
 );
   // Registers. shader/unit.py has the same list. Those behind the last one are in perf_counters.sv.
@@ -118,7 +119,7 @@ module command_processor
   logic [2:0][31:0] buffers;
   logic [1:0] drawing, finished_buffer, written;
   logic [22:0] waiting;  // address of the image that waits for the display
-  logic is_waiting, was_late;
+  logic is_waiting;
   logic [31:0] frame, now, now_step, cycles, last_cycles, worked, refreshes;
   logic finished;
 
@@ -127,7 +128,7 @@ module command_processor
   // come then, and is no fault.
   logic [5:0] queued, begun;
   logic [5:0] kernels;  // in the table
-  logic second, accepted;  // one cycle after `launch_taken`
+  logic accepted;  // one cycle after `launch_taken`
   logic reads_child;  // the entry of a kernel, whose place must stay the same until all words are there
   logic is_cut;  // STOP has dropped a launch of what runs
   logic known, empty, full, is_more;
@@ -140,17 +141,20 @@ module command_processor
   assign reads_child = state == ENTRY && is_child;
 
   // The host cannot be held back, but its next word comes hundreds of cycles later. So a word of the host waits
-  // here until no kernel launches. After 32 launches the queue is full, so that is not long.
+  // here until no kernel launches. After 32 launches the queue is full, so that is not long. A launch that takes
+  // no entry can come more often, so it must not take the port: one with an empty grid, or one after STOP.
   logic host_waits, host_writes;
+  logic takes;  // a launch writes its first word. The second one follows with `accepted`
+  assign takes = launch_taken && known && !empty && !full && !stop;
   logic [8:0] host_addr;
-  assign host_writes = host_waits && !launch_taken && !second;
+  assign host_writes = host_waits && !takes && !accepted;
 
   ram_1r1w #(
       .DEPTH(512)
   ) entries (
-      .we({4{host_writes || (launch_taken || second) && !full}}),
-      .waddr(launch_taken || second ? {2'b11, queued[4:0], 1'b0, second} : host_addr),
-      .wdata(launch_taken ? launch_data : second ? {7'd0, launch_word, 2'd0} : reg_in),
+      .we({4{host_writes || takes || accepted}}),
+      .waddr(takes || accepted ? {2'b11, queued[4:0], 1'b0, accepted} : host_addr),
+      .wdata(takes ? launch_data : accepted ? {7'd0, launch_word, 2'd0} : reg_in),
       .raddr(state != ENTRY ? {1'b0, number, step[2:0]}
           : is_child ? {2'b11, begun[4:0], step[1:0]} : {2'b10, done[4:0], step[1:0]}),
       .rdata(stored),
@@ -160,8 +164,7 @@ module command_processor
   always_ff @(posedge clk) begin
     if (table_we) host_addr <= table_addr;
     host_waits <= table_we || host_waits && !host_writes;
-    second <= launch_taken;
-    accepted <= launch_taken && known && !empty && !full && !stop;
+    accepted <= takes;
     if (accepted) queued <= queued + 1;
     if (launch_taken && refusal == FAULT_NONE) begin
       if (!known) refusal <= FAULT_NO_KERNEL;
@@ -175,7 +178,7 @@ module command_processor
     else if (stop && !reads_child && (is_more || launch_taken && !empty)) is_cut <= 1'b1;
     if (rst || core_reset) begin
       {queued, begun} <= '0;
-      {second, accepted} <= '0;
+      accepted <= 1'b0;
       refusal <= FAULT_NONE;
     end
     if (rst) host_waits <= 1'b0;

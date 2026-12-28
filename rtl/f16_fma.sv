@@ -38,15 +38,20 @@ module f16_fma
   assign any_nan = a[14:0] > 15'h7C00 || y[14:0] > 15'h7C00 || z[14:0] > 15'h7C00;
   assign p_sign = a[15] ^ y[15];
 
-  logic [10:0] p2_a, p2_y, p2_z;
+  logic [10:0] p2_z;
+  logic [21:0] product;
+  f16_product multiplier (
+      .clk,
+      .a({!a_zero, a[9:0]} & {11{!a_zero}}),
+      .b({!y_zero, y[9:0]} & {11{!y_zero}}),
+      .product
+  );
   logic [5:0] p2_top;
   logic signed [7:0] p_exponent, z_exponent, distance;
   logic p2_p_sign, p2_z_sign, p2_nan, p2_inf, p2_inf_sign, p2_integer, p2_integer_sign;
   logic [31:0] p2_value;
 
   always_ff @(posedge clk) begin
-    p2_a <= {!a_zero, a[9:0]} & {11{!a_zero}};
-    p2_y <= {!y_zero, y[9:0]} & {11{!y_zero}};
     p2_z <= {!z_zero, z[9:0]} & {11{!z_zero}};
     // A product of 0 must not count as the larger term.
     p_exponent <= a_zero || y_zero ? '0 : 8'(a[14:10]) + 8'(y[14:10]) - 8'd15;
@@ -76,7 +81,7 @@ module f16_fma
   assign distance = p_exponent - z_exponent;
 
   always_ff @(posedge clk) begin
-    s2_p <= 22'(p2_a) * 22'(p2_y);
+    s2_p <= product;
     s2_c <= p2_z;
     s2_p_small <= distance < 0;
     s2_far <= distance > 31 || distance < -31;
@@ -152,14 +157,19 @@ module f16_fma
   logic [10:0] s5_mantissa;  // 10 bits behind the leading one, and the next one
   logic s5_sticky;
 
+  // Halves, quarters and so on need one after the other. So all groups of 4 bits are looked at together, and
+  // the first one that is not 0 says how far to shift. If all are 0, the result is 0 as well.
+  logic [6:0] full;  // full[0] is the highest group. The last one needs no bit, because it is what is left
+  logic [31:0] coarse;
   always_comb begin
-    normal = s4_size;
-    zeros  = '0;
-    for (int bits = 16; bits > 0; bits >>= 1)
-      if ((normal >> (32 - bits)) == '0) begin
-        normal = normal << bits;
-        zeros  = zeros | 5'(bits);
-      end
+    for (int n = 0; n < 7; n++) full[n] = s4_size[31-4*n-:4] != '0;
+    zeros[4] = full[3:0] == '0;
+    zeros[3] = zeros[4] ? full[5:4] == '0 : full[1:0] == '0;
+    zeros[2] = !(full[0] || !full[1] && full[2] || full[3:1] == '0 && full[4] || full[5:1] == '0 && full[6]);
+    coarse = s4_size << {zeros[4:2], 2'd0};
+    zeros[1] = coarse[31:30] == '0;
+    zeros[0] = !coarse[31] && (coarse[30] || !coarse[29]);
+    normal = coarse << zeros[1:0];
   end
 
   always_ff @(posedge clk) begin

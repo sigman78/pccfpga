@@ -18,7 +18,7 @@
    localparam int unsigned SLOT_BITS = $clog2(SLOTS);
  
    if (BEATS > 4) begin : g_unsupported
-@@ -222,6 +222,18 @@
+@@ -225,6 +225,18 @@
    op_t vgpr_write, sgpr_write;  // what writes each kind of register: one of these two
    /* verilator lint_on UNUSEDSIGNAL */
  
@@ -37,7 +37,7 @@
    scoreboard #(
        .WARPS(WARPS),
        .ENTRIES(ENTRIES)
-@@ -236,8 +248,8 @@
+@@ -239,8 +251,8 @@
        .add_legal(legal),
        .add_entry(decode_entry),
        .issue_warp(choice),
@@ -48,7 +48,7 @@
        .*
    );
  
-@@ -683,6 +695,10 @@
+@@ -686,6 +698,10 @@
    // addition without a destination, writes nothing and does not wait.
  
    op_t accesses[SLOTS];
@@ -59,7 +59,7 @@
    /* verilator lint_off UNUSEDSIGNAL */
    op_t x2, access, failed;
    /* verilator lint_on UNUSEDSIGNAL */
-@@ -705,9 +721,12 @@
+@@ -708,9 +724,12 @@
    assign next_issued = issued + (SLOT_BITS + 1)'(issue && is_memory[choice])
        - (SLOT_BITS + 1)'(done[1]);
    assign hold = lsu_age[3];
@@ -75,7 +75,7 @@
    assign lds_slot = x2.warp;
    assign push_access = '{
        store: x2.decoded.is_store,
-@@ -753,7 +772,7 @@
+@@ -756,7 +775,7 @@
      if (x2_push && x2.beat == '0) accesses[push_slot] <= x2;
      if (x2_push && x2.last) push_slot <= push_slot + 1;
      issued <= next_issued;
@@ -84,7 +84,7 @@
      lsu_age <= !lsu_valid || lsu_take ? '0 : hold ? lsu_age : lsu_age + 1;
      if (rst) begin
        push_slot <= '0;
-@@ -796,7 +815,17 @@
+@@ -799,7 +818,17 @@
  
    // Writeback -----------------------------------------------------------------------------------
  
@@ -321,16 +321,18 @@
      cache_write_word = cache_word;
      cache_we = '0;
      lds_store = 1'b0;
-@@ -769,21 +839,19 @@
+@@ -769,7 +839,7 @@
        write_word = fill_word;
        cache_write_word[$clog2(LINE_WORDS)-1:0] = copied;
        cache_we = {4{line_ready}};
--    end else if (entry_valid && (reading && is_store || phase == ADDED && added)) begin
-+    end else if (entry_valid && (reading && is_store || atomic_done)) begin
+-    end else if (entry_valid && (!held && is_store || phase == ADDED && added)) begin
++    end else if (entry_valid && (!held && is_store || atomic_done)) begin
+       // A store never misses and has nothing to wait for, so this is `reading`, but without the long way
+       // from the queue of filled words.
        if (entry.in_lds) lds_store = 1'b1;
-       else if (entry.present) cache_we = entry.strobe;
-     end
-   end
+@@ -782,15 +852,13 @@
+       assert (reading == !held)
+       else $error("lsu: a store waits for memory");
  
 -  assign atomic_request = phase == ADDED && !entry.remote;
 -  assign atomic_done = atomic_request && request_ready;
@@ -349,7 +351,7 @@
        : miss ?
        '{write: 1'b0,
          atomic: 1'b0,
-@@ -791,23 +859,35 @@
+@@ -798,23 +866,35 @@
          word: 30'({act.addr[31:LINE_BITS], requested}) << (BUS_BITS - 2),
          data: '0,
          strobe: '0}
@@ -402,7 +404,7 @@
    for (genvar b = 0; b < BANKS; b++) begin : g_bank
      logic [ROW_BITS-1:0] row;
      logic [31:0] stored;
-@@ -847,14 +927,13 @@
+@@ -854,14 +934,13 @@
    assign old = add_same_1 ? sum : values[0];
  
    always_ff @(posedge clk) begin
@@ -423,7 +425,7 @@
      endcase
      read1_valid <= reading;
      read1 <= entry.step;
-@@ -880,6 +959,8 @@
+@@ -887,6 +966,8 @@
      else if (lds_read2.valid && same_3) values[0] <= sum_1;
      else if (lds_read2.valid && same_4) values[0] <= sum_2;
      read2_offsets <= read1_offsets;
@@ -432,7 +434,7 @@
      addend <= read2.data;
      add_same_1 <= lds_read2.valid && same_1;
      if (lds_add.valid || phase == ADDING) sum <= old + addend;
-@@ -917,7 +998,11 @@
+@@ -924,7 +1005,11 @@
    for (genvar n = 0; n < LANES; n++) begin : g_results
      logic [31:0] results[SLOTS*BEATS];
      always_ff @(posedge clk)

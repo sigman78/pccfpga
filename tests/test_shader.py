@@ -419,6 +419,15 @@ def test_a_busy_sdram_shows_every_line_and_keeps_no_core_waiting_long(tmp_path):
         assert 64 <= longest < 128  # a piece and a refresh, and not a line of 640
 
 
+@needs_tools
+def test_bytes_and_reads_in_one_row_keep_apart(tmp_path):
+    """With a CAS latency of 3, the mask of a write once hid a part of the read in front of it."""
+    parts = ("fifo_async", "mem_arbiter", "mem_same_row", "pipe_reg", "promise", "ram_dual_clock")
+    modules = [*(f"pvrfpga/{part}" for part in (*parts, "sdram_ctrl")), "shader/sdram_port"]
+    printed = run_small_bench("sdram_random_tb", tmp_path, *modules, "../tb/sdram_model")
+    assert printed.count("10000 reads, 0 wrong, 0 errors") == 2, printed
+
+
 class FakeBoard(Board):
     """The registers of a board that finishes an image at some of the reads of FRAME."""
 

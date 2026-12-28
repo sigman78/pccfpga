@@ -118,8 +118,15 @@ module dispatcher
       end
   end
 
-  assign claim = state == WAIT && !all_started && turn && group_found
-      && free_count > (SLOT_BITS + 1)'(last_warp);
+  // From registers, because the way from `resident` to a new group is long. Outside of START, slots and
+  // groups only become free, so what was true a cycle ago still is.
+  logic fits;
+  logic [SLOT_BITS-1:0] next_group;
+  always_ff @(posedge clk) begin
+    fits <= state == WAIT && !claim && group_found && free_count > (SLOT_BITS + 1)'(last_warp);
+    next_group <= free_group;
+  end
+  assign claim = state == WAIT && !all_started && turn && fits;
 
   always_ff @(posedge clk) begin
     // Looked up in advance, because the way from here to a release or to a free group is long. A slot
@@ -184,10 +191,10 @@ module dispatcher
       end else if (claim) begin
         start_bid_x <= next_bid_x;
         start_bid_y <= next_bid_y;
-        group <= free_group;
-        group_busy[free_group] <= 1'b1;
-        group_left[free_group] <= last_warp;
-        group_arrived[free_group] <= '0;
+        group <= next_group;
+        group_busy[next_group] <= 1'b1;
+        group_left[next_group] <= last_warp;
+        group_arrived[next_group] <= '0;
         state <= START;
       end
       START: begin

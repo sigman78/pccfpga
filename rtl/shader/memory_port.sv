@@ -185,7 +185,7 @@ module memory_port #(
     end
 
     // Turns
-    localparam int unsigned LINE_BITS = 4;  // words of a line
+    localparam int unsigned LINE_BITS = 4;  // two lines of 8 words, which is faster than one
     logic [$clog2(BURST)-1:0] burst;  // requests of the favorite, minus 1
     logic in_line, others_turn;
     assign in_line = !request[user].write && !request[user].atomic

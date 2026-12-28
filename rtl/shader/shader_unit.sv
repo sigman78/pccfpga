@@ -194,7 +194,7 @@ module shader_unit
       .*
   );
 
-  logic memory_ready, init_done, frame_end, frame_end_core, late, late_core, show, show_memory;
+  logic memory_ready, init_done, frame_end, frame_end_core, late, late_core, was_late, show, show_memory;
   logic [22:0] show_word;
   logic [6:0] buttons_core;
   assign req_write[PROCESSOR] = 1'b1;
@@ -340,6 +340,6 @@ module shader_unit
   );
 
   assign status = {
-    fault_valid, core_rst, late_core, show, pending[USERS-1:CORE] != '0, !launch_ready, memory_ready, 1'b1
+    fault_valid, core_rst, was_late, show, pending[USERS-1:CORE] != '0, !launch_ready, memory_ready, 1'b1
   };
 endmodule

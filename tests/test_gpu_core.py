@@ -355,10 +355,13 @@ def test_an_access_waits_only_for_its_kind_of_register(target, access, busy, wai
     run_source(source, tmp_path, target=target, block=(64, 1), vgprs=8, times=True)
     lines = (tmp_path / "rtl.jsonl").read_text(encoding="utf-8").splitlines()
     records = [record for record in map(json.loads, lines) if "cycles" in record]
-    ends = [record["cycles"]["write"] for record in records if record.get("mem_ops")]
+    found = [record["cycles"] for record in records if record.get("mem_ops")]
     others = {record["cycles"]["write"] for record in records if not record.get("mem_ops")}
-    assert len(ends) == 8
-    assert any(end in others for end in ends) is not waits
+    assert len(found) == 8
+    if waits:  # never in the cycle in which the pipeline writes
+        assert not {cycles["write"] for cycles in found} & others
+    else:
+        assert {cycles["write"] - cycles["result"] for cycles in found} <= {2, 3}
 
 
 INCREMENT = f"""

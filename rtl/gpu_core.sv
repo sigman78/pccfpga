@@ -79,6 +79,9 @@ module gpu_core
   if (BEATS > 4) begin : g_unsupported
     $error("gpu_core: unsupported target");
   end
+  if (ENTRIES != 1 << ENTRY_BITS) begin : g_entries
+    $error("gpu_core: ENTRIES must be a power of 2");
+  end
 
   // An instruction on its way through the stages
   typedef struct packed {

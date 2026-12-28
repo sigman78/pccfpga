@@ -14,7 +14,7 @@ module command_processor_tb;
   logic [8:0] table_addr = 0;
   logic [31:0] reg_in = 0, reg_data, launch_data = 0, mem_data;
   logic [22:0] launch_word = 0, mem_word, show_word;
-  logic mem_valid, core_reset, launch_valid, is_child, show;
+  logic mem_valid, core_reset, launch_valid, is_child, show, was_late;
   logic [1:0] counted_core;
   kernel_t kernel;
   command_processor dut (
@@ -24,7 +24,7 @@ module command_processor_tb;
   typedef struct packed {logic [31:0] sum, const_base;} launch_t;
   launch_t children[$];  // what kernel 0 launches. Kernel 5 launches itself for ever
   launch_t known[$];  // all launches that somebody has asked for
-  int busy, age, launched, running, starts, late_starts, unknown, submitted, stops, wrong, images;
+  int busy, age, launched, running, starts, late_starts, unknown, submitted, stops, wrong, images, lost;
   bit stopped;
 
   function automatic logic [31:0] sum(int number, int x, int y);
@@ -128,13 +128,36 @@ module command_processor_tb;
     set(5, 8);
   endtask
 
+  // A kernel launches in every second cycle, but nothing of it takes an entry. The words of the host must all
+  // arrive, although it does not wait for them.
+  task automatic flood(logic [31:0] data, bit is_stopped);
+    setup();
+    if (is_stopped) set(0, STOP);
+    for (int n = 0; n < 128; n++) begin
+      logic [31:0] word = $urandom;
+      for (int cycle = 0; cycle < 20; cycle++) begin
+        {table_we, table_addr} = {cycle == 0, 9'(256 + n)};
+        if (cycle == 0) reg_in = word;
+        launch_taken = cycle[0] == n[0];
+        {launch_data, launch_word} = {data, 23'h12345};
+        @(negedge clk);
+      end
+      reg_in = ~word;  // the next bytes are on their way
+      @(negedge clk);
+      if (dut.entries.mem[256+n] != word) lost++;
+    end
+    {table_we, launch_taken} = '0;
+  endtask
+
   initial begin
     @(negedge clk);
+    flood(sum(1, 0, 5), 0);  // an empty grid
+    flood(sum(1, 2, 3), 1);  // after STOP
     for (int at = 0; at < 200; at++) begin
       setup();
       children.push_back({sum(1, 2, 3), 32'h1000});
       children.push_back({sum(2, 3, 4), 32'h2000});
-      if (at % 2 == 1) children.push_back({sum(7, 0, 5), 32'h8000});  // no launch, but it writes the next place
+      if (at % 2 == 1) children.push_back({sum(7, 0, 5), 32'h8000});  // no launch
       submit(sum(0, 1, 1), 32'h40000, 1);
       submit(sum(4, 4, 4), 32'h44000, 1);
       set(2, submitted);
@@ -158,7 +181,7 @@ module command_processor_tb;
       set(2, submitted);
       finish("images of the host", at, 0);
     end
-    $display("%0d stops, %0d wrong, %0d images", stops, wrong, images);
+    $display("%0d stops, %0d wrong, %0d images, %0d lost", stops, wrong, images, lost);
     $finish;
   end
 endmodule

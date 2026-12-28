@@ -443,11 +443,13 @@ def test_the_host_stops_a_chain(cores, tmp_path):
 @needs_tools
 def test_a_stop_at_any_time_starts_nothing_wrong(tmp_path):
     """ARCH-055, DEC-141: every launch that starts has its own words, at most one starts after STOP,
-    an image that has lost a launch is not shown, and the next entry runs."""
+    an image that has lost a launch is not shown, and the next entry runs. And no launch that takes
+    no entry keeps a word of the host from its place."""
     modules = ("isa_pkg", "core_pkg", "ram_1r1w", "shader/command_processor")
     printed = run_small_bench("command_processor_tb", tmp_path, *modules)
-    stops, wrong, images = map(int, re.findall(r"(\d+) (?:stops|wrong|images)", printed))
-    assert (stops, wrong) == (800, 0) and images > 20, printed
+    numbers = re.findall(r"(\d+) (?:stops|wrong|images|lost)", printed)
+    stops, wrong, images, lost = map(int, numbers)
+    assert (stops, wrong, lost) == (800, 0, 0) and images > 20, printed
 
 
 @needs_tools

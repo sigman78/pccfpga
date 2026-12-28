@@ -363,7 +363,9 @@ module sdram_ctrl #(
                     sdram_a      <= {2'b00, !pend && (refresh_due || !hit), 1'b0, go_col};
                     sdram_dq_out <= go_wdata;
                     // Low for a READ: its data comes two clocks later, and the mask acts on it then.
-                    sdram_dqm    <= go_write ? ~(pend ? mask : req_mask) : 2'b00;
+                    // With a CAS latency of 3 the data of the last READ is still to come while a WRITE
+                    // waits for its turn, so the mask waits as well.
+                    sdram_dqm    <= go_write && turn_ok ? ~(pend ? mask : req_mask) : 2'b00;
                     if (go) begin
                         cmd         <= go_write ? CMD_WRITE : CMD_READ;
                         sdram_dq_oe <= go_write;

@@ -51,7 +51,8 @@ module execute_lane
   // PACK.rgb8 and PACK.put8 (ISA-063): bytes from three channels. The one of `put8` takes the places of
   // all, and `s2_put` says which byte of the word it replaces. The bytes of an f16 come 2 stages later.
 
-  logic is_put, color_f16, s2_color_f16, s3_color_f16;
+  logic is_put, color_f16, s2_color_f16, s3_color_f16, color, s2_color, s3_color;
+  assign color = instr.op == OP_PACK && instr.space != PACK_H16;
   logic [3:0] put, s2_put, s3_put;
   logic [2:0][31:0] channels;
   logic [2:0][7:0] bytes, half_bytes;
@@ -67,17 +68,23 @@ module execute_lane
         .x(channels[n][15:0]),
         .result(half_bytes[n])
     );
-    always_comb
-      if (is_signed && channels[n][31]) bytes[n] = '0;
-      else bytes[n] = channels[n][31:8] != '0 ? 8'hFF : channels[n][7:0];
+    logic negative, high_large, low_large;
+    logic [7:0] low;
+    always_ff @(posedge clk) begin
+      negative <= is_signed && channels[n][31];
+      high_large <= channels[n][31:20] != '0;
+      low_large <= channels[n][19:8] != '0;
+      low <= channels[n][7:0];
+      bytes[n] <= negative ? '0 : low | {8{high_large || low_large}};
+    end
   end
 
   always_comb begin
     packed_word = is_put ? a : {instr.imm16[7:0], 24'd0};
     s3_colored  = s3_simple;
     for (int n = 0; n < 4; n++) begin
-      if (put[n]) packed_word[n*8+:8] = bytes[n%3+32'(n==3)];
-      if (s3_color_f16 && s3_put[n]) s3_colored[n*8+:8] = half_bytes[n%3+32'(n==3)];
+      if (s3_color && s3_put[n])
+        s3_colored[n*8+:8] = s3_color_f16 ? half_bytes[n%3+32'(n==3)] : bytes[n%3+32'(n==3)];
     end
   end
 
@@ -172,6 +179,8 @@ module execute_lane
     s4_simple <= s3_colored;
     s2_color_f16 <= color_f16;
     s3_color_f16 <= s2_color_f16;
+    s2_color <= color;
+    s3_color <= s2_color;
     s2_put <= put;
     s3_put <= s2_put;
     s5_simple <= s4_simple;

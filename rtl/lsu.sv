@@ -769,11 +769,18 @@ module lsu
       write_word = fill_word;
       cache_write_word[$clog2(LINE_WORDS)-1:0] = copied;
       cache_we = {4{line_ready}};
-    end else if (entry_valid && (reading && is_store || phase == ADDED && added)) begin
+    end else if (entry_valid && (!held && is_store || phase == ADDED && added)) begin
+      // A store never misses and has nothing to wait for, so this is `reading`, but without the long way
+      // from the queue of filled words.
       if (entry.in_lds) lds_store = 1'b1;
       else if (entry.present) cache_we = entry.strobe;
     end
   end
+
+  always_ff @(posedge clk)
+    if (!rst && entry_valid && is_store)
+      assert (reading == !held)
+      else $error("lsu: a store waits for memory");
 
   assign atomic_request = phase == ADDED && !entry.remote;
   assign atomic_done = atomic_request && request_ready;

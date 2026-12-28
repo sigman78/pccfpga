@@ -73,6 +73,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `rtl/pvrfpga/` | Copies from the project pvrfpga (MIT): SDRAM, display, serial port, clock crossings. The first line of each names its source and what was changed. Fix errors there first |
 | `synth/`, `tools/synth.py` | Places and routes the core alone for the ULX3S and reports its size and clock |
 | `synth/ulx3s_shader.sv`, `tools/bitstream.py` | The shader unit on the board, and its bitstream |
+| `synth/f16_product.sv` | The product of an `f16` with a multiplier cell of the ECP5. The bitstream uses it in place of the module in `rtl/`, and no simulation runs it (DEC-142) |
 | `synth/floorplan.py` | Where its block RAMs go. A renamed RAM stops the build until its name is changed here too |
 | `shader/` | What runs a shader: the DSL for those by hand, scenes, the registers of the shader unit, and the host of the board. `shader/README.md` |
 | `tb/shader_tb.sv`, `tb/shader_sim.py`, `tb/shader_bench.py`, `tb/sdram_model.sv` | The whole shader unit in simulation, driven by a list of host steps |
