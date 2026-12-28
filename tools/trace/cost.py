@@ -28,7 +28,7 @@ CORE = {"fetch", "entries", "slots", "atomic", "lds_sum", "whole_lines", "hold",
 CORE |= {"transfer", "row", "queue"}
 # What an idle cycle can wait for: a result, or one of these
 CAUSES = LATENCY | {"fetch", "slots", "write", "launch"}
-MEMORY = ("LD", "ST", "ATOM_ADD")
+MEMORY = ("LD", "ST", "ATOM_ADD", "LAUNCH")  # take a slot of the memory unit
 PREDICATES = ("pdst", "psrc")
 F16_ARITHMETIC = ("ADD", "SUB", "MIN", "MAX", "CMP", "FMA")
 TWO_THREADS = ("ADD", "SUB", "FMA", "SFU")  # in each physical lane, if they are f16 (DEC-100)

@@ -3,7 +3,7 @@
 // The core has far more ports than the board has pins. So a shift register drives all its inputs, and
 // another one takes a snapshot of all its outputs and shifts it to a pin. Synthesis can therefore
 // remove nothing, and every path of the core starts and ends in a register. The commit port is left
-// open, because hardware does not need it.
+// open, because hardware does not need it, and so is that of the events, which only the shader unit counts.
 
 module ulx3s_top
   import core_pkg::*, target_pkg::*;
@@ -44,6 +44,7 @@ module ulx3s_top
     logic launch_ready;
     logic mem_req_valid;
     logic mem_req_write;
+    logic mem_req_launch;
     logic [31:0] mem_req_addr;
     logic [T.mem_bus_width-1:0] mem_req_data;
     logic [T.mem_bus_width/8-1:0] mem_req_strobe;
@@ -84,6 +85,7 @@ module ulx3s_top
       .mem_req_valid(out.mem_req_valid),
       .mem_req_ready(in.mem_req_ready),
       .mem_req_write(out.mem_req_write),
+      .mem_req_launch(out.mem_req_launch),
       .mem_req_addr(out.mem_req_addr),
       .mem_req_data(out.mem_req_data),
       .mem_req_strobe(out.mem_req_strobe),

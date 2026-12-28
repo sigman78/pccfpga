@@ -26,6 +26,7 @@ from tb.dram_model import BusError
 from tests import test_kernels_basic, test_kernels_f16, test_kernels_fixed, test_kernels_groups
 from tests.test_encoding import VARIANTS, random_instr
 from tools import rtl_trace, study_instructions, study_memory, toolchain
+from tools.trace.cost import CostAnalysis, load_costs
 from tools.trace.reader import Trace, warp_key
 from tools.trace.times import MEMORY_PARTS, Times
 
@@ -433,6 +434,22 @@ def test_launches(config, options, tmp_path):
     assert len(launched) == 5 * 4 * 3
     assert {entry["kernel"] % 4 for entry in launched} == {0, 1, 2, 3}
     assert max(entry["grid_dim"][1] for entry in launched) >= 32
+
+
+@pytest.mark.parametrize("warps", [1, 8])
+@pytest.mark.parametrize("count", [1, 8, 32])
+def test_the_estimate_of_launches(count, warps, tmp_path):
+    """SIM-014: a LAUNCH takes a slot of the memory unit, and waits like a store."""
+    source = "MOVI s0, 0x100100\n" + count * "LAUNCH [s0], sr_zero\n" + "EXIT"
+    memory = Memory(size=8192)
+    memory.alloc(256)
+    program, kernel = parse(source), KernelDescriptor((8, warps), 4)
+    cycles = cosim.cosim(program.hex(), kernel, memory, tmp_path, latency=(20, 20)).cycles
+    trace = Trace(tmp_path / "rtl.jsonl")
+    analysis = CostAnalysis(trace.program, load_costs()["ecp5_85f"], trace.header["kernel"])
+    for record in trace:
+        analysis.add(record)
+    assert analysis.estimate().cycles == cycles
 
 
 FAULTS = {

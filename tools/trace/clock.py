@@ -8,13 +8,12 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from tools.trace.cost import CostAnalysis, CostModel, load_costs
+from tools.trace.cost import MEMORY, CostAnalysis, CostModel, load_costs
 from tools.trace.reader import Program, Trace, TraceError, WarpKey, warp_key
 from tools.trace.replay import ENTER, UNTIL_BEAT, Estimate
 
 ENTRIES = 4  # instructions of a warp in the scoreboard
 SLOTS = 8  # memory instructions that are not finished
-MEMORY = ("LD", "ST", "ATOM_ADD")
 JUMPS = ("BRA", "CALL", "RET", "SAVEXEC", "SETEXEC")
 FORWARD = 3  # cycles from `done` until `ready` of an instruction that waited for it, at most
 DECIDED = 9  # from the last beat of a branch until the next instruction can enter the scoreboard
