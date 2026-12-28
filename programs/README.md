@@ -7,6 +7,7 @@ Everything that runs on the core, sorted by how it is launched:
 | [`kernels/`](kernels/README.md) | One or more kernels with data, and a reference that says what is right. Some draw an image |
 | `shaders/` | Computes the color of one pixel. The shader unit calls it for all of them ([`shader/README.md`](../shader/README.md)) |
 | `scenes/` | One kernel that draws a whole image, in blocks of pixels |
+| `motion/` | Several kernels that draw image after image, while the host says what moves |
 
 **To look at something, `just run`.** It draws shaders, scenes and examples:
 
@@ -16,7 +17,7 @@ just run ball --time 3.3                draw a shader or scene as it is after 3.
 just run ball ball.hand                 both versions, that in the kernel language and that by hand
 just run my/own.pcc                     one in any other file
 just run mandelbrot --report            an example is also compared with its reference
-just run mesh                           mesh, particles or spectral as on the display, in full size
+just run mesh                           mesh, particles, spectral or slug as on the display, in full size
 just run cornell --images 20            its first 20 images, because it keeps light in memory
 just run shaders                        a whole group: examples, shaders, scenes or motion
 just run ball --board /dev/ttyUSB0      on the board. A shader stays on the display
@@ -82,6 +83,7 @@ names, because the compiler does not change them.
 | `cornell_glass` | Scene | | yes | The Cornell box with a ball of glass, which bends and reflects light |
 | `island` | Scene | | yes | A flight around an island with a castle, by day and by night |
 | `lanterns` | Scene | | yes | A dark hall with 64 moving lamps, whose light is found tile by tile (forward+) |
+| `slug` | Motion | | yes | Letters that move, sharp at any size |
 
 A *study* is a kernel that is not in the baseline of the counters. `just measure NAME` still runs it, and all others but the
 scenes.
@@ -89,3 +91,31 @@ scenes.
 A new shader or scene is found by its file: `shaders/NAME.pcc` or `scenes/NAME.pcc`. One by hand goes into
 `shaders/gallery.py`, and [`kernels/README.md`](kernels/README.md) says how to add a kernel. A test compares this table with
 the catalogue.
+
+## `slug`: letters that move
+A show of 36 seconds with nothing but letters and a few discs. All of them are drawn from the curves of their outlines, with
+the Slug algorithm of Eric Lengyel, so they are sharp at 7 pixels and at 9,000.
+
+```text
+just run slug --board /dev/ttyUSB0 --seconds 72     twice through the show
+just run slug --images 20                           with the simulator, one image for each half second
+```
+
+| Part | What it does |
+| :--- | :--- |
+| [`motion/show.py`](motion/show.py) | The show: which letters there are, and where each line of text is at a time. Change it here |
+| [`motion/slug.pcc`](motion/slug.pcc), `place` | Moves each letter: one after the other, beyond its place and back, in waves, on a ring or in an orbit. Then turns its curves into curves on the screen |
+| `draw` | Draws a tile of 16 x 16 pixels with all letters that touch it |
+| [`motion/slug.py`](motion/slug.py) | Turns the outlines of a font into what the kernels read |
+| [`tools/font_outlines.py`](../tools/font_outlines.py) | Takes outlines out of a font. [`motion/fonts/`](motion/fonts/README.md) has those that are used, with their licenses |
+
+- **The host writes little:** about 550 bytes for each image at most. Letters, shapes and curves are written once.
+- **Speed on the board,** with two cores at 80 MHz: the whole show runs at the rate of the display, 59.5 images/s. An image takes 0.68
+  million cycles on average. The worst takes 1.33 million, a page full of tilted text, and 1.34 are the limit. So more text on such a page
+  makes it slower.
+- **As exact as Slug:** over 152 glyphs, the kernel differs from the shader of Slug in `f64` by more than 0.03 of a pixel's color in only 2
+  pixels of 102,752. On average, both are equally close to what is really covered.
+- **What differs from Slug** stands at the top of `slug.pcc`. Most of all, curves are cut where they turn around on the screen. So all pixels
+  of a row meet a curve at the same place, and one thread finds it for all 8 of them. For curves of 32 pixels and more, it takes one step
+  of Newton's method in fixed-point, because `f16` is too coarse there.
+- **It does not use `LAUNCH`.** The host launches both kernels for each image (ISS-074).

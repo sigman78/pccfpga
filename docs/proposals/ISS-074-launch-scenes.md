@@ -1,7 +1,8 @@
 # Proposal: Scenes that need launches from kernels
 
 Issue: ISS-074.
-Status: proposed on 2026-12-27. Nothing here is decided or built. All speeds are estimates.
+Status: proposed on 2026-12-27. The letters of `crawl` are built as the program `slug` (`programs/README.md`), with a show of its own and without
+`LAUNCH`. Nothing else here is decided or built, and the speeds on this page are estimates.
 
 **Goal:** a scene that shows what `LAUNCH` (ISA-077) is for. The image itself decides how much work there is, where it is
 and when it is done, and the host does nothing.
@@ -75,7 +76,10 @@ Text runs away from the viewer over a sky of stars, and then the camera flies in
 - **Data for a scene:** 25 KB do not fit into a program. The host would have to write them once, and scenes cannot ask for that yet.
 - **A check:** images with many samples for each pixel, as for `ball_smooth`.
 
-**First step:** the kernel for one glyph in the simulator, in `f16` and with the step in `q24`, against such an image. That answers
+**Built on 2026-12-27:** the tool, the kernels and the checks, as `slug`. A page full of text takes 1.33 million cycles, half of the
+estimate of 2.6, because one thread finds the crossing of a curve for all pixels of a row. Still missing for this scene are the perspective and `LAUNCH`.
+
+**First step, done:** the kernel for one glyph in the simulator, in `f16` and with the step in `q24`, against such an image. That answers
 the only open question, and needs no `LAUNCH`.
 
 ## 4. Recommendation

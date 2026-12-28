@@ -1,0 +1,529 @@
+// Draws letters from the curves of their outlines, sharp at any size, turned and squeezed as they come.
+//
+// This follows the Slug algorithm of Eric Lengyel (https://github.com/EricLengyel/Slug, MIT license): each pixel sends
+// a ray to the right and one up. Where they cross the outline says whether the pixel is inside, and how much of it.
+// Here, the work is divided in another way:
+//
+//   - `place` moves the letters, and also turns their curves into curves on the screen. It cuts them where they turn
+//     around in x or y, so a ray crosses each of them at most once, and comparisons of integers decide whether it does.
+//     No rounding can make a hole or a streak.
+//   - Now all pixels of a row meet a curve at the same x, and all of a column at the same y. So `draw` takes a cell of
+//     8 x 8 pixels, and for each curve in it, each thread finds one crossing with a row and one with a column.
+//   - The curves next to the cell only count how often the outline goes around it. That takes the place of the bands.
+
+#include <reciprocal.pcc>
+
+const WIDTH = 320;
+const HEIGHT = 240;
+const TILE = 16;            // pixels in x and y
+const CELL = 8;             // the same for the parts of a tile, which are drawn one after the other
+const LETTERS = 256;        // at most in an image
+const LISTED = 160;         // parts of the curves of a letter at most
+const SMALLEST = 3.0;       // pixels in the size of a letter
+const i32 EACH[] = { 0, 1, 2, 3, 4, 5, 6, 7 };  // for a loop over a cell that is written out
+const LONG = 32.0;          // pixels in a curve from which on f16 is too coarse for its crossings
+
+// Paths of a group
+const STRAIGHT = 0;
+const RING = 1;             // Letters stand on a circle.
+const BEHIND = 2;           // They go around the middle like the moon. These are only those behind it,
+const BEFORE = 3;           // and these those before it.
+
+// A curve of a glyph with its three points. 8192 units are the size of a letter.
+struct Curve { i16 x1; i16 y1; i16 x2; i16 y2; i16 x3; i16 y3; };
+
+// A glyph of a font: the box around it, in units, and its curves
+struct Shape { i16 left; i16 bottom; i16 right; i16 top; u16 first; u16 count; };
+
+// A letter in its group. Its middle and size are measured in the unit of the group.
+struct Letter {
+    q16 x;
+    q16 y;
+    f16 size;
+    f16 delay;              // how much later than the first it comes and goes, in steps of its own way
+    u16 shape;
+    u16 group;
+    u32 room;               // the first of the parts that it may write
+};
+
+// Letters that move together, such as a line of text. The host writes this for each image.
+struct Group {
+    q16 x;                  // of its middle, in pixels
+    q16 y;
+    q16 scale;              // pixels in its unit
+    q24 cosine;             // of its turn
+    q24 sine;
+    u32 ink;
+    f16 cover;              // as in Placed
+    f16 enter;              // how far the first letter has come, from 0 to 1, and how far it has gone
+    f16 leave;
+    f16 over;               // how far they go beyond their place and swing back
+    f16 from[4];            // where they come from: x, y, turn and size
+    f16 to[4];              // and where they go to
+    f16 wave;               // height, how many for a unit of x, and turns so far
+    f16 waves;
+    f16 rolled;
+    f16 path;               // STRAIGHT, or on a circle
+    f16 radius;
+    f16 around;             // turns for a unit of x
+    f16 spin;               // turns so far
+    f16 tilt;               // how far the front of an orbit is below its back
+};
+
+// A letter on the screen
+struct Placed {
+    u32 box;                // the cells that it can touch, see `box_of`. 0 if there are none
+    u32 first;              // of its parts
+    u32 count;
+    u32 ink;
+    f16 cover;              // from 0 to 1. A negative one swaps the two colors whose sum is `ink`
+    i16 top;                // its first and its last row of pixels
+    i16 bottom;
+};
+
+// Tests a box in one step. If `at_of` is added to it, bit 7 of all 4 bytes is 1 if the box and the place have a cell in
+// common: in byte 0, 128 - left + right end of the place, in byte 1, right + 128 - left end of it, and the same for y.
+const COMMON = 0x80808080_u32;
+u32 box_of(ivec2 low, ivec2 high) {
+    return u32(128 - low.x) | u32(high.x) << 8 | u32(128 - low.y) << 16 | u32(high.y) << 24;
+}
+u32 at_of(ivec2 low, i32 more) {
+    return u32(low.x + more) | u32(128 - low.x) << 8 | u32(low.y + more) << 16 | u32(128 - low.y) << 24;
+}
+
+// A part of a curve on the screen, in pixels. It never turns around. `bend` is twice the way of its middle point from
+// the first end to the last: 1 for a line, and 0 or 2 if the part is flat at one end.
+struct Part {
+    q16 x1;
+    q16 y1;
+    q16 x3;
+    q16 y3;
+    f16 bend_x;
+    f16 bend_y;
+    u32 long;               // Bit 0: it is LONG, bit 1: and at least a pixel wide, bit 2: and at least a pixel high.
+};
+
+f16 saturate(f16 a) { return clamp(a, 0.0, 1.0); }
+
+// The way that is left, from 1 to 0: fast at first, and then a little too far and back
+f16 swing(f16 left, f16 over) { return left * left * (left * (over + 1.0) - over); }
+
+// Where a curve turns around, from 0 to 1, or 0 if it does not. `a` and `b` are its two steps.
+q24 turning(q16 a, q16 b) {
+    f16 all = f16(a - b);
+    bool turns = (a < 0.0 && b > 0.0 || a > 0.0 && b < 0.0) && all != 0.0;
+    return if (turns) q24(saturate(f16(a) * rcp(all))) else 0.0;
+}
+
+// A curve along one axis: its start, its first step, and how much the second step differs from it
+struct Axis { q16 start; q16 step; q16 more; };
+
+// The middle point of the part from s to t, or the point at t if they are equal
+q16 point_of(Axis a, q24 s, q24 t) {
+    return a.start + q16.mul.rnd(a.step, s + t) + q16.mul.rnd(a.more, q24.mul.rnd(s, t));
+}
+
+f16 bend_of(q16 first, q16 middle, q16 last) {
+    f16 all = f16(last - first);
+    return if (all == 0.0) 1.0 else clamp(f16(middle - first) * rcp(all) * 2.0, 0.0, 2.0);
+}
+
+// Writes the part from s to t if it is there. For a mirrored letter, it goes from t to s, so the ink stays on its left.
+void write_part(global Part parts[], u32 first, shared u32 number[], Axis x, Axis y, q24 s, q24 t, bool there,
+                bool mirrored) {
+    q24 begin = if (mirrored) t else s;
+    q24 end = if (mirrored) s else t;
+    q16 x1 = point_of(x, begin, begin);
+    q16 y1 = point_of(y, begin, begin);
+    q16 x3 = point_of(x, end, end);
+    q16 y3 = point_of(y, end, end);
+    if (there && (x1 != x3 || y1 != y3)) {
+        i32 to = i32(first + atomic_add(number[0], 1));
+        parts[to].x1 = x1;
+        parts[to].y1 = y1;
+        parts[to].x3 = x3;
+        parts[to].y3 = y3;
+        parts[to].bend_x = bend_of(x1, point_of(x, s, t), x3);
+        parts[to].bend_y = bend_of(y1, point_of(y, s, t), y3);
+        q16 wide = abs(x3 - x1);
+        q16 high = abs(y3 - y1);
+        u32 kind = 0;
+        if (max(wide, high) >= LONG) kind = 1 + (if (wide >= 1.0) 2_u32 else 0) + (if (high >= 1.0) 4_u32 else 0);
+        parts[to].long = kind;
+    }
+}
+
+// Each workgroup places a letter.
+kernel(8, 1) void place(global Letter letters[], global Group groups[], global Shape shapes[], global Curve curves[],
+                        global Placed placed[], global Part parts[]) {
+    shared u32 number[1];
+    i32 n = workgroup_x;
+    i32 g = i32(letters[n].group);
+    i32 shape = i32(letters[n].shape);
+    if (thread == 0) {
+        placed[n].box = 0;
+        number[0] = 0;
+    }
+    barrier();
+
+    f16 come = saturate(groups[g].enter - letters[n].delay);
+    f16 gone = saturate(groups[g].leave - letters[n].delay);
+    if (come <= 0.0 || gone >= 1.0) return;
+    f16 a = swing(1.0 - come, groups[g].over);
+    f16 b = swing(gone, groups[g].over);
+    q16 x = letters[n].x;
+    q16 y = letters[n].y;
+    f16 turn = groups[g].from[2] * a + groups[g].to[2] * b;
+    f16 size = letters[n].size * (1.0 + (groups[g].from[3] - 1.0) * a) * (1.0 + (groups[g].to[3] - 1.0) * b);
+    f16 squeeze = 1.0;
+    i32 path = i32(groups[g].path);
+    if (path != STRAIGHT) {
+        f16 angle = f16(fract(x * q16(groups[g].around) + q16(groups[g].spin)));
+        f16 out = sin(angle);
+        f16 front = cos(angle);
+        f16 radius = groups[g].radius;
+        x = q16(radius * out);
+        if (path == RING) {
+            turn -= angle;
+            x += q16(f16(y) * out);
+            y = q16((radius + f16(y)) * front);
+        } else {
+            squeeze = front;
+            y -= q16(groups[g].tilt * front);
+            if ((path == BEFORE) != (front > 0.0) || abs(front) < 0.08) return;
+        }
+    }
+    y += q16(groups[g].wave * sin(f16(fract(x * q16(groups[g].waves) + q16(groups[g].rolled)))));
+    x += q16(groups[g].from[0] * a + groups[g].to[0] * b);
+    y += q16(groups[g].from[1] * a + groups[g].to[1] * b);
+
+    // On the screen, y goes down.
+    q24 c = groups[g].cosine;
+    q24 s = groups[g].sine;
+    q16 scale = groups[g].scale;
+    q16 to_x = groups[g].x + q16.mul(scale, q16.mul(x, c) - q16.mul(y, s));
+    q16 to_y = groups[g].y - q16.mul(scale, q16.mul(x, s) + q16.mul(y, c));
+    q16 pixels = q16.mul(scale, q16(size));
+    if (pixels < SMALLEST) return;
+
+    q24 unit = q24.bits(i32.bits(pixels) >> 5);  // in pixels: a unit of the outline is 1 / 8192 of the size
+    f16 c1 = cos(turn);
+    f16 s1 = sin(turn);
+    f16 cosine = f16(c) * c1 - f16(s) * s1;
+    f16 sine = f16(s) * c1 + f16(c) * s1;
+    // How far a unit along x and y of the letter goes on the screen
+    q24 xx = q24.mul.rnd(unit, q24(cosine * squeeze));
+    q24 xy = q24.mul.rnd(unit, q24(-sine * squeeze));
+    q24 yx = q24.mul.rnd(unit, q24(-sine));
+    q24 yy = q24.mul.rnd(unit, q24(-cosine));
+
+    // The box around the letter
+    i32 middle_x = i32(shapes[shape].left) + i32(shapes[shape].right);
+    i32 middle_y = i32(shapes[shape].bottom) + i32(shapes[shape].top);
+    i32 wide = i32(shapes[shape].right) - i32(shapes[shape].left);
+    i32 high = i32(shapes[shape].top) - i32(shapes[shape].bottom);
+    q16 center_x = to_x + (q16.mul(q16(middle_x), xx) + q16.mul(q16(middle_y), yx)) * 0.5;
+    q16 center_y = to_y + (q16.mul(q16(middle_x), xy) + q16.mul(q16(middle_y), yy)) * 0.5;
+    q16 room_x = (q16.mul(q16(wide), abs(xx)) + q16.mul(q16(high), abs(yx))) * 0.5 + 0.6;
+    q16 room_y = (q16.mul(q16(wide), abs(xy)) + q16.mul(q16(high), abs(yy))) * 0.5 + 0.6;
+    i32 left = i32(center_x - room_x);
+    i32 right = i32(center_x + room_x);
+    i32 top = i32(center_y - room_y);
+    i32 bottom = i32(center_y + room_y);
+    if (left >= WIDTH || right < 0 || top >= HEIGHT || bottom < 0) return;
+
+    i32 first = i32(shapes[shape].first);
+    i32 all = i32(shapes[shape].count);
+    u32 to = letters[n].room;
+    for (i in 0..<all + 7 >> 3) {
+        i32 k = i * 8 + thread;
+        if (k < all) {
+            k += first;
+            q16 ux1 = q16(i32(curves[k].x1));
+            q16 uy1 = q16(i32(curves[k].y1));
+            q16 ux2 = q16(i32(curves[k].x2));
+            q16 uy2 = q16(i32(curves[k].y2));
+            q16 ux3 = q16(i32(curves[k].x3));
+            q16 uy3 = q16(i32(curves[k].y3));
+            q16 x1 = to_x + q16.mul(ux1, xx) + q16.mul(uy1, yx);
+            q16 y1 = to_y + q16.mul(ux1, xy) + q16.mul(uy1, yy);
+            q16 x2 = to_x + q16.mul(ux2, xx) + q16.mul(uy2, yx);
+            q16 y2 = to_y + q16.mul(ux2, xy) + q16.mul(uy2, yy);
+            q16 x3 = to_x + q16.mul(ux3, xx) + q16.mul(uy3, yx);
+            q16 y3 = to_y + q16.mul(ux3, xy) + q16.mul(uy3, yy);
+            Axis along_x = { x1, x2 - x1, x3 - x2 - (x2 - x1) };
+            Axis along_y = { y1, y2 - y1, y3 - y2 - (y2 - y1) };
+            q24 turn_x = turning(x2 - x1, x3 - x2);
+            q24 turn_y = turning(y2 - y1, y3 - y2);
+            q24 s = min(turn_x, turn_y);
+            q24 t = max(turn_x, turn_y);
+            write_part(parts, to, number, along_x, along_y, 0.0, s, s > 0.0, squeeze < 0.0);
+            write_part(parts, to, number, along_x, along_y, s, t, t > s, squeeze < 0.0);
+            write_part(parts, to, number, along_x, along_y, t, 1.0, true, squeeze < 0.0);
+        }
+        barrier();
+    }
+    if (thread == 0) {
+        ivec2 low = ivec2(max(left, 0), max(top, 0));
+        ivec2 high = ivec2(min(right, WIDTH - 1), min(bottom, HEIGHT - 1));
+        placed[n].box = box_of(low >> 3, high >> 3);
+        placed[n].top = low.y;
+        placed[n].bottom = high.y;
+        placed[n].first = to;
+        placed[n].count = number[0];
+        placed[n].ink = groups[g].ink;
+        placed[n].cover = groups[g].cover;
+    }
+}
+
+// A part of a curve, for rays that cross it at some place `from` to `to`. `start` and `end` are along the ray. It starts
+// at the flatter end, so `bend` is at most 1.
+struct Way { q16 from; q16 across; q16 start; q16 length; f16 bend; f16 side; };
+
+Way way_of(q16 from, q16 to, q16 start, q16 end, f16 bend, f16 side) {
+    bool turned = bend > 1.0;
+    q16 across = to - from;
+    q16 length = end - start;
+    return { if (turned) to else from, if (turned) -across else across, if (turned) end else start,
+             if (turned) -length else length, if (turned) 2.0 - bend else bend, if (turned) 2.0 - side else side };
+}
+
+// Where the curve is along the ray that is at `at`.
+//
+// At t from 0 to 1, the curve is at (1 - bend) * t^2 + bend * t of its way across. For a point v of this way, the root
+// is t = 2v / (bend + sqrt(bend^2 + 4v * (1 - bend))). Nothing in it is below 0, so it is as exact as f16 can be.
+q16 crossing(Way w, q16 at) {
+    q16 past = at - w.from;
+    f16 v = f16(past) * rcp(f16(w.across));
+    f16 square = max(fma(v, 4.0 - w.bend * 4.0, w.bend * w.bend), 0.0002);
+    f16 t = min(v * 2.0 * rcp(fma(square, rsq(square), w.bend)), 1.0);
+    return w.start + q16(f16(w.length) * (t * fma(t, 1.0 - w.side, w.side)));
+}
+
+// The same for a long curve, with a step of Newton's method. Its slope at the root is `square * inverse`.
+q16 long_crossing(Way w, q16 at) {
+    q24 inverse_across = rcp_q24(abs(w.across) * (1.0 / LONG));
+    q24 way = q24.bits(i32.bits(q24.mul.rnd(abs(at - w.from), inverse_across)) >> 5);
+    f16 v = f16(way);
+    f16 square = max(fma(v, 4.0 - w.bend * 4.0, w.bend * w.bend), 0.0002);
+    f16 inverse = rsq(square);
+    q24 t = q24(v * 2.0 * rcp(fma(square, inverse, w.bend)));
+    q24 wrong = q24.mul.rnd(q24(1.0 - w.bend) * t + q24(w.bend), t) - way;
+    t = clamp(t - q24(f16(wrong) * inverse), 0.0, 1.0);
+    return w.start + q16.mul.rnd(w.length, q24.mul.rnd(q24(1.0 - w.side) * t + q24(w.side), t));
+}
+
+// The number of the lowest of 16 bits that is 1. It is the exponent of its value.
+i32 lowest_bit(u32 bits) { return i32(pack_f16(f16(bits & (0 - bits)), 0.0) >> 10) - 15; }
+
+// 1 for each of 8 rows of 4 bits from a row on, which may be 8: then none is left
+u32 from_row(i32 row) { return 0x11111111_u32 << row * 2 << row * 2; }
+
+// How many of the middles of 8 pixels from `corner` on are below a place. `corner` is a little less than half a pixel
+// lower than it really is.
+i32 pixels_below(q16 place, q16 corner) { return clamp(i32(place - corner), 0, CELL); }
+
+u32 mixed(u32 below, u32 above, f16 cover) {
+    u32 part = u32(i32.rnd(cover * 256.0));
+    u32 odd = ((below & 0xFF00FF) * (256 - part) + (above & 0xFF00FF) * part + 0x800080) >> 8 & 0xFF00FF;
+    u32 even = ((below & 0xFF00) * (256 - part) + (above & 0xFF00) * part + 0x8000) >> 8 & 0xFF00;
+    return odd | even;
+}
+
+// Each ray counts as much as its crossing is close to the pixel. `place` has made all outlines go around in the direction
+// that counts as positive.
+f16 covered(f16 right, f16 near_right, f16 up, f16 near_up) {
+    f16 both = (right * near_right + up * near_up) * rcp(max(near_right + near_up, 0.0001));
+    return min(max(both, min(right, up)), 1.0);
+}
+
+void paint(shared u32 colors[], f16 found, u32 ink, f16 cover) {
+    if (found > 0.0) {
+        u32 below = colors[thread];
+        if (cover < 0.0) colors[thread] = mixed(below, ink - below, found * -cover);
+        else colors[thread] = mixed(below, ink, found * cover);
+    }
+}
+
+kernel(8, 1) void draw(global Part parts[], global Placed letters[], global u32 image[],
+                       i32 count, u32 back) {
+    shared u32 hits[LETTERS / 16];  // a bit for each letter that touches the tile
+    shared u32 colors[CELL, 8];
+    shared u8 list[LISTED];         // the parts that go through the cell
+    shared u32 number[1];
+    // How often the parts to the right of the cell go around each row, and those above it around each column. A row has 4
+    // bits, which hold -8 to 7.
+    shared u32 around[2];
+    // What the rays of a cell have met. A crossing changes the cover of the pixels on one side of it by 1, and that of
+    // the pixel where it is by a part. So it is noted where the cover changes, and the sum along the ray gives it.
+    // `near` is how close a crossing comes to the pixel, from 0 to 1. The first index is the thread: its row or column.
+    shared f16 right[8, CELL + 2];
+    shared f16 near_right[8, CELL + 2];
+    shared f16 up[8, CELL + 2];
+    shared f16 near_up[8, CELL + 2];
+    ivec2 tile = ivec2(workgroup_x, workgroup_y) * TILE;
+
+    for (n in share(0..<LETTERS / 16)) hits[n] = 0;
+    barrier();
+    u32 at = at_of(tile >> 3, 1);
+    for (n in share(0..<count)) {
+        if ((letters[n].box + at & COMMON) == COMMON) atomic_add(hits[n >> 4], 1_u32 << (n & 15));
+    }
+    barrier();
+
+    u32 groups = 0;  // a bit for each word of `hits` that is not 0
+    for (group in 0..<count + 15 >> 4) if (hits[group] != 0) groups |= 1_u32 << group;
+
+    for (cell in 0..<4) {
+        ivec2 corner = tile + ivec2(cell & 1, cell >> 1) * CELL;
+        u32 here = at_of(corner >> 3, 0);
+        q16 x0 = q16(corner.x);
+        q16 y0 = q16(corner.y);
+        q16 middle_x = x0 - (0.5 - 1.0 / 65536.0);
+        q16 middle_y = y0 - (0.5 - 1.0 / 65536.0);
+        q16 my_x = x0 + q16(thread) + 0.5;
+        q16 my_y = y0 + q16(thread) + 0.5;
+        for (row in EACH) colors[row, thread] = back;
+        u32 others = groups;
+        while (others != 0) {
+            i32 group = lowest_bit(others);
+            others &= others - 1;
+            u32 left = hits[group];
+            while (left != 0) {
+                i32 n = group * 16 + lowest_bit(left);
+                left &= left - 1;
+                if ((letters[n].box + here & COMMON) != COMMON) continue;
+                i32 first = i32(letters[n].first);
+                i32 all = i32(letters[n].count);
+
+                // 1. Which parts go through the cell? The others only count.
+                number[0] = 0;
+                around[0] = 0;
+                around[1] = 0;
+                barrier();
+                for (i in 0..<all + 7 >> 3) {
+                    i32 k = i * 8 + thread;
+                    if (k < all) {
+                        q16 x1 = parts[first + k].x1;
+                        q16 y1 = parts[first + k].y1;
+                        q16 x3 = parts[first + k].x3;
+                        q16 y3 = parts[first + k].y3;
+                        q16 low_x = min(x1, x3);
+                        q16 high_x = max(x1, x3);
+                        q16 low_y = min(y1, y3);
+                        q16 high_y = max(y1, y3);
+                        bool is_right = low_x >= x0 + CELL;
+                        bool is_left = high_x <= x0;
+                        bool is_below = low_y >= y0 + CELL;
+                        bool is_above = high_y <= y0;
+                        bool through = !(is_right || is_left || is_below || is_above);
+                        if (through && (parts[first + k].long & 4) != 0) {
+                            // The box around it touches the cell, but maybe the part passes by. Where is it in the first
+                            // and in the last row? It never turns around, so it is in between in the others.
+                            Way w = way_of(y1, y3, x1, x3, parts[first + k].bend_y, parts[first + k].bend_x);
+                            q16 p = crossing(w, clamp(y0, low_y, high_y));
+                            q16 q = crossing(w, clamp(y0 + CELL, low_y, high_y));
+                            q16 room = q16.bits(i32.bits(high_x - low_x) >> 7) + 0.1;  // more than the error of f16
+                            is_right = min(p, q) - room >= x0 + CELL;
+                            is_left = max(p, q) + room <= x0;
+                            through = !(is_right || is_left);
+                            is_above = if ((y3 > y1) == (x3 > x1)) is_right else is_left;
+                        }
+                        if (through) {
+                            list[atomic_add(number[0], 1)] = u32(k);
+                        } else {
+                            if (is_right) {
+                                u32 rows = from_row(pixels_below(low_y, middle_y)) - from_row(pixels_below(high_y, middle_y));
+                                atomic_add(around[0], if (y1 > y3) rows else 0 - rows);
+                            }
+                            if (is_above) {
+                                u32 rows = from_row(pixels_below(low_x, middle_x)) - from_row(pixels_below(high_x, middle_x));
+                                atomic_add(around[1], if (x1 > x3) rows else 0 - rows);
+                            }
+                        }
+                    }
+                    barrier();
+                }
+                i32 inside = i32(number[0]);
+                u32 ink = letters[n].ink;
+                f16 cover = letters[n].cover;
+                if (inside == 0) {
+                    // The cell is all outside or all inside, as most of a large letter is.
+                    if (around[0] != 0) for (row in 0..<CELL) paint(colors[row], 1.0, ink, cover);
+                    continue;
+                }
+
+                // 2. Each thread finds where its row and its column cross these parts. First what is next to the cell
+                i32 beside = i32(around[0] + 0x88888888 >> thread * 4 & 15) - 8;
+                i32 above = i32(around[1] + 0x88888888 >> thread * 4 & 15) - 8;
+                for (i in EACH) {
+                    right[thread, i] = 0.0;
+                    near_right[thread, i] = 0.0;
+                    up[thread, i] = 0.0;
+                    near_up[thread, i] = 0.0;
+                }
+                right[thread, CELL] = 0.0;
+                near_right[thread, CELL] = 0.0;
+                up[thread, CELL] = 0.0;
+                near_up[thread, CELL] = 0.0;
+                right[thread, CELL + 1] = 0.0;
+                up[thread, CELL + 1] = 0.0;
+                for (i in 0..<inside) {
+                    i32 k = first + i32(list[i]);
+                    q16 x1 = parts[k].x1;
+                    q16 y1 = parts[k].y1;
+                    q16 x3 = parts[k].x3;
+                    q16 y3 = parts[k].y3;
+                    f16 bend_x = parts[k].bend_x;
+                    f16 bend_y = parts[k].bend_y;
+                    u32 long = parts[k].long;
+                    if ((y1 <= my_y) != (y3 <= my_y)) {
+                        Way w = way_of(y1, y3, x1, x3, bend_y, bend_x);
+                        q16 place;
+                        if ((long & 4) != 0) place = long_crossing(w, my_y);
+                        else place = crossing(w, my_y);
+                        f16 at = f16(clamp(place - x0, 0.0, 8.0));
+                        i32 pixel_at = i32(at);
+                        f16 part = at - f16(pixel_at);
+                        f16 turn = if (y1 > y3) 1.0 else -1.0;
+                        right[thread, pixel_at + 1] += turn * part;
+                        right[thread, pixel_at] += turn - turn * part;
+                        near_right[thread, pixel_at] = max(near_right[thread, pixel_at], 1.0 - abs(part * 2.0 - 1.0));
+                    }
+                    if ((x1 <= my_x) != (x3 <= my_x)) {
+                        Way w = way_of(x1, x3, y1, y3, bend_x, bend_y);
+                        q16 place;
+                        if ((long & 2) != 0) place = long_crossing(w, my_x);
+                        else place = crossing(w, my_x);
+                        f16 at = f16(clamp(place - y0, 0.0, 8.0));
+                        i32 pixel_at = i32(at);
+                        f16 part = at - f16(pixel_at);
+                        f16 turn = if (x1 > x3) 1.0 else -1.0;
+                        up[thread, pixel_at + 1] += turn * part;
+                        up[thread, pixel_at] += turn - turn * part;
+                        near_up[thread, pixel_at] = max(near_up[thread, pixel_at], 1.0 - abs(part * 2.0 - 1.0));
+                    }
+                }
+
+                // 3. The sums, from the far end of the rays on: along the rows here, and down the columns while painting
+                f16 sum = f16(beside);
+                for (i in EACH) {
+                    sum += right[thread, CELL - i];
+                    right[thread, CELL - i] = sum;
+                }
+                barrier();
+                sum = f16(above);
+                i32 top = max(i32(letters[n].top) - corner.y, 0);
+                i32 bottom = min(i32(letters[n].bottom) - corner.y, CELL - 1);
+                for (row in top..=bottom) {
+                    sum += up[thread, row];
+                    f16 found = covered(right[row, thread + 1], near_right[row, thread], sum, near_up[thread, row]);
+                    paint(colors[row], found, ink, cover);
+                }
+                barrier();
+            }
+        }
+        i32 to = corner.y * WIDTH + corner.x + thread;
+        for (row in EACH) image[to + row * WIDTH] = colors[row, thread] | 0xFF000000;
+    }
+}

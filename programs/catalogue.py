@@ -11,20 +11,21 @@ from types import ModuleType
 
 from lang.shader import CompiledShader
 from programs import kernels
+from programs.motion import MOTION
 from programs.shaders.gallery import SHADERS
 from shader.scene import Scene, is_scene
 from shader.toy import Shader
 
 ROOT = Path(__file__).resolve().parent.parent
 FOLDER = ROOT / "programs"
-GROUPS = ("stress", "study", "examples", "shaders", "scenes")
+GROUPS = ("stress", "study", "examples", "shaders", "scenes", "motion")
 HAND = ".hand"  # ends the name of a version by hand, if there is another
 
 
 @dataclass(frozen=True)
 class Entry:
     name: str
-    kind: str  # kernel, image, shader or scene: how it is launched
+    kind: str  # kernel, image, shader, scene or motion: how it is launched
     group: str  # one of GROUPS: what it is for
     by_hand: bool
     file: Path | None = None  # in the kernel language
@@ -64,6 +65,10 @@ def _entries() -> list[Entry]:
         found.append(Entry(name, "shader", "shaders", name in SHADERS, file("shaders", name)))
     found += [
         Entry(name, "scene", "scenes", False, file("scenes", name)) for name in files("scenes")
+    ]
+    found += [
+        Entry(name, "motion", "motion", False, file("motion", name), module)
+        for name, module in MOTION.items()
     ]
     return found
 

@@ -123,7 +123,7 @@ def test_the_list(capsys):
     assert main([]) == main(["--list"]) == 0
     lines = capsys.readouterr().out.splitlines()
     listed = [line.split()[0].rstrip("*") for line in lines if line.startswith("  ")]
-    groups = ("stress", "study", "examples", "shaders", "scenes")
+    groups = ("stress", "study", "examples", "shaders", "scenes", "motion")
     assert listed == [name for group in groups for name in names_of(group)] * 2
     assert sorted(listed[: len(PROGRAMS)]) == sorted(PROGRAMS)
 

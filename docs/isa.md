@@ -1,6 +1,6 @@
 # 64-Bit SIMT ISA Specification
 
-Rev: 2.4
+Rev: 2.5
 Last changed: 2026.12.27
 
 IDs follow `docs/conventions.md`. Tables between `gen` markers come from `spec/isa.yaml`: edit that file and run `just docs`.
@@ -341,7 +341,6 @@ ADD.i32 v0, v0, v1
 - The sum `rs1 + rs2 + sext(imm16)`, which wraps at 32 bits, says what to launch: bits 7-0 are the number of the kernel in the table, bits 19-8 are `grid_dim.x`, and bits 31-20 are `grid_dim.y`.
 - `rs3` is the `const_base` of the new launch. A value that is not a multiple of 4 faults (ARCH-042).
 - It launches once per warp, whatever `EXEC` is. A kernel that wants one launch branches around it in all warps but one.
-- The RTL does not have it yet, and reports it as an illegal instruction (ISS-073).
 
 ---
 
@@ -398,6 +397,7 @@ The assembler tracks the type of every register value. Types are not encoded, so
 ---
 
 ## Changelog
+- **2.5** (2026.12.27): Applied DEC-138: the RTL has `LAUNCH`, so ISA-077 no longer says that it is missing. No encoding changed.
 - **2.4** (2026.12.27): Applied DEC-135: added `LAUNCH` and ISA-077, and named it in ISA-043. Every program of 2.3 keeps its words and their meaning.
 - **2.3** (2026.12.25): Applied DEC-119 and DEC-120: a number in the place of `rs2`, and how its text looks for `f16`. Added ISA-090, and changed ISA-010 and ISA-080. Every program of 2.1 keeps its words and their meaning.
 - **2.2** (2026.12.25): Applied DEC-118: `MOVI` takes a decimal number with the suffix `_f16`, in ISA-080 and ISA-083. No encoding changed.

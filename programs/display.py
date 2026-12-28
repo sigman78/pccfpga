@@ -1,9 +1,10 @@
-"""Show `mesh`, `particles` and `spectral` on the display of the board, in motion and at full size.
+"""Show `mesh`, `particles`, `spectral` and `slug` on the display of the board, in motion.
 
-`just run NAME` starts it. The kernels are those of programs/kernels/. Without a board, the
-simulator draws some images. All kernels of a program are loaded at once. The host hands over all
-launches of an image together, and then its address for the display (ARCH-053). Meanwhile, it
-prepares the next one. There are three framebuffers in turn, so nothing is shown half done.
+`just run NAME` starts it, at full size. The kernels are those of programs/kernels/ and
+programs/motion/. Without a board, the simulator draws some images. All kernels of a program are
+loaded at once. The host hands over all launches of an image together, and then its address for the
+display (ARCH-053). Meanwhile, it prepares the next one. There are three framebuffers in turn, so
+nothing is shown half done.
 """
 
 import struct
@@ -21,6 +22,8 @@ from lang.kernel import CompiledKernel
 from lang.source import Source
 from programs.kernels import mesh, particles, spectral
 from programs.kernels.spectral import Scene
+from programs.motion import show as slug_show
+from programs.motion import slug
 from shader.unit import TARGET, Layout, Register, Status, Writes
 from sim.command import CommandProcessor, Entry, ShowEntry
 from sim.core import KernelDescriptor, LaunchEntry
@@ -47,6 +50,7 @@ class Machine(Protocol):
     def submit(self, *entries: Entry, data: Writes = ()) -> int: ...
     def wait(self, number: int) -> None: ...
     def read(self, address: int, count: int) -> Sequence[int]: ...
+    def seconds(self, image: int) -> float: ...  # when the image with this number is seen
 
 
 class Program:
@@ -275,11 +279,38 @@ def draw_spectral(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[in
         image += 1
 
 
-PROGRAMS = {"mesh": draw_mesh, "particles": draw_particles, "spectral": draw_spectral}
+def draw_slug(machine: Machine, buffers: Sequence[int]) -> Iterator[tuple[int, int]]:
+    """The same for letters that move. The host only says where each line of text is."""
+    p, show = Program(machine, slug.kernels()), slug_show.show()
+    letters, shapes, curves = (p.upload(a) for a in (show.letters, show.shapes, show.curves))
+    placed = p.alloc(slug_show.MOST_LETTERS * slug.PLACED.itemsize // 4)
+    parts = p.alloc(show.parts * slug.PART.itemsize // 4)
+    words = slug_show.MOST_GROUPS * slug.GROUP.itemsize // 4
+    copies = [(p.alloc(words), p.alloc(6), p.alloc(5)) for _ in range(COPIES)]
+    tiles = WIDTH // slug.TILE, HEIGHT // slug.TILE
+    image = 0
+    while True:
+        buffer, now = buffers[image % 3], show.at(machine.seconds(image))
+        groups, place_args, draw_args = copies[p.begin()]
+        p.write(groups, now.groups)
+        first = letters + now.first * slug.LETTER.itemsize
+        args = [first, groups, shapes, curves, placed, parts]
+        p.launch("place", args, (now.count, 1), place_args)
+        p.launch("draw", [parts, placed, buffer, now.count, now.back], tiles, draw_args)
+        yield buffer, p.show(buffer)
+        image += 1
+
+
+PROGRAMS = {
+    "mesh": draw_mesh,
+    "particles": draw_particles,
+    "spectral": draw_spectral,
+    "slug": draw_slug,
+}
 
 
 class Simulated:
-    worked = 0
+    worked, rate = 0, 2.0  # few images for each second, because it is slow
 
     def __init__(self) -> None:
         self.memory = Memory(size=FIRST + BYTES)
@@ -299,6 +330,9 @@ class Simulated:
     def wait(self, number: int) -> None:
         """All is done at once."""
 
+    def seconds(self, image: int) -> float:
+        return image / self.rate
+
     def read(self, address: int, count: int) -> Sequence[int]:
         return struct.unpack(f"<{count}I", self.memory.read(address, 4 * count))
 
@@ -316,6 +350,12 @@ class OnBoard:
         self.board.port.set_low_latency_mode(True)
         self.load, self.submit = self.board.load_kernels, self.board.submit
         self.wait, self.read = self.board.wait, self.board.read
+        self.start: float | None = (
+            None  # while a program plays, the clock counts and not the images
+        )
+
+    def seconds(self, image: int) -> float:
+        return image / Simulated.rate if self.start is None else time.monotonic() - self.start
 
     @property
     def worked(self) -> int:
@@ -340,6 +380,7 @@ def check(name: str, machine: OnBoard, buffers: Sequence[int], images: int) -> b
 
 
 def play(name: str, machine: OnBoard, buffers: Sequence[int], seconds: float) -> None:
+    machine.start = time.monotonic()
     drawing, images = PROGRAMS[name](machine, buffers), 0
     machine.wait(next(drawing)[1])
     start, before = time.monotonic(), machine.worked
