@@ -12,6 +12,7 @@ It works in three parts, for a picture that starts from nothing:
 import argparse
 import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -192,6 +193,10 @@ class Bench:
             found.setdefault(name, []).append(board.counts())
 
         tiles = self.pixels // 64
+        constant = re.search(r"(?m)^const POOL = (\d+);", SOURCE.read_text("utf-8"))
+        if constant is None:
+            raise ValueError("path.pcc needs the constant POOL")
+        pool = int(constant[1])
         for number in range(frame, frame + images):
             _, total, _ = board.read(self.at("noise"), 3)
             board.write(self.at("noise"), [0, 0, total // tiles])
@@ -208,7 +213,7 @@ class Bench:
             board.write(self.at("trace") + 16, [count])
             for _ in range(3):
                 launch("shade", (count, 1), self.at("shade"))
-                launch("trace", ((count + 3) // 4, 1), self.at("trace"))
+                launch("trace", (-(-count // pool), 1), self.at("trace"))
         return found
 
 
