@@ -138,6 +138,7 @@ just sim kernel.hex --target reference --block 8 1 --lds 256 --buffer in.bin --d
 | `just toolchain` | Install the hardware tools into `.tools/`, or show their versions |
 | `just synth` | Place and route the core for the ULX3S. Writes `report.md` and `report.json` to `build/synth/`. Not part of `just check` |
 | `just bitstream --load` | Build the shader unit and load it into the board. Writes `report.md` and `report.json` to `build/shader/<name>/` |
+| `gh release download -p '*.bit'`, `openFPGALoader -b ulx3s FILE.bit` | Load a finished bitstream from the releases on GitHub, without the build. Its release names the commit it was built from. The tools must fit to it, so after a later change to the RTL, build a new one |
 | `just bitstream --mhz 75 --cores 1 --seeds 24 --need 1`, `just measure --cores 1` | With one core and not two. Few of its placements reach 75 MHz. The studies of single instructions, memory, limits and bottlenecks always use one |
 | `just bitstream --check --seeds 8 --need 6` | After a change to the RTL: place and route it with 8 seeds, and fail if fewer than 6 reach every clock. These are the defaults. Takes about 15 minutes, and 30 if a placement does not end. `--no-counters` leaves out the performance counters, and `--refetched` adds that of refetched lines, for about 930 LUTs with two cores |
 | `just bitstream --name NAME --memory 125` | With the SDRAM at 125 MHz and not 100. `--cas 3` waits one clock longer for its data, and was not tried on the board. The phases for both clocks are measured, with a latency of 2 |
