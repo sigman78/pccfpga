@@ -19,6 +19,7 @@ import numpy as np
 from host import fixed
 from host.fixed import Q16, Q24
 from host.png import write_png
+from host.sound import Sound
 from lang.kernel import CompiledKernel
 from lang.source import Source
 from programs.kernels import mesh, particles, spectral
@@ -313,6 +314,7 @@ def draw_film(
     p, played = Program(machine, film.kernels()), played or film.made_up()
     gray, jobs = p.alloc(film.GRAY), p.alloc(film.JOBS)
     book = p.upload(film.book_words(played.book))
+    p.finish()  # This takes 2 s on the board, and the clock starts when it is asked for the time.
     room, most = 1 << 16, 16  # words for each copy, and images that wait to be unpacked
     copies = [p.alloc(room) for _ in range(COPIES)]
     count, last, image = len(played.images), -1, 0
@@ -390,12 +392,18 @@ class OnBoard:
         self.board.port.set_low_latency_mode(True)
         self.load, self.submit = self.board.load_kernels, self.board.submit
         self.wait, self.read = self.board.wait, self.board.read
-        self.start: float | None = (
-            None  # while a program plays, the clock counts and not the images
-        )
+        # While a program plays, the clock counts and not the images. It starts with the first
+        # question for the time, when all is prepared, and the sound starts with it.
+        self.playing, self.start, self.sound = False, 0.0, None
 
     def seconds(self, image: int) -> float:
-        return image / Simulated.rate if self.start is None else time.monotonic() - self.start
+        if not self.playing:
+            return image / Simulated.rate
+        if not self.start:
+            if self.sound:
+                self.sound.start()
+            self.start = time.monotonic()
+        return time.monotonic() - self.start
 
     @property
     def worked(self) -> int:
@@ -422,7 +430,7 @@ def check(name: str, draw: Drawing, machine: OnBoard, buffers: Sequence[int], im
 def play(
     name: str, draw: Drawing, machine: OnBoard, buffers: Sequence[int], seconds: float
 ) -> None:
-    machine.start = time.monotonic()
+    machine.playing, machine.start = True, 0.0
     drawing, images = draw(machine, buffers), 0
     machine.wait(next(drawing)[1])
     start, before = time.monotonic(), machine.worked
@@ -449,19 +457,27 @@ def run(
     images: int,
     folder: Path,
     packed: Path | None = None,
+    sound: Path | None = None,
+    delay: float = 0.0,
 ) -> bool:
     """On the board for some seconds each, or else some images with the simulator. `packed` is the
-    film for `film`."""
+    film for `film`, and `sound` what is heard with it, some seconds later with `delay`."""
     programs = dict(PROGRAMS)
     if packed:
         programs["film"] = partial(draw_film, played=Film.load(packed))
     buffers, good = Layout(WIDTH, HEIGHT).buffers, True
+    heard = Sound(sound, delay) if sound else None
     machine = OnBoard(port) if port else None
     for name in names:
         if machine and compare:
             good &= check(name, programs[name], machine, buffers, images)
         elif machine:
-            play(name, programs[name], machine, buffers, seconds)
+            machine.sound = heard
+            try:
+                play(name, programs[name], machine, buffers, seconds)
+            finally:
+                if heard:
+                    heard.stop()
         else:
             simulated = Simulated()
             drawing = programs[name](simulated, buffers)

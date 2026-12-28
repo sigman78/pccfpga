@@ -130,7 +130,8 @@ each image when its time has come. So a film can be longer than the memory. With
 ```text
 python -m tools.pack_film VIDEO.mp4                              pack a video, as build/films/VIDEO.tiles
 python -m tools.play_film FILE.tiles --sound VIDEO.mp4           look at the result on the PC
-just run film --film FILE.tiles --board /dev/ttyUSB0             play it on the board
+just run film --film FILE.tiles --board /dev/ttyUSB0             play it on the board, for 20 s
+just run film --film FILE.tiles --board /dev/ttyUSB0 --sound VIDEO.mp4 --seconds 219     all of it, with sound from the PC
 just run film --film FILE.tiles --images 3                       with the simulator, one image for each half second
 ```
 
@@ -144,6 +145,8 @@ just run film --film FILE.tiles --images 3                       with the simula
 
 - **Only tiles that change are packed.** The gray image stays in memory, so all others cost nothing. Every second there is an image with
   all tiles, where a film can start.
+- **The sound starts with the film,** when the dictionary is on the board. If a display or a loudspeaker is slow, `--delay 80` lets the sound
+  come 80 ms later, and `--delay -80` earlier.
 - **No tile depends on another one of its image,** so there are no Huffman codes. Each kind has a list of places, and the tile number
   `n` is found with a few reads.
 - **Speed,** in simulation of the RTL with two cores at 80 MHz: 0.28 to 0.37 million cycles for five images of a real film, one of them the largest.

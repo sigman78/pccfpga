@@ -11,13 +11,13 @@ before.
 """
 
 import argparse
-import subprocess
 import time
 from pathlib import Path
 
 import numpy as np
 
 from host.png import write_png
+from host.sound import Sound
 from programs.motion import tiles
 
 WIDTH, HEIGHT = 320, 240
@@ -70,12 +70,12 @@ def sheet(film: Tiles, path: Path, marks: bool, count: int = 16) -> None:
 
 
 class Player:
-    def __init__(self, film: Tiles, scale: int, sound: Path | None):
+    def __init__(self, film: Tiles, scale: int, sound: Sound | None):
         import tkinter
 
         self.film, self.scale, self.sound = film, scale, sound
         self.marks, self.going, self.at, self.shown = False, True, 0.0, -1
-        self.drawn, self.since, self.noise = 0, time.monotonic(), None
+        self.drawn, self.since = 0, time.monotonic()
         self.window = tkinter.Tk()
         self.window.title("film")
         self.image = tkinter.PhotoImage(width=WIDTH * scale, height=HEIGHT * scale)
@@ -98,24 +98,23 @@ class Player:
     def mark(self) -> None:
         self.marks, self.shown = not self.marks, -1
 
-    def quiet(self) -> None:
-        if self.noise:
-            self.noise.terminate()
-            self.noise.wait()
-        self.noise = None
+    def hear(self) -> None:
+        """The sound goes on from here, or stops."""
+        if self.sound and self.going:
+            self.sound.start(self.at)
+        elif self.sound:
+            self.sound.stop()
 
     def go(self, to: float) -> None:
         length = self.film.count / self.film.rate
         self.at, self.shown = min(max(to, 0.0), length - 0.001), -1
+        self.hear()
         self.start = time.monotonic() - self.at
-        if self.sound:  # It can only start at the beginning.
-            self.quiet()
-            self.sound = None
 
     def stop(self) -> None:
         self.going = not self.going
+        self.hear()
         self.start = time.monotonic() - self.at
-        self.quiet()
 
     def step(self) -> None:
         now = time.monotonic()
@@ -135,16 +134,14 @@ class Player:
         self.window.after(2, self.step)
 
     def play(self) -> None:
-        if self.sound:
-            command = ["gst-launch-1.0", "-q", "filesrc", f"location={self.sound}", "!"]
-            command += ["decodebin", "!", "audioconvert", "!", "audioresample", "!"]
-            self.noise = subprocess.Popen([*command, "autoaudiosink"])
+        self.hear()
         self.start = time.monotonic()
         self.step()
         try:
             self.window.mainloop()
         finally:
-            self.quiet()
+            if self.sound:
+                self.sound.stop()
         print(f"{self.drawn / (time.monotonic() - self.since):.1f} images/s drawn")
 
 
@@ -155,7 +152,7 @@ def main() -> None:
     )
     parser.add_argument("film", type=Path)
     parser.add_argument("--scale", type=int, default=3, help="how much larger than 320 x 240")
-    parser.add_argument("--sound", type=Path, help="a video or a piece of music, from its start")
+    parser.add_argument("--sound", type=Path, help="its video, or a piece of music")
     parser.add_argument("--sheet", type=Path, help="save 16 images in place of a window")
     parser.add_argument(
         "--marks", action="store_true", help="show how the images are made, as c does"
@@ -165,7 +162,7 @@ def main() -> None:
     film = Tiles(args.film)
     if args.sheet:
         return sheet(film, args.sheet, args.marks)
-    player = Player(film, args.scale, args.sound)
+    player = Player(film, args.scale, Sound(args.sound) if args.sound else None)
     player.marks = args.marks
     if args.seconds:
         player.window.after(round(args.seconds * 1000), player.window.destroy)

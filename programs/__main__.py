@@ -37,7 +37,7 @@ OPTIONS = {
     "image on the board": set[str](),
     "shader on the board": {"check", "seconds", "png"},
     "scene on the board": {"check", "seconds", "png"},
-    "motion on the board": {"check", "seconds", "images", "film"},
+    "motion on the board": {"check", "seconds", "images", "film", "sound", "delay"},
 }
 
 
@@ -93,6 +93,8 @@ def parse(argv: list[str] | None) -> tuple[argparse.Namespace, dict[str, str]]:
     )
     group = parser.add_argument_group("on the board")
     group.add_argument("--check", action="store_true", help="compare with the simulator")
+    group.add_argument("--sound", type=Path, metavar="FILE", help="for film: its video, or music")
+    group.add_argument("--delay", type=float, metavar="MS", help="of the sound, or less than 0")
     group.add_argument("--seconds", type=float, help="for each (default 2, in motion 20)")
     run_kernels.add_options(parser.add_argument_group("examples, in the simulator"))
     args = parser.parse_args(argv)
@@ -113,6 +115,12 @@ def parse(argv: list[str] | None) -> tuple[argparse.Namespace, dict[str, str]]:
             parser.error(f"{options} does nothing for {name}, {way_text(way)}")
     if args.film and "film" not in ways:
         parser.error("--film needs the program film")
+    if args.sound and list(ways) != ["film"]:
+        parser.error("--sound needs the program film, and no other")
+    if args.sound and args.check:
+        parser.error("--check does not play, so --sound does nothing")
+    if args.delay is not None and not args.sound:
+        parser.error("--delay needs --sound")
     if args.png and len(ways) > 1:
         parser.error("--png needs a single program")
     if args.scale is not None and args.scale < 1:
@@ -147,7 +155,8 @@ def run(args: argparse.Namespace, ways: dict[str, str]) -> bool:
     if moving:
         seconds = 20 if args.seconds is None else args.seconds
         images = 2 if args.images is None else args.images
-        good &= display.run(moving, args.board, args.check, seconds, images, PICTURES, args.film)
+        extra = (args.film, args.sound, (args.delay or 0) / 1000)
+        good &= display.run(moving, args.board, args.check, seconds, images, PICTURES, *extra)
     return good
 
 

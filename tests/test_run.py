@@ -187,7 +187,7 @@ def test_who_runs_what(monkeypatch):
     assert calls == [(["matmul"], "X"), (["ball"], "X", False, 2)]
     calls.clear()
     assert main(["mesh", "--board", "X", "--check"]) == 0
-    assert calls == [(["mesh"], "X", True, 20, 2, run_kernels.PICTURES, None)]
+    assert calls == [(["mesh"], "X", True, 20, 2, run_kernels.PICTURES, None, None, 0)]
     calls.clear()
     assert stress(["study", "sobel", "--board", "X"]) == 1
     assert calls == [([*names_of("study"), "sobel"], "X")]
