@@ -8,7 +8,8 @@ Everything that runs on the core, sorted by how it is launched:
 | `shaders/` | Computes the color of one pixel. The shader unit calls it for all of them ([`shader/README.md`](../shader/README.md)) |
 | `scenes/` | One kernel that draws a whole image, in blocks of pixels |
 | `motion/` | Several kernels that draw image after image, while the host says what moves |
-| [`render/`](render/README.md) | A path tracer: one picture with real light, which gets cleaner for minutes or hours |
+
+The path tracer is not here, because it needs a scene and has a command of its own: [`pathtracer/`](../pathtracer/README.md).
 
 **To look at something, `just run`.** It draws shaders, scenes and examples:
 

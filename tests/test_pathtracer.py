@@ -5,8 +5,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from programs.render import coffee, compare, mitsuba, tree
-from programs.render.__main__ import SOURCE, sized
+from pathtracer import coffee, compare, mitsuba, tree
+from pathtracer.__main__ import SOURCE, sized
 from shader.scene import Scene
 from shader.unit import Layout
 from sim.core import read_hex

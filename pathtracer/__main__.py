@@ -1,4 +1,4 @@
-"""Render the coffee maker on the board: python -m programs.render PORT FOLDER
+"""Render the coffee maker on the board: python -m pathtracer PORT FOLDER
 
 FOLDER has the unpacked files of https://benedikt-bitterli.me/resources/mitsuba/coffee.zip (see
 coffee.py for the credit). The picture is as high as the image of the bitstream: 240 lines, or 480
@@ -14,13 +14,13 @@ from pathlib import Path
 import numpy as np
 
 from host.png import write_png
-from programs.render import coffee
+from pathtracer import coffee
 from shader.board import Board
 from shader.scene import Scene
 from shader.unit import Control, Register
 
 SOURCE = Path(__file__).with_name("path.pcc")
-BUILD = Path(__file__).parents[2] / "build" / "render"
+BUILD = Path(__file__).parents[1] / "build" / "pathtracer"
 
 
 def sized(source: str, width: int, height: int) -> str:

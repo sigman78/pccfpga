@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from programs.render import mitsuba, tree
+from pathtracer import mitsuba, tree
 
 # The numbers of path.pcc
 MATERIALS = ("Plastic_Orange", "Plastic_Black", "Glass", "Metal", "Floor", "")

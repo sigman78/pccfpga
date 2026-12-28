@@ -88,6 +88,7 @@ These hold everywhere. Changing one needs a decision in `docs/decisions.md`.
 | `programs/kernels/` | Stress kernels and examples with their references, and what they revealed about the ISA |
 | `programs/shaders/`, `programs/scenes/` | Pixel shaders in the kernel language (`*.pcc`) and by hand (`gallery.py`), and whole scenes |
 | `programs/__main__.py`, `programs/stress.py` | `just run` and `just stress`. `run_kernels.py`, `run_shaders.py` and `display.py` (kernels in motion on the display) do the work, and `launch.py` runs a kernel by its name for all tools |
+| `pathtracer/` | A path tracer with a scene and a command of its own, so it is not in the catalogue. `pathtracer/README.md` |
 | `tools/trace/` | Trace analysis: profile, costs, memory, warps, show, state, diff, HTML report |
 | `tools/usage.py` | What all kernels together use of the ISA |
 | `tools/bench.py`, `tools/bench.html` | One page about all kernels: time, occupancy, memory and ISA use |

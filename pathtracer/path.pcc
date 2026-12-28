@@ -38,7 +38,7 @@ const FAR = 32767;
 const FLATTEST = 0.001;        // a smaller slope is made this large, so 1 / slope is less than 1024
 const LIFT = 3.0;              // from the surface to the start of the next ray
 
-// Materials, by their numbers in scene.py
+// Materials, by their numbers in coffee.py
 const ORANGE = 0;
 const BLACK = 1;
 const GLASS = 2;
