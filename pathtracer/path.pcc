@@ -711,14 +711,32 @@ void trace(global u32 list[], global Node nodes[], global u16 corners[], global 
 
         bool ended = true;  // look at the stack for what comes next
         if (now < LEAF) {
-            u32 a = enter(nodes[now].x[0], nodes[now].y[0], nodes[now].z[0], nodes[now].child[0], inverse_x, inverse_y,
-                          inverse_z, start_x, start_y, start_z, near_x, near_y, near_z, limit);
-            u32 b = enter(nodes[now].x[1], nodes[now].y[1], nodes[now].z[1], nodes[now].child[1], inverse_x, inverse_y,
-                          inverse_z, start_x, start_y, start_z, near_x, near_y, near_z, limit);
-            u32 c = enter(nodes[now].x[2], nodes[now].y[2], nodes[now].z[2], nodes[now].child[2], inverse_x, inverse_y,
-                          inverse_z, start_x, start_y, start_z, near_x, near_y, near_z, limit);
-            u32 d = enter(nodes[now].x[3], nodes[now].y[3], nodes[now].z[3], nodes[now].child[3], inverse_x, inverse_y,
-                          inverse_z, start_x, start_y, start_z, near_x, near_y, near_z, limit);
+            // Load everything first, one line of the cache after the other. With other work in between, or in another
+            // order, the other warps throw a line out before all of it has been read, and it has to come again.
+            u32 x0 = nodes[now].x[0];
+            u32 x1 = nodes[now].x[1];
+            u32 x2 = nodes[now].x[2];
+            u32 x3 = nodes[now].x[3];
+            u32 y0 = nodes[now].y[0];
+            u32 y1 = nodes[now].y[1];
+            u32 y2 = nodes[now].y[2];
+            u32 y3 = nodes[now].y[3];
+            u32 z0 = nodes[now].z[0];
+            u32 z1 = nodes[now].z[1];
+            u32 z2 = nodes[now].z[2];
+            u32 z3 = nodes[now].z[3];
+            u32 child0 = nodes[now].child[0];
+            u32 child1 = nodes[now].child[1];
+            u32 child2 = nodes[now].child[2];
+            u32 child3 = nodes[now].child[3];
+            u32 a = enter(x0, y0, z0, child0, inverse_x, inverse_y, inverse_z, start_x, start_y, start_z, near_x,
+                          near_y, near_z, limit);
+            u32 b = enter(x1, y1, z1, child1, inverse_x, inverse_y, inverse_z, start_x, start_y, start_z, near_x,
+                          near_y, near_z, limit);
+            u32 c = enter(x2, y2, z2, child2, inverse_x, inverse_y, inverse_z, start_x, start_y, start_z, near_x,
+                          near_y, near_z, limit);
+            u32 d = enter(x3, y3, z3, child3, inverse_x, inverse_y, inverse_z, start_x, start_y, start_z, near_x,
+                          near_y, near_z, limit);
             // The closest one comes first
             u32 ab = min(a, b);
             u32 ba = max(a, b);
@@ -756,26 +774,36 @@ void trace(global u32 list[], global Node nodes[], global u16 corners[], global 
             i32 at_a = first + (if (axis == 2) 0 else axis + 1);
             i32 at_b = first + (if (axis == 0) 2 else axis - 1);
             i32 at_c = first + axis;
+            // Load first, as for a node
+            u32 corner_c0 = corners[at_c];
+            u32 corner_a0 = corners[at_a];
+            u32 corner_b0 = corners[at_b];
+            u32 corner_c1 = corners[at_c + 3];
+            u32 corner_a1 = corners[at_a + 3];
+            u32 corner_b1 = corners[at_b + 3];
+            u32 corner_c2 = corners[at_c + 6];
+            u32 corner_a2 = corners[at_a + 6];
+            u32 corner_b2 = corners[at_b + 6];
             q16 from_a = match (axis) { 0 => from_y, 1 => from_z, else => from_x };
             q16 from_b = match (axis) { 0 => from_z, 1 => from_x, else => from_y };
             q16 from_c = match (axis) { 0 => from_x, 1 => from_y, else => from_z };
             q24 slope_a = match (axis) { 0 => slope_y, 1 => slope_z, else => slope_x };
             q24 slope_b = match (axis) { 0 => slope_z, 1 => slope_x, else => slope_y };
             q24 slope_c = match (axis) { 0 => slope_x, 1 => slope_y, else => slope_z };
-            q16 along0 = q16.bits(corners[at_c] << 16) - from_c;
-            q16 along1 = q16.bits(corners[at_c + 3] << 16) - from_c;
-            q16 along2 = q16.bits(corners[at_c + 6] << 16) - from_c;
+            q16 along0 = q16.bits(corner_c0 << 16) - from_c;
+            q16 along1 = q16.bits(corner_c1 << 16) - from_c;
+            q16 along2 = q16.bits(corner_c2 << 16) - from_c;
             if (slope_c < 0.0) {
                 along0 = -along0;
                 along1 = -along1;
                 along2 = -along2;
             }
-            i32 a0 = i32.bits(q16.bits(corners[at_a] << 16) - from_a - q16.mul(slope_a, along0)) >> 15;
-            i32 a1 = i32.bits(q16.bits(corners[at_a + 3] << 16) - from_a - q16.mul(slope_a, along1)) >> 15;
-            i32 a2 = i32.bits(q16.bits(corners[at_a + 6] << 16) - from_a - q16.mul(slope_a, along2)) >> 15;
-            i32 b0 = i32.bits(q16.bits(corners[at_b] << 16) - from_b - q16.mul(slope_b, along0)) >> 15;
-            i32 b1 = i32.bits(q16.bits(corners[at_b + 3] << 16) - from_b - q16.mul(slope_b, along1)) >> 15;
-            i32 b2 = i32.bits(q16.bits(corners[at_b + 6] << 16) - from_b - q16.mul(slope_b, along2)) >> 15;
+            i32 a0 = i32.bits(q16.bits(corner_a0 << 16) - from_a - q16.mul(slope_a, along0)) >> 15;
+            i32 a1 = i32.bits(q16.bits(corner_a1 << 16) - from_a - q16.mul(slope_a, along1)) >> 15;
+            i32 a2 = i32.bits(q16.bits(corner_a2 << 16) - from_a - q16.mul(slope_a, along2)) >> 15;
+            i32 b0 = i32.bits(q16.bits(corner_b0 << 16) - from_b - q16.mul(slope_b, along0)) >> 15;
+            i32 b1 = i32.bits(q16.bits(corner_b1 << 16) - from_b - q16.mul(slope_b, along1)) >> 15;
+            i32 b2 = i32.bits(q16.bits(corner_b2 << 16) - from_b - q16.mul(slope_b, along2)) >> 15;
             i32 u = a2 * b1 - b2 * a1;
             i32 v = a0 * b2 - b0 * a2;
             i32 w = a1 * b0 - b1 * a0;
